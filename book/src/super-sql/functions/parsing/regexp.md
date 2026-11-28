@@ -11,7 +11,7 @@ regexp(re: string, s: string) -> [string]
 ## Description
 
 The `regexp` function returns an array of strings holding the text
-of the left most match of the regular expression `re`, which is
+of the leftmost match of the regular expression `re`, which is
 a [regular expression](../../queries.md#regular-expression),
 and the matches of each parenthesized subexpression (also known as capturing
 groups) if there are any. An empty array indicates no match.
