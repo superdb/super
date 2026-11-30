@@ -299,8 +299,8 @@ pub enum Type {
     Error(Arc<Type>),
     /// A named type.
     Named(Arc<NamedType>),
-    /// A fusion type with its supertype.
-    Fusion(Arc<Type>),
+    /// A super type with its fused type.
+    Super(Arc<Type>),
     /// An option type with the type of its values when they're present.
     Option(Arc<Type>),
     /// A decimal type with its precision and scale.  (Decimal values are
@@ -320,7 +320,7 @@ pub enum Kind {
     Union,
     Enum,
     Error,
-    Fusion,
+    Super,
     Option,
     Decimal,
 }
@@ -414,9 +414,9 @@ impl Type {
         Ok(Type::Named(named))
     }
 
-    /// Returns a fusion type with supertype `inner`.
-    pub fn fusion(inner: Type) -> Type {
-        Type::Fusion(Arc::new(inner))
+    /// Returns a super type with fused type `inner`.
+    pub fn super_of(inner: Type) -> Type {
+        Type::Super(Arc::new(inner))
     }
 
     /// Returns an option type.  The inner type may not be an option,
@@ -443,7 +443,7 @@ impl Type {
             Type::Enum(_) => Kind::Enum,
             Type::Error(_) => Kind::Error,
             Type::Named(n) => n.inner().kind(),
-            Type::Fusion(_) => Kind::Fusion,
+            Type::Super(_) => Kind::Super,
             Type::Option(_) => Kind::Option,
             Type::Decimal(..) => Kind::Decimal,
         }
@@ -531,7 +531,7 @@ impl PartialEq for Type {
             (Type::Array(a), Type::Array(b))
             | (Type::Set(a), Type::Set(b))
             | (Type::Error(a), Type::Error(b))
-            | (Type::Fusion(a), Type::Fusion(b))
+            | (Type::Super(a), Type::Super(b))
             | (Type::Option(a), Type::Option(b)) => Arc::ptr_eq(a, b) || a == b,
             (Type::Map(a), Type::Map(b)) => Arc::ptr_eq(a, b) || a == b,
             (Type::Union(a), Type::Union(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -551,7 +551,7 @@ impl Hash for Type {
         match self {
             Type::Primitive(p) => p.hash(state),
             Type::Record(fields) => fields.hash(state),
-            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Fusion(t) | Type::Option(t) => {
+            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
                 t.hash(state)
             }
             Type::Map(kv) => kv.hash(state),
@@ -608,7 +608,7 @@ pub fn compare_types(a: &Type, b: &Type) -> Ordering {
         (Type::Array(x), Type::Array(y))
         | (Type::Set(x), Type::Set(y))
         | (Type::Error(x), Type::Error(y))
-        | (Type::Fusion(x), Type::Fusion(y))
+        | (Type::Super(x), Type::Super(y))
         | (Type::Option(x), Type::Option(y)) => compare_types(x, y),
         (Type::Map(x), Type::Map(y)) => {
             compare_types(&x.0, &y.0).then_with(|| compare_types(&x.1, &y.1))
@@ -668,7 +668,7 @@ pub(crate) fn declare(
     match t {
         Type::Primitive(_) | Type::Enum(_) | Type::Decimal(..) => {}
         Type::Record(fields) => fields.iter().for_each(|f| declare(&f.ty, seen, out)),
-        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Fusion(x) | Type::Option(x) => {
+        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Super(x) | Type::Option(x) => {
             declare(x, seen, out)
         }
         Type::Map(kv) => {
@@ -774,8 +774,8 @@ pub(crate) fn format_type(s: &mut String, t: &Type, defs: &mut Option<HashMap<St
                 }
             }
         }
-        Type::Fusion(t) => {
-            s.push_str("fusion(");
+        Type::Super(t) => {
+            s.push_str("super(");
             format_type(s, t, defs);
             s.push(')');
         }

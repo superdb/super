@@ -2,7 +2,9 @@
 
 The BSUP files here were written by SuperDB's `super` command so the tests
 check that this crate reads what SuperDB writes and writes what SuperDB
-reads.  To regenerate them with `super` on your path:
+reads.  `types.sup` writes a super value as `super(...)`, which needs a
+`super` with superdb/super#7743 (later than v0.5.0).  To regenerate them
+with `super` on your path:
 
 ```sh
 super -o types.cols.bsup types.sup

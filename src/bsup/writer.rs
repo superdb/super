@@ -249,7 +249,7 @@ fn check_names(ty: &Type, names: &mut HashMap<String, Type>, seen: &mut Vec<Stri
         Type::Record(fields) => fields
             .iter()
             .try_for_each(|f| check_names(&f.ty, names, seen)),
-        Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Fusion(t) | Type::Option(t) => {
+        Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
             check_names(t, names, seen)
         }
         Type::Map(kv) => {

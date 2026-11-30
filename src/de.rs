@@ -7,7 +7,7 @@
 //! value that may be null (so `T|null` values, as SQL tables have, are read
 //! too), an enum from a value of a named type `Enum_Variant`, an enum value,
 //! a string naming a unit variant, or a record with a single field naming
-//! the variant, and so on.  Values of union, named, option, and fusion types are
+//! the variant, and so on.  Values of union, named, option, and super types are
 //! deserialized from the values inside them.
 
 use serde::de::{self, value::BorrowedStrDeserializer, DeserializeSeed, Visitor};
@@ -35,12 +35,12 @@ impl<'de> Deserializer<'de> {
     }
 }
 
-/// Returns the value inside union, option, and fusion values, and also
+/// Returns the value inside union, option, and super values, and also
 /// inside named values if `named` is true.
 fn peel(mut v: &Value, named: bool) -> &Value {
     loop {
         v = match v {
-            Value::Union(_, inner) | Value::Option(_, Some(inner)) | Value::Fusion(_, inner, _) => {
+            Value::Union(_, inner) | Value::Option(_, Some(inner)) | Value::Super(_, inner, _) => {
                 inner
             }
             Value::Named(_, inner) if named => inner,
@@ -110,7 +110,7 @@ impl<'de> de::Deserializer<'de> for Deserializer<'de> {
             }),
             Value::Enum(symbols, k) => visitor.visit_borrowed_str(&symbols[*k as usize]),
             Value::Error(inner) => Err(Error::msg(format!("error value: {inner}"))),
-            Value::Union(..) | Value::Named(..) | Value::Option(..) | Value::Fusion(..) => {
+            Value::Union(..) | Value::Named(..) | Value::Option(..) | Value::Super(..) => {
                 unreachable!()
             }
         }
@@ -171,7 +171,7 @@ impl<'de> de::Deserializer<'de> for Deserializer<'de> {
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         let mut v = self.v;
-        while let Value::Union(_, inner) | Value::Fusion(_, inner, _) = v {
+        while let Value::Union(_, inner) | Value::Super(_, inner, _) = v {
             v = inner;
         }
         match v {

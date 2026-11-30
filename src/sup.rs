@@ -1,7 +1,7 @@
 //! Formatting of values in SUP, the text format of SuperDB.
 //!
 //! The output follows the conventions of `super -s` (e.g., values of
-//! fusion types are shown as values of their subtypes) but isn't guaranteed
+//! super types are shown as values of their subtypes) but isn't guaranteed
 //! to match it character for character.
 
 use std::collections::HashSet;
@@ -57,7 +57,7 @@ fn collect_type_value_decls(v: &Value, seen: &mut HashSet<String>, out: &mut Vec
         | Value::Error(v)
         | Value::Named(_, v)
         | Value::Option(_, Some(v))
-        | Value::Fusion(_, v, _) => collect_type_value_decls(v, seen, out),
+        | Value::Super(_, v, _) => collect_type_value_decls(v, seen, out),
         _ => {}
     }
 }
@@ -270,7 +270,7 @@ fn fmt_value(s: &mut String, v: &Value, deco: Deco) {
                 decorate(s, t);
             }
         },
-        Value::Fusion(..) => fmt_value(s, &v.defuse(), deco),
+        Value::Super(..) => fmt_value(s, &v.defuse(), deco),
         Value::Reserved(t, b) => {
             s.push_str("0x");
             for byte in b {

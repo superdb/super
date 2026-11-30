@@ -17,7 +17,7 @@ const TV_ENUM: u8 = 53;
 const TV_ERROR: u8 = 54;
 const TV_NAME_DEF: u8 = 55;
 const TV_NAME_REF: u8 = 56;
-const TV_FUSION: u8 = 57;
+const TV_SUPER: u8 = 57;
 const TV_OPTION: u8 = 58;
 const TV_DECIMAL: u8 = 59;
 
@@ -84,8 +84,8 @@ fn append(buf: &mut Vec<u8>, ty: &Type, defs: &mut HashMap<String, Type>) -> Res
             buf.push(TV_ERROR);
             append(buf, t, defs)?;
         }
-        Type::Fusion(t) => {
-            buf.push(TV_FUSION);
+        Type::Super(t) => {
+            buf.push(TV_SUPER);
             append(buf, t, defs)?;
         }
         Type::Option(t) => {
@@ -180,7 +180,7 @@ fn decode(c: &mut Cursor, defs: &mut HashMap<String, Type>, depth: usize) -> Res
             Type::enumeration(symbols)
         }
         TV_ERROR => Type::error(decode(c, defs, depth)?),
-        TV_FUSION => Type::fusion(decode(c, defs, depth)?),
+        TV_SUPER => Type::super_of(decode(c, defs, depth)?),
         TV_OPTION => {
             Type::option(decode(c, defs, depth)?).map_err(|e| Error::malformed(e.to_string()))?
         }
@@ -214,7 +214,7 @@ mod tests {
                 "d",
                 Type::map(Type::STRING, Type::option(Type::BYTES).unwrap()),
             ),
-            Field::new("e", Type::fusion(Type::ALL)),
+            Field::new("e", Type::super_of(Type::ALL)),
         ])
         .unwrap();
         let tv = encode_type_value(&t).unwrap();

@@ -27,7 +27,7 @@
 //! | `enum E {A(T), B{x:X}, C}`   | `E=E_A\|E_B\|E_C` with `E_A=T`, `E_B={x:X}`, `E_C=null` |
 //! | `std::net::IpAddr`           | `ip`                                      |
 //! | [`Timestamp`], [`Duration`]  | `timestamp`, `duration`                   |
-//! | anything traced by `deserialize_any` | `fusion(all)` (any type)          |
+//! | anything traced by `deserialize_any` | `super(all)` (any type)          |
 //!
 //! `None` is the option's `none` value and `Some(x)` is its `some(x)` value.
 //! The super data model has no option of an option, so `Option<Option<T>>`
@@ -833,13 +833,13 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn format(&mut self, f: &Format) -> Result<Type> {
         Ok(match f {
-            Format::Unknown | Format::Any => Type::fusion(Type::ALL),
+            Format::Unknown | Format::Any => Type::super_of(Type::ALL),
             Format::Prim(t) => t.clone(),
             Format::Option(inner) => {
                 let t = self.format(inner)?;
                 // There's no option of an option, so nested options
                 // collapse, and any type already includes none.
-                if t == Type::fusion(Type::ALL) || matches!(t, Type::Option(_)) {
+                if t == Type::super_of(Type::ALL) || matches!(t, Type::Option(_)) {
                     t
                 } else {
                     Type::option(t)?

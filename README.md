@@ -72,5 +72,7 @@ for thing in superdb::bsup::Reader::new(file).deserialize::<Thing>() {
 * Writing produces row frames, whose fused types match those `super` writes.
   Writing column frames isn't implemented yet.
 * Zone maps in super footers are skipped.
+* The SUP formatter writes super types as `super(...)`, as `super` does since
+  superdb/super#7743, which came after v0.5.0. v0.5.0 writes `fusion(...)`.
 
 `cargo run --example bsupcat -- -s FILE.bsup` prints a BSUP file as SUP.

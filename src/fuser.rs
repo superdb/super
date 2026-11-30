@@ -11,10 +11,10 @@ use crate::types::{flatten, Field, Kind, Primitive, Type};
 /// Fuser computes a fused supertype of all the types passed to
 /// [`Fuser::fuse`].
 ///
-/// The supertype is a type of the type system: it has no fusion types and
+/// The supertype is a type of the type system: it has no super types and
 /// `any` absorbs every type except `missing`.  The fused type (see
 /// [`Fuser::fused_type`]) is a type of the data model, which marks with
-/// fusion types where the supertype differs from the fused types so that
+/// super types where the supertype differs from the fused types so that
 /// each value can carry its own type.
 #[derive(Default)]
 pub struct Fuser {
@@ -54,7 +54,8 @@ impl Fuser {
 
     /// Returns the supertype with the fields of each record type ordered by
     /// the field orders of the fused types, or `None` if no types have been
-    /// fused.
+    /// fused.  The supertype has no super types (`Type::Super`); see
+    /// [`Fuser::fused_type`] for the type that has them.
     pub fn super_type(&mut self) -> Option<Type> {
         if self.ordered.is_none() {
             if let Some(sup) = self.sup.clone() {
@@ -71,12 +72,12 @@ impl Fuser {
     /// Returns the fused type of the types fused so far, or `None` if no
     /// types have been fused.
     pub fn fused_type(&mut self) -> Option<Type> {
-        let mut fusion = self.super_type()?;
+        let mut sup = self.super_type()?;
         let subtypes = self.subtypes.clone();
         for sub in &subtypes {
-            fusion = self.merge(&fusion, sub);
+            sup = self.merge(&sup, sub);
         }
-        Some(any_to_fusion(&fusion))
+        Some(any_to_super(&sup))
     }
 
     fn fuse2(&mut self, a: &Type, b: &Type) -> Type {
@@ -93,10 +94,10 @@ impl Fuser {
     }
 
     fn fuse1(&mut self, a: &Type, b: &Type) -> Type {
-        if let Type::Fusion(t) = a {
+        if let Type::Super(t) = a {
             return self.fuse2(t, b);
         }
-        if let Type::Fusion(t) = b {
+        if let Type::Super(t) = b {
             return self.fuse2(a, t);
         }
         if is_any(a) || is_any(b) {
@@ -178,7 +179,7 @@ impl Fuser {
     }
 
     fn normalize1(&mut self, t: &Type) -> Type {
-        if let Type::Fusion(inner) = t {
+        if let Type::Super(inner) = t {
             return self.normalize(inner);
         }
         if is_any(t) {
@@ -223,27 +224,27 @@ impl Fuser {
 
     fn merge1(&mut self, sup: &Type, sub: &Type) -> Type {
         if is_any(sup) || union_has_any(sup) {
-            // A value fused into any is a value of fusion(all), which
+            // A value fused into any is a value of super(all), which
             // carries the value's own type.
-            return fusion_all();
+            return super_all();
         }
         if sup == sub {
             return sup.clone();
         }
-        if let Type::Fusion(inner) = sup {
-            return fusion(self.merge(inner, sub));
+        if let Type::Super(inner) = sup {
+            return to_super(self.merge(inner, sub));
         }
-        if let Type::Fusion(inner) = sub {
-            return fusion(self.merge(sup, inner));
+        if let Type::Super(inner) = sub {
+            return to_super(self.merge(sup, inner));
         }
         if let Type::Union(members) = sub {
             if !matches!(sup, Type::Union(_)) {
                 // The members of sub were fused into the single type sup.
                 let mut s = sup.clone();
                 for m in members.iter() {
-                    s = no_fusion(&self.merge(&s, m));
+                    s = no_super(&self.merge(&s, m));
                 }
-                return fusion(s);
+                return to_super(s);
             }
         }
         match (sup, sub) {
@@ -263,16 +264,16 @@ impl Fuser {
                 }
                 let t = Type::Record(fields.into());
                 if !order_preserved(sf, bf) {
-                    return fusion(t);
+                    return to_super(t);
                 }
                 t
             }
-            (Type::Array(x), Type::Array(y)) => fusion(Type::array(self.merge_elem(x, y))),
-            (Type::Set(x), Type::Set(y)) => fusion(Type::set(self.merge_elem(x, y))),
+            (Type::Array(x), Type::Array(y)) => to_super(Type::array(self.merge_elem(x, y))),
+            (Type::Set(x), Type::Set(y)) => to_super(Type::set(self.merge_elem(x, y))),
             (Type::Map(x), Type::Map(y)) => {
                 let k = self.merge_elem(&x.0, &y.0);
                 let v = self.merge_elem(&x.1, &y.1);
-                fusion(Type::map(k, v))
+                to_super(Type::map(k, v))
             }
             (Type::Union(members), _) => {
                 let mut types = members.to_vec();
@@ -280,7 +281,7 @@ impl Fuser {
                 if types.len() == 1 {
                     return types.pop().unwrap();
                 }
-                fusion(make_union(types))
+                to_super(make_union(types))
             }
             (Type::Enum(x), Type::Enum(y)) => {
                 let added: Vec<String> = y.iter().filter(|s| !x.contains(s)).cloned().collect();
@@ -289,12 +290,12 @@ impl Fuser {
                 }
                 let mut symbols = x.to_vec();
                 symbols.extend(added);
-                fusion(Type::enumeration(symbols))
+                to_super(Type::enumeration(symbols))
             }
-            (Type::Error(x), Type::Error(y)) => fusion(Type::error(self.merge(x, y))),
+            (Type::Error(x), Type::Error(y)) => to_super(Type::error(self.merge(x, y))),
             (Type::Option(x), Type::Option(y)) => {
-                let t = no_fusion(&self.merge(x, y));
-                fusion(option(t))
+                let t = no_super(&self.merge(x, y));
+                to_super(option(t))
             }
             // A named type is a barrier to fusion, as is any other pairing
             // the supertype doesn't allow.
@@ -332,7 +333,7 @@ impl Fuser {
                 }
                 return;
             }
-            Type::Fusion(inner) => return self.extend_union(types, inner, combine),
+            Type::Super(inner) => return self.extend_union(types, inner, combine),
             _ => {}
         }
         let kind = t.kind();
@@ -347,11 +348,11 @@ impl Fuser {
                     Combine::Fuse => self.fuse2(&m, t),
                     Combine::Merge => self.merge(&m, t),
                 };
-                types[i] = no_fusion(&c);
+                types[i] = no_super(&c);
                 return;
             }
         }
-        types.push(no_fusion(t));
+        types.push(no_super(t));
     }
 }
 
@@ -403,22 +404,22 @@ fn union_has_any(t: &Type) -> bool {
     matches!(t, Type::Union(members) if members.iter().any(is_any))
 }
 
-fn no_fusion(t: &Type) -> Type {
+fn no_super(t: &Type) -> Type {
     match t {
-        Type::Fusion(inner) => (**inner).clone(),
+        Type::Super(inner) => (**inner).clone(),
         _ => t.clone(),
     }
 }
 
-fn fusion(t: Type) -> Type {
+fn to_super(t: Type) -> Type {
     match t {
-        Type::Fusion(_) => t,
-        _ => Type::fusion(t),
+        Type::Super(_) => t,
+        _ => Type::super_of(t),
     }
 }
 
-fn fusion_all() -> Type {
-    Type::fusion(Type::ALL)
+fn super_all() -> Type {
+    Type::super_of(Type::ALL)
 }
 
 fn option(t: Type) -> Type {
@@ -451,7 +452,7 @@ fn has_any(t: &Type) -> bool {
     match t {
         Type::Primitive(Primitive::Any) => true,
         Type::Record(fields) => fields.iter().any(|f| has_any(&f.ty)),
-        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Option(x) | Type::Fusion(x) => {
+        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Option(x) | Type::Super(x) => {
             has_any(x)
         }
         Type::Map(kv) => has_any(&kv.0) || has_any(&kv.1),
@@ -461,36 +462,36 @@ fn has_any(t: &Type) -> bool {
 }
 
 /// Replaces each occurrence of `any`, which exists only in the type system,
-/// with `fusion(all)`.
-pub(crate) fn any_to_fusion(t: &Type) -> Type {
+/// with `super(all)`.
+pub(crate) fn any_to_super(t: &Type) -> Type {
     if !has_any(t) {
         return t.clone();
     }
     match t {
-        Type::Primitive(Primitive::Any) => fusion_all(),
+        Type::Primitive(Primitive::Any) => super_all(),
         Type::Record(fields) => Type::Record(
             fields
                 .iter()
-                .map(|f| Field::new(f.name.clone(), any_to_fusion(&f.ty)))
+                .map(|f| Field::new(f.name.clone(), any_to_super(&f.ty)))
                 .collect(),
         ),
-        Type::Array(x) => Type::array(any_to_fusion(x)),
-        Type::Set(x) => Type::set(any_to_fusion(x)),
-        Type::Map(kv) => Type::map(any_to_fusion(&kv.0), any_to_fusion(&kv.1)),
+        Type::Array(x) => Type::array(any_to_super(x)),
+        Type::Set(x) => Type::set(any_to_super(x)),
+        Type::Map(kv) => Type::map(any_to_super(&kv.0), any_to_super(&kv.1)),
         Type::Union(members) => {
             if members.contains(&Type::ANY) {
-                return fusion_all();
+                return super_all();
             }
-            make_union(members.iter().map(any_to_fusion).collect())
+            make_union(members.iter().map(any_to_super).collect())
         }
-        Type::Error(x) => Type::error(any_to_fusion(x)),
-        Type::Option(x) => option(any_to_fusion(x)),
-        Type::Fusion(x) => {
-            let inner = any_to_fusion(x);
-            if inner == fusion_all() {
+        Type::Error(x) => Type::error(any_to_super(x)),
+        Type::Option(x) => option(any_to_super(x)),
+        Type::Super(x) => {
+            let inner = any_to_super(x);
+            if inner == super_all() {
                 inner
             } else {
-                fusion(inner)
+                to_super(inner)
             }
         }
         _ => t.clone(),
@@ -507,7 +508,7 @@ struct FieldOrderer {
 
 impl FieldOrderer {
     fn vote(&mut self, sup: &Type, sub: &Type) {
-        let sub = no_fusion(sub);
+        let sub = no_super(sub);
         if let Type::Union(members) = &sub {
             if !matches!(sup, Type::Union(_)) {
                 for m in members.iter() {
@@ -729,27 +730,27 @@ mod tests {
                 rec(&[("a", Type::INT64)]),
                 rec(&[("a", Type::INT64), ("b", Type::STRING)])
             ]),
-            "{a:int64,b:fusion(string|missing)}"
+            "{a:int64,b:super(string|missing)}"
         );
         assert_eq!(
             fused(&[rec(&[("a", Type::INT64)]), rec(&[("a", Type::STRING)])]),
-            "{a:fusion(int64|string)}"
+            "{a:super(int64|string)}"
         );
         assert_eq!(
             fused(&[
                 rec(&[("a", Type::INT64), ("b", Type::INT64)]),
                 rec(&[("b", Type::INT64), ("a", Type::INT64)])
             ]),
-            "fusion({a:int64,b:int64})"
+            "super({a:int64,b:int64})"
         );
     }
 
     #[test]
     fn primitives_and_containers() {
-        assert_eq!(fused(&[Type::INT64, Type::STRING]), "fusion(int64|string)");
+        assert_eq!(fused(&[Type::INT64, Type::STRING]), "super(int64|string)");
         assert_eq!(
             fused(&[Type::array(Type::NONE), Type::array(Type::INT64)]),
-            "fusion([int64])"
+            "super([int64])"
         );
         assert_eq!(fused(&[Type::INT64]), "int64");
     }

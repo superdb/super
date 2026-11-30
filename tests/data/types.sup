@@ -12,5 +12,5 @@ type Color=enum(red,green,blue)
 null
 error({message:"bad",on:1})
 {pt:{x:3,y:4}::Point,pts:[{x:5,y:6}::Point]}
-fusion(1::(int64|string),<int64>)
+super(1::(int64|string),<int64>)
 {a:1}::any

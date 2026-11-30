@@ -22,7 +22,7 @@ fn absent(t: &Type) -> Option<Value> {
         Type::Option(_) => Some(Value::None),
         Type::Primitive(Primitive::Null) => Some(Value::Null),
         Type::Union(types) if types.contains(&Type::NULL) => Some(Value::Null),
-        Type::Fusion(inner) if **inner == Type::ALL => Some(Value::Null),
+        Type::Super(inner) if **inner == Type::ALL => Some(Value::Null),
         _ => None,
     }
 }
@@ -78,9 +78,9 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
                 Err(mismatch(&v, t))
             }
         }
-        Type::Fusion(inner) if **inner == Type::ALL => {
+        Type::Super(inner) if **inner == Type::ALL => {
             let sub = v.typ();
-            Ok(Value::Fusion(Type::ALL, Box::new(v), sub))
+            Ok(Value::Super(Type::ALL, Box::new(v), sub))
         }
         Type::Named(n) => {
             if matches!(&v, Value::Named(vn, _) if vn == n) {

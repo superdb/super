@@ -15,7 +15,7 @@ pub(crate) const TYPEDEF_UNION: u8 = 4;
 pub(crate) const TYPEDEF_ENUM: u8 = 5;
 pub(crate) const TYPEDEF_ERROR: u8 = 6;
 pub(crate) const TYPEDEF_NAMED: u8 = 7;
-pub(crate) const TYPEDEF_FUSION: u8 = 8;
+pub(crate) const TYPEDEF_SUPER: u8 = 8;
 pub(crate) const TYPEDEF_OPTION: u8 = 9;
 pub(crate) const TYPEDEF_DECIMAL: u8 = 10;
 
@@ -71,7 +71,7 @@ impl TypeDefsEncoder {
             Type::Array(t) => self.wrapped(TYPEDEF_ARRAY, t)?,
             Type::Set(t) => self.wrapped(TYPEDEF_SET, t)?,
             Type::Error(t) => self.wrapped(TYPEDEF_ERROR, t)?,
-            Type::Fusion(t) => self.wrapped(TYPEDEF_FUSION, t)?,
+            Type::Super(t) => self.wrapped(TYPEDEF_SUPER, t)?,
             Type::Option(t) => self.wrapped(TYPEDEF_OPTION, t)?,
             Type::Map(kv) => {
                 let k = self.lookup(&kv.0)?;
@@ -316,7 +316,7 @@ impl Decoder<'_> {
             TYPEDEF_ARRAY => Type::array(self.wrapped(id, c)?),
             TYPEDEF_SET => Type::set(self.wrapped(id, c)?),
             TYPEDEF_ERROR => Type::error(self.wrapped(id, c)?),
-            TYPEDEF_FUSION => Type::fusion(self.wrapped(id, c)?),
+            TYPEDEF_SUPER => Type::super_of(self.wrapped(id, c)?),
             TYPEDEF_OPTION => {
                 let inner = self.wrapped(id, c)?;
                 Type::option(inner).map_err(|e| Error::malformed(e.to_string()))?
@@ -412,7 +412,7 @@ mod tests {
             Type::map(Type::STRING, named),
             Type::enumeration(vec!["a".into(), "b".into()]),
             Type::option(Type::INT64).unwrap(),
-            Type::fusion(Type::ALL),
+            Type::super_of(Type::ALL),
             Type::error(Type::STRING),
             Type::set(Type::IP),
             Type::Decimal(10, 2),

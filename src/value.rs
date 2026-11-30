@@ -82,10 +82,10 @@ pub enum Value {
     Named(Arc<NamedType>, Box<Value>),
     /// A value of an option type with the option's inner type.
     Option(Type, Option<Box<Value>>),
-    /// A value of a fusion type: the supertype, the value as a value of the
-    /// supertype (or of its actual type if the supertype is `all`), and the
+    /// A value of a super type: the fused type, the value as a value of the
+    /// fused type (or of its actual type if the fused type is `all`), and the
     /// actual type of the value.
-    Fusion(Type, Box<Value>, Type),
+    Super(Type, Box<Value>, Type),
     /// A value of a type whose values are reserved by the BSUP specification
     /// (e.g., `int128` or `decimal`), with its body.
     Reserved(Type, Vec<u8>),
@@ -141,13 +141,13 @@ impl Value {
             Value::Error(v) => Type::error(v.typ()),
             Value::Named(n, _) => Type::Named(n.clone()),
             Value::Option(t, _) => Type::Option(Arc::new(t.clone())),
-            Value::Fusion(t, ..) => Type::fusion(t.clone()),
+            Value::Super(t, ..) => Type::super_of(t.clone()),
             Value::Reserved(t, _) => t.clone(),
         }
     }
 
     /// Returns true if the value is null, missing, none, or an option
-    /// without a value (looking through union, named, and fusion values).
+    /// without a value (looking through union, named, and super values).
     pub fn is_absent(&self) -> bool {
         matches!(
             self.under(),
@@ -155,23 +155,23 @@ impl Value {
         )
     }
 
-    /// Returns the value inside union, named, option, and fusion values.
+    /// Returns the value inside union, named, option, and super values.
     pub fn under(&self) -> &Value {
         match self {
             Value::Union(_, v)
             | Value::Named(_, v)
             | Value::Option(_, Some(v))
-            | Value::Fusion(_, v, _) => v.under(),
+            | Value::Super(_, v, _) => v.under(),
             v => v,
         }
     }
 
-    /// Returns the value with each value of a fusion type replaced by the
+    /// Returns the value with each value of a super type replaced by the
     /// value of its subtype (the value's actual type), as SuperDB's defuse
     /// does.
     pub fn defuse(&self) -> Value {
         match self {
-            Value::Fusion(_, v, sub) => defuse_to(v, sub),
+            Value::Super(_, v, sub) => defuse_to(v, sub),
             Value::Record(fields) => Value::Record(
                 fields
                     .iter()
@@ -208,7 +208,7 @@ impl Value {
             Value::Option(t, Some(v)) => {
                 let v = v.defuse();
                 Value::Option(
-                    if has_fusion(t) { v.typ() } else { t.clone() },
+                    if has_super(t) { v.typ() } else { t.clone() },
                     Some(Box::new(v)),
                 )
             }
@@ -313,7 +313,7 @@ impl Value {
                 }
                 None => put_body(buf, &[1]),
             },
-            Value::Fusion(_, v, sub) => {
+            Value::Super(_, v, sub) => {
                 put_value(buf, v)?;
                 put_body(buf, &encode_type_value(sub)?);
             }
@@ -328,14 +328,14 @@ impl Value {
     }
 }
 
-/// Returns true if `t` has a fusion type outside the body of a named type.
-fn has_fusion(t: &Type) -> bool {
+/// Returns true if `t` has a super type outside the body of a named type.
+fn has_super(t: &Type) -> bool {
     match t {
-        Type::Fusion(_) => true,
-        Type::Record(fields) => fields.iter().any(|f| has_fusion(&f.ty)),
-        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Option(x) => has_fusion(x),
-        Type::Map(kv) => has_fusion(&kv.0) || has_fusion(&kv.1),
-        Type::Union(types) => types.iter().any(has_fusion),
+        Type::Super(_) => true,
+        Type::Record(fields) => fields.iter().any(|f| has_super(&f.ty)),
+        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Option(x) => has_super(x),
+        Type::Map(kv) => has_super(&kv.0) || has_super(&kv.1),
+        Type::Union(types) => types.iter().any(has_super),
         _ => false,
     }
 }
@@ -343,7 +343,7 @@ fn has_fusion(t: &Type) -> bool {
 /// Returns the element type of a container whose element type was `t` and
 /// whose elements, now defused, are `vals`.
 fn defused_elem(t: &Type, vals: &[Value]) -> Type {
-    if !has_fusion(t) {
+    if !has_super(t) {
         return t.clone();
     }
     if vals.is_empty() {
@@ -356,14 +356,14 @@ fn defused_elem(t: &Type, vals: &[Value]) -> Type {
     .unwrap_or(Type::NONE)
 }
 
-/// Converts `v`, a value of a fusion's supertype, to a value of its subtype
+/// Converts `v`, a value of a super type's fused type, to a value of its subtype
 /// `sub`.
 fn defuse_to(v: &Value, sub: &Type) -> Value {
     if v.typ() == *sub {
         return v.defuse();
     }
     match (v, sub) {
-        (Value::Fusion(_, inner, s), _) => defuse_to(&defuse_to(inner, s), sub),
+        (Value::Super(_, inner, s), _) => defuse_to(&defuse_to(inner, s), sub),
         (Value::Union(_, inner), _) if !matches!(sub, Type::Union(_)) => defuse_to(inner, sub),
         (_, Type::Union(members)) => {
             let inner = match v {
@@ -526,15 +526,15 @@ fn decode(ty: &Type, body: &[u8], depth: usize) -> Result<Value> {
             check_end(&c)?;
             Value::Option((**t).clone(), v)
         }
-        Type::Fusion(t) => {
+        Type::Super(t) => {
             let mut c = Cursor::new(body);
             let vbody = c.body()?;
             let sub = decode_type_value(c.body()?)?;
             check_end(&c)?;
-            // A value of fusion(all) is a value of its subtype.
+            // A value of super(all) is a value of its subtype.
             let as_type = if **t == Type::ALL { &sub } else { &**t };
             let v = decode(as_type, vbody, depth)?;
-            Value::Fusion((**t).clone(), Box::new(v), sub)
+            Value::Super((**t).clone(), Box::new(v), sub)
         }
         Type::Decimal(..) => Value::Reserved(ty.clone(), body.to_vec()),
     })
@@ -642,7 +642,7 @@ fn decode_primitive(p: Primitive, body: &[u8]) -> Result<Value> {
         P::None => Value::None,
         P::All => {
             return Err(Error::malformed(
-                "value of type all outside of a fusion value",
+                "value of type all outside of a super value",
             ))
         }
         _ => Value::Reserved(Type::Primitive(p), body.to_vec()),
@@ -799,8 +799,8 @@ mod tests {
             ),
             Value::Option(Type::INT64, Some(Box::new(Value::Int64(5)))),
             Value::Option(Type::INT64, None),
-            Value::Fusion(Type::ALL, Box::new(Value::Int64(3)), Type::INT64),
-            Value::Fusion(
+            Value::Super(Type::ALL, Box::new(Value::Int64(3)), Type::INT64),
+            Value::Super(
                 Type::union([Type::INT64, Type::STRING]).unwrap(),
                 Box::new(Value::Union(u, Box::new(Value::Int64(1)))),
                 Type::INT64,

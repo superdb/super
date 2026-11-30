@@ -470,12 +470,12 @@ impl<'a> Decoder<'a> {
                 .into_iter()
                 .map(|v| Value::Named(named.clone(), Box::new(v)))
                 .collect()),
-            Type::Fusion(sup) => {
+            Type::Super(sup) => {
                 let values = self.vector(sup, Place::Vector)?;
                 let subtypes = self.uint32s()?;
                 if subtypes.len() != values.len() {
                     return Err(Error::malformed(
-                        "fusion vector has the wrong number of subtypes",
+                        "super vector has the wrong number of subtypes",
                     ));
                 }
                 values
@@ -486,12 +486,12 @@ impl<'a> Decoder<'a> {
                         let v = if **sup == Type::ALL {
                             match v {
                                 Value::Bytes(body) => Value::decode(&sub, &body)?,
-                                _ => return Err(Error::malformed("bad fusion(all) vector")),
+                                _ => return Err(Error::malformed("bad super(all) vector")),
                             }
                         } else {
                             v
                         };
-                        Ok(Value::Fusion((**sup).clone(), Box::new(v), sub))
+                        Ok(Value::Super((**sup).clone(), Box::new(v), sub))
                     })
                     .collect()
             }
