@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### **BREAKING CHANGES**
 
-Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 - BSUP files and databases written by earlier releases, or by builds of `main` since v0.4.0, can't be read by this release and fail with a `version mismatch` error. The BSUP format has changed for faster type handling, and the database version has advanced with it ([#7605], [#7609], [#7619], [#7726], [#7727]).
 - Comparisons are no longer polymorphic. Comparing values of different types (e.g., `1 == "a"`, which was `false`) now converts the operands when possible and is otherwise an error, reported by the compiler when the types are known and as an error value at run time otherwise. The `in` operator now reports the same errors at run time as at compile time. `compare()` still compares values of any types ([#7663], [#7667]).
@@ -201,7 +201,7 @@ Users of earlier releases should expect to regenerate any saved binary files and
 
 ### **BREAKING CHANGES**
 
-Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 - The binary formats have been unified. The column-oriented format formerly called CSUP is now called BSUP, and the row-oriented format formerly called BSUP lives on as row frames inside the new BSUP, which can mix row and column frames in one file. Binary output is now column-oriented by default (`-rows` writes row frames). `super` cannot read BSUP or CSUP files written by earlier releases, and the `csup` format name and the `-bsup.*` flags are gone ([#6844], [#6994], [#7050], [#7145], [#7181], [#7289], [#7361], [#7389], [#7394], [#7399], [#7434], [#7573]).
 - Databases created by earlier releases cannot be opened. Data objects and metadata are now stored in the new BSUP format, and object and commit IDs are now UUIDv7 rather than KSUID ([#7182], [#7401], [#7424], [#7425], [#7427], [#7430], [#7573]).
@@ -653,7 +653,7 @@ Users of earlier releases should expect to regenerate any saved binary files and
 
 ### **BREAKING CHANGE**
 
-With the advance of the BSUP format to v2, `super` will no longer read BSUP v1 format as input. There is currently no backward compatibility in `super` for reading BSUP v1 inputs. If you have valuable saved BSUP v1 files that you cannot easily regenerate into v2 from their original sources, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+With the advance of the BSUP format to v2, `super` will no longer read BSUP v1 format as input. There is currently no backward compatibility in `super` for reading BSUP v1 inputs. If you have valuable saved BSUP v1 files that you cannot easily regenerate into v2 from their original sources, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 ### Added
 
@@ -703,7 +703,7 @@ With the advance of the BSUP format to v2, `super` will no longer read BSUP v1 f
 
 ### **BREAKING CHANGE**
 
-With the advance of the BSUP format to v1, `super` will no longer read BSUP v0 format as input. There is currently no backward compatibility in `super` for reading BSUP v0 inputs. If you have valuable saved BSUP v0 files that you cannot easily regenerate into v1 from their original sources, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+With the advance of the BSUP format to v1, `super` will no longer read BSUP v0 format as input. There is currently no backward compatibility in `super` for reading BSUP v0 inputs. If you have valuable saved BSUP v0 files that you cannot easily regenerate into v1 from their original sources, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 ### Added
 
