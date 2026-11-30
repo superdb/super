@@ -399,5 +399,5 @@ article can be improved.
 
 If you're having difficulty, interested in loading or shaping other data
 sources, or just have feedback, please join our
-[public Slack](https://www.brimdata.io/join-slack/) and speak up or
+[public Slack](https://superdb.org/join-slack) and speak up or
 [open an issue](https://github.com/superdb/super/issues/new/choose). Thanks!

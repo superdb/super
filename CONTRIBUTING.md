@@ -8,7 +8,7 @@ watch the repo so you can follow and track our progress.
 ## Talk to us first
 
 The best way to start is a conversation.  Come talk to us on
-[Slack](https://www.brimdata.io/join-slack/) about what you're using SuperDB for
+[Slack](https://superdb.org/join-slack) about what you're using SuperDB for
 and what's getting in your way.  [Issues](https://github.com/superdb/super/issues)
 are also welcome for bug reports and feature requests.  Either way, the most
 helpful thing you can tell us is the real-world use case behind your request.
