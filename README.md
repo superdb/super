@@ -7,7 +7,7 @@ This crate provides
 
 * the super-structured type system (`Type`) and values (`Value`),
 * a BSUP `Reader` of row frames and column frames and a `Writer` of row
-  frames (BSUP version 0.31),
+  frames (BSUP version 2.0),
 * serde support, so Rust values can be written to and read from BSUP while
   retaining their types, and
 * a SUP formatter (`superdb::sup`) whose output matches `super -s`.
@@ -67,8 +67,8 @@ for thing in superdb::bsup::Reader::new(file).deserialize::<Thing>() {
 
 ## Status
 
-* Reading handles everything `super` writes in BSUP 0.31, in row or column
-  frames, and is tested against files written by `super`.
+* Reading handles everything `super` v0.5.0 writes (BSUP 2.0), in row or
+  column frames, and is tested against files written by `super`.
 * Writing produces row frames, whose fused types match those `super` writes.
   Writing column frames isn't implemented yet.
 * Zone maps in super footers are skipped.

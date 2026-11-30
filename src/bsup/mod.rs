@@ -27,9 +27,9 @@ pub(crate) const SUPER_FOOTER_SIZE: usize = 38;
 pub(crate) const SUPER_FOOTER_TRAILER: usize = 8;
 
 /// The major version of BSUP implemented by this crate.
-pub const VERSION_MAJOR: u8 = 0;
+pub const VERSION_MAJOR: u8 = 2;
 /// The minor version of BSUP implemented by this crate.
-pub const VERSION_MINOR: u16 = 31;
+pub const VERSION_MINOR: u16 = 0;
 
 pub(crate) const MAX_FRAME_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_META_SIZE: u64 = 100 * 1024 * 1024;
@@ -57,4 +57,24 @@ pub(crate) fn le64(b: &[u8]) -> u64 {
 
 pub(crate) fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bytes(major: u16, minor: u16) -> [u8; 2] {
+        ((major << 10) | minor).to_le_bytes()
+    }
+
+    #[test]
+    fn versions() {
+        assert_eq!(version_bytes(), bytes(2, 0));
+        assert!(check_version(bytes(2, 0)).is_ok());
+        // Like super, accept any minor version of the major version.
+        assert!(check_version(bytes(2, 1)).is_ok());
+        // BSUP 1.0 (super v0.4.0) and 0.31 (super main before v0.5.0).
+        assert!(check_version(bytes(1, 0)).is_err());
+        assert!(check_version(bytes(0, 31)).is_err());
+    }
 }
