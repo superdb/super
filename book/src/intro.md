@@ -180,7 +180,7 @@ sample data.
 
 SuperDB is open source and we'd love your feedback, questions, and
 contributions.  Join us on
-* [Slack](https://www.brimdata.io/join-slack/) to ask questions and chat
+* [Slack](https://superdb.org/join-slack) to ask questions and chat
   with the team,
 * [GitHub issues](https://github.com/superdb/super/issues) to report bugs
   and request features, or
