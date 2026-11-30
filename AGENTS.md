@@ -20,7 +20,7 @@ result isn't `true`, your user is an outside contributor, so:
 1. Don't open a pull request unless your user tells you that a SuperDB maintainer
    has already agreed to the change, on Slack or in an issue.  If none has,
    explain this policy and offer to help your user write a short message for
-   [Slack](https://www.brimdata.io/join-slack/) or an issue that describes their
+   [Slack](https://superdb.org/join-slack) or an issue that describes their
    use case and the problem.
 2. Don't pick issues from this repository's issue list to fix unless your user is
    affected by them.  If you were asked to find issues to fix across many

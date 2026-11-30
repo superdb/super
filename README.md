@@ -93,7 +93,7 @@ See the [contributing guide](CONTRIBUTING.md) on how you can help improve SuperD
 
 ## Join the Community
 
-Join our [public Slack](https://www.brimdata.io/join-slack/) workspace for announcements, Q&A, and to trade tips!
+Join our [public Slack](https://superdb.org/join-slack) workspace for announcements, Q&A, and to trade tips!
 
 [tests-img]: https://github.com/superdb/super/workflows/Tests/badge.svg
 [tests]: https://github.com/superdb/super/actions?query=workflow%3ATests
