@@ -3,10 +3,10 @@
 script: |
   # an array element
   ! super -i sup array.sup
-  # the value inside error(), some(), and fusion()
+  # the value inside error(), some(), and super()
   ! super -i sup error.sup
   ! super -i sup some.sup
-  ! super -i sup fusion.sup
+  ! super -i sup super.sup
   # error( left open at end of input
   ! super -i sup open-error.sup
   # a bare keyword, reported on its own line
@@ -22,9 +22,9 @@ inputs:
   - name: some.sup
     data: |
       some(xyz)
-  - name: fusion.sup
+  - name: super.sup
     data: |
-      fusion(xyz,<int64>)
+      super(xyz,<int64>)
   - name: open-error.sup
     data: |-
       error(1
@@ -37,9 +37,9 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      array.sup: line 1: syntax error
-      error.sup: line 1: syntax error
-      some.sup: line 1: syntax error
-      fusion.sup: line 1: syntax error
-      open-error.sup: line 1: syntax error
-      bare-keyword.sup: line 1: syntax error
+      array.sup: line 1: syntax error at "xyz"
+      error.sup: line 1: syntax error at "xyz"
+      some.sup: line 1: syntax error at "xyz"
+      super.sup: line 1: syntax error at "xyz"
+      open-error.sup: line 1: syntax error at "error"
+      bare-keyword.sup: line 1: syntax error at "error"

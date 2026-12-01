@@ -123,7 +123,7 @@ func (p *Parser) matchValueOrDecl() (ast.Value, *ast.TypeDecl, error) {
 	// An identifier that matched none of the forms above is a syntax error.
 	// It has already been consumed, so returning no value would drop it.
 	if name != "" {
-		return nil, nil, fmt.Errorf("line %d: syntax error", line)
+		return nil, nil, fmt.Errorf("line %d: syntax error at %q", line, name)
 	}
 	return nil, nil, nil
 }

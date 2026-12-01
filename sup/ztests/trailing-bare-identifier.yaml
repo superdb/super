@@ -21,7 +21,7 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      xyz.sup: line 1: syntax error
-      1xyz.sup: line 1: syntax error
-      garbage.sup: line 1: syntax error
-      two.sup: line 1: syntax error
+      xyz.sup: line 1: syntax error at "xyz"
+      1xyz.sup: line 1: syntax error at "xyz"
+      garbage.sup: line 1: syntax error at "garbage"
+      two.sup: line 1: syntax error at "xyz"
