@@ -34,8 +34,8 @@ outputs:
       fork
         (
           file s.sup format sup type {id:int64,k:int64} unordered project [id,k]
-            meta-filter project [k.max,k.min] (
-              compare(1, this!.k!.min, true)>=0 and compare(1, this!.k!.max, true)<=0
+            meta-filter project [max.k,min.k] (
+              compare(1, min.k, true)>=0 and compare(1, max.k, true)<=0
             )
             data-filter project [k] (
               this!.k==1

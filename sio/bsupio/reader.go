@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -137,7 +138,6 @@ type reader struct {
 	progress   *vio.Progress
 
 	searchFilter       vio.SearchEvaluator
-	metaFilter         *vio.ValueFilter
 	dataFilter         *vio.Filter
 	projection         field.Projection
 	unordered          bool
@@ -355,16 +355,53 @@ func filteredSeekable(sctx *super.Context, s io.ReaderAt, p vio.Pushdown, progre
 		return seekable, err
 	}
 	var skipped int64
-	offs, ok, err := seekable.FilterFrames(sctx, mf.Projection, func(val super.Value) bool {
-		skip := mf.Expr.Eval(val).Equal(super.False)
-		if skip {
-			skipped++
-		}
-		return skip
+	offs, ok, err := seekable.FilterFrames(func(zoneMaps *bsup.ColFrame) ([]uint64, error) {
+		keep, n, err := evalMetaFilter(sctx, mf, zoneMaps)
+		skipped += n
+		return keep, err
 	})
 	if err != nil || !ok {
 		return seekable, err
 	}
 	atomic.AddInt64(&progress.FramesSkippedMetaFilter, skipped)
 	return bsup.NewOffsetsSeekable(seekable, offs), nil
+}
+
+// evalMetaFilter evaluates mf on the zone map records in zoneMaps (see
+// bsup.ColumnWriter) and returns the offsets of the frames that might hold
+// values matching the filter along with the number of frames skipped.  A
+// frame is skipped only when mf is false for its zone map record so frames
+// whose zone maps are missing (or yield errors) are kept.
+func evalMetaFilter(sctx *super.Context, mf *vio.Filter, zoneMaps *bsup.ColFrame) ([]uint64, int64, error) {
+	fl, err := loader.NewFrameLoader(sctx, zoneMaps)
+	if err != nil {
+		return nil, 0, err
+	}
+	projection := mf.Projection
+	if projection != nil {
+		projection = append(slices.Clone(projection), field.ProjectionNode{Name: bsup.ZoneMapOffset})
+	}
+	vec := fl.Load(projection)
+	// The zone map records of a super frame have a single fused type, so they
+	// load as a record vector.
+	rec, ok := vec.(*vector.Record)
+	if !ok {
+		return nil, 0, errors.New("BSUP zone maps section is not a record vector")
+	}
+	k, ok := rec.Typ.IndexOfField(bsup.ZoneMapOffset)
+	if !ok || rec.Fields[k].Type() != super.TypeUint64 {
+		return nil, 0, errors.New("BSUP zone map records have no uint64 offset")
+	}
+	offs := rec.Fields[k]
+	// A frame is skipped only when mf is false, not when it's an error (e.g.,
+	// for a missing stat) or null, so the frames to skip are those for which
+	// not(mf) is true.
+	skip, _ := expr.BoolMask(expr.NewLogicalNot(sctx, mf.Expr).Eval(vec))
+	keep := make([]uint64, 0, vec.Len()-uint32(skip.GetCardinality()))
+	for slot := range vec.Len() {
+		if !skip.Contains(slot) {
+			keep = append(keep, vector.UintValue(offs, slot))
+		}
+	}
+	return keep, int64(skip.GetCardinality()), nil
 }
