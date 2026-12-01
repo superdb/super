@@ -1,10 +1,15 @@
 name: Notify docs update
 
+# Use pull_request_target because, unlike pull_request, it gets this
+# repository's secrets when the pull request comes from a fork.  So this
+# workflow must never check out or run the pull request's code.
 on:
-  pull_request:
+  pull_request_target:
     branches:
       - main
     types: closed
+
+permissions: {}
 
 jobs:
   build:
@@ -13,4 +18,4 @@ jobs:
     steps:
     - name: Send dispatch event
       run: |
-        curl -XPOST -u "${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}" -H "Accept: application/vnd.github.v3+json" -H "Content-Type: application/json" https://api.github.com/repos/superdb/superdb-website/dispatches --data '{"event_type":"super-docs-update", "client_payload": {"commit_sha": "${{ github.event.pull_request.merge_commit_sha }}"}}'
+        curl --fail-with-body -XPOST -u "${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}" -H "Accept: application/vnd.github.v3+json" -H "Content-Type: application/json" https://api.github.com/repos/superdb/superdb-website/dispatches --data '{"event_type":"super-docs-update", "client_payload": {"commit_sha": "${{ github.event.pull_request.merge_commit_sha }}"}}'
