@@ -220,7 +220,7 @@ or whether that string pattern happened to occur in the original data.  A nice
 solution would be to convert Zeek strings that are valid UTF-8 strings into
 Zed strings and convert invalid strings into a Zed `bytes` type, or we could
 convert both of them into a Zed union of `string` and `bytes`.  If you have
-interest in a capability like this, please [let us know](https://www.brimdata.io/join-slack/) and we can elevate
+interest in a capability like this, please [let us know](https://superdb.org/join-slack) and we can elevate
 the priority.
 
 If Zeek were to provide an option to output logs directly in one of the

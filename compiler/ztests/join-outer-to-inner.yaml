@@ -46,8 +46,8 @@ outputs:
         )
         (
           file p.sup format sup type {id:int64,k:int64,color:string} unordered project [color,id]
-            meta-filter project [color.max,color.min] (
-              compare("red", this!.color!.min, true)>=0 and compare("red", this!.color!.max, true)<=0
+            meta-filter project [max.color,min.color] (
+              compare("red", min.color, true)>=0 and compare("red", max.color, true)<=0
             )
             data-filter project [color] (
               this!.color=="red"

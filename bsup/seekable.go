@@ -7,7 +7,6 @@ import (
 	"io"
 
 	"github.com/superdb/super"
-	"github.com/superdb/super/pkg/field"
 )
 
 type Seekable struct {
@@ -120,13 +119,19 @@ func (s *Seekable) readFooterBackward(off int64) (*SuperFooter, error) {
 	return &footer, footer.check()
 }
 
-func (s *Seekable) FilterFrames(sctx *super.Context, projection field.Projection, skip func(super.Value) bool) ([]int64, bool, error) {
+// FilterFrames returns the offsets of the column frames of s that filter
+// selects from the zone maps of each super frame (see ZoneMapBuilder).  filter is
+// called with the zone maps frame of each super frame, from the last super frame
+// to the first, and returns the offsets, relative to the start of the super
+// frame, of the frames to read.  If s holds a super frame without zone maps
+// (i.e., of row frames), FilterFrames returns false and all of the frames of
+// s must be read.
+func (s *Seekable) FilterFrames(filter func(zoneMaps *ColFrame) ([]uint64, error)) ([]int64, bool, error) {
 	off, err := fileSize(s.readerAt)
 	if err != nil {
 		return nil, false, err
 	}
 	var frameOffs []int64
-	projPaths := projection.Paths()
 	for off > 0 {
 		footer, err := s.readFooterBackward(off)
 		if err != nil {
@@ -136,35 +141,50 @@ func (s *Seekable) FilterFrames(sctx *super.Context, projection field.Projection
 			return frameOffs, false, err
 		}
 		off -= int64(footer.Size())
-		statsOff, statsSize := footer.StatsSection()
-		statsOff += off
+		zoneMapOff, zoneMapSize := footer.ZoneMapSection()
+		zoneMapOff += off
 		off -= int64(footer.SuperFrameSize)
-		if statsSize == 0 {
-			// If statsSize is 0 we have a row file. We cannot do stats filter
+		if off < 0 {
+			return nil, false, fmt.Errorf("super footer back pointer overflow")
+		}
+		if zoneMapSize == 0 {
+			// If zoneMapSize is 0 we have a row file. We cannot do zone map filter
 			// so return here.
 			return nil, false, nil
 		}
-		statsBytes := make([]byte, statsSize)
-		if err := readHeaderBytes(s.readerAt, statsOff, statsBytes, "super footer stats"); err != nil {
-			return nil, false, err
-		}
-		offs, stats, err := DecodeStats(statsBytes)
+		zoneMaps, err := NewZoneMapFrame(io.NewSectionReader(s.readerAt, zoneMapOff, zoneMapSize))
 		if err != nil {
 			return nil, false, err
 		}
-		for i, o := range offs {
-			if skip(statsValue(sctx, projPaths, stats[i])) {
-				continue
+		offs, err := filter(zoneMaps)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, o := range offs {
+			if o >= footer.SuperFrameSize {
+				return nil, false, errBadZoneMapSection
 			}
 			// Need to adjust offset relative to current offsets
 			frameOffs = append(frameOffs, off+int64(o))
 		}
-		if off < 0 {
-			return nil, false, fmt.Errorf("super footer back pointer overflow")
-		}
 	}
 	return frameOffs, true, nil
+}
 
+var errBadZoneMapSection = errors.New("corrupt super footer zone maps section")
+
+// NewZoneMapFrame returns the zone maps frame in r, which holds the zone maps
+// section of a super footer.
+func NewZoneMapFrame(r *io.SectionReader) (*ColFrame, error) {
+	h, err := readNextHeader(r, 0)
+	if err != nil {
+		return nil, err
+	}
+	header, ok := h.(*ColumnHeader)
+	if !ok || int64(header.FrameSize) != r.Size() {
+		return nil, errBadZoneMapSection
+	}
+	return newColFrame(r, header)
 }
 
 type OffsetsSeekable struct {
@@ -188,7 +208,7 @@ func (o *OffsetsSeekable) Next() (Frame, error) {
 	}
 	c, ok := h.(*ColumnHeader)
 	if !ok {
-		panic("invalid stats section")
+		panic("invalid zone maps section")
 	}
 	return newColFrame(io.NewSectionReader(o.readerAt, off, int64(c.FrameSize)), c)
 }

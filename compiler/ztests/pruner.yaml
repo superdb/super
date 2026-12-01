@@ -11,8 +11,8 @@ outputs:
     data: |
       === Test pruner flips comparator with literal/path
       file test.parquet format parquet type {v:int64}
-        meta-filter project [v.max,v.min] (
-          compare(v.max, 1, true)>=0 and compare(v.min, 1, true)<=0
+        meta-filter project [max.v,min.v] (
+          compare(max.v, 1, true)>=0 and compare(min.v, 1, true)<=0
         )
         data-filter project [v] (
           1<=v and 1>=v
@@ -22,8 +22,8 @@ outputs:
       === Test pruner optimization works with in subquery expressions
       let 0/subquery = materialized (
         file test.parquet format parquet type {v:int64}
-          meta-filter project [v.max,v.min] (
-            compare(v.max, 1, true)>=0 and compare(v.min, 1, true)<=0
+          meta-filter project [max.v,min.v] (
+            compare(max.v, 1, true)>=0 and compare(min.v, 1, true)<=0
           )
           data-filter project [v] (
             1<=v and 1>=v

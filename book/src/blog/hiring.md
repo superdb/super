@@ -47,7 +47,7 @@ type.
 
 If you're not afraid to take on the relational data model (and the document
 data model while we're at it), join our
-[Slack](https://www.brimdata.io/join-slack/) and drop me a DM.
+[Slack](https://superdb.org/join-slack) and drop me a DM.
 
 Steve McCanne<br>
 Coding CEO

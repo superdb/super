@@ -12,4 +12,4 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      bad.sup: line 1: syntax error
+      bad.sup: line 1: syntax error at "This"

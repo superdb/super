@@ -20,7 +20,6 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/pkg/byteconv"
 	"github.com/superdb/super/pkg/field"
-	"github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/sio/arrowio"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vio"
@@ -38,7 +37,7 @@ type Reader struct {
 	colIndexes         []int
 	emptyProjection    bool
 	metadataColIndexes []int
-	metadataFilters    []expr.Evaluator
+	metadataFilters    []vio.Evaluator
 
 	nextRowGroup *atomic.Int64
 	rrs          []pqarrow.RecordReader
@@ -67,7 +66,7 @@ func NewReader(ctx context.Context, sctx *super.Context, r io.Reader, p vio.Push
 	}
 	var emptyProjection bool
 	var metadataColIndexes []int
-	var metadataFilters []expr.Evaluator
+	var metadataFilters []vio.Evaluator
 	var fields []field.Path
 	if p != nil {
 		// Type-only projections aren't supported so the data for
@@ -80,13 +79,16 @@ func NewReader(ctx context.Context, sctx *super.Context, r io.Reader, p vio.Push
 			return nil, err
 		}
 		if filter != nil {
-			paths := filter.Projection.Paths()
-			for i, p := range paths {
-				// Trim trailing "max" or "min".
-				paths[i] = p[:len(p)-1]
+			var paths []field.Path
+			for _, p := range filter.Projection.Paths() {
+				// Trim leading "min" or "max".
+				if len(p) > 1 {
+					paths = append(paths, p[1:])
+				}
 			}
 			colIndexes := columnIndexes(fr.Manifest, paths)
-			// Remove duplicates created above by trimming "max" and "min".
+			// Remove duplicates created above by trimming "min" and "max".
+			slices.Sort(colIndexes)
 			metadataColIndexes = slices.Compact(colIndexes)
 			for range concurrentReaders {
 				filter, err := p.MetaFilter()
@@ -174,7 +176,10 @@ func (r *Reader) ConcurrentPull(done bool, id int) (vector.Any, error) {
 				rgMetadata := pr.MetaData().RowGroup(rowGroup)
 				colIndexToField := r.fr.Manifest.ColIndexToField
 				val := buildMetadataValue(r.sctx, rgMetadata, r.metadataColIndexes, colIndexToField)
-				if r.metadataFilters[id].Eval(val).Equal(super.False) {
+				vb := vector.NewDynamicValueBuilder()
+				vb.Write(val)
+				result := r.metadataFilters[id].Eval(vb.Build(r.sctx))
+				if vector.ValueAt(nil, result, 0).Equal(super.False) {
 					continue
 				}
 			}

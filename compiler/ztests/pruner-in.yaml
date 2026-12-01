@@ -8,8 +8,8 @@ outputs:
   - name: stdout
     data: |
       file test.bsup format bsup
-        meta-filter project [x.max,x.min] (
-          compare("foo", x.min, true)>=0 and compare("foo", x.max, true)<=0 or compare("bar", x.min, true)>=0 and compare("bar", x.max, true)<=0
+        meta-filter project [max.x,min.x] (
+          compare("foo", min.x, true)>=0 and compare("foo", max.x, true)<=0 or compare("bar", min.x, true)>=0 and compare("bar", max.x, true)<=0
         )
         data-filter project [x] (
           x in ["foo","bar"]
@@ -17,8 +17,8 @@ outputs:
       | output main
       // ===
       file test.bsup format bsup
-        meta-filter project [x.max,x.min] (
-          compare("foo", x.min, true)>=0 and compare("foo", x.max, true)<=0 or compare("bar", x.min, true)>=0 and compare("bar", x.max, true)<=0
+        meta-filter project [max.x,min.x] (
+          compare("foo", min.x, true)>=0 and compare("foo", max.x, true)<=0 or compare("bar", min.x, true)>=0 and compare("bar", max.x, true)<=0
         )
         data-filter project [x] (
           x in {column1:"foo",column2:"bar"}

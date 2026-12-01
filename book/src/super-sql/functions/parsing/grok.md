@@ -116,7 +116,7 @@ the use of the `grok` function, review the tips below.
 > [super/3151](https://github.com/superdb/super/issues/3151) provides some tips for
 > getting started. If you pursue this approach, please add a comment to the
 > issue describing your use case or come talk to us on
-> [community Slack](https://www.brimdata.io/join-slack/).
+> [community Slack](https://superdb.org/join-slack).
 
 ### Debugging
 
@@ -140,7 +140,7 @@ described [above](#comparison-to-other-implementations) and in the [examples](#e
 ### Need Help?
 
 If you have difficulty with your Grok configurations, please come talk to us
-on the [community Slack](https://www.brimdata.io/join-slack/).
+on the [community Slack](https://superdb.org/join-slack).
 
 ## Examples
 
