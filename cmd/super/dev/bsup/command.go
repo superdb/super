@@ -1,6 +1,7 @@
 package bsup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"github.com/superdb/super/cli/outputflags"
 	"github.com/superdb/super/cmd/super/dev"
 	"github.com/superdb/super/sbuf"
+	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vio"
 
 	"github.com/superdb/super/pkg/charm"
@@ -45,7 +47,7 @@ type Command struct {
 	vtypedefs   bool
 	typedefs    bool
 	locbytes    bool
-	stats       bool
+	zoneMaps    bool
 	marshaler   *super.Marshaler
 	vals        []super.Value
 	writer      vio.Pusher
@@ -66,7 +68,7 @@ func New(parent charm.Command, f *flag.FlagSet) (charm.Command, error) {
 	f.BoolVar(&c.vtypedefs, "vectortypedefs", false, "emit column frame vector typedefs tables")
 	f.BoolVar(&c.typedefs, "typedefs", false, "emit file's typedefs table")
 	f.BoolVar(&c.fused, "fused", false, "emit the fused types")
-	f.BoolVar(&c.stats, "stats", false, "emit stats section")
+	f.BoolVar(&c.zoneMaps, "zonemaps", false, "emit the zone maps in each super footer")
 	f.IntVar(&c.limit, "limit", 0, "cap number of values output")
 	f.IntVar(&c.framelimit, "framelimit", 0, "cap number of frames output")
 	return c, nil
@@ -518,26 +520,27 @@ func (c *Command) superFooter(frame *bsup.RawSuperFooter) error {
 			return err
 		}
 	}
-	if c.stats {
-		statsBytes, err := frame.StatsBytes()
+	if c.zoneMaps {
+		zoneMapBytes, err := frame.ZoneMapBytes()
 		if err != nil {
 			return err
 		}
-		type FrameStats struct {
-			Offset uint64
+		if len(zoneMapBytes) == 0 {
+			return nil
 		}
-		offs, frameStats, err := bsup.DecodeStats(statsBytes)
+		r := bytes.NewReader(zoneMapBytes)
+		zoneMaps, err := bsup.NewZoneMapFrame(io.NewSectionReader(r, 0, r.Size()))
 		if err != nil {
 			return err
 		}
-		for i, off := range offs {
-			if err := c.marshal(FrameStats{off}); err != nil {
+		fl, err := loader.NewFrameLoader(c.sctx, zoneMaps)
+		if err != nil {
+			return err
+		}
+		vec := fl.Load(nil)
+		for slot := range vec.Len() {
+			if err := c.emit(vector.ValueAt(nil, vec, slot)); err != nil {
 				return err
-			}
-			for _, s := range frameStats[i] {
-				if err := c.marshal(s); err != nil {
-					return err
-				}
 			}
 		}
 	}

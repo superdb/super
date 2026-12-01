@@ -4,8 +4,8 @@ outputs:
   - name: stdout
     data: |
       file /dev/null
-        meta-filter project [x.max] (
-          compare(x.max, 1, true)>0 and compare(x.max, 2, true)>0
+        meta-filter project [max.x] (
+          compare(max.x, 1, true)>0 and compare(max.x, 2, true)>0
         )
         data-filter project [x] (
           x>1 and x>2

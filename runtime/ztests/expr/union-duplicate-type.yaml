@@ -1,0 +1,27 @@
+# A cast to a union type that lists a type twice is an error, not a panic.
+spq: values 1, 2, 3 | values this::(int64|int64)
+
+error: |
+  duplicate type in union: int64 at line 1, column 32:
+  values 1, 2, 3 | values this::(int64|int64)
+                                 ~~~~~~~~~~~
+
+---
+
+# A repeated named type is caught even when the repeats aren't adjacent.
+spq: type foo=int64 values <foo|string|foo>
+
+error: |
+  duplicate type in union: foo at line 1, column 24:
+  type foo=int64 values <foo|string|foo>
+                         ~~~~~~~~~~~~~~
+
+---
+
+# A named type and its underlying type are different types, so a union may
+# hold both.
+spq: type foo=int64 values 1::(foo|int64)
+
+output: |
+  type foo=int64
+  1::(foo|int64)

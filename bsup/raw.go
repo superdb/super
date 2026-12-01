@@ -126,7 +126,7 @@ func (r *RawSuperFooter) FusedTypeBytes() ([]byte, error) {
 	return io.ReadAll(io.NewSectionReader(r.readerAt, off, size))
 }
 
-func (r *RawSuperFooter) StatsBytes() ([]byte, error) {
-	off, size := r.footer.StatsSection()
+func (r *RawSuperFooter) ZoneMapBytes() ([]byte, error) {
+	off, size := r.footer.ZoneMapSection()
 	return io.ReadAll(io.NewSectionReader(r.readerAt, off, size))
 }

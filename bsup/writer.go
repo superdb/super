@@ -1,6 +1,7 @@
 package bsup
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -24,15 +25,14 @@ const DefaultFrameCap = 20_000
 // ColumnWriter implements the vio.Pusher interface. A Pusher creates a vector
 // BSUP object from a stream of vector.Any.
 type ColumnWriter struct {
-	writer     io.WriteCloser
-	dynamic    *vbuild.DynamicBuilder
-	sctx       *super.Context
-	fuser      fuser
-	size       uint64
-	ctrl       *RowWriter
-	framecap   uint64
-	frameStats [][]ColumnStats
-	frameOffs  []uint64
+	writer   io.WriteCloser
+	dynamic  *vbuild.DynamicBuilder
+	sctx     *super.Context
+	fuser    fuser
+	size     uint64
+	ctrl     *RowWriter
+	framecap uint64
+	zoneMaps *ZoneMapBuilder
 }
 
 var _ vio.Pusher = (*ColumnWriter)(nil)
@@ -49,6 +49,7 @@ func NewColumnWriterWithCap(w io.WriteCloser, frameCap uint64) *ColumnWriter {
 		sctx:     sctx,
 		fuser:    newFuser(sctx),
 		framecap: frameCap,
+		zoneMaps: NewZoneMapBuilder(),
 	}
 }
 
@@ -66,8 +67,11 @@ func NewWriterWithOpts(w io.WriteCloser, opt WriterOpts) vio.PushCloser {
 func (c *ColumnWriter) Close() error {
 	firstErr := c.pushFrame()
 	if firstErr == nil {
-		statsBytes := encodeStats(c.frameOffs, c.frameStats)
-		_, firstErr = writeFooter(c.writer, c.size, c.fuser.typeBytes(), statsBytes)
+		var zoneMapBytes []byte
+		zoneMapBytes, firstErr = c.encodeZoneMapFrame()
+		if firstErr == nil {
+			_, firstErr = writeFooter(c.writer, c.size, c.fuser.typeBytes(), zoneMapBytes)
+		}
 	}
 	if err := c.writer.Close(); err != nil && firstErr == nil {
 		firstErr = err
@@ -124,37 +128,16 @@ func (c *ColumnWriter) pushFrame() error {
 	if vec.Len() == 0 {
 		return nil
 	}
-	enc := NewDynamicEncoder(vec)
-	encoder := enc.typedefs.Encoder()
 	// Compute the fused type for just the ColumnFrame.  This type is fed into
-	// the SuperFrame fuser below so we have a type for each ColumnFrame and a type
+	// the SuperFrame fuser so we have a type for each ColumnFrame and a type
 	// for the SuperFrame.  The ColumnFrame types will be useful for future frame pruning.
 	fusedType := c.fuser.fuseVecsStandalone(vec.Values)
-	fusedTypeID := encoder.LookupType(fusedType)
-	vtypes, locators, dataSectionSize, err := enc.Encode()
+	enc, header, err := writeColumnFrame(c.writer, vec, fusedType)
 	if err != nil {
-		return fmt.Errorf("system error: could not encode BSUP vectors: %w", err)
+		return err
 	}
-	typedefs := encoder.Bytes()
-	c.frameOffs = append(c.frameOffs, c.size)
-	c.frameStats = append(c.frameStats, enc.Stats())
-	header := newColumnHeader(fusedTypeID, uint64(len(vtypes)), uint64(len(locators)), uint64(len(typedefs)), dataSectionSize)
-	if _, err := c.writer.Write(header.Serialize()); err != nil {
-		return fmt.Errorf("system error: could not write BSUP header: %w", err)
-	}
-	for _, section := range [][]byte{vtypes, locators, typedefs} {
-		if _, err := c.writer.Write(section); err != nil {
-			return fmt.Errorf("system error: could not write BSUP column frame: %w", err)
-		}
-	}
-	// Data section, whose segments must be where they were located.
-	w := &countingWriter{writer: c.writer}
-	if err := enc.Emit(w); err != nil {
-		return fmt.Errorf("system error: could not write BSUP data section: %w", err)
-	}
-	if w.n != dataSectionSize {
-		return fmt.Errorf("system error: BSUP data section is %d bytes but its segments were located in %d bytes", w.n, dataSectionSize)
-	}
+	enc.Stats(c.zoneMaps.Collect)
+	c.zoneMaps.EndFrame(c.size)
 	// Update SuperFrame state a create new builder so we start fresh
 	// for the next ColumnFrame.
 	c.size += header.FrameSize
@@ -163,6 +146,58 @@ func (c *ColumnWriter) pushFrame() error {
 	}
 	c.dynamic = vbuild.NewDynamicBuilder()
 	return nil
+}
+
+// encodeZoneMapFrame returns the zone maps section of the super footer, which
+// is a column frame of the zone map records of the super frame's column
+// frames (see ZoneMapBuilder), or nil if there are no column frames.
+func (c *ColumnWriter) encodeZoneMapFrame() ([]byte, error) {
+	if c.zoneMaps.Len() == 0 {
+		return nil, nil
+	}
+	// Like the vectors of a column frame (see Push), the zone maps go
+	// through a vbuild.DynamicBuilder, which puts the vectors of unions in
+	// the order of their types as the encoder requires.
+	b := vbuild.NewDynamicBuilder()
+	b.Write(c.zoneMaps.Build(c.sctx))
+	vec := b.BuildDynamic()
+	var buf bytes.Buffer
+	// The frame is a single record vector, whose type is its fused type.
+	if _, _, err := writeColumnFrame(&buf, vec, vec.Values[0].Type()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// writeColumnFrame encodes vec, whose fused type is fusedType, as a column
+// frame and writes it to w.  It returns vec's encoder and the frame's header.
+func writeColumnFrame(w io.Writer, vec *vector.Dynamic, fusedType super.Type) (*DynamicEncoder, ColumnHeader, error) {
+	enc := NewDynamicEncoder(vec)
+	encoder := enc.typedefs.Encoder()
+	fusedTypeID := encoder.LookupType(fusedType)
+	vtypes, locators, dataSectionSize, err := enc.Encode()
+	if err != nil {
+		return nil, ColumnHeader{}, fmt.Errorf("system error: could not encode BSUP vectors: %w", err)
+	}
+	typedefs := encoder.Bytes()
+	header := newColumnHeader(fusedTypeID, uint64(len(vtypes)), uint64(len(locators)), uint64(len(typedefs)), dataSectionSize)
+	if _, err := w.Write(header.Serialize()); err != nil {
+		return nil, ColumnHeader{}, fmt.Errorf("system error: could not write BSUP header: %w", err)
+	}
+	for _, section := range [][]byte{vtypes, locators, typedefs} {
+		if _, err := w.Write(section); err != nil {
+			return nil, ColumnHeader{}, fmt.Errorf("system error: could not write BSUP column frame: %w", err)
+		}
+	}
+	// Data section, whose segments must be where they were located.
+	cw := &countingWriter{writer: w}
+	if err := enc.Emit(cw); err != nil {
+		return nil, ColumnHeader{}, fmt.Errorf("system error: could not write BSUP data section: %w", err)
+	}
+	if cw.n != dataSectionSize {
+		return nil, ColumnHeader{}, fmt.Errorf("system error: BSUP data section is %d bytes but its segments were located in %d bytes", cw.n, dataSectionSize)
+	}
+	return enc, header, nil
 }
 
 // countingWriter counts the bytes written to writer.
@@ -177,18 +212,18 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func writeFooter(w io.Writer, size uint64, fusedTypeBytes, statsBytes []byte) (uint64, error) {
+func writeFooter(w io.Writer, size uint64, fusedTypeBytes, zoneMapBytes []byte) (uint64, error) {
 	if size == 0 {
 		return 0, nil
 	}
-	footer := newSuperFooter(size, uint64(len(fusedTypeBytes)), uint64(len(statsBytes)))
+	footer := newSuperFooter(size, uint64(len(fusedTypeBytes)), uint64(len(zoneMapBytes)))
 	if _, err := w.Write(footer.Serialize()); err != nil {
 		return 0, err
 	}
 	if _, err := w.Write(fusedTypeBytes); err != nil {
 		return 0, err
 	}
-	if _, err := w.Write(statsBytes); err != nil {
+	if _, err := w.Write(zoneMapBytes); err != nil {
 		return 0, err
 	}
 	var trailer [8]byte

@@ -1,20 +1,25 @@
 name: Notify Downstream
 
-# https://help.github.com/en/actions/reference/events-that-trigger-workflows#pull-request-event-pull_request
-# Use pull_request because it contains more interesting metadata than a
-# push event.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target
+# Use pull_request_target because it contains more interesting metadata than
+# a push event and, unlike pull_request, gets this repository's secrets when
+# the pull request comes from a fork.  So this workflow must never check out
+# or run the pull request's code.
 on:
-  pull_request:
+  pull_request_target:
     branches:
       - main
     types: closed
+
+permissions: {}
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     strategy:
+      fail-fast: false
       matrix:
-        repo: [superdb-python, super-ts]
+        repo: [superdb-python, super-ts, super-rs]
     steps:
     - name: Populate "merged" variable
       run: |
@@ -38,7 +43,7 @@ jobs:
         # https://help.github.com/en/actions/reference/events-that-trigger-workflows#external-events-repository_dispatch
         # https://developer.github.com/v3/repos/#create-a-repository-dispatch-event
         jq '.pull_request | { "event_type": "super-pr-merged", "client_payload": {body, "branch": .head.ref, merge_commit_sha, number, title, "url": .html_url, "user": .user.login}}' "${GITHUB_EVENT_PATH}" > payload.json
-        curl -XPOST -u "${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}" -H "Accept: application/vnd.github.v3+json"  -H "Content-Type: application/json" https://api.github.com/repos/superdb/${{ matrix.repo }}/dispatches --data @payload.json
+        curl --fail-with-body -XPOST -u "${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}" -H "Accept: application/vnd.github.v3+json"  -H "Content-Type: application/json" https://api.github.com/repos/superdb/${{ matrix.repo }}/dispatches --data @payload.json
     - name: Queue merged commits for an Autoperf run
       if: steps.vars.outputs.merged == 'true' && ! contains(github.event.pull_request.labels.*.name, 'skip-autoperf')
       run: |

@@ -902,6 +902,9 @@ func (a Analyzer) convertTypeUnion(union *ast.TypeUnion) (*super.TypeUnion, erro
 		if err != nil {
 			return nil, err
 		}
+		if slices.Contains(types, typ) {
+			return nil, fmt.Errorf("duplicate type in union: %s", FormatType(typ))
+		}
 		types = append(types, typ)
 	}
 	out, ok := a.sctx.LookupTypeUnion(types)

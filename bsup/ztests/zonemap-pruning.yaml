@@ -1,0 +1,125 @@
+# Field names in the data can't collide with the names in the zone map records.
+script: |
+  seq 30 | super -inputcap=10 -framecap=10 -o t.bsup -c '{min:this,max:{min:this*2}}' -
+  echo "=== min > 25" >&2
+  super -s -stats -c "from t.bsup | where min > 25 | count()"
+  echo "=== max.min <= 4" >&2
+  super -s -stats -c "from t.bsup | where max.min <= 4 | count()"
+
+outputs:
+  - name: stdout
+    data: |
+      5
+      2
+  - name: stderr
+    regexp: |
+      === min > 25
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+      === max.min <= 4
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+
+---
+
+# A file without any zone maps (e.g., of bools) isn't skipped, even when the
+# column is referenced in SQL.
+script: |
+  super -inputcap=1 -framecap=1 -o t.bsup -
+  super -s -c "select * from 't.bsup' where k = true"
+
+inputs:
+  - name: stdin
+    data: |
+      {k:true}
+      {k:false}
+
+outputs:
+  - name: stdout
+    data: |
+      {k:true}
+
+---
+
+# A column not in a frame is missing from the frame's zone map record, so the
+# frame isn't skipped.
+script: |
+  super -inputcap=1 -framecap=1 -o t.bsup -
+  echo "=== x > 2" >&2
+  super -s -stats -c "select * from 't.bsup' where x > 2 | count()"
+  echo "=== z.w > 5" >&2
+  super -s -stats -c "select * from 't.bsup' where z.w > 5 | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {x:1}
+      {x:3,y:"a"}
+      {z:{w:2}}
+      {x:10}
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      0
+  - name: stderr
+    regexp: |
+      === x > 2
+      .*frames_scanned:3,.*frames_skipped_meta_filter:1,.*
+      === z.w > 5
+      .*frames_scanned:3,.*frames_skipped_meta_filter:1,.*
+
+---
+
+# A path that's a column and a record in the same frame (the first) or in
+# different frames (the second and third) keeps the column's zone maps and
+# drops the record's, so the first frame isn't skipped for a < 5 and the
+# second isn't skipped for either.
+script: |
+  super -inputcap=2 -framecap=2 -o t.bsup -
+  echo "=== a < 5" >&2
+  super -s -stats -c "from t.bsup | where is(a, <int64>) and a < 5 | count()"
+  echo "=== a > 5" >&2
+  super -s -stats -c "from t.bsup | where is(a, <int64>) and a > 5 | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {a:1}
+      {a:{b:2}}
+      {a:{b:3}}
+      {a:{b:4}}
+      {a:9}
+      {a:10}
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      2
+  - name: stderr
+    regexp: |
+      === a < 5
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+      === a > 5
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+
+---
+
+# The zone maps of values that aren't records are at the empty path (min and
+# max themselves).  Since the empty path is a column, the zone maps of the
+# records in the same super frame are dropped and their frame isn't skipped.
+script: |
+  seq 30 | super -inputcap=10 -framecap=10 -o t.bsup -c 'values this > 20 ? {x:this} : this' -
+  super dev bsup -headers=false -zonemaps -s t.bsup
+  super -s -stats -c "from t.bsup | where is(this, <int64>) and this > 15 | count()"
+
+outputs:
+  - name: stdout
+    data: |
+      {offset:0::uint64,min:1::(int64|missing),max:10::(int64|missing)}
+      {offset:80::uint64,min:11::(int64|missing),max:20::(int64|missing)}
+      {offset:160::uint64,min:missing::(int64|missing),max:missing::(int64|missing)}
+      5
+  - name: stderr
+    regexp: |
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*

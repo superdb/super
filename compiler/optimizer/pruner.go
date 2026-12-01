@@ -2,7 +2,6 @@ package optimizer
 
 import (
 	"regexp/syntax"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/superdb/super/compiler/dag"
@@ -176,8 +175,8 @@ func newMetadataPruner(pred dag.Expr) dag.Expr {
 		min := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(prefix)}
 		max := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(maxPrefix)}
 		return dag.NewBinaryExpr("and",
-			compare("<=", min, dag.NewThis(slices.Clone(this.Chain).Append("max", false))),
-			compare(">", max, dag.NewThis(slices.Clone(this.Chain).Append("min", false))))
+			compare("<=", min, zoneMapThis("max", this)),
+			compare(">", max, zoneMapThis("min", this)))
 	default:
 		return nil
 	}
@@ -307,8 +306,8 @@ func literalsInArrayOrSet(elems []dag.VectorElem) []*dag.PrimitiveExpr {
 }
 
 func metadataPrunerPred(op string, this *dag.ThisExpr, literal *dag.PrimitiveExpr) *dag.BinaryExpr {
-	min := dag.NewThis(slices.Clone(this.Chain).Append("min", false))
-	max := dag.NewThis(slices.Clone(this.Chain).Append("max", false))
+	min := zoneMapThis("min", this)
+	max := zoneMapThis("max", this)
 	switch op {
 	case "<":
 		return compare("<", min, literal)
@@ -324,4 +323,14 @@ func metadataPrunerPred(op string, this *dag.ThisExpr, literal *dag.PrimitiveExp
 			compare("<=", literal, max))
 	}
 	panic("metadataPrunerPred unknown op " + op)
+}
+
+// zoneMapThis returns the reference to the stat (i.e., "min" or "max") of the
+// column at this in a frame's zone map record, which holds the minimums and
+// maximums at the paths of their columns below min and max (e.g., min.x.y).
+// The reference is a plain path without the noneish or nullish accesses of
+// this so that a stat missing from a frame's zone map record is missing,
+// which never causes the frame to be skipped, rather than null.
+func zoneMapThis(stat string, this *dag.ThisExpr) *dag.ThisExpr {
+	return dag.NewThis(field.NewChain(append([]string{stat}, this.Chain.Path()...)...))
 }
