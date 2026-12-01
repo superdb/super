@@ -14,8 +14,8 @@ outputs:
   - name: stdout
     data: |
       file f project [b,d]
-        meta-filter project [b.max,b.min,d.max,d.min] (
-          compare(1, b.min, true)>=0 and compare(1, b.max, true)<=0 and compare(2, d.min, true)>=0 and compare(2, d.max, true)<=0
+        meta-filter project [max.b,max.d,min.b,min.d] (
+          compare(1, min.b, true)>=0 and compare(1, max.b, true)<=0 and compare(2, min.d, true)>=0 and compare(2, max.d, true)<=0
         )
         data-filter project [b,d] (
           b==1 and d==2
@@ -25,8 +25,8 @@ outputs:
       | output main
       ===
       file f project [a]
-        meta-filter project [a.b.max,a.b.min] (
-          compare(1, a.b.min, true)>=0 and compare(1, a.b.max, true)<=0
+        meta-filter project [max.a.b,min.a.b] (
+          compare(1, min.a.b, true)>=0 and compare(1, max.a.b, true)<=0
         )
         data-filter project [a.b] (
           a.b==1
@@ -36,8 +36,8 @@ outputs:
       | output main
       ===
       file f project [c]
-        meta-filter project [c.max,c.min] (
-          compare(1, c.min, true)>=0 and compare(1, c.max, true)<=0
+        meta-filter project [max.c,min.c] (
+          compare(1, min.c, true)>=0 and compare(1, max.c, true)<=0
         )
         data-filter project [c] (
           c==1

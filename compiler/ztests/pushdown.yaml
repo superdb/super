@@ -117,8 +117,8 @@ outputs:
       | output main
       === where
       file /dev/null project [a,b,c,d,e]
-        meta-filter project [a.max,a.min,e.max,e.min] (
-          compare(1, a.min, true)>=0 and compare(1, a.max, true)<=0 or compare(2, e.min, true)>=0 and compare(2, e.max, true)<=0
+        meta-filter project [max.a,max.e,min.a,min.e] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0 or compare(2, min.e, true)>=0 and compare(2, max.e, true)<=0
         )
         data-filter project [a,e] (
           a==1 or e==2
