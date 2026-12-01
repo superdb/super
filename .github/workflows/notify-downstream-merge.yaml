@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-22.04
     strategy:
       matrix:
-        repo: [superdb-python, super-ts]
+        repo: [superdb-python, super-ts, super-rs]
     steps:
     - name: Populate "merged" variable
       run: |
