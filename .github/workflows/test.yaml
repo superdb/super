@@ -1,0 +1,94 @@
+name: Test
+
+# Runs the tests on each pull request and merge, nightly, and after each pull
+# request merged in super (sent by super's notify-downstream-merge.yaml).  Since
+# this crate reads what super writes and super reads what this crate writes, the
+# tests also run against test data made fresh by super, and with that super
+# reading the crate's output, so a change in super that the crate doesn't match
+# yet fails here.
+
+on:
+  schedule:
+    - cron: '25 8 * * *'
+  workflow_dispatch:
+    inputs:
+      super_ref:
+        description: 'superdb/super branch, tag, full SHA, or refs/pull/<number>/head to test against'
+        default: main
+        required: false
+  repository_dispatch:
+    types: [super-pr-merged]
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: super-rs
+
+    - name: Check out super
+      uses: actions/checkout@v4
+      with:
+        repository: superdb/super
+        # After a merge in super, test the commit that merged.
+        ref: ${{ inputs.super_ref || github.event.client_payload.merge_commit_sha || 'main' }}
+        path: super
+        # Tags are needed for the version super reports.
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    # The oldest Rust that the crate supports (rust-version in Cargo.toml), with
+    # the newest versions of its dependencies that support it.  The lockfile is
+    # made with the runner's stable Rust, since older Cargo can't choose
+    # versions by rust-version.
+    - name: Install Rust
+      working-directory: super-rs
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+        rustup toolchain install "$version" --profile minimal
+        CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo generate-lockfile
+        echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+
+    - name: Test with the saved test data
+      working-directory: super-rs
+      run: |
+        cargo --version
+        cargo test --no-fail-fast
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Make the test data with super
+      working-directory: super-rs
+      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" sh tests/data/gen.sh
+
+    # SUPER also lets the tests in tests/super.rs run this build.
+    - name: Test with super's test data
+      working-directory: super-rs
+      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" cargo test --no-fail-fast
+
+    # Runs by hand, e.g., against an old super, are watched by whoever ran
+    # them.
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs tests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }

@@ -177,11 +177,11 @@ impl<R: Read> Reader<R> {
                 check_version([h[4], h[5]])?;
                 let footer_size = le64(&h[6..]);
                 let fused_size = le64(&h[14..]);
-                let stats_size = le64(&h[22..]);
+                let zone_map_size = le64(&h[22..]);
                 check_size("super footer", footer_size, MAX_META_SIZE)?;
                 let rest = footer_size
                     .checked_sub(SUPER_FOOTER_SIZE as u64)
-                    .filter(|&n| n >= fused_size.saturating_add(stats_size).saturating_add(8))
+                    .filter(|&n| n >= fused_size.saturating_add(zone_map_size).saturating_add(8))
                     .ok_or_else(|| Error::malformed("bad super footer size"))?;
                 let rest = read_n(&mut self.r, rest)?;
                 let fused = &rest[..fused_size as usize];

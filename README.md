@@ -7,7 +7,7 @@ This crate provides
 
 * the super-structured type system (`Type`) and values (`Value`),
 * a BSUP `Reader` of row frames and column frames and a `Writer` of row
-  frames (BSUP version 2.0),
+  frames (BSUP version 0.32),
 * serde support, so Rust values can be written to and read from BSUP while
   retaining their types, and
 * a SUP formatter (`superdb::sup`) whose output matches `super -s`.
@@ -65,10 +65,33 @@ for thing in superdb::bsup::Reader::new(file).deserialize::<Thing>() {
 }
 ```
 
+## Testing
+
+`cargo test` checks the crate against files in `tests/data` that `super`
+wrote (see `tests/data/README.md`).  The tests in `tests/super.rs` also
+have `super` read what the crate writes and check what it writes back.
+They run `$SUPER`, or `super` on your path, which must read and write the
+same BSUP version as the crate, and they pass without checking anything if
+`SUPER` isn't set and there's no `super` to run.
+
+CI runs the tests with Rust 1.75, the oldest the crate supports, on each
+pull request and merge, nightly, and after each pull request merged in
+super.  It runs them first with the saved test data and then with test
+data made by `super` from its `main` branch, which `tests/super.rs` also
+runs.  So a change in super that the crate doesn't match yet makes CI fail,
+even on a pull request that didn't cause it.  To find out before a super
+pull request merges, run the workflow by hand with that pull request's
+branch as `super_ref`, e.g.,
+`gh workflow run test.yaml -R superdb/super-rs -f super_ref=<branch>`.  For
+a pull request from a fork, use `refs/pull/<number>/head`.  Any tag or full
+commit SHA works too.
+
 ## Status
 
-* Reading handles everything `super` v0.5.0 writes (BSUP 2.0), in row or
-  column frames, and is tested against files written by `super`.
+* Reading handles everything `super` writes in BSUP 0.32 (its `main`
+  branch since superdb/super#7749), in row or column frames, and is tested
+  against files written by `super`.  Files from `super` v0.5.0 (BSUP 2.0)
+  can't be read.
 * Writing produces row frames, whose fused types match those `super` writes.
   Writing column frames isn't implemented yet.
 * Zone maps in super footers are skipped.
