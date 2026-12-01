@@ -1,0 +1,13 @@
+# A union type in SUP input that lists a type twice is an error, not a panic.
+script: |
+  ! super -s in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      1::(int64|int64)
+
+outputs:
+  - name: stderr
+    data: |
+      in.sup: duplicate type in union: int64
