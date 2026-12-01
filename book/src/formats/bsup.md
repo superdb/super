@@ -638,24 +638,44 @@ and maximum values of the frame's _columns_, i.e., of its vectors of
 primitive values, which a reader can use to skip frames that can't contain
 values that match a query.
 
-The section is the concatenation of a
-[length-prefixed](#73-values) container
-for each column frame in order.  A frame's container holds the
-length-prefixed offset of the frame from the start of its super frame, as an
-8-byte integer, followed by a zone map for each of its columns, sorted by
-column path:
+The section is a [column frame](#8-column-frames) holding a _zone map
+record_ for each column frame of the super frame, in order.  A frame's zone
+map record is
 ```
-|<offset:8>|<zone-map-1><zone-map-2>...|
+{offset:uint64,min:<mins>,max:<maxs>}
 ```
-where each value is length-prefixed and each zone map is
-```
-|<path>|<min-type:2>|<min>|<max-type:2>|<max>|
-```
-where `<path>` is a container of the column's path, the
-names of the record fields that lead to the column from the root of the
-frame's values, as length-prefixed strings, and `<min-type:2>` and
-`<max-type:2>` are the 2-byte primitive type IDs of the bodies of
-the minimum value `<min>` and maximum value `<max>`.
+where `offset` is the offset of the frame from the start of its super frame
+and `<mins>` and `<maxs>` hold the minimum and maximum values of the frame's
+columns at the columns' paths, i.e., the names of the record fields that lead
+to each column from the root of the frame's values.  For example, the
+minimum and maximum of the column at path `x.y` are at `min.x.y` and
+`max.x.y`.  Since the data's field names are below `min` and `max`, they
+can't collide with the names of the zone map record.  A frame whose root
+values are not records summarizes them at the empty path, i.e., at `min` and
+`max` themselves.  A column without a zone map in a frame is missing from
+the frame's zone map record.  The zone map records of a super frame have a
+single type, so the section is a single record vector rather than a vector
+for each distinct set of frame columns: a minimum or maximum that some
+frames lack is a union of its type and `missing`, and a record that some
+frames lack has `missing` fields in those frames.
+
+Since the zone map records form a column frame, the field names of the
+columns are encoded once in the frame's typedefs rather than once per frame,
+and a reader can load just the zone maps it needs and evaluate a predicate
+over the zone maps of all the frames of a super frame at once.  A reader may
+skip a frame only when such a predicate is `false` for its zone map record,
+so a missing zone map never causes a frame to be skipped, and a writer may
+omit the zone map of any column.  The minimum and maximum in a frame's zone
+map record must summarize all of the frame's values at their path.
+
+A path can't hold both the minimum and maximum of a column and a record of
+the zone maps of the columns below it, so when a path is a column in some
+frame of a super frame and a record in the same or another frame (e.g.,
+where the values at the path are a union of an integer and a record), the
+zone map of the column is kept and the zone maps of the columns below it are
+omitted in all of the super frame's frames.  A predicate on a path below the
+column then evaluates to an error rather than `false`, so the frame isn't
+skipped.
 
 A column's zone map summarizes the values of all the vectors at its path,
 including the values of const and dict vectors.  Only values of integer,

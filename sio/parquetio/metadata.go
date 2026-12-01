@@ -2,7 +2,6 @@ package parquetio
 
 import (
 	"encoding/binary"
-	"slices"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -14,16 +13,14 @@ import (
 )
 
 func buildMetadataValue(sctx *super.Context, rgmd *metadata.RowGroupMetaData, colIndexes []int, colIndexToField map[int]*pqarrow.SchemaField) super.Value {
-	var paths field.List
-	var vals []super.Value
+	var paths []field.Path
+	var mins, maxs []super.Value
 	m := super.NewMarshaler(sctx)
 	for _, i := range colIndexes {
 		min, max, path, ok := columnChunkStats(rgmd, i, colIndexToField[i].Field.Type)
 		if !ok {
 			continue
 		}
-		minPath := append(slices.Clone(path), "min")
-		maxPath := append(slices.Clone(path), "max")
 		minVal, err := m.Marshal(min)
 		if err != nil {
 			panic(err)
@@ -32,10 +29,21 @@ func buildMetadataValue(sctx *super.Context, rgmd *metadata.RowGroupMetaData, co
 		if err != nil {
 			panic(err)
 		}
-		paths = append(paths, minPath, maxPath)
-		vals = append(vals, minVal, maxVal)
+		paths = append(paths, path)
+		mins = append(mins, minVal)
+		maxs = append(maxs, maxVal)
 	}
-	b, err := super.NewRecordBuilder(sctx, paths)
+	// The stats are at the paths of the columns below min and max as for
+	// BSUP zone maps (see bsup.ColumnWriter).
+	var fields field.List
+	for _, path := range paths {
+		fields = append(fields, append(field.Path{"min"}, path...))
+	}
+	for _, path := range paths {
+		fields = append(fields, append(field.Path{"max"}, path...))
+	}
+	vals := append(mins, maxs...)
+	b, err := super.NewRecordBuilder(sctx, fields)
 	if err != nil {
 		panic(err)
 	}
