@@ -20,8 +20,8 @@ outputs:
   - name: stdout
     data: |
       file test.bsup format bsup
-        meta-filter project [x.max,x.min] (
-          compare("cslab", x.max, true)<=0 and compare("cslac", x.min, true)>0
+        meta-filter project [max.x,min.x] (
+          compare("cslab", max.x, true)<=0 and compare("cslac", min.x, true)>0
         )
         data-filter project [x] (
           regexp_search(r"(?s)^cslab.*?$", x)
@@ -29,8 +29,8 @@ outputs:
       | output main
       // ===
       file test.bsup format bsup
-        meta-filter project [x.max,x.min] (
-          compare("csla", x.max, true)<=0 and compare("cslb", x.min, true)>0
+        meta-filter project [max.x,min.x] (
+          compare("csla", max.x, true)<=0 and compare("cslb", min.x, true)>0
         )
         data-filter project [x] (
           regexp_search(r"^csla[bB].*", x)

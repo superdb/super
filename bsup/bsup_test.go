@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/superdb/super"
 	"github.com/superdb/super/bsup"
+	"github.com/superdb/super/bsup/loader"
 	"github.com/superdb/super/fuzz"
 	"github.com/superdb/super/sbuf"
 	"github.com/superdb/super/sio"
@@ -88,7 +89,19 @@ func TestColumnWriterControlFrames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "{a:int64}", sup.FormatType(typ))
 	// The zone maps' frame offsets must locate the column frames.
-	offs, ok, err := seekable.FilterFrames(sctx, nil, func(super.Value) bool { return false })
+	offs, ok, err := seekable.FilterFrames(func(zoneMaps *bsup.ColFrame) ([]uint64, error) {
+		fl, err := loader.NewFrameLoader(sctx, zoneMaps)
+		if err != nil {
+			return nil, err
+		}
+		vec := fl.Load(nil)
+		var offs []uint64
+		for slot := range vec.Len() {
+			val := vector.ValueAt(nil, vec, slot)
+			offs = append(offs, val.Deref(bsup.ZoneMapOffset).Uint())
+		}
+		return offs, nil
+	})
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Len(t, offs, 2)
@@ -101,4 +114,32 @@ func valToVec(sctx *super.Context, val super.Value) vector.Any {
 	b := vector.NewDynamicValueBuilder()
 	b.Write(val)
 	return b.Build(sctx)
+}
+
+// The zone maps of frames with different columns are a single record vector
+// whose paths not in every frame are unions with missing.
+func TestZoneMapsSingleRecordVector(t *testing.T) {
+	var b bytes.Buffer
+	w := bsup.NewColumnWriterWithCap(sio.NopCloser(&b), 1)
+	sctx := super.NewContext()
+	for _, s := range []string{`{x:1}`, `{y:"a"}`, `{x:2,z:{w:3}}`} {
+		val, err := sup.ParseValue(sctx, s)
+		require.NoError(t, err)
+		require.NoError(t, w.Push(valToVec(sctx, val)))
+	}
+	require.NoError(t, w.Close())
+	seekable := bsup.NewSeekable(sctx, bytes.NewReader(b.Bytes()))
+	_, ok, err := seekable.FilterFrames(func(zoneMaps *bsup.ColFrame) ([]uint64, error) {
+		fl, err := loader.NewFrameLoader(sctx, zoneMaps)
+		require.NoError(t, err)
+		_, ok := fl.Root().(*loader.Dynamic)
+		require.False(t, ok, "zone maps should be a single vector")
+		vec := fl.Load(nil)
+		require.Equal(t, uint32(3), vec.Len())
+		const mins = "{x:int64|missing,y:string|missing,z:{w:int64|missing}}"
+		require.Equal(t, "{offset:uint64,min:"+mins+",max:"+mins+"}", sup.FormatType(vec.Type()))
+		return nil, nil
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
 }

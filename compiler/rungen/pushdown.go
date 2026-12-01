@@ -43,15 +43,15 @@ func (p *pushdown) SearchFilter() (vio.SearchEvaluator, error) {
 	return CompileSearch(p.builder.sctx(), p.searchFilter.expr)
 }
 
-func (p *pushdown) MetaFilter() (*vio.ValueFilter, error) {
+func (p *pushdown) MetaFilter() (*vio.Filter, error) {
 	if p.metaFilter == nil {
 		return nil, nil
 	}
-	e, err := p.builder.compileExpr(p.metaFilter.expr)
+	e, err := p.builder.compileVamExpr(p.metaFilter.expr)
 	if err != nil {
 		return nil, err
 	}
-	return &vio.ValueFilter{Expr: e, Projection: p.metaFilter.projection}, nil
+	return &vio.Filter{Expr: e, Projection: p.metaFilter.projection}, nil
 }
 
 func (p *pushdown) Projection() field.Projection {
