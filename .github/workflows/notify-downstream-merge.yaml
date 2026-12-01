@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repo: [superdb-python, super-ts]
+        repo: [superdb-python, super-ts, super-rs]
     steps:
     - name: Populate "merged" variable
       run: |
