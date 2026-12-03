@@ -666,7 +666,13 @@ over the zone maps of all the frames of a super frame at once.  A reader may
 skip a frame only when such a predicate is `false` for its zone map record,
 so a missing zone map never causes a frame to be skipped, and a writer may
 omit the zone map of any column.  The minimum and maximum in a frame's zone
-map record must summarize all of the frame's values at their path.
+map record must be bounds of all of the frame's values at their path, i.e.,
+no value is less than the minimum or greater than the maximum, but need not
+be values in the frame.  For example, a writer may shorten a long string or
+bytes value: a prefix of a minimum is still a lower bound, and a prefix of a
+maximum with its last character or byte incremented is still an upper bound.
+This implementation keeps at most 32 bytes of a string or bytes minimum or
+maximum.
 
 A path can't hold both the minimum and maximum of a column and a record of
 the zone maps of the columns below it, so when a path is a column in some
