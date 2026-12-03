@@ -11,7 +11,7 @@ hex(s: string) -> bytes
 
 ## Description
 
-The `hex` function encodes a bytes value  `b` as
+The `hex` function encodes a bytes value `b` as
 a hexadecimal string or decodes a hexadecimal string `s` into a bytes value.
 
 ## Examples
