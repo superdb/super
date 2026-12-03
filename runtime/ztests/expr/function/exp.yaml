@@ -1,0 +1,27 @@
+spq: exp(this)
+
+input: |
+  1
+  0
+  -1::int8
+  0.5::float32
+  1000
+  -1000
+  -Inf
+  null
+  1.::(float64|null)
+  "1"
+  error("bad")
+
+output: |
+  2.718281828459045
+  1.
+  0.36787944117144233
+  1.6487212707001282
+  +Inf
+  0.
+  0.
+  null
+  2.718281828459045
+  error({message:"exp: not a number",on:"1"})
+  error({message:"exp: error value encountered",on:error("bad")})

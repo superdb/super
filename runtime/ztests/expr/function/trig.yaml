@@ -1,0 +1,91 @@
+# Arguments of each number type, null, NaN, out of range, and not numbers
+spq: sin(this)
+
+input: |
+  0
+  1::int8
+  1::uint64
+  1.::float16
+  1.::float32
+  1.
+  null
+  null::(float64|null)
+  1.::(float64|null)
+  NaN
+  +Inf
+  "1"
+  error("bad")
+
+output: |
+  0.
+  0.8414709848078965
+  0.8414709848078965
+  0.8414709848078965
+  0.8414709848078965
+  0.8414709848078965
+  null
+  null
+  0.8414709848078965
+  NaN
+  error({message:"sin: illegal argument",on:+Inf})
+  error({message:"sin: not a number",on:"1"})
+  error({message:"sin: error value encountered",on:error("bad")})
+
+---
+
+# Each one-argument function, with arguments in and out of its range
+spq: values {in:this,sin:sin(this),cos:cos(this),tan:tan(this),asin:asin(this),acos:acos(this),atan:atan(this)}
+
+input: |
+  0
+  0.5
+  -1
+  2
+  -Inf
+
+output: |
+  {in:0,sin:0.,cos:1.,tan:0.,asin:0.,acos:1.5707963267948966,atan:0.}
+  {in:0.5,sin:0.479425538604203,cos:0.8775825618903728,tan:0.5463024898437905,asin:0.5235987755982989,acos:1.0471975511965976,atan:0.4636476090008061}
+  {in:-1,sin:-0.8414709848078965,cos:0.5403023058681398,tan:-1.557407724654902,asin:-1.5707963267948966,acos:3.141592653589793,atan:-0.7853981633974483}
+  {in:2,sin:0.9092974268256816,cos:-0.4161468365471424,tan:-2.185039863261519,asin:error({message:"asin: illegal argument",on:2}),acos:error({message:"acos: illegal argument",on:2}),atan:1.1071487177940904}
+  {in:-Inf,sin:error({message:"sin: illegal argument",on:-Inf}),cos:error({message:"cos: illegal argument",on:-Inf}),tan:error({message:"tan: illegal argument",on:-Inf}),asin:error({message:"asin: illegal argument",on:-Inf}),acos:error({message:"acos: illegal argument",on:-Inf}),atan:-1.5707963267948966}
+
+---
+
+spq: atan2(y, x)
+
+input: |
+  {y:1,x:1}
+  {y:1,x:0}
+  {y:0,x:0}
+  {y:-1,x:-1}
+  {y:1::uint8,x:2.::float32}
+  {y:null,x:1}
+  {y:1,x:null}
+  {y:1::(int64|null),x:null::(int64|null)}
+  {y:"a",x:1}
+  {y:1,x:"b"}
+
+output: |
+  0.7853981633974483
+  1.5707963267948966
+  0.
+  -2.356194490192345
+  0.4636476090008061
+  null
+  null
+  null
+  error({message:"atan2: not a number",on:"a"})
+  error({message:"atan2: not a number",on:"b"})
+
+---
+
+spq: values {in:this,pi:pi()}
+
+input: |
+  1
+  "a"
+
+output: |
+  {in:1,pi:3.141592653589793}
+  {in:"a",pi:3.141592653589793}
