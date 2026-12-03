@@ -17,3 +17,60 @@ output: |
   error({message:"strftime: string value required for format arg",on:1})
   error({message:"strftime: time value required for time arg",on:"foo"})
   error({message:"strftime: failed to compile format: pattern compilation failed: lookup failed: '%1' was not found in specification set",on:"%1"})
+
+---
+
+# Week numbers in a year that starts on a Monday (2024), one that starts
+# on a Tuesday (2019), and one that starts on a Sunday (2023).
+spq: strftime("%a %U %W", this)
+
+input: |
+  2024-01-01T00:00:00Z
+  2024-01-06T00:00:00Z
+  2024-01-07T00:00:00Z
+  2024-12-31T00:00:00Z
+  2019-01-01T00:00:00Z
+  2019-01-06T00:00:00Z
+  2019-01-07T00:00:00Z
+  2019-12-31T00:00:00Z
+  2023-01-01T00:00:00Z
+  2023-01-02T00:00:00Z
+
+output: |
+  "Mon 00 01"
+  "Sat 00 01"
+  "Sun 01 01"
+  "Tue 52 53"
+  "Tue 00 00"
+  "Sun 01 00"
+  "Mon 01 01"
+  "Tue 52 52"
+  "Sun 01 00"
+  "Mon 01 01"
+
+---
+
+# Abbreviated day and month names followed by a lowercase letter.
+spq: strftime("%ax %bx %hx %aday", this)
+
+input: |
+  2024-07-30T00:00:00Z
+
+output: |
+  "Tuex Julx Julx Tueday"
+
+---
+
+# ISO 8601 week-based years and weeks around the start of a year, and
+# the "-" flag that removes padding.
+spq: strftime("%G %g %V | %-d %-e %-j %-m %-H %-y", this)
+
+input: |
+  2005-01-02T03:04:05Z
+  2008-12-29T03:04:05Z
+  2024-12-30T03:04:05Z
+
+output: |
+  "2004 04 53 | 2 2 2 1 3 5"
+  "2009 09 01 | 29 29 364 12 3 8"
+  "2025 25 01 | 30 30 365 12 3 24"
