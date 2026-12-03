@@ -39,7 +39,7 @@ func Pick(val Any, index []uint32) Any {
 		tags, values := viewForUnionOrDynamic(index, val.Tags(), val.ForwardTagMap(), val.Values())
 		return NewUnion(val.Typ, tags, values)
 	case *Dynamic:
-		return NewDynamic(viewForUnionOrDynamic(index, val.Tags, val.ForwardTagMap(), val.Values))
+		return pickDynamic(val, index)
 	case *View:
 		index2 := make([]uint32, len(index))
 		for k, idx := range index {
@@ -91,6 +91,48 @@ func viewForUnionOrDynamic(index, tags, forward []uint32, values []Any) ([]uint3
 		results[k] = Pick(values[k], indexes[k])
 	}
 	return resultTags, results
+}
+
+// pickDynamic is like viewForUnionOrDynamic but omits the values with no
+// elements in index and renumbers the tags of the rest.  Unlike a union, a
+// dynamic needn't keep a vector for each of its types, and picking the empty
+// ones would recurse through every type of any nested unions and dynamics.
+func pickDynamic(d *Dynamic, index []uint32) *Dynamic {
+	tags, forward := d.Tags, d.ForwardTagMap()
+	counts := make([]uint32, len(d.Values))
+	for _, slot := range index {
+		counts[tags[slot]]++
+	}
+	newTag := make([]uint32, len(d.Values))
+	var n uint32
+	for tag, count := range counts {
+		if count > 0 {
+			newTag[tag] = n
+			n++
+		}
+	}
+	space := make([]uint32, len(index))
+	indexes := make([][]uint32, n)
+	var off uint32
+	for tag, count := range counts {
+		if count > 0 {
+			indexes[newTag[tag]] = space[off : off : off+count]
+			off += count
+		}
+	}
+	resultTags := make([]uint32, len(index))
+	for k, slot := range index {
+		tag := newTag[tags[slot]]
+		resultTags[k] = tag
+		indexes[tag] = append(indexes[tag], forward[slot])
+	}
+	values := make([]Any, 0, n)
+	for tag, count := range counts {
+		if count > 0 {
+			values = append(values, Pick(d.Values[tag], indexes[newTag[tag]]))
+		}
+	}
+	return NewDynamic(resultTags, values)
 }
 
 func optionTags(d *Dynamic, index []uint32) ([]uint32, []uint32) {
