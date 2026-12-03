@@ -36,3 +36,42 @@ spq: |
 
 output: |
   [1,"foo","foo"]::[int64|bool|string]
+
+---
+
+# A function that gives elements of different types the same result type
+# gives an array or set of that type, not a union that lists it twice.
+spq: values map(this, &sqrt)
+
+input: |
+  [1,2.25]
+  set[1,2.25]
+  [1,2.25,"a"]
+
+output: |
+  [1.,1.5]
+  set[1.,1.5]
+  [1.,1.5,error({message:"sqrt: number argument required",on:"a"})]
+
+---
+
+# Comparing such a result to an array used to panic.
+spq: |
+  values map(this, lambda x: cast(x, <string>)) == ["1","a"]
+
+input: |
+  [1,"a"]
+
+output: |
+  true
+
+---
+
+# Writing such a result as BSUP used to panic.
+script: |
+  super -f bsup -c 'values map([1,2.25], &sqrt)' | super -s -
+
+outputs:
+  - name: stdout
+    data: |
+      [1.,1.5]
