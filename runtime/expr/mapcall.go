@@ -3,6 +3,7 @@ package expr
 import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/vector"
+	"github.com/superdb/super/vector/vbuild"
 )
 
 type mapCall struct {
@@ -30,7 +31,10 @@ func (m *mapCall) eval(vecs ...vector.Any) vector.Any {
 	}
 	inner = m.lambda.Eval(inner)
 	if d, ok := inner.(*vector.Dynamic); ok {
-		inner = vector.NewUnionFromDynamic(m.sctx, vector.FlattenUnions(d))
+		inner = vbuild.MergeSameTypesInDynamic(vector.FlattenUnions(d))
+		if d, ok := inner.(*vector.Dynamic); ok {
+			inner = vector.NewUnionFromDynamic(m.sctx, d)
+		}
 	}
 	var out vector.Any
 	switch vec := vec.(type) {
