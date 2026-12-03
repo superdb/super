@@ -3,6 +3,7 @@ package bsup
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/order"
@@ -103,8 +104,6 @@ func (z *ZoneMapBuilder) Collect(path field.Path, min, max super.Value) {
 		n.min, n.max = min, max
 		return
 	}
-	// XXX strings values should get truncated if min/max is greater than
-	// a certain length... Perhaps 128 bytes?
 	if z.cmp(min, n.min) < 0 {
 		n.min = min
 	}
@@ -129,8 +128,8 @@ func (z *ZoneMapBuilder) EndFrame(offset uint64) {
 func (z *ZoneMapBuilder) endNode(n *frameNode, path field.Path, frame uint32) {
 	if n.min.IsValid() {
 		i := z.lookup(path)
-		z.mins[i].Write(n.min)
-		z.maxs[i].Write(n.max)
+		z.mins[i].Write(truncateMin(n.min))
+		z.maxs[i].Write(truncateMax(n.max))
 		z.rles[i].Touch(frame)
 		return
 	}
@@ -216,4 +215,83 @@ func column(sctx *super.Context, b *vector.DynamicValueBuilder, n uint32, absent
 		return vec
 	}
 	return vector.NewUnionNoneRLE(sctx, vec, n, absent)
+}
+
+// maxZoneMapBytes is the most bytes of a string or bytes value kept as a
+// minimum or maximum in a zone map.
+const maxZoneMapBytes = 32
+
+// truncateMin returns min or, if it's a string or bytes value longer than
+// maxZoneMapBytes, its prefix, which is still a lower bound.  A string is
+// truncated at a rune boundary so it remains valid UTF-8.
+func truncateMin(min super.Value) super.Value {
+	switch min.Type().ID() {
+	case super.IDString:
+		if s := super.DecodeString(min.Bytes()); len(s) > maxZoneMapBytes {
+			return super.NewString(s[:runeBoundary(s, maxZoneMapBytes)])
+		}
+	case super.IDBytes:
+		if b := super.DecodeBytes(min.Bytes()); len(b) > maxZoneMapBytes {
+			return super.NewBytes(b[:maxZoneMapBytes])
+		}
+	}
+	return min
+}
+
+// truncateMax returns max or, if it's a string or bytes value longer than
+// maxZoneMapBytes, its prefix with its last rune or byte incremented, which
+// is greater than any value with the prefix and so is still an upper bound.
+// If no rune or byte of the prefix can be incremented (e.g., all of the bytes
+// are 0xff), max is returned.
+func truncateMax(max super.Value) super.Value {
+	switch max.Type().ID() {
+	case super.IDString:
+		if s := super.DecodeString(max.Bytes()); len(s) > maxZoneMapBytes {
+			if s, ok := incrementString(s[:runeBoundary(s, maxZoneMapBytes)]); ok {
+				return super.NewString(s)
+			}
+		}
+	case super.IDBytes:
+		if b := super.DecodeBytes(max.Bytes()); len(b) > maxZoneMapBytes {
+			if b, ok := incrementBytes(b[:maxZoneMapBytes]); ok {
+				return super.NewBytes(b)
+			}
+		}
+	}
+	return max
+}
+
+func runeBoundary(s string, n int) int {
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
+}
+
+func incrementString(s string) (string, bool) {
+	for len(s) > 0 {
+		r, size := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-size]
+		if r == utf8.MaxRune || (r == utf8.RuneError && size == 1) {
+			continue
+		}
+		r++
+		if r == 0xd800 {
+			// Skip the surrogates, which aren't valid runes.
+			r = 0xe000
+		}
+		return s + string(r), true
+	}
+	return "", false
+}
+
+func incrementBytes(b []byte) ([]byte, bool) {
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] != 0xff {
+			out := slices.Clone(b[:i+1])
+			out[i]++
+			return out, true
+		}
+	}
+	return nil, false
 }
