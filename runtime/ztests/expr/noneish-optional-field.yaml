@@ -1,0 +1,162 @@
+# e?.f where f is an optional field is f's value or, where f has none, a
+# plain none, which a comparison treats like a field that's missing.
+spq: |
+  values {h?:"a"},{h?:"b"},{h?:none::string}
+  | values {in:this, eq:this?.h == "a", ne:this?.h != "a"}
+
+output: |
+  {in:{h?:"a"},eq:true,ne:false}
+  {in:{h?:"b"},eq:false,ne:true}
+  {in:{h?:none::string},eq:false,ne:true}
+
+---
+
+# The same for input whose types aren't known until it's read.
+spq: where this?.h == "a"
+
+input: |
+  {h?:"a"}
+  {h?:"b"}
+  {h?:none::string}
+
+output: |
+  {h?:"a"}
+
+---
+
+# An ordering comparison must still handle the none.
+spq: values {h?:"a"},{h?:none::string} | where this?.h > "a"
+
+error: |
+  string|none: none not handled (consider ?? or ?.) at line 1, column 43:
+  values {h?:"a"},{h?:none::string} | where this?.h > "a"
+                                            ~~~~~~~
+
+---
+
+# A plain . still gives the option, which must be handled.
+spq: values {h?:"a"} | where h == "a"
+
+error: |
+  option(string): option value not handled (consider ??) at line 1, column 25:
+  values {h?:"a"} | where h == "a"
+                          ~~~~~~~~
+
+---
+
+# A none at any level of a ?. chain is a plain none.
+spq: |
+  values {a?:{b?:1}},{a?:{b?:none::int64}},{a?:none::{b?:int64}}
+  | values {in:this, b:this?.a?.b}
+
+output: |
+  {in:{a?:{b?:1}},b:1}
+  {in:{a?:{b?:none::int64}}}
+  {in:{a?:none::{b?:int64}}}
+
+---
+
+# A plain . keeps a field built from an optional field optional.
+spq: values {x:{z?:2}},{x:{z?:none::int64}} | values {y:x.z}
+
+output: |
+  {y?:2}
+  {y?:none::int64}
+
+---
+
+# An optional field of a named option type is unwrapped to its payload.
+spq: |
+  type port=option(uint16)
+  values {p:80::port},{p:none::port}
+  | values {in:this, p:this?.p, t:typeof(this?.p)}
+
+output: |
+  type port=option(uint16)
+  {in:{p?:80::port},p:80::uint16,t:<uint16>}
+  {in:{p?:none::port},t:<none>}
+
+---
+
+# An optional field fused with other types or with a missing field is
+# unwrapped too.
+spq: fuse | values this?.h
+
+input: |
+  {h?:"a"}
+  {}
+  {h?:none::string}
+  {h:1}
+
+output: |
+  "a"
+  1
+
+---
+
+# Its type is unwrapped too, so it can be compared with a plain value.
+spq: fuse | values {h:this?.h, eq:this?.h == "a"}
+
+input: |
+  {h?:"a"}
+  {}
+  {h?:none::string}
+
+output: |
+  {h:"a",eq:true}
+  {eq:false}
+  {eq:false}
+
+---
+
+# A join condition can compare an optional field directly.
+spq: |
+  values {f?:1},{f?:none::int64},{f?:2}
+  | inner join (values {g:1},{g:2},{g:3}) as {l,r} on l?.f == r.g
+  | values r.g
+  | sort this
+
+output: |
+  1
+  2
+
+---
+
+# The optimizer doesn't replace a ?. reference to a field of a record
+# expression with the field's expression, which would keep the option.
+spq: values 1,2 | values {h?:this} | values this?.h
+
+output: |
+  1
+  2
+
+---
+
+# The same for a field of a nested record expression.
+spq: values 1,2 | values {x:{h?:this}} | values x?.h
+
+output: |
+  1
+  2
+
+---
+
+# The same for a filter moved ahead of the record expression.
+spq: values 1,2 | values {h?:this} | where this?.h == 1
+
+output: |
+  {h?:1}
+
+---
+
+# A field missing from the type of an option none earlier in a ?. chain is
+# still an error.
+spq: values this?.a?.b
+
+flags: -dynamic
+
+input: |
+  {a?:none::{c:int64}}
+
+output: |
+  error("no such field b")

@@ -158,3 +158,24 @@ outputs:
       .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
       === s == b
       .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+
+---
+
+# A comparison with none doesn't skip a frame, since the frame's zone map
+# omits nones, whether from an optional field or from a missing one.
+script: |
+  super -o t.bsup -
+  super -s -c "from t.bsup | where this?.a == none"
+
+inputs:
+  - name: stdin
+    data: |
+      {a?:1,b:1}
+      {a?:none::int64,b:2}
+      {b:3}
+
+outputs:
+  - name: stdout
+    data: |
+      {a?:none::int64,b:2}
+      {b:3}
