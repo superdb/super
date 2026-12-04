@@ -6,29 +6,40 @@ import (
 	"strconv"
 
 	"github.com/superdb/super"
+	"github.com/superdb/super/scode"
 )
 
 type ParseURI struct {
 	sctx      *super.Context
 	marshaler *super.Marshaler
+	typ       super.Type
+	builder   scode.Builder
 }
 
 func NewParseURI(sctx *super.Context) *ParseURI {
-	return &ParseURI{sctx, super.NewMarshaler(sctx)}
+	optString := sctx.LookupTypeOption(super.TypeString)
+	queryType := sctx.LookupTypeMap(super.TypeString, sctx.LookupTypeArray(super.TypeString))
+	// The scheme and path are the components every URI has (the path
+	// may be empty), so they're always present.  The others are
+	// optional fields that are none when absent or empty.
+	typ, err := sctx.LookupTypeRecord([]super.Field{
+		super.NewField("scheme", super.TypeString),
+		super.NewField("opaque", optString),
+		super.NewField("user", optString),
+		super.NewField("password", optString),
+		super.NewField("host", optString),
+		super.NewField("port", sctx.LookupTypeOption(super.TypeUint16)),
+		super.NewField("path", super.TypeString),
+		super.NewField("query", sctx.LookupTypeOption(queryType)),
+		super.NewField("fragment", optString),
+	})
+	if err != nil {
+		panic(err)
+	}
+	return &ParseURI{sctx: sctx, marshaler: super.NewMarshaler(sctx), typ: typ}
 }
 
 func (p *ParseURI) Call(args []super.Value) super.Value {
-	type uri struct {
-		Scheme   *string    `super:"scheme"`
-		Opaque   *string    `super:"opaque"`
-		User     *string    `super:"user"`
-		Password *string    `super:"password"`
-		Host     *string    `super:"host"`
-		Port     *uint16    `super:"port"`
-		Path     *string    `super:"path"`
-		Query    url.Values `super:"query"`
-		Fragment *string    `super:"fragment"`
-	}
 	in := args[0].Under()
 	if in.IsNull() {
 		return super.Null
@@ -41,42 +52,45 @@ func (p *ParseURI) Call(args []super.Value) super.Value {
 	if err != nil {
 		return p.sctx.WrapError("parse_uri: "+err.Error(), in)
 	}
-	var v uri
-	if u.Scheme != "" {
-		v.Scheme = &u.Scheme
-	}
-	if u.Opaque != "" {
-		v.Opaque = &u.Opaque
-	}
-	if s := u.User.Username(); s != "" {
-		v.User = &s
-	}
-	if s, ok := u.User.Password(); ok {
-		v.Password = &s
-	}
-	if s := u.Hostname(); s != "" {
-		v.Host = &s
-	}
-	if portString := u.Port(); portString != "" {
-		u64, err := strconv.ParseUint(portString, 10, 16)
+	var port uint64
+	portString := u.Port()
+	if portString != "" {
+		port, err = strconv.ParseUint(portString, 10, 16)
 		if err != nil {
 			return p.sctx.WrapError(fmt.Sprintf("parse_uri: invalid port %q", portString), in)
 		}
-		u16 := uint16(u64)
-		v.Port = &u16
 	}
-	if u.Path != "" {
-		v.Path = &u.Path
+	b := &p.builder
+	b.Reset()
+	b.Append(super.EncodeString(u.Scheme))
+	appendOptString(b, u.Opaque)
+	appendOptString(b, u.User.Username())
+	password, _ := u.User.Password()
+	appendOptString(b, password)
+	appendOptString(b, u.Hostname())
+	if portString != "" {
+		super.BuildSome(b, super.EncodeUint(port))
+	} else {
+		super.BuildNone(b)
 	}
+	b.Append(super.EncodeString(u.Path))
 	if q := u.Query(); len(q) > 0 {
-		v.Query = q
+		val, err := p.marshaler.Marshal(q)
+		if err != nil {
+			panic(err)
+		}
+		super.BuildSome(b, val.Bytes())
+	} else {
+		super.BuildNone(b)
 	}
-	if u.Fragment != "" {
-		v.Fragment = &u.Fragment
+	appendOptString(b, u.Fragment)
+	return super.NewValue(p.typ, b.Bytes())
+}
+
+func appendOptString(b *scode.Builder, s string) {
+	if s == "" {
+		super.BuildNone(b)
+	} else {
+		super.BuildSome(b, super.EncodeString(s))
 	}
-	out, err := p.marshaler.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return out
 }
