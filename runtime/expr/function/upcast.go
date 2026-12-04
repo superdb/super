@@ -4,7 +4,9 @@ import (
 	"fmt"
 
 	"github.com/superdb/super"
+	"github.com/superdb/super/runtime/expr"
 	samfunc "github.com/superdb/super/runtime/sam/expr/function"
+	"github.com/superdb/super/scode"
 	"github.com/superdb/super/sup"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vbuild"
@@ -12,11 +14,12 @@ import (
 
 type Upcast struct {
 	sctx      *super.Context
+	defuse    *expr.SuperDefuse
 	typeToTag map[super.Type]uint32
 }
 
 func NewUpcast(sctx *super.Context) *Upcast {
-	return &Upcast{sctx, map[super.Type]uint32{}}
+	return &Upcast{sctx, expr.NewSuperDefuse(sctx), map[super.Type]uint32{}}
 }
 
 func (u *Upcast) Call(args ...vector.Any) vector.Any {
@@ -86,6 +89,9 @@ func (u *Upcast) upcast(vec vector.Any, to super.Type) vector.Any {
 	}
 	if vec.Len() == 0 {
 		return vector.NewEmpty(to)
+	}
+	if super.IsSuperAll(to) {
+		return u.toSuperAll(vec)
 	}
 	switch vec := vec.(type) {
 	case *vector.Super:
@@ -300,16 +306,37 @@ func (u *Upcast) toSuper(vec vector.Any, to *super.TypeSuper) vector.Any {
 	for i := range subtypes {
 		subtypes[i] = typ
 	}
-	var values vector.Any
-	if to.Type == super.TypeAll {
-		values = vec
-	} else {
-		values = u.upcast(vec, to.Type)
-		if values == nil {
-			return nil
-		}
+	values := u.upcast(vec, to.Type)
+	if values == nil {
+		return nil
 	}
 	return vector.NewSuper(u.sctx, to, values, subtypes)
+}
+
+// toSuperAll returns the super(all) values of vec, whose values are the
+// encoded values of their subtypes.  A super value in vec is defused first so
+// its subtype is its original type rather than its fused type.
+func (u *Upcast) toSuperAll(vec vector.Any) vector.Any {
+	if vector.IsSuperAll(vec) {
+		return vec
+	}
+	vec = u.defuse.Eval(vec)
+	n := vec.Len()
+	subtypes := make([]super.Type, n)
+	b := vector.NewValueBuilder(super.TypeAll)
+	var sb scode.Builder
+	dynamic, _ := vec.(*vector.Dynamic)
+	for i := range n {
+		if dynamic != nil {
+			subtypes[i] = dynamic.Values[dynamic.Tags[i]].Type()
+		} else {
+			subtypes[i] = vec.Type()
+		}
+		sb.Truncate()
+		vec.Serialize(&sb, i)
+		b.Write(sb.Bytes().Body())
+	}
+	return vector.NewSuper(u.sctx, u.sctx.SuperAll(), b.Build(u.sctx), subtypes)
 }
 
 func (u *Upcast) toOption(vec vector.Any, to *super.TypeOption) vector.Any {
