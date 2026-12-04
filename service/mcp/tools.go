@@ -16,6 +16,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/superdb/super"
+	"github.com/superdb/super/compiler/ast"
+	"github.com/superdb/super/compiler/parser"
 	"github.com/superdb/super/compiler/srcfiles"
 	"github.com/superdb/super/db/tables"
 	"github.com/superdb/super/order"
@@ -470,9 +472,40 @@ func (s *Server) queryTool(ctx context.Context, raw json.RawMessage) (*toolResul
 	case truncated:
 		return textResult(text, fmt.Sprintf("(results truncated to %s; refine the query or raise limit)", plural(limit, "value"))), nil
 	case text == "":
+		if stmts := tableStmts(args.Query); len(stmts) == 1 {
+			// A successful CREATE TABLE or DROP TABLE has no output.
+			return textResult(fmt.Sprintf("(%s succeeded)", stmts[0])), nil
+		} else if len(stmts) > 1 {
+			return textResult(fmt.Sprintf("(%d statements succeeded)", len(stmts))), nil
+		}
 		return textResult("(query produced no values)"), nil
 	}
 	return textResult(text), nil
+}
+
+// tableStmts returns the names of the statements in query if all of them
+// are CREATE TABLE or DROP TABLE statements and nil otherwise.
+func tableStmts(query string) []string {
+	p, err := parser.ParseText(query)
+	if err != nil {
+		return nil
+	}
+	script := p.Script()
+	if script == nil {
+		return nil
+	}
+	var names []string
+	for _, stmt := range script.Stmts {
+		switch stmt.(type) {
+		case *ast.CreateTableStmt:
+			names = append(names, "CREATE TABLE")
+		case *ast.DropTableStmt:
+			names = append(names, "DROP TABLE")
+		default:
+			return nil
+		}
+	}
+	return names
 }
 
 // runQuery runs query on database and returns at most limit of its values
