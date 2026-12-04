@@ -1,6 +1,8 @@
 package agg
 
 import (
+	"slices"
+
 	"github.com/superdb/super"
 	"github.com/superdb/super/runtime/expr"
 	"github.com/superdb/super/vector"
@@ -38,12 +40,13 @@ func (c *collect) Resize(n uint32) {
 }
 
 func (c *collect) Consume(groups []uint32, vec vector.Any) {
-	vec = vector.Apply(vector.ApplyRipUnions, func(vecs ...vector.Any) vector.Any {
-		// catch missing values
-		if vec, ok := expr.Catch(c.sctx, 0, vecs[0], "collect"); ok {
-			return vec
+	vec = vector.Apply(vector.ApplyNone, func(vecs ...vector.Any) vector.Any {
+		// Keep union values intact so the collected array's element type
+		// is the union, unless the union has a missing member to catch.
+		if union, ok := super.TypeUnder(vecs[0].Type()).(*super.TypeUnion); ok && !slices.Contains(union.Types, super.Type(super.TypeMissing)) {
+			return vecs[0]
 		}
-		return vecs[0]
+		return vector.Apply(vector.ApplyRipUnions, c.catchMissing, vecs[0])
 	}, c.defuse.Eval(vec))
 	if vec.Kind() == vector.KindNone {
 		return
@@ -66,6 +69,13 @@ func (c *collect) Consume(groups []uint32, vec vector.Any) {
 	}
 	c.groups = append(c.groups, groups...)
 	c.builder.Write(vec)
+}
+
+func (c *collect) catchMissing(vecs ...vector.Any) vector.Any {
+	if vec, ok := expr.Catch(c.sctx, 0, vecs[0], "collect"); ok {
+		return vec
+	}
+	return vecs[0]
 }
 
 func (c *collect) Result(sctx *super.Context) vector.Any {

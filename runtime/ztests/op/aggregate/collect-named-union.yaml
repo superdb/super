@@ -1,0 +1,14 @@
+spq: |
+  type U = int64|string
+  values this::U
+  | aggregate c:=collect(this)
+  | values c, typeof(c)
+
+input: |
+  1
+  "foo"
+
+output: |
+  type U=int64|string
+  [1,"foo"]::[U]
+  <[U]>
