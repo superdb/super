@@ -42,9 +42,9 @@ func UnwrapViewOrConst(vec Any) (Any, []uint32) {
 func PushViewOrConst(val Any) Any {
 	if c, ok := val.(*Const); ok {
 		switch c.Kind() {
-		case KindArray, KindSet, KindMap, KindRecord:
-			// Expand a container Const into a view of its value
-			// repeated for every slot.
+		case KindArray, KindSet, KindMap, KindRecord, KindSuper:
+			// Expand a container (or super) Const into a view of its
+			// value repeated for every slot.
 			val = Pick(c.Any, make([]uint32, c.Len()))
 		default:
 			return val

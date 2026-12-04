@@ -29,7 +29,10 @@ type NoRip struct {
 func Apply(opt ApplyOpt, eval func(...Any) Any, vecs ...Any) Any {
 	if opt&ApplyRipSupers != 0 {
 		for k, vec := range vecs {
-			if _, ok := vec.(*NoRip); !ok {
+			if _, ok := vec.(*NoRip); !ok && vec.Kind() == KindSuper {
+				// Push a view or constant so a super(all) under it
+				// is recognized.
+				vec = PushViewOrConst(vec)
 				if IsSuperAll(vec) {
 					vecs[k] = DefuseAny(vec.(*Super))
 				} else {
