@@ -448,7 +448,7 @@ func (c *checker) expr(typ super.Type, e sem.Expr) super.Type {
 		return c.matchType(in, targets, types, e.Else != nil)
 	case *sem.MapCallExpr:
 		containerType := c.expr(typ, e.Expr)
-		elemType, ok := c.isContainer(containerType)
+		elemType, ok := c.mapElemType(containerType)
 		if !ok {
 			c.error(e.Expr, errors.New("map entity must be an array or set"))
 			return c.unknown
@@ -459,7 +459,7 @@ func (c *checker) expr(typ super.Type, e sem.Expr) super.Type {
 		if len(errs) != 0 {
 			c.error(errs[0].loc, fmt.Errorf("in function called from map: %w", errs[0].err))
 		}
-		return lambdaType
+		return c.mapResultType(containerType, lambdaType)
 	case *sem.MapExpr:
 		// fuser could take type at a time instead of array
 		var keyTypes, valTypes []super.Type
@@ -493,7 +493,7 @@ func (c *checker) expr(typ super.Type, e sem.Expr) super.Type {
 		c.expr(typ, e.Expr)
 		return super.TypeBool
 	case *sem.SetExpr:
-		return c.t.sctx.LookupTypeArray(c.arrayElems(typ, e.Elems))
+		return c.t.sctx.LookupTypeSet(c.arrayElems(typ, e.Elems))
 	case *sem.SliceExpr:
 		if e.From != nil {
 			c.integer(e.From, c.expr(typ, e.From))
@@ -834,19 +834,6 @@ func (c *checker) missingAsNull(typ super.Type) super.Type {
 		return super.TypeNull
 	}
 	return c.fuse([]super.Type{rest, super.TypeNull})
-}
-
-func (c *checker) isContainer(containerType super.Type) (super.Type, bool) {
-	if isUnknown(containerType) {
-		return c.unknown, true
-	}
-	switch typ := coerce.Under(containerType).(type) {
-	case *super.TypeArray:
-		return defuse(typ.Type), true
-	case *super.TypeSet:
-		return defuse(typ.Type), true
-	}
-	return nil, false
 }
 
 func (c *checker) arrayElems(typ super.Type, elems []sem.ArrayElem) super.Type {
@@ -1897,24 +1884,70 @@ func hasOption(typ super.Type) bool {
 	return ok
 }
 
-func (c *checker) hasArray(typ super.Type) (super.Type, bool) {
-	switch typ := coerce.Under(typ).(type) {
-	case *super.TypeUnion:
-		for _, t := range typ.Types {
-			if elemType, ok := c.hasArray(t); ok {
-				return elemType, true
-			}
-		}
-	case *super.TypeArray:
-		return typ.Type, true
-	case *super.TypeOption:
-		return c.hasArray(typ.Type)
-	}
+// listTypes returns the array and set types that a value of type typ may
+// have, or the unknown type if typ is unknown.
+func (c *checker) listTypes(typ super.Type) []super.Type {
 	if isUnknown(typ) {
-		return c.unknown, true
+		return []super.Type{c.unknown}
 	}
-	return nil, false
+	switch typ := coerce.Under(typ).(type) {
+	case *super.TypeArray, *super.TypeSet:
+		return []super.Type{typ}
+	case *super.TypeUnion:
+		var types []super.Type
+		for _, t := range typ.Types {
+			types = append(types, c.listTypes(t)...)
+		}
+		return types
+	case *super.TypeOption:
+		return c.listTypes(typ.Type)
+	}
+	return nil
+}
 
+// mapElemType returns the type of the elements that map() passes to its
+// function for a value of type typ.  It returns false if typ can't be an
+// array or set.
+func (c *checker) mapElemType(typ super.Type) (super.Type, bool) {
+	listTypes := c.listTypes(typ)
+	if len(listTypes) == 0 {
+		return nil, false
+	}
+	var types []super.Type
+	for _, listType := range listTypes {
+		elemType := super.InnerType(listType)
+		if elemType == nil {
+			return c.unknown, true
+		}
+		types = append(types, defuse(elemType))
+	}
+	return c.fuse(types), true
+}
+
+// mapResultType returns the type of map() over a value of type typ whose
+// function returns elemType: an array or set of elemType, as typ is, or
+// unknown if typ may be either.
+func (c *checker) mapResultType(typ, elemType super.Type) super.Type {
+	var isArray, isSet bool
+	for _, listType := range c.listTypes(typ) {
+		switch listType.(type) {
+		case *super.TypeArray:
+			isArray = true
+		case *super.TypeSet:
+			isSet = true
+		default:
+			return c.unknown
+		}
+	}
+	switch {
+	case isArray && isSet:
+		return c.unknown
+	case isArray:
+		return c.t.sctx.LookupTypeArray(elemType)
+	case isSet:
+		return c.t.sctx.LookupTypeSet(elemType)
+	}
+	return c.unknown
 }
 
 func (c *checker) indexOf(cloc, iloc ast.Node, container, index super.Type) (super.Type, bool) {
