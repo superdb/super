@@ -24,13 +24,12 @@ _Drop a table, then drop it again with `IF EXISTS`_
 ```mdtest-command
 super db init -q db
 super db attach -q db
-super db -c "create table t" > /dev/null
-super db -s -c "drop table t; drop table if exists t" |
-  super -s -c 'values {stmt,dropped:info.dropped}' -
+super db -c "create table t; create table u"
+super db -c "drop table t; drop table if exists t"
+super db ls | awk '{print $1}'
 ```
 ```mdtest-output
-{stmt:"drop table t",dropped:true}
-{stmt:"drop table if exists t",dropped:false}
+u
 ```
 
 ---
