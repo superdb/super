@@ -6,6 +6,8 @@ input: |
   {s:""}
   {s:"scheme://user:password@host:12345/path?a=1&a=2&b=3&c=#fragment"}
   {s:"scheme:opaque"}
+  {s:"/index.html?q=1"}
+  {s:"http://user:@host:0/"}
   {s:"scheme:opaque"::(int64|string)}
   {s:null}
   {s:1}
@@ -16,28 +18,30 @@ output: |
   {
     s: "",
     uri: {
-      scheme: null,
-      opaque: null,
-      user: null,
-      password: null,
-      host: null,
-      port: null,
-      path: null,
-      query: null,
-      fragment: null
+      scheme: "",
+      opaque?: none::string,
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
     }
   }
   {
     s: "scheme://user:password@host:12345/path?a=1&a=2&b=3&c=#fragment",
     uri: {
       scheme: "scheme",
-      opaque: null,
-      user: "user",
-      password: "password",
-      host: "host",
-      port: 12345::uint16,
+      opaque?: none::string,
+      user?: "user",
+      password?: "password",
+      host?: "host",
+      port?: 12345::uint16,
       path: "/path",
-      query: map{
+      query?: map{
         "a": [
           "1",
           "2"
@@ -49,35 +53,73 @@ output: |
           ""
         ]
       },
-      fragment: "fragment"
+      fragment?: "fragment"
     }
   }
   {
     s: "scheme:opaque",
     uri: {
       scheme: "scheme",
-      opaque: "opaque",
-      user: null,
-      password: null,
-      host: null,
-      port: null,
-      path: null,
-      query: null,
-      fragment: null
+      opaque?: "opaque",
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: "/index.html?q=1",
+    uri: {
+      scheme: "",
+      opaque?: none::string,
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "/index.html",
+      query?: map{
+        "q": [
+          "1"
+        ]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: "http://user:@host:0/",
+    uri: {
+      scheme: "http",
+      opaque?: none::string,
+      user?: "user",
+      password?: none::string,
+      host?: "host",
+      port?: 0::uint16,
+      path: "/",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
     }
   }
   {
     s: "scheme:opaque"::(int64|string),
     uri: {
       scheme: "scheme",
-      opaque: "opaque",
-      user: null,
-      password: null,
-      host: null,
-      port: null,
-      path: null,
-      query: null,
-      fragment: null
+      opaque?: "opaque",
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
     }
   }
   {
