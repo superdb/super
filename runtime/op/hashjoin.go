@@ -36,6 +36,12 @@ func NewHashJoin(rctx *runtime.Context, style string, left, right vio.Puller,
 	if style == "cross" {
 		panic("cross join not compatible with hash join")
 	}
+	// Keys are compared by their hashed values so super values (e.g., the
+	// fused elements of an unnested array) must be defused to match keys
+	// of their subtypes.
+	defuse := expr.NewSuperDefuse(rctx.Sctx)
+	leftKey = &defuseEval{defuse, leftKey}
+	rightKey = &defuseEval{defuse, rightKey}
 	return &HashJoin{
 		rctx:       rctx,
 		style:      style,
@@ -335,4 +341,13 @@ func (b *bufPuller) pull(done bool) (vector.Any, error) {
 func hashKey(val super.Value) string {
 	val = val.Deunion()
 	return string(binary.LittleEndian.AppendUint32(val.Bytes(), uint32(val.Type().ID())))
+}
+
+type defuseEval struct {
+	defuse *expr.SuperDefuse
+	expr   expr.Evaluator
+}
+
+func (d *defuseEval) Eval(vec vector.Any) vector.Any {
+	return d.defuse.Eval(d.expr.Eval(vec))
 }

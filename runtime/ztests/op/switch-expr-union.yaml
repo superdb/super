@@ -1,0 +1,13 @@
+# A switch case matches a union value of its type.
+spq: |
+  values 1::(int64|string), "a"::(int64|string), 2::(int64|string)
+  | switch this
+      case 1 ( values "one" )
+      case "a" ( values "a" )
+      default ( values "other" )
+  | sort this
+
+output: |
+  "a"
+  "one"
+  "other"
