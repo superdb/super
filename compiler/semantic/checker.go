@@ -811,6 +811,27 @@ func (c *checker) missingAsNone(typ super.Type) super.Type {
 	return c.orNone(rest)
 }
 
+// unwrapOptions returns typ with an option type, or each option type in a
+// union, replaced by its payload type and a plain none, i.e., the type of
+// e?.f where f is an optional field.
+func (c *checker) unwrapOptions(typ super.Type) super.Type {
+	under := defuse(typ)
+	if hasUnknown(under) || !hasOption(under) {
+		return typ
+	}
+	members := []super.Type{under}
+	if u, ok := coerce.Under(under).(*super.TypeUnion); ok {
+		members = u.Types
+	}
+	var types []super.Type
+	for _, t := range members {
+		if !isNoneType(t) {
+			types = append(types, deoption(t))
+		}
+	}
+	return c.orNone(c.fuse(types))
+}
+
 // hasField reports whether typ is a record type with a field named field or
 // is a type other than a record type, i.e., whether a field access on a value
 // of type typ is something other than a record without the field.
@@ -1452,15 +1473,15 @@ func isNumber(typ super.Type) bool {
 	return super.IsNumber(id) || id == super.IDNull
 }
 
-// e ?. f => if e is none, then none otherwise e.f
-// so typeof(e?.f) is option(typeof(e.f))
-// but only if e is an option type, otherwise the type is error|typeof(e.f)
 // errNoSuchField is wrapped by the error for a field access that can never
 // succeed, i.e., where no type of the value has the field.  It isn't wrapped
 // by the error for a field access on a union where only some of the types
 // have the field, which is what ok() handles (see checkOk).
 var errNoSuchField = errors.New("no such field")
 
+// deref returns the type of e.f, or of e?.f if noneish is true, where e has
+// type inType.  e?.f is a plain none where e is a none or f is missing from
+// e, and for an optional field f, it's f's value or a plain none.
 func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish bool) super.Type {
 	if isUnknown(inType) {
 		return c.unknown
@@ -1479,8 +1500,9 @@ func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish b
 		}
 		fieldType := typ.Fields[which].Type
 		if noneish {
-			// e?.f is a plain none when field f may be missing from e.
-			return c.missingAsNone(fieldType)
+			// e?.f is a plain none when field f may be missing from e
+			// and, for an optional field f, f's value or a plain none.
+			return c.unwrapOptions(c.missingAsNone(fieldType))
 		}
 		return fieldType
 	case *super.TypeUnion:

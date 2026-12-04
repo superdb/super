@@ -87,7 +87,9 @@ types that are coerced to a common type as in SQL.
   with its own: their payloads are compared, and `none` equals only `none`.
   An option compared with a value that isn't an option is an error until the
   option is handled, e.g., with `??` or `unwrap`, or the value is wrapped
-  with `some`.
+  with `some`.  An optional field read with `?.` isn't an option: it's the
+  field's value or, where it has none, a [plain none](../types/none.md),
+  so `==` and `!=` can compare it with a plain value.
 
 For values of type [bool](../types/bool.md), `false` is less than `true`.
 
