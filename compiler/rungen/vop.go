@@ -137,7 +137,7 @@ func (b *Builder) compileVamExprSwitch(swtch *dag.SwitchOp, parent vio.Puller) (
 	if err != nil {
 		return nil, err
 	}
-	s := op.NewExprSwitch(b.rctx, parent, e)
+	s := op.NewExprSwitch(b.rctx, b.rctx.Sctx, parent, e)
 	var exits []vio.Puller
 	for _, c := range swtch.Cases {
 		var val *super.Value
