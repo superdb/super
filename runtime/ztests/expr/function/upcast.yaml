@@ -112,3 +112,39 @@ spq: upcast({x?:none::int64},<{x?:int64}>)
 
 output: |
   {x?:none::int64}
+
+---
+
+# Upcasting to super(all) encodes each value with its own type (a fused
+# value with its subtype rather than its fused type).
+spq: |
+  values upcast(this, <super(all)>)
+  | values this, typeof(this)
+
+input: |
+  {a:1}
+  [1,"a"]
+  super({x:1,y:missing::(string|missing)},<{x:int64}>)
+
+output: |
+  {a:1}
+  <{a:int64}>
+  [1,"a"]
+  <[int64|string]>
+  {x:1}
+  <{x:int64}>
+
+---
+
+# A super(all) constant or field can be defused and dereferenced.
+spq: |
+  const c = upcast({a:1}, <any>)
+  values c, typeof(c)
+  | values {v:this, c, d:upcast({b:"x"}, <any>)}
+  | values c.a, d.b
+
+output: |
+  1
+  "x"
+  1
+  "x"
