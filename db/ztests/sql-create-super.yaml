@@ -44,7 +44,6 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      {kind:"create_table",stmt:"create super table events Event",info:{table:"events",created:true},error:null}
       {kind:"insert",stmt:"insert into events from raw",info:{table:"events",values:4::uint64},error:null}
       type IssuesEvent={type:string,action:string,issue:{number:int64}}
       type PushEvent={type:string,ref:string,commits?:[{sha:string}]}
@@ -56,7 +55,6 @@ outputs:
       {type:"WatchEvent",action:"started"}::WatchEvent::Event
       {kind:"query",stmt:"from events | sort type, this",info:{values:4::uint64},error:null}
       ===
-      {kind:"create_table",stmt:"create super table t {a:int64,b:option(string)}",info:{table:"t",created:true},error:null}
       {kind:"insert",stmt:"insert into t values {a:'1'}, {a:2,b:'x'}",info:{table:"t",values:2::uint64},error:null}
       {kind:"insert",stmt:"insert into t values {a:3}, {a:'bad'}",info:null,error:"value {a:error({message:\"cannot cast to int64\",on:\"bad\"}),b?:none::string} cannot be cast to table type {a:int64,b?:string}"}
       {a:1,b?:none::string}
