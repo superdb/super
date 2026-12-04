@@ -21,15 +21,27 @@ func newDistinct(f expr.AggFunc) expr.AggFunc {
 	return &distinct{fun: f, index: map[super.Type]*vhash.Table{}}
 }
 
+// NoRip reports whether the wrapped function wants union values intact.
+func (d *distinct) NoRip() bool {
+	fn, ok := d.fun.(interface{ NoRip() bool })
+	return ok && fn.NoRip()
+}
+
 func (d *distinct) Resize(n uint32) {
 	d.n = n
 }
 
 func (d *distinct) Consume(groups []uint32, vec vector.Any) {
+	if u, ok := vec.(*vector.Union); ok {
+		// Values of an anonymous union are compared by their elemental
+		// values (e.g., 1::(int64|string) is the same as 1) since
+		// collect flattens them anyway.  Named unions are kept intact.
+		vec = u.Dynamic()
+	}
 	if dynamic, ok := vec.(*vector.Dynamic); ok {
 		for tag, slots := range dynamic.ReverseTagMap() {
 			if len(slots) > 0 {
-				d.insert(pick(groups, slots), dynamic.Values[tag])
+				d.Consume(pick(groups, slots), dynamic.Values[tag])
 			}
 		}
 		return
