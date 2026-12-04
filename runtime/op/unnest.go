@@ -35,10 +35,10 @@ func (u *Unnest) Pull(done bool) (vector.Any, error) {
 		if vec == nil || err != nil {
 			return nil, err
 		}
-		// deeply deunion
-		vec = vector.Apply(vector.ApplyRipUnions, func(vecs ...vector.Any) vector.Any {
-			return vecs[0]
-		}, u.defuse.Eval(u.expr.Eval(vec)))
+		// Deeply deunion but don't defuse: a super value is defused only
+		// as needed by flatten so the elements of a fused array stay
+		// fused.
+		vec = ripUnions(u.expr.Eval(vec))
 		// An unnested value may be a plain none (e.g., an element of an
 		// array of type [int64|none]), which is dropped as for the values
 		// operator.
@@ -63,6 +63,9 @@ func (u *Unnest) flatten(vec vector.Any, record bool) (vector.Any, []uint32) {
 		// has nothing to unnest.
 		return nil, nil
 	}
+	if vec.Kind() == vector.KindSuper {
+		return u.flattenSuper(vec, record)
+	}
 	vec = vector.Under(vec)
 	if c, ok := vec.(*vector.Const); ok {
 		// Expand a constant (e.g., under(<int64|string>)) so it can be
@@ -84,6 +87,50 @@ func (u *Unnest) flatten(vec vector.Any, record bool) (vector.Any, []uint32) {
 		return vector.Deunion(set.Values), set.Offsets
 	}
 	return vector.NewWrappedError(u.sctx, "unnest: encountered non-array value", vec), nil
+}
+
+// flattenSuper unnests a super value.  The elements of a fused array or set
+// are themselves self-describing (i.e., each is a value of the element's
+// fused type that is either a super value or of a type that needs no
+// subtype to defuse), so the unnested elements are simply the fused
+// elements, which are defused later only if and when needed.  Any other
+// super value (e.g., a fused record, whose subtypes may lack some of its
+// fields, or super(all)) is defused.
+func (u *Unnest) flattenSuper(vec vector.Any, record bool) (vector.Any, []uint32) {
+	vec = vector.PushViewOrConst(vec)
+	if sup, ok := vec.(*vector.Super); ok && !record && isFusedList(sup.Typ.Type) {
+		return u.flatten(ripUnions(sup.Values), false)
+	}
+	return u.flatten(ripUnions(u.defuse.Eval(vec)), record)
+}
+
+// isFusedList returns true if typ, the fused type of a super value, is an
+// array or set type or a union of only array, set, null, and missing types.  Any other
+// value is defused before unnesting so, e.g., the error for a non-array value
+// has its defused value.
+func isFusedList(typ super.Type) bool {
+	switch typ := super.TypeUnder(typ).(type) {
+	case *super.TypeArray, *super.TypeSet:
+		return true
+	case *super.TypeUnion:
+		for _, t := range typ.Types {
+			switch super.TypeUnder(t).(type) {
+			case *super.TypeArray, *super.TypeSet:
+			default:
+				if t != super.TypeNull && t != super.TypeMissing {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func ripUnions(vec vector.Any) vector.Any {
+	return vector.Apply(vector.ApplyRipUnions, func(vecs ...vector.Any) vector.Any {
+		return vecs[0]
+	}, vec)
 }
 
 func (u *Unnest) flattenDynamic(vec *vector.Dynamic, record bool) (vector.Any, []uint32) {

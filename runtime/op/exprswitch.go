@@ -12,6 +12,7 @@ import (
 
 type ExprSwitch struct {
 	expr   expr.Evaluator
+	defuse *expr.SuperDefuse
 	router *router
 
 	builder      scode.Builder
@@ -20,8 +21,13 @@ type ExprSwitch struct {
 	defaultRoute *route
 }
 
-func NewExprSwitch(ctx context.Context, parent vio.Puller, e expr.Evaluator) *ExprSwitch {
-	s := &ExprSwitch{expr: e, cases: map[string]*route{}, caseIndexes: map[*route][]uint32{}}
+func NewExprSwitch(ctx context.Context, sctx *super.Context, parent vio.Puller, e expr.Evaluator) *ExprSwitch {
+	s := &ExprSwitch{
+		expr:        e,
+		defuse:      expr.NewSuperDefuse(sctx),
+		cases:       map[string]*route{},
+		caseIndexes: map[*route][]uint32{},
+	}
 	s.router = newRouter(ctx, s, parent)
 	return s
 }
@@ -38,7 +44,12 @@ func (s *ExprSwitch) AddCase(val *super.Value) vio.Puller {
 
 func (s *ExprSwitch) forward(vec vector.Any) bool {
 	defer clear(s.caseIndexes)
-	exprVec := s.expr.Eval(vec)
+	// Cases are matched by their encoded values so super values (e.g.,
+	// fused elements of an unnested array) are defused and unions are
+	// ripped to match cases of their underlying values.
+	exprVec := vector.Apply(vector.ApplyRipUnions, func(vecs ...vector.Any) vector.Any {
+		return vecs[0]
+	}, s.defuse.Eval(s.expr.Eval(vec)))
 	for i := range exprVec.Len() {
 		s.builder.Truncate()
 		exprVec.Serialize(&s.builder, i)

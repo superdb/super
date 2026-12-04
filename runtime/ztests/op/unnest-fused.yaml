@@ -1,0 +1,34 @@
+# Unnest keeps the elements of a fused array fused (as shown with
+# -superfused) so they're defused only if and when needed, e.g., by join
+# keys and switch cases.
+script: |
+  super -superfused -s -c 'unnest a' in.json
+  echo ===
+  super -s -c 'unnest a | where x==2 or y=="s" | values y' in.json
+  echo ===
+  super -s -c 'unnest a | left join (values "s") on left.y=right | sort this' in.json
+  echo ===
+  super -s -c 'unnest a | switch x case 1 (values "one") default (values "other") | sort this' in.json
+
+inputs:
+  - name: in.json
+    data: |
+      {"a":[{"x":1},{"y":"s"},{"x":2,"y":"t"}]}
+
+outputs:
+  - name: stdout
+    data: |
+      {x:super(1::(int64|missing),<int64>),y:super(missing::(string|missing),<missing>)}
+      {x:super(missing::(int64|missing),<missing>),y:super("s"::(string|missing),<string>)}
+      {x:super(2::(int64|missing),<int64>),y:super("t"::(string|missing),<string>)}
+      ===
+      "s"
+      "t"
+      ===
+      {left:{x:1}}
+      {left:{x:2,y:"t"}}
+      {left:{y:"s"},right:"s"}
+      ===
+      "one"
+      "other"
+      "other"
