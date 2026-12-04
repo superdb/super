@@ -1,0 +1,74 @@
+# map() over a set gives a set.
+spq: |
+  values map(set["a","b"], &upper), typeof(map(set["a","b"], &upper))
+
+output: |
+  set["A","B"]
+  <set[string]>
+
+---
+
+# Comparing map()'s result to a set when the input is a set inside a union.
+spq: |
+  values set["a","b"]::(set[string]|int64)
+  | values map(this, &upper) == set["A","B"]
+
+output: |
+  true
+
+---
+
+# Comparing map()'s result to a set or array when the input may be either.
+spq: |
+  values
+    map(set["a"]::(set[string]|[string]), &upper) == set["A"],
+    map(["a"]::(set[string]|[string]), &upper) == ["A"]
+
+output: |
+  true
+  true
+
+---
+
+# Comparing map()'s result to a set when the input's type isn't known.
+spq: values map(this, &upper) == set["A","B"]
+
+input: |
+  set["a","b"]
+
+output: |
+  true
+
+---
+
+# map()'s result type in a function body.
+spq: |
+  fn f(): map([1,4], lambda x: "x")
+  fn g(): map(set[1,4], lambda x: x::string)
+  values f() == ["x","x"], g() == set["1","4"]
+
+output: |
+  true
+  true
+
+---
+
+# map() in a function body over a set or array inside a union.
+spq: |
+  fn f(x): map(x, &upper)
+  values
+    f(set["a"]::(set[string]|int64)) == set["A"],
+    f(["a"]::(set[string]|[string])) == ["A"]
+
+output: |
+  true
+  true
+
+---
+
+spq: values map(1, &upper)
+
+error: |
+  map expression must be an array or set at line 1, column 8:
+  values map(1, &upper)
+         ~~~~~~~~~~~~~~

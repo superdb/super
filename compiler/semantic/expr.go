@@ -914,9 +914,9 @@ func (t *translator) semMapCall(call *ast.CallExpr, args []sem.Expr, argTypes []
 		t.error(call, errors.New("second argument to map must be a function"))
 		return badExpr, t.checker.unknown
 	}
-	elemType, ok := t.checker.hasArray(argTypes[0])
+	elemType, ok := t.checker.mapElemType(argTypes[0])
 	if !ok {
-		t.error(call, errors.New("map expression must be an array"))
+		t.error(call, errors.New("map expression must be an array or set"))
 		return badExpr, t.checker.unknown
 	}
 	mapArgs := []sem.Expr{sem.NewThis(call.Args[1], nil)}
@@ -932,9 +932,9 @@ func (t *translator) semMapCall(call *ast.CallExpr, args []sem.Expr, argTypes []
 			Node:   call,
 			Expr:   args[0],
 			Lambda: callExpr,
-		}, t.sctx.LookupTypeArray(typ)
+		}, t.checker.mapResultType(argTypes[0], typ)
 	}
-	return e, t.sctx.LookupTypeArray(typ)
+	return e, t.checker.mapResultType(argTypes[0], typ)
 }
 
 func (t *translator) semExtractExpr(e, partExpr, argExpr ast.Expr, inType super.Type) (sem.Expr, super.Type) {
