@@ -32,6 +32,16 @@ func NewRecordExpr(sctx *super.Context, elems []RecordElem) Evaluator {
 	}
 }
 
+// NewPutRecordExpr returns a record expression for the put operator, whose
+// first element spreads the value being put into.  When that value is a map
+// with string keys, the result is the map with the fields' keys set rather
+// than a record.
+func NewPutRecordExpr(sctx *super.Context, elems []RecordElem) Evaluator {
+	r := NewRecordExpr(sctx, elems).(*recordExpr)
+	r.put = true
+	return r
+}
+
 type recordExpr struct {
 	sctx  *super.Context
 	elems []RecordElem
@@ -42,6 +52,8 @@ type recordExpr struct {
 	fieldVecs    []vector.Any
 	// defuse is for defusing spread values.
 	defuse *SuperDefuse
+	// put is true for the put operator (see NewPutRecordExpr).
+	put bool
 }
 
 func (r *recordExpr) Eval(this vector.Any) vector.Any {
@@ -50,13 +62,17 @@ func (r *recordExpr) Eval(this vector.Any) vector.Any {
 		return vector.NewRecord(typ, nil, this.Len())
 	}
 	r.elemVecs = r.elemVecs[:0]
-	for _, elem := range r.elems {
+	for k, elem := range r.elems {
 		var vec vector.Any
 		switch elem := elem.(type) {
 		case *FieldElem:
 			vec = elem.Expr.Eval(this)
 		case *SpreadElem:
 			vec = r.defuse.Eval(elem.Expr.Eval(this))
+			if !r.put || k != 0 {
+				// A map with string keys spreads its keys as fields.
+				vec = vector.Apply(vector.ApplyNone, r.mapToRecords, vec)
+			}
 		default:
 			panic(elem)
 		}
@@ -65,7 +81,31 @@ func (r *recordExpr) Eval(this vector.Any) vector.Any {
 	return vector.Apply(vector.ApplyNone, r.eval, r.elemVecs...)
 }
 
+func (r *recordExpr) mapToRecords(vecs ...vector.Any) vector.Any {
+	vec := vecs[0]
+	if m, ok := stringKeyedMap(vec); ok {
+		return mapToRecords(r.sctx, m)
+	}
+	if union, ok := vector.Under(vec).(*vector.Union); ok && hasStringKeyedMap(union.Typ) {
+		// Spread a map under a union (as eval does for a record).
+		return vector.Apply(vector.ApplyNone, r.mapToRecords, union.Dynamic())
+	}
+	return vec
+}
+
+func hasStringKeyedMap(typ *super.TypeUnion) bool {
+	return slices.ContainsFunc(typ.Types, func(t super.Type) bool {
+		m, ok := super.TypeUnder(t).(*super.TypeMap)
+		return ok && super.TypeUnder(m.KeyType) == super.TypeString
+	})
+}
+
 func (r *recordExpr) eval(vecs ...vector.Any) vector.Any {
+	if r.put {
+		if m, ok := stringKeyedMap(vecs[0]); ok {
+			return r.putMap(m, vecs[1:])
+		}
+	}
 	for k, vec := range vecs {
 		if _, ok := r.elems[k].(*SpreadElem); !ok {
 			continue
@@ -152,4 +192,25 @@ func (r *recordExpr) spread(vec vector.Any) {
 			}
 		}
 	}
+}
+
+// putMap returns the maps of m with the keys of r's fields set to the values
+// in vecs.
+func (r *recordExpr) putMap(m *vector.Map, vecs []vector.Any) vector.Any {
+	names := make([]string, 0, len(vecs))
+	values := make([]vector.Any, 0, len(vecs))
+	for k, vec := range vecs {
+		// The elements after the first are fields (see NewPutRecordExpr).
+		field := r.elems[k+1].(*FieldElem)
+		if v, ok := Catch(r.sctx, CatchError|CatchNull, vec, ""); ok {
+			vec = v
+		}
+		if i := slices.Index(names, field.Name); i >= 0 {
+			values[i] = vec
+			continue
+		}
+		names = append(names, field.Name)
+		values = append(values, vec)
+	}
+	return putMap(r.sctx, m, names, values)
 }

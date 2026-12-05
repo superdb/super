@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 
 	"github.com/bytedance/sonic/ast"
@@ -29,6 +30,12 @@ type ReaderOpts struct {
 	// InputCapBytes limits the raw input bytes in a batch.  Zero means
 	// defaultByteCap.
 	InputCapBytes int
+	// Maps causes objects that look like maps (see jsonvec.MapPaths.Detect)
+	// to be read as maps with string keys rather than as records.  Once the
+	// objects at a path are maps, they're maps in batches built afterward
+	// too.  (With concurrent readers, batches earlier in the input may be
+	// built afterward.)
+	Maps bool
 }
 
 type Reader struct {
@@ -37,6 +44,9 @@ type Reader struct {
 	stream     *stream
 	byteCap    int
 	projection field.Projection
+	// maps holds the paths whose objects are maps if opts.Maps is set.
+	maps   *jsonvec.MapPaths
+	mapsMu sync.Mutex
 
 	hasClosed atomic.Bool
 }
@@ -53,6 +63,10 @@ func NewReader(ctx context.Context, sctx *super.Context, r io.Reader, p vio.Push
 		byteCap = defaultByteCap
 	}
 	var proj field.Projection
+	var maps *jsonvec.MapPaths
+	if opts.Maps {
+		maps = &jsonvec.MapPaths{}
+	}
 	if p != nil {
 		// Type-only projections aren't supported so the data for
 		// those paths is read.
@@ -64,6 +78,7 @@ func NewReader(ctx context.Context, sctx *super.Context, r io.Reader, p vio.Push
 		byteCap:    byteCap,
 		stream:     newStream(ctx, r, concurrentReaders, inputCap, byteCap),
 		projection: proj,
+		maps:       maps,
 	}
 }
 
@@ -80,17 +95,55 @@ func (r *Reader) ConcurrentPull(done bool, _ int) (vector.Any, error) {
 		r.close()
 		return nil, err
 	}
-	builder := r.newBuilder()
-	for i := range table.Len() {
-		if err := ast.Preorder(byteconv.UnsafeString(table.Bytes(i)), builder, nil); err != nil {
-			err = preorderErr(i, start, table, err)
-			putBytesTable(table, r.byteCap)
-			r.close()
-			return nil, err
+	builder, err := r.build(table, start)
+	putBytesTable(table, r.byteCap)
+	if err != nil {
+		r.close()
+		return nil, err
+	}
+	return jsonvec.Materialize(r.sctx, builder), nil
+}
+
+func (r *Reader) build(table *vector.BytesTable, start int) (jsonvec.Builder, error) {
+	var maps *jsonvec.MapPaths
+	if r.maps != nil {
+		maps = r.mapPaths()
+	}
+	for {
+		builder := r.newBuilder(maps)
+		for i := range table.Len() {
+			if err := ast.Preorder(byteconv.UnsafeString(table.Bytes(i)), builder, nil); err != nil {
+				return nil, preorderErr(i, start, table, err)
+			}
+		}
+		if r.maps == nil {
+			return builder, nil
+		}
+		// If more objects look like maps, build the batch again with
+		// them as maps.
+		var ok bool
+		if maps, ok = r.detectMaps(builder.Value()); !ok {
+			return builder, nil
 		}
 	}
-	putBytesTable(table, r.byteCap)
-	return jsonvec.Materialize(r.sctx, builder), nil
+}
+
+// mapPaths returns a copy of r's map paths.
+func (r *Reader) mapPaths() *jsonvec.MapPaths {
+	r.mapsMu.Lock()
+	defer r.mapsMu.Unlock()
+	return r.maps.Clone()
+}
+
+// detectMaps adds the paths of the records in v that look like maps to r's map
+// paths and returns a copy of them and true if it added any.
+func (r *Reader) detectMaps(v jsonvec.Value) (*jsonvec.MapPaths, bool) {
+	r.mapsMu.Lock()
+	defer r.mapsMu.Unlock()
+	if !r.maps.Detect(v) {
+		return nil, false
+	}
+	return r.maps.Clone(), true
 }
 
 func preorderErr(idx uint32, start int, table *vector.BytesTable, err error) error {
@@ -103,11 +156,11 @@ func preorderErr(idx uint32, start int, table *vector.BytesTable, err error) err
 	return fmt.Errorf("line %d: %w", lineNum, err)
 }
 
-func (r *Reader) newBuilder() jsonvec.Builder {
+func (r *Reader) newBuilder(maps *jsonvec.MapPaths) jsonvec.Builder {
 	if r.projection != nil {
-		return jsonvec.NewProjectionBuilder(r.projection.Paths())
+		return jsonvec.NewProjectionBuilder(r.projection.Paths(), maps)
 	}
-	return jsonvec.NewBuilder()
+	return jsonvec.NewMapBuilder(maps)
 }
 
 func (r *Reader) close() error {

@@ -1,0 +1,42 @@
+# With -json.maps, objects with many keys that seldom repeat (here, 64 keys
+# in one object and three distinct keys in each of 100 objects) are read as
+# maps with string keys while other objects are still records.  Objects
+# under a projection (e.g., stars for stars.a5) have only the projected keys
+# and so remain records.
+script: |
+  for i in $(seq 0 63); do printf '"k%d":{"v":%d},' $i $i; done |
+    sed 's/^/{"lookup":{/; s/,$/},"meta":{"n":64}}\n/' > one.json
+  for i in $(seq 0 99); do
+    printf '{"id":%d,"stars":{"a%d":1,"b%d":"x","c%d":null},"langs":{"go":1}}\n' $i $i $i $i
+  done > many.json
+  super -s -c 'values typeof(this)' one.json | cut -c1-40
+  super -json.maps -s -c 'values typeof(this), lookup.k7.v, len(lookup)' one.json
+  echo ===
+  super -json.maps -s -c 'head 1 | values typeof(this), stars' many.json
+  super -json.maps -s -c 'values kind(stars) | count() by this' many.json
+  super -json.maps -s -c 'unnest flatten(stars) | count() by t:=typeof(value) | sort t' many.json
+  # A projection into stars reads only key a5 so stars needn't be a map.
+  super -json.maps -s -c 'values stars?.a5 ?? 0 | sum(this)' many.json
+  echo ===
+  echo '{"m":{"a":1,"a":2}}' > dup.json
+  ! super -json.maps -s -c 'values this' dup.json
+
+outputs:
+  - name: stdout
+    data: |
+      <{lookup:{k0:{v:int64},k1:{v:int64},k2:{
+      <{lookup:map{string:{v:int64}},meta:{n:int64}}>
+      7
+      64
+      ===
+      <{id:int64,stars:map{string:int64|string|null},langs:{go:int64}}>
+      map{"a0":1,"b0":"x","c0":null}
+      {that:"map",count:100}
+      {t:<int64>,count:100}
+      {t:<string>,count:100}
+      {t:<null>,count:100}
+      1
+      ===
+  - name: stderr
+    data: |
+      dup.json: line 1: duplicate field "a"
