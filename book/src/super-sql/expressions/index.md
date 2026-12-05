@@ -33,7 +33,10 @@ value in the set of that index ordered by total order of values.
 If `<entity>` is a map, then the `<index>` operand
 is presumed to be a key and the corresponding value for that key is
 the result of the operation.  If no such key exists in the map, then
-the result is `none`.
+the result is `none`.  An index that is a string literal is the same as
+the [dot operator](dot.md), though, so for a map with string keys, e.g.,
+`m["k"]` is the same as `m.k` and a missing key is an error as it is for a
+record.
 
 If `<entity>` is a type value, then a string `<index>` is a field name and
 the result is the same as the [dot operator](dot.md) with that field name,

@@ -1,0 +1,48 @@
+# Dereference maps with string keys like records: a missing key is a
+# missing field and looked-up values (including those of union-valued maps
+# and constant maps) work with arithmetic, comparisons, and grouping.
+spq: |
+  values a.x, a.zz, a?.zz ?? 0, a.y, (a.x.(int64) ?? 0) + 1
+  | sort this
+
+flags: -dynamic
+
+input: |
+  {a:map{"x":1,"y":"s"}}
+  {a:{x:2,y:"t"}}
+
+output: |
+  0
+  0
+  1
+  2
+  2
+  3
+  "s"
+  "t"
+  error("no such field zz")
+  error("no such field zz")
+
+---
+
+spq: |
+  values map{"x":1}, map{"x":2,"y":3}, {x:3}
+  | where x > 1
+  | aggregate n:=count(), s:=sum(x) by y:=this?.y ?? 0
+  | sort y
+
+output: |
+  {y:0,n:1,s:3}
+  {y:3,n:1,s:2}
+
+---
+
+spq: |
+  const m = map{"x":1,"y":"s"}
+  values (m.x.(int64) ?? 0) + 1, m.y, m.zz, m?.zz ?? 0
+
+output: |
+  2
+  "s"
+  error("no such field zz")
+  0
