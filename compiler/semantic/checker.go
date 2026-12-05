@@ -957,6 +957,11 @@ func (c *checker) formRecord(elems []sem.RecordElem, types []super.Type) super.T
 				// know the result at all.  Return unknown for the whole thing.
 				return c.unknown
 			}
+			if isStringKeyedMap(typ) {
+				// A map's keys are spread as fields but they aren't
+				// known statically.
+				return c.unknown
+			}
 			// A value that isn't a record contributes no fields.
 			recType, ok := coerce.Under(typ).(*super.TypeRecord)
 			if !ok {
@@ -1307,6 +1312,9 @@ func deoption(typ super.Type) super.Type {
 }
 
 func (c *checker) putPaths(inType super.Type, puts []pathType) super.Type {
+	if isStringKeyedMap(inType) {
+		return c.putMap(coerce.Under(inType).(*super.TypeMap), puts)
+	}
 	// Fuse each path as a single-record path into the input type.
 	//fuser.fuse(typ)
 	recType, ok := coerce.Under(inType).(*super.TypeRecord)
@@ -1330,6 +1338,26 @@ func (c *checker) putPaths(inType super.Type, puts []pathType) super.Type {
 	return recType
 }
 
+// putMap returns the type of the result of putting puts into a map of type
+// typ, whose fields are put as keys (and whose paths into a key's value are
+// put into the value as the runtime does), or unknown for a path into a value
+// since the type of a key's value isn't known.
+func (c *checker) putMap(typ *super.TypeMap, puts []pathType) super.Type {
+	types := []super.Type{typ.ValType}
+	for _, put := range puts {
+		if len(put.elems) != 1 {
+			return c.unknown
+		}
+		// A key whose value is none (or missing, its type as a leaf of
+		// putPaths) is deleted from the map at runtime.
+		typ := defuse(put.typ)
+		if rest, ok := c.withoutTypes(typ, func(t super.Type) bool { return isNoneType(t) || isMissingType(t) }); ok {
+			types = append(types, rest)
+		}
+	}
+	return c.t.sctx.LookupTypeMap(typ.KeyType, c.fuse(types))
+}
+
 func (c *checker) putInto(recType *super.TypeRecord, path []string, leaf super.Type) super.Type {
 	if len(path) == 0 {
 		return leaf
@@ -1345,6 +1373,10 @@ func (c *checker) putInto(recType *super.TypeRecord, path []string, leaf super.T
 			switch typ := fields[index].Type; {
 			case len(path) > 1 && hasUnknown(typ):
 				fields[index].Type = c.unknown
+			case len(path) > 1 && isStringKeyedMap(typ):
+				// The rest of the path is put into the map as keys.
+				m := coerce.Under(typ).(*super.TypeMap)
+				fields[index].Type = c.putMap(m, []pathType{{elems: path[1:], typ: leaf}})
 			default:
 				inner, _ := coerce.Under(defuse(typ)).(*super.TypeRecord)
 				fields[index].Type = c.putInto(inner, path[1:], leaf)

@@ -15,6 +15,10 @@ type Union struct {
 	String *String
 	Record *Record
 	Array  *Array
+	// Map is created when the union first has a map.
+	Map *Map
+	// inMap is true while the object being built is a map.
+	inMap bool
 }
 
 func NewUnion() *Union {
@@ -55,6 +59,8 @@ func ToUnion(val Value) *Union {
 		u.Record = val
 	case *Array:
 		u.Array = val
+	case *Map:
+		u.Map = val
 	default:
 		panic(val)
 	}
@@ -100,16 +106,34 @@ func (u *Union) OnString(v string) Value {
 }
 
 func (u *Union) BeginRecord() Value {
+	u.inMap = false
 	u.Record.BeginRecord()
 	u.touch(vector.KindRecord)
 	return u
 }
 
+func (u *Union) BeginMap() Value {
+	if u.Map == nil {
+		u.Map = NewMap()
+	}
+	u.inMap = true
+	u.Map.BeginMap()
+	u.touch(vector.KindMap)
+	return u
+}
+
 func (u *Union) Field(name string) Value {
+	if u.inMap {
+		return u.Map.Field(name)
+	}
 	return u.Record.Field(name)
 }
 
 func (u *Union) EndRecord() {
+	if u.inMap {
+		u.Map.EndRecord()
+		return
+	}
 	u.Record.EndRecord()
 }
 
@@ -156,6 +180,8 @@ func (u *Union) Values() []Value {
 			values[idx] = u.Record
 		case vector.KindArray:
 			values[idx] = u.Array
+		case vector.KindMap:
+			values[idx] = u.Map
 		default:
 			panic(kind)
 		}

@@ -1,0 +1,48 @@
+# put sets the keys of a map with string keys, which remains a map, so it
+# works the same on a map as on a record.
+spq: |
+  put b:=a, c:=ok(1/0), a:="s"
+  | values this, typeof(this)
+
+flags: -dynamic
+
+input: |
+  map{"a":1,"c":2}
+  {a:1,c:2}
+  map{1:2}
+
+output: |
+  map{"a":"s","b":1}
+  <map{string:int64|string}>
+  {a:"s",b:1}
+  <{a:string,b:int64}>
+  error({message:"put: not a record or map with string keys",on:map{1:2}})
+  <error({message:string,on:map{int64:int64}})>
+
+---
+
+spq: |
+  put stars.u3:=3 | values stars.u3, typeof(this)
+
+input: |
+  {id:1,stars:map{"u1":1}}
+
+output: |
+  3
+  <{id:int64,stars:map{string:int64}}>
+
+---
+
+# A map's named key type is kept.
+spq: |
+  type K=string
+  values map{"a"::K:1}
+  | put b:=2
+  | drop a
+  | rename c:=b
+  | values this, typeof(this)
+
+output: |
+  type K=string
+  map{"c"::K:2}
+  <map{K:int64}>
