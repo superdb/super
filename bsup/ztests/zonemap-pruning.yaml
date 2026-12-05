@@ -166,6 +166,8 @@ outputs:
 script: |
   super -o t.bsup -
   super -s -c "from t.bsup | where this?.a == none"
+  echo ===
+  super -s -c "from t.bsup | where a == none"
 
 inputs:
   - name: stdin
@@ -179,3 +181,31 @@ outputs:
     data: |
       {a?:none::int64,b:2}
       {b:3}
+      ===
+      {a?:none::int64,b:2}
+
+---
+
+# An in whose list has an element other than a literal doesn't skip frames.
+script: |
+  super -o t.bsup -
+  super -s -c "from t.bsup | where a in [1,b]"
+  echo ===
+  super -o u.bsup -c "values {a?:1},{a?:none::int64},{a?:3}"
+  super -s -c "from u.bsup | where a in [1,none::int64]"
+
+inputs:
+  - name: stdin
+    data: |
+      {a:1,b:2}
+      {a:3,b:3}
+      {a:5,b:6}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1,b:2}
+      {a:3,b:3}
+      ===
+      {a?:1}
+      {a?:none::int64}

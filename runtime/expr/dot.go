@@ -104,21 +104,21 @@ func (d *DotExpr) eval(vecs ...vector.Any) vector.Any {
 			return d.missing(vec)
 		}
 		if !hasUnionMissing(out) {
-			return d.unwrap(out)
+			return out
 		}
 		if d.deref {
 			if out, ok := d.replaceMissingInUnion(out); ok {
-				return d.unwrap(out)
+				return out
 			}
 		}
-		return d.unwrap(vector.Apply(vector.ApplyDefuseMissings, func(vecs ...vector.Any) vector.Any {
+		return vector.Apply(vector.ApplyDefuseMissings, func(vecs ...vector.Any) vector.Any {
 			unripped := vecs[0]
 			ripped := vecs[1]
 			if _, ok := ripped.(*vector.Missing); ok {
 				return d.missing(ripped)
 			}
 			return unripped
-		}, vector.AddNoRip(out), out))
+		}, vector.AddNoRip(out), out)
 	case *vector.TypeValue:
 		return d.derefTypeValue(vec)
 	case *vector.Map:
@@ -130,52 +130,6 @@ func (d *DotExpr) eval(vecs ...vector.Any) vector.Any {
 		return vec
 	}
 	return vector.NewStringError(d.sctx, fmt.Sprintf("cannot access field '%s' of %s", d.key, kindName(vec.Type())), vec.Len())
-}
-
-// unwrap returns vec, a field's values, unchanged for e.f.  For e?.f, it
-// replaces each option value in vec with its some value or, for a none, a
-// plain none, so e?.f where f is an optional field is f's value or a plain
-// none.  If e?.f is dereferenced by another DotExpr, vec is unchanged
-// since that DotExpr handles the options, e.g., checking that the field
-// it reads is in an option none's type.
-func (d *DotExpr) unwrap(vec vector.Any) vector.Any {
-	if !d.noneish || d.deref {
-		return vec
-	}
-	if !hasOptionValues(vec) {
-		return vec
-	}
-	return vector.Apply(vector.ApplyRipUnions|vector.ApplyRipSupers, func(vecs ...vector.Any) vector.Any {
-		vec := vecs[0]
-		if vec.Kind() != vector.KindOption {
-			return vec
-		}
-		// Any is the somes, a None, or a Dynamic of the two.
-		return vector.UnderOption(vec).Any
-	}, vec)
-}
-
-// hasOptionValues reports whether vec's type, or for a Dynamic, the type of
-// any of its values, has an option type in it.
-func hasOptionValues(vec vector.Any) bool {
-	if d, ok := vec.(*vector.Dynamic); ok {
-		return slices.ContainsFunc(d.Values, func(vec vector.Any) bool {
-			return vec != nil && hasOptionValues(vec)
-		})
-	}
-	return hasOptionType(vec.Type())
-}
-
-func hasOptionType(typ super.Type) bool {
-	switch typ := super.TypeUnder(typ).(type) {
-	case *super.TypeOption:
-		return true
-	case *super.TypeUnion:
-		return slices.ContainsFunc(typ.Types, hasOptionType)
-	case *super.TypeSuper:
-		return hasOptionType(typ.Type)
-	}
-	return false
 }
 
 // missing returns the result of accessing field d.key where it is missing

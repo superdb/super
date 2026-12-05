@@ -191,7 +191,7 @@ output: |
   missing
   error("cannot access field 'x' of int64")
   1
-  1
+  some(1)
 
 ---
 
@@ -212,7 +212,8 @@ output: |
   error("cannot access field 'x' of int64")
   error("cannot access field 'y' of int64")
   error("cannot access field 'y' of int64")
-  1
+  some(1)
+  none::int64
 
 ---
 
@@ -231,7 +232,7 @@ output: |
   <int64>
   {}
   <none>
-  {y:2}
-  <int64>
-  {}
-  <none>
+  {y?:2}
+  <option(int64)>
+  {y?:none::int64}
+  <option(int64)>

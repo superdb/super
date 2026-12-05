@@ -62,25 +62,3 @@ outputs:
       | values {a:{...b,...c}}
       | values a.d
       | output main
-
----
-
-# A ?. reference to a field of a spread is merged, but one to an explicit
-# field isn't, since the field's expression would give an optional field's
-# value as an option.
-script: |
-  super compile -C -O -dynamic 'from f | values {...a} | values this?.b'
-  echo ===
-  super compile -C -O -dynamic 'from f | values {b:c} | values this?.b'
-
-outputs:
-  - name: stdout
-    data: |
-      file f project [a.b]
-      | values a?.b
-      | output main
-      ===
-      file f project [c]
-      | values {b:c}
-      | values this?.b
-      | output main

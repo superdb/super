@@ -58,32 +58,3 @@ outputs:
       | values {a:{...b,...c}}
       | where a.d
       | output main
-
----
-
-# A ?. reference to a field of a spread is lifted, but one to an explicit
-# field isn't, since the field's expression would give an optional field's
-# value as an option.
-script: |
-  super compile -C -O -dynamic 'from f | values {...a} | where this?.b==1'
-  echo ===
-  super compile -C -O -dynamic 'from f | values {b:c} | where this?.b==1'
-
-outputs:
-  - name: stdout
-    data: |
-      file f project [a]
-        meta-filter project [max.a.b,min.a.b] (
-          compare(1, min.a.b, true)>=0 and compare(1, max.a.b, true)<=0
-        )
-        data-filter project [a.b] (
-          a?.b==1
-        )
-      | where a?.b==1
-      | values {...a}
-      | output main
-      ===
-      file f project [c]
-      | values {b:c}
-      | where this?.b==1
-      | output main

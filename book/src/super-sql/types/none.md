@@ -16,8 +16,7 @@ what you want, usually by converting it to `none` with
 A plain `none` is the result of an expression that produces nothing, e.g.,
 * [ok](../functions/generics/ok.md) of an error,
 * `?.` applied to `none` or to a field that's absent, e.g., `this?.a` where
-  `a` is missing or is an [optional field](../../formats/model.md#21-record)
-  with no value,
+  `a` is missing,
 * a [type assertion](../expressions/type-assertions.md) that fails,
 * a [match](../expressions/match.md) with no matching case and no `else`,
   or
@@ -48,20 +47,18 @@ values {a:this, b:ok(10/this)}, ok(10/this) ?? "bad value"
 The `none` of an [option type](../../formats/model.md#29-option), e.g.,
 `none::int64`, isn't a plain `none`.  It's a value of its option type, and
 it does not disappear from record fields or from array/set/map values like
-a plain `none` does.  Reading an optional field with `?.` unwraps its value
-instead: a `none` becomes a plain `none`, and any other value is the
-option's payload, so `==` and `!=` can compare it with a plain value,
-though an ordering comparison like `<` must still handle the `none`, e.g.,
-with `??`:
+a plain `none` does.  It's compared like one, though: `==`, `!=`, and `in`
+compare an option with a value that isn't an option by its payload, and its
+`none` equals only `none` (see [comparisons](../expressions/comparisons.md#type-checking)):
 ```mdtest-spq
 # spq
-values {input:this, dot:a, qdot:this?.a, eq:this?.a == 1}
+values {input:this, a_is_1:a==1, a_is_none:a==none}
 # input
 {a?:1}
 {a?:none::int64}
 # expected output
-{input:{a?:1},dot?:1,qdot:1,eq:true}
-{input:{a?:none::int64},dot?:none::int64,eq:false}
+{input:{a?:1},a_is_1:true,a_is_none:false}
+{input:{a?:none::int64},a_is_1:false,a_is_none:true}
 ```
 
 ## Missing
@@ -121,10 +118,9 @@ values {a:1},{b:2} | values {input:this, ok:a.ok(), dot:this?.a, with_default:th
 {input:{a:1},ok:1,dot:1,with_default:1}
 {input:{b:2},with_default:0}
 ```
-`?.` handles only an absent field or an optional field's `none`.  A field
-that none of the values can have is still reported, e.g., `this?.c` above is
-an error since neither record has a field `c`, and an error value read with
-`?.` is passed through as is.
+`?.` handles only an absent field.  A field that none of the values can have
+is still reported, e.g., `this?.c` above is an error since neither record has
+a field `c`, and an error value read with `?.` is passed through as is.
 
 ## Why Two Types?
 

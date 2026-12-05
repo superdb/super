@@ -678,12 +678,6 @@ func liftFilterOps(seq dag.Seq) dag.Seq {
 					e, liftOK = addChainToExpr(dag.CopyExpr(spread), this.Chain)
 					return e
 				}
-				if this.Chain[0].Noneish {
-					// this?.f unwraps an optional field f, so f's
-					// expression can't stand in for it.
-					liftOK = false
-					return e
-				}
 				// Copy e1 so f and y don't share dag.Exprs.
 				e, liftOK = addChainToExpr(dag.CopyExpr(e1), this.Chain[1:])
 				return e
@@ -728,12 +722,6 @@ func mergeValuesOps(seq dag.Seq) dag.Seq {
 						return noSuchField(id)
 					}
 					e, mergeOK = addChainToExpr(v1TopLevelSpread, this.Chain)
-					return e
-				}
-				if this.Chain[0].Noneish {
-					// this?.f unwraps an optional field f, so f's
-					// expression can't stand in for it.
-					mergeOK = false
 					return e
 				}
 				e, mergeOK = addChainToExpr(v1Expr, this.Chain[1:])
@@ -791,9 +779,7 @@ func hasThisWithEmptyPath(v any) bool {
 // addChainToExpr differs in a few ways:
 //   - It returns a dag.This when possible.
 //   - It descends to a dag.RecordExpr.Elem when possible.
-//   - It returns false when it cannot descend to a dag.RecordExpr.Elem,
-//     including to a dag.Field for a ?. access, which unwraps an optional
-//     field.
+//   - It returns false when it cannot descend to a dag.RecordExpr.Elem.
 func addChainToExpr(e dag.Expr, chain field.Chain) (dag.Expr, bool) {
 	if len(chain) == 0 {
 		return e, true
@@ -807,10 +793,8 @@ func addChainToExpr(e dag.Expr, chain field.Chain) (dag.Expr, bool) {
 				if elem.Name != chain[0].ID {
 					continue
 				}
-				if spread != nil || chain[0].Noneish {
-					// Don't know which will win, or ?. unwraps
-					// an optional field, so elem.Value can't
-					// stand in for it.
+				if spread != nil {
+					// Don't know which will win.
 					return e, false
 				}
 				return addChainToExpr(elem.Value, chain[1:])

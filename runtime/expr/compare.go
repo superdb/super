@@ -64,10 +64,20 @@ func (c *Compare) eval(vecs ...vector.Any) vector.Any {
 		return c.compareOptions(vecs[0], vecs[1])
 	}
 	// An error or null operand takes precedence over an unhandled option.
-	if vec, ok := CatchFirst(c.sctx, CatchBasic|CatchOption, vecs, c.op); ok {
+	// An equality operator compares an option by its payload (see
+	// compareOptions), so only an ordering operator leaves it unhandled.
+	opts := CatchBasic
+	if !c.isEquality() {
+		opts |= CatchOption
+	}
+	if vec, ok := CatchFirst(c.sctx, opts, vecs, c.op); ok {
 		return vec
 	}
 	return c.evalCaught(vecs...)
+}
+
+func (c *Compare) isEquality() bool {
+	return c.opCode == vector.CompEQ || c.opCode == vector.CompNE
 }
 
 func (c *Compare) evalAllowingOption(vecs ...vector.Any) vector.Any {
@@ -158,14 +168,23 @@ func (c *Compare) compareForms(kind vector.Kind, lhs, rhs vector.Any) vector.Any
 }
 
 // compareOptions compares the payloads of some values while an option none
-// equals only another option none.  An option is never equal to a non-option.
+// equals only another none.  For an ordering operator, an option is never
+// equal to a non-option, while an equality operator compares an option with
+// a non-option by its payload, so a some equals a value equal to its payload
+// and an option none equals only a none, as for two options.
 func (c *Compare) compareOptions(lhs, rhs vector.Any) vector.Any {
 	return vector.Apply(vector.ApplyRipOptions, func(vecs ...vector.Any) vector.Any {
-		if vecs[0].Kind() != vector.KindOption || vecs[1].Kind() != vector.KindOption {
-			return vector.NewConstBool(c.opCode == vector.CompNE, vecs[0].Len())
+		lhs, rhs := vecs[0], vecs[1]
+		lopt, ropt := lhs.Kind() == vector.KindOption, rhs.Kind() == vector.KindOption
+		if (!lopt || !ropt) && !c.isEquality() {
+			return vector.NewConstBool(c.opCode == vector.CompNE, lhs.Len())
 		}
-		lhs := vector.UnderOption(vecs[0]).Any
-		rhs := vector.UnderOption(vecs[1]).Any
+		if lopt {
+			lhs = vector.UnderOption(lhs).Any
+		}
+		if ropt {
+			rhs = vector.UnderOption(rhs).Any
+		}
 		if vec, ok := c.compareNone(lhs, rhs); ok {
 			return vec
 		}
@@ -713,4 +732,62 @@ func (i *isNull) eval(vecs ...vector.Any) vector.Any {
 		return vecs[0]
 	}
 	return vector.NewConstBool(k == vector.KindNull, vecs[0].Len())
+}
+
+// NewHashKey returns an evaluator for the values of e as keys compared by
+// their encodings (e.g., in a hash join), which are defused so a super value
+// matches a key of its subtype and have their options unwrapped (see
+// UnwrapOptions).
+func NewHashKey(sctx *super.Context, e Evaluator) Evaluator {
+	return &hashKey{NewSuperDefuse(sctx), e}
+}
+
+type hashKey struct {
+	defuse *SuperDefuse
+	expr   Evaluator
+}
+
+func (h *hashKey) Eval(vec vector.Any) vector.Any {
+	return UnwrapOptions(h.defuse.Eval(h.expr.Eval(vec)))
+}
+
+// UnwrapOptions returns vec with each option value replaced by its payload
+// or, for a none, a plain none, so that where values are compared by their
+// encodings (e.g., hash join keys), an option matches a value equal to its
+// payload as it does with an equality operator.
+func UnwrapOptions(vec vector.Any) vector.Any {
+	if !hasOptionValues(vec) {
+		return vec
+	}
+	return vector.Apply(vector.ApplyRipUnions, func(vecs ...vector.Any) vector.Any {
+		vec := vecs[0]
+		if vec.Kind() != vector.KindOption {
+			return vec
+		}
+		// Any is the somes, a None, or a Dynamic of the two.
+		return vector.UnderOption(vec).Any
+	}, vec)
+}
+
+// hasOptionValues reports whether vec's type, or for a Dynamic, the type of
+// any of its values, has an option type in it.
+func hasOptionValues(vec vector.Any) bool {
+	if d, ok := vec.(*vector.Dynamic); ok {
+		return slices.ContainsFunc(d.Values, func(vec vector.Any) bool {
+			return vec != nil && hasOptionValues(vec)
+		})
+	}
+	return hasOptionType(vec.Type())
+}
+
+func hasOptionType(typ super.Type) bool {
+	switch typ := super.TypeUnder(typ).(type) {
+	case *super.TypeOption:
+		return true
+	case *super.TypeUnion:
+		return slices.ContainsFunc(typ.Types, hasOptionType)
+	case *super.TypeSuper:
+		return hasOptionType(typ.Type)
+	}
+	return false
 }

@@ -701,11 +701,14 @@ func (c *checker) binary(op string, loc, lloc, rloc ast.Node, lhs, rhs super.Typ
 	if op != "==" && op != "!=" && op != "??" {
 		// The options of an ordering operator are checked by comparison.
 		ordering := op == "<" || op == "<=" || op == ">" || op == ">="
+		// in compares an option on its left-hand side by its payload
+		// as == does.
+		in := strings.EqualFold(op, "in") || strings.EqualFold(op, "not in")
 		if hasMissing(lhs) {
 			c.error(lloc, errMissing)
 			return c.unknown
 		}
-		if hasOption(lhs) && !ordering || hasNone(lhs) {
+		if hasOption(lhs) && !ordering && !in || hasNone(lhs) {
 			c.error(lloc, fmt.Errorf("%s: %w", c.formatType(lhs), errNone))
 			return c.unknown
 		}
@@ -809,27 +812,6 @@ func (c *checker) missingAsNone(typ super.Type) super.Type {
 		return super.TypeNone
 	}
 	return c.orNone(rest)
-}
-
-// unwrapOptions returns typ with an option type, or each option type in a
-// union, replaced by its payload type and a plain none, i.e., the type of
-// e?.f where f is an optional field.
-func (c *checker) unwrapOptions(typ super.Type) super.Type {
-	under := defuse(typ)
-	if hasUnknown(under) || !hasOption(under) {
-		return typ
-	}
-	members := []super.Type{under}
-	if u, ok := coerce.Under(under).(*super.TypeUnion); ok {
-		members = u.Types
-	}
-	var types []super.Type
-	for _, t := range members {
-		if !isNoneType(t) {
-			types = append(types, deoption(t))
-		}
-	}
-	return c.orNone(c.fuse(types))
 }
 
 // hasField reports whether typ is a record type with a field named field or
@@ -1473,15 +1455,15 @@ func isNumber(typ super.Type) bool {
 	return super.IsNumber(id) || id == super.IDNull
 }
 
+// e ?. f => if e is none, then none otherwise e.f
+// so typeof(e?.f) is option(typeof(e.f))
+// but only if e is an option type, otherwise the type is error|typeof(e.f)
 // errNoSuchField is wrapped by the error for a field access that can never
 // succeed, i.e., where no type of the value has the field.  It isn't wrapped
 // by the error for a field access on a union where only some of the types
 // have the field, which is what ok() handles (see checkOk).
 var errNoSuchField = errors.New("no such field")
 
-// deref returns the type of e.f, or of e?.f if noneish is true, where e has
-// type inType.  e?.f is a plain none where e is a none or f is missing from
-// e, and for an optional field f, it's f's value or a plain none.
 func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish bool) super.Type {
 	if isUnknown(inType) {
 		return c.unknown
@@ -1500,9 +1482,8 @@ func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish b
 		}
 		fieldType := typ.Fields[which].Type
 		if noneish {
-			// e?.f is a plain none when field f may be missing from e
-			// and, for an optional field f, f's value or a plain none.
-			return c.unwrapOptions(c.missingAsNone(fieldType))
+			// e?.f is a plain none when field f may be missing from e.
+			return c.missingAsNone(fieldType)
 		}
 		return fieldType
 	case *super.TypeUnion:
@@ -1633,6 +1614,10 @@ func (c *checker) uncontaining(a, b super.Type) super.Type {
 	if isUnknown(a) || isUnknown(b) {
 		return nil
 	}
+	if o, ok := a.(*super.TypeOption); ok {
+		// An option is compared by its payload.
+		return c.uncontaining(o.Type, b)
+	}
 	if u, ok := a.(*super.TypeUnion); ok {
 		for _, t := range u.Types {
 			if typ := c.uncontaining(t, b); typ != nil {
@@ -1670,9 +1655,12 @@ func passesComparison(typ super.Type) bool {
 // compares only when coerce.ComparisonType has a type for them.  Otherwise the
 // comparison is a runtime error so every type of a union operand must be
 // comparable with every type of the other operand.  The compare function
-// compares values of any types.
+// compares values of any types.  == and != compare an option with a value
+// that isn't an option by its payload, while an ordering operator requires
+// that both be options.
 func (c *checker) comparison(op string, loc ast.Node, lhs, rhs super.Type) super.Type {
 	lhs, rhs = defuse(lhs), defuse(rhs)
+	equality := op == "==" || op == "!="
 	// A null, an error, or missing is the result of a comparison with an
 	// option, so only the other types of the operands matter here.
 	passes := func(t super.Type) bool {
@@ -1690,35 +1678,40 @@ func (c *checker) comparison(op string, loc ast.Node, lhs, rhs super.Type) super
 				l, r = lhs, rhs
 			}
 		}
-		// An option compares only with an option, which a value of
-		// unknown type may be.
+		// Otherwise, an option is ordered only against an option, which
+		// a value of unknown type may be.
 		for _, pair := range [][2]super.Type{{l, r}, {r, l}} {
-			if hasOption(pair[0]) && !isUnknown(coerce.Under(pair[1])) {
+			if !equality && hasOption(pair[0]) && !isUnknown(coerce.Under(pair[1])) {
 				c.error(loc, fmt.Errorf("%s: %w", sup.FormatType(pair[0]), errOption))
 				return super.TypeBool
 			}
 		}
 	}
-	if !c.compares(lhs, rhs) {
+	if !c.compares(lhs, rhs, equality) {
 		c.error(loc, errors.New(coerce.TypeMismatch(op, lhs, rhs)))
 	}
 	return super.TypeBool
 }
 
-// compares reports whether values of types a and b can be compared.
-func (c *checker) compares(a, b super.Type) bool {
+// compares reports whether values of types a and b can be compared.  If
+// payloads is true, an option (a or b or a type in a union) is compared by
+// its payload, as == and != compare it with a value that isn't an option.
+func (c *checker) compares(a, b super.Type, payloads bool) bool {
 	a, b = coerce.Under(a), coerce.Under(b)
+	if payloads {
+		a, b = coerce.Under(deoption(a)), coerce.Under(deoption(b))
+	}
 	if isUnknown(a) || isUnknown(b) {
 		return true
 	}
 	if u, ok := a.(*super.TypeUnion); ok {
 		return !slices.ContainsFunc(u.Types, func(t super.Type) bool {
-			return !c.compares(t, b)
+			return !c.compares(t, b, payloads)
 		})
 	}
 	if u, ok := b.(*super.TypeUnion); ok {
 		return !slices.ContainsFunc(u.Types, func(t super.Type) bool {
-			return !c.compares(a, t)
+			return !c.compares(a, t, payloads)
 		})
 	}
 	if passesComparison(a) || passesComparison(b) {
@@ -1735,11 +1728,12 @@ func comparable(a, b super.Type) bool {
 	if isUnknown(a) || isUnknown(b) {
 		return true
 	}
+	// An option's none equals a plain none.
 	if a, ok := coerce.Under(a).(*super.TypeOption); ok {
-		return comparable(a.Type, b)
+		return hasNone(b) || comparable(a.Type, b)
 	}
 	if b, ok := coerce.Under(b).(*super.TypeOption); ok {
-		return comparable(a, b.Type)
+		return hasNone(a) || comparable(a, b.Type)
 	}
 	if u, ok := coerce.Under(a).(*super.TypeUnion); ok {
 		for _, t := range u.Types {
