@@ -66,8 +66,9 @@ func (p *Parser) parseTypes(types []string) error {
 		p.needfields = true
 	}
 	for k, name := range types {
-		if name == "" {
+		if name == "" && p.fields[k].Name == "" {
 			// zeek-cut leaves empty columns for missing fields.
+			p.fields[k].Type = nil
 			continue
 		}
 		typ, err := p.parseType(name)
@@ -291,6 +292,11 @@ func (p *Parser) setDescriptor() error {
 	if len(p.fields) == 0 || p.needfields || p.needtypes {
 		return ErrBadRecordDef
 	}
+	for _, f := range p.fields {
+		if f.Type == nil && f.Name != "" {
+			return ErrBadRecordDef
+		}
+	}
 	fields, sourceFields := coalesceRecordFields(p.fields)
 	fields, addpath, err := Unflatten(p.sctx, fields, p.Path != "")
 	if err != nil {
@@ -305,15 +311,16 @@ func (p *Parser) setDescriptor() error {
 	return nil
 }
 
-// coalesceRecordFields returns a permutation of fields in which the fields of
-// each nested record have been made adjacent along with a slice containing the
-// index of the source field for each field in that permutation.
+// coalesceRecordFields returns a permutation of fields, minus any without a
+// type, in which the fields of each nested record have been made adjacent along
+// with a slice containing the index of the source field for each field in that
+// permutation.
 func coalesceRecordFields(fields []super.Field) ([]super.Field, []int) {
 	prefixes := map[string]bool{"": true}
 	var outFields []super.Field
 	var sourceFields []int
 	for i, f := range fields {
-		if f.Name == "" {
+		if f.Type == nil {
 			continue
 		}
 		outFields = append(outFields, f)
@@ -324,7 +331,7 @@ func coalesceRecordFields(fields []super.Field) ([]super.Field, []int) {
 			prefix = getPrefix(prefix)
 		}
 		if prefix != "" {
-			for j := i; j > 0; j-- {
+			for j := len(outFields) - 1; j > 0; j-- {
 				if strings.HasPrefix(outFields[j-1].Name, prefix) {
 					// Insert c at j.
 					copy(outFields[j+1:], outFields[j:])
