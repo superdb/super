@@ -184,7 +184,8 @@ work together:
 * type-safe untagged unions, where a value is used directly with no tag to
   name in a query, so that JSON drops in seamlessly,
 * super types to provide warehouse performance for JSON where algebraic types
-  have been lost through serialization,
+  have been lost through serialization, by fusing values of many types into
+  one type in a way that can be inverted so that no value loses its own type,
 * first-class types to enable super types and flexible exploration and
   processing of heterogeneous data, and
 * first-class errors to provide robust error handling, especially when
@@ -269,6 +270,14 @@ super -S -c 'from shapes.bsup | aggregate fuse(this)'
 Here `dimensions` is a sum type: either a record or an array of integers.
 And a field that only some shapes have is marked `missing` rather than
 filled with `NULL`, so "doesn't apply" and "unknown" are never confused.
+
+Fusing the shapes this way loses nothing.  SuperDB stores each value in the
+fused type as a [super value](super-sql/types/super.md) that remembers its
+original type, so the fusion is invertible.  The shapes are laid out in
+columns as one type for performance, and each one still comes back exactly
+as it went in, with its own precise type, as the `typeof` query above shows.
+Schema inference in a relational system has no such inverse: once a row is
+padded with `NULL`s to fit the inferred schema, its original shape is gone.
 
 ## ADM Operators
 
