@@ -64,6 +64,10 @@ inputs:
       {"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"query","arguments":{"query":"from logs | where false","structured":true}}}
       {"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"query","arguments":{"query":"from logs","format":"sup","structured":true}}}
       {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"query","arguments":{"query":"from logs | where false"}}}
+      {"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"query","arguments":{"query":"create table qt (a int)"}}}
+      {"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"query","arguments":{"query":"create table qt2; drop table qt2"}}}
+      {"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"query","arguments":{"query":"drop table qt"}}}
+      {"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"query","arguments":{"query":"drop table qt"}}}
   - name: more.json
     data: |
       {"a":2}
@@ -144,6 +148,10 @@ outputs:
       {"jsonrpc":"2.0","id":24,"result":{"content":[{"type":"text","text":"{\"values\":[],\"count\":0,\"truncated\":false}"}],"structuredContent":{"values":[],"count":0,"truncated":false}}}
       {"jsonrpc":"2.0","id":25,"error":{"code":-32602,"message":"invalid arguments: structured requires format \"json\""}}
       {"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"(query produced no values)"}]}}
+      {"jsonrpc":"2.0","id":26,"result":{"content":[{"type":"text","text":"(CREATE TABLE succeeded)"}]}}
+      {"jsonrpc":"2.0","id":27,"result":{"content":[{"type":"text","text":"(2 statements succeeded)"}]}}
+      {"jsonrpc":"2.0","id":28,"result":{"content":[{"type":"text","text":"(DROP TABLE succeeded)"}]}}
+      {"jsonrpc":"2.0","id":29,"result":{"content":[{"type":"text","text":"qt: table not found"}],"isError":true}}
       === readonly
       {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"3"}]}}
       {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"the server is read-only but the query modifies the database (CREATE TABLE)"}],"isError":true}}

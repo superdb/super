@@ -1,0 +1,22 @@
+# A successful CREATE TABLE or DROP TABLE produces no output while a
+# failed one produces a status record with its error.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db -s -c "create table t (a int); create table if not exists t (a int)"
+  super db -s -c "drop table t; drop table if exists t"
+  echo ===
+  ! super db -s -c "drop table t" | super -s -c "drop start,end" -
+  super db -s -c "create table t (a int)"
+  ! super db -s -c "create table t (a int)" | super -s -c "drop start,end" -
+
+outputs:
+  - name: stdout
+    data: |
+      ===
+      {kind:"drop_table",stmt:"drop table t",info:null,error:"t: table not found"}
+      {kind:"create_table",stmt:"create table t (a int)",info:null,error:"t: table already exists"}
+  - name: stderr
+    data: |
+      t: table not found
+      t: table already exists

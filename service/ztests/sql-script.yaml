@@ -17,7 +17,6 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      {kind:"create_table",stmt:"create table t (a int not null)",info:{table:"t",created:true},error:null}
       {kind:"insert",stmt:"insert into t values (1), (2)",info:{table:"t",values:2::uint64},error:null}
       {s:3}
       {kind:"query",stmt:"select sum(a) as s from t",info:{values:1::uint64},error:null}

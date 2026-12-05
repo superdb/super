@@ -18,21 +18,31 @@ input: |
   {a:1,b:2,c:3.3::(float64|null)}
   {a:"1",b:error(2),c:null}
   {a:"1",b:error(2),c:3}
+  {a:1::int8,b:2::int8,c:3::int8}
+  {a:1.5::float32,b:2.5::float32,c:0.5::float32}
+  {a:1::uint8,b:-1,c:0}
+  {a:2025-01-01T00:00:00Z,b:2026-01-01T00:00:00Z,c:2024-01-01T00:00:00Z}
+  {a:1,b:18446744073709551615::uint64,c:2}
 
 output: |
   1
   -3
-  1::uint64
+  1
   1
   1
   1.1
-  1
-  1
+  1.
+  1.
   error({message:"least: not a number",on:"1"})
   error({message:"least: not a number",on:"2"})
   error({message:"least: not a number",on:"3"})
   1.1
-  1
-  1
+  1.
+  1.
   null
   error(2)
+  1::int8
+  0.5::float32
+  -1
+  2024-01-01T00:00:00Z
+  error({message:"least: integer overflow: uint64 value too large for int64",on:18446744073709551615::uint64})

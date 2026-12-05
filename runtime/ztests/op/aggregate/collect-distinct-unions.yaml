@@ -1,0 +1,16 @@
+spq: |
+  type U=int64|string
+  aggregate named:=collect(distinct this::U), anon:=collect(distinct this::(int64|string))
+  | values named, typeof(named), anon, typeof(anon)
+
+input: |
+  1
+  1
+  "a"
+
+output: |
+  type U=int64|string
+  [1,"a"]::[U]
+  <[U]>
+  [1,"a"]
+  <[int64|string]>

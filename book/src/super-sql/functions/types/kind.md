@@ -10,8 +10,8 @@ kind(val: any) -> string
 
 ## Description
 
-The `kind` function returns the category of the type of `v` as a string,
-e.g., "record", "set", "primitive", etc.  If `v` is a type value,
+The `kind` function returns the category of the type of `val` as a string,
+e.g., "record", "set", "primitive", etc.  If `val` is a type value,
 then the type category of the referenced type is returned.
 
 ## Examples

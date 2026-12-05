@@ -543,7 +543,12 @@ a database of C++ or Smalltalk objects, with their
 pointers, identity, methods, and inheritance, is of little use to a program
 written in anything else.  Queries meant navigating from object to object
 rather than declaring a result, no standard took hold, and SQL was left
-behind along with every tool built on it.
+behind along with every tool built on it.  The model also differs from the
+ADM at its core.  Variation among objects was expressed with class
+hierarchies, which are open ended and resolved at run time, whereas a sum
+type is closed and can be checked before a query runs.  And every class had
+to be declared before any data could be stored, so an object database had
+no more to say about undeclared JSON than a relational one does.
 
 **XML databases** around 2000 offered yet another model, a tree of elements and
 attributes with its own schema language and its own query language.  It

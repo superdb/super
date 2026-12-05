@@ -123,3 +123,38 @@ outputs:
   - name: stderr
     regexp: |
       .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+
+---
+
+# Strings longer than 32 bytes are truncated in zone maps, rounding the
+# maximum up, so frames whose strings differ only after 32 bytes aren't
+# distinguished but are never skipped wrongly.
+script: |
+  super -inputcap=1 -framecap=1 -o t.bsup -
+  super dev bsup -headers=false -zonemaps -s t.bsup
+  echo "=== s == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5" >&2
+  super -s -stats -c "from t.bsup | where s == 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5' | count()"
+  echo "=== s == b" >&2
+  super -s -stats -c "from t.bsup | where s == 'b' | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"}
+      {s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5"}
+      {s:"b"}
+
+outputs:
+  - name: stdout
+    data: |
+      {offset:0::uint64,min:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},max:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"}}
+      {offset:105::uint64,min:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},max:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"}}
+      {offset:210::uint64,min:{s:"b"},max:{s:"b"}}
+      1
+      1
+  - name: stderr
+    regexp: |
+      === s == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+      === s == b
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
