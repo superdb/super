@@ -42,6 +42,7 @@ e.g., `super -c`, `super db load`:
 * `-csv.delim` CSV field delimiter
 * `-e` stop upon input errors
 * `-i` format of input data
+* `-json.maps` read JSON objects that look like maps as maps (see [JSON Maps](input.md#json-maps))
 
 ## Output
 

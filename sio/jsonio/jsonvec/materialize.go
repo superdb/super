@@ -49,6 +49,8 @@ func (m *materializer) value(v Value) (vector.Any, []uint32) {
 		return m.array(v)
 	case *Record:
 		return m.record(v)
+	case *Map:
+		return m.mapValue(v)
 	default:
 		panic(v)
 	}
@@ -123,6 +125,49 @@ func (m *materializer) array(a *Array) (vector.Any, []uint32) {
 	return vector.NewSuperWithLoader(m.sctx, superType, loader, array), subtypes
 }
 
+// mapValue materializes a map with string keys.  As for an array, if its
+// values have more than one type, it's a super value whose subtype for each
+// map has the union of the types of its values.
+func (m *materializer) mapValue(mp *Map) (vector.Any, []uint32) {
+	var inner vector.Any
+	var ids []uint32
+	if v := mp.Inner(); v != nil {
+		inner, ids = m.value(v)
+	} else {
+		// Every map is empty.
+		inner = vector.NewNone(0)
+	}
+	mapType := m.sctx.LookupTypeMap(super.TypeString, inner.Type())
+	vec := vector.NewMap(mapType, mp.Offsets, mp.Keys, inner)
+	if ids == nil {
+		return vec, nil
+	}
+	n := len(mp.Offsets) - 1
+	subtypes := make([]uint32, 0, n)
+	for k := range n {
+		subtypes = append(subtypes, m.mapID(ids[mp.Offsets[k]:mp.Offsets[k+1]]))
+	}
+	loader := &subtypesLoader{
+		m:        m,
+		subtypes: subtypes,
+	}
+	return vector.NewSuperWithLoader(m.sctx, m.sctx.MustLookupTypeSuper(mapType), loader, vec), subtypes
+}
+
+func (m *materializer) mapID(ids []uint32) uint32 {
+	if len(ids) == 0 {
+		// An empty map has type map{string:none}.
+		return m.defs.BindTypeMap(super.IDString, super.IDNone)
+	}
+	id := ids[0]
+	for _, other := range ids[1:] {
+		if other != id {
+			return m.defs.BindTypeMap(super.IDString, m.unionID(ids))
+		}
+	}
+	return m.defs.BindTypeMap(super.IDString, id)
+}
+
 func (m *materializer) arrayID(ids []uint32) uint32 {
 	if len(ids) == 0 {
 		// An empty array has type [none].
@@ -138,6 +183,11 @@ func (m *materializer) arrayID(ids []uint32) uint32 {
 }
 
 func (m *materializer) unionArrayID(ids []uint32) uint32 {
+	return m.defs.BindTypeWrapped(super.TypeDefArray, m.unionID(ids))
+}
+
+// unionID returns the ID of the union of the types of ids.
+func (m *materializer) unionID(ids []uint32) uint32 {
 	// If this heavyweight lookup becomes a bottleneck, we should optimize.
 	if m.mapper == nil {
 		m.mapper = super.NewTypeDefsMapper(super.NewContext(), &m.defs.TypeDefs)
@@ -150,8 +200,7 @@ func (m *materializer) unionArrayID(ids []uint32) uint32 {
 	for typ := range uniq {
 		types = append(types, typ)
 	}
-	unionID := m.defs.LookupTypeUnion(types)
-	return m.defs.BindTypeWrapped(super.TypeDefArray, unionID)
+	return m.defs.LookupTypeUnion(types)
 }
 
 func (m *materializer) record(r *Record) (vector.Any, []uint32) {
