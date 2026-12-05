@@ -744,6 +744,14 @@ func (c *Context) LookupTypeValue(typ Type) Value {
 }
 
 func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
+	return c.decodeTypeValue(tv, false)
+}
+
+// decodeTypeValue decodes tv.  If declaring is true, a caller up the stack has
+// declared a named type in c that is not yet bound, so this call must not wait
+// for names to be bound, since that binding may depend on this call returning
+// (mutually recursive named types).
+func (c *Context) decodeTypeValue(tv []byte, declaring bool) (Type, []byte) {
 	if len(tv) == 0 {
 		return nil, nil
 	}
@@ -756,12 +764,16 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 			return nil, nil
 		}
 		if named := c.LookupByName(name); named != nil {
-			// This name already exists in the context.
-			// Check that inner type is the same
+			// This name already exists in the context, possibly declared
+			// concurrently by another thread.  Wait for it to be bound
+			// before checking that inner type is the same.
 			var inner Type
-			inner, tv = c.DecodeTypeValue(tv)
+			inner, tv = c.decodeTypeValue(tv, declaring)
 			if tv == nil {
 				return nil, nil
+			}
+			if !declaring {
+				named.Wait()
 			}
 			if inner != named.Type {
 				return nil, nil
@@ -773,7 +785,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 			return nil, nil
 		}
 		var inner Type
-		inner, tv = c.DecodeTypeValue(tv)
+		inner, tv = c.decodeTypeValue(tv, declaring || patch >= 0)
 		if patch < 0 {
 			// Another thread defined it first; just check that it matches.
 			if tv == nil || inner != named.Type {
@@ -812,7 +824,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 				return nil, nil
 			}
 			var typ Type
-			typ, tv = c.DecodeTypeValue(tv)
+			typ, tv = c.decodeTypeValue(tv, declaring)
 			if tv == nil {
 				return nil, nil
 			}
@@ -824,7 +836,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		}
 		return typ, tv
 	case TypeValueArray:
-		inner, tv := c.DecodeTypeValue(tv)
+		inner, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
@@ -834,7 +846,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		}
 		return typ, tv
 	case TypeValueSet:
-		inner, tv := c.DecodeTypeValue(tv)
+		inner, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
@@ -844,11 +856,11 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		}
 		return typ, tv
 	case TypeValueMap:
-		keyType, tv := c.DecodeTypeValue(tv)
+		keyType, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
-		valType, tv := c.DecodeTypeValue(tv)
+		valType, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
@@ -865,7 +877,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		types := make([]Type, 0, n)
 		for range n {
 			var typ Type
-			typ, tv = c.DecodeTypeValue(tv)
+			typ, tv = c.decodeTypeValue(tv, declaring)
 			if typ == nil {
 				return nil, nil
 			}
@@ -906,7 +918,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		}
 		return c.LookupTypeDecimal(precision, scale), tv
 	case TypeValueError:
-		inner, tv := c.DecodeTypeValue(tv)
+		inner, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
@@ -916,7 +928,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		}
 		return typ, tv
 	case TypeValueSuper:
-		inner, tv := c.DecodeTypeValue(tv)
+		inner, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
@@ -926,7 +938,7 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 		}
 		return typ, tv
 	case TypeValueOption:
-		inner, tv := c.DecodeTypeValue(tv)
+		inner, tv := c.decodeTypeValue(tv, declaring)
 		if tv == nil {
 			return nil, nil
 		}
