@@ -4,6 +4,7 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/runtime/expr"
 	"github.com/superdb/super/vector"
+	"github.com/superdb/super/vector/vbuild"
 )
 
 // extend returns s extended with zero values to length n.
@@ -103,7 +104,14 @@ func buildArrays(sctx *super.Context, n uint32, groups []uint32, vals vector.Any
 		perm[pos[g]] = uint32(row)
 		pos[g]++
 	}
-	tags, inners, offs := expr.SplitListByTypes(sctx, offsets, vector.Pick(vals, perm))
+	vals = vector.Pick(vals, perm)
+	if d, ok := vals.(*vector.Dynamic); ok {
+		// Anonymous union members are flattened into their elemental
+		// types (as in an array literal) since a union can't contain
+		// an anonymous union.
+		vals = vbuild.MergeSameTypesInDynamic(vector.FlattenUnions(d))
+	}
+	tags, inners, offs := expr.SplitListByTypes(sctx, offsets, vals)
 	arrays := make([]vector.Any, 0, len(inners))
 	for i, inner := range inners {
 		arrays = append(arrays, vector.NewArray(sctx.LookupTypeArray(inner.Type()), offs[i], inner))

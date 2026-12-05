@@ -24,8 +24,9 @@ import (
 
 // Script is a runtime.Query that runs the statements of an ast.Script one
 // after the other, each to completion, stopping at the first statement
-// that fails.  Each statement produces a status record after any values
-// the statement itself produces (i.e., the results of a query statement).
+// that fails.  Each statement except a successful CREATE TABLE or DROP
+// TABLE produces a status record after any values the statement itself
+// produces (i.e., the results of a query statement).
 // The status record of a failed statement includes its error, which the
 // next Pull then returns.
 type Script struct {
@@ -83,18 +84,6 @@ type Status struct {
 
 type QueryInfo struct {
 	Values uint64 `super:"values"`
-}
-
-type CreateTableInfo struct {
-	Table   string    `super:"table"`
-	ID      uuid.UUID `super:"id"`
-	Created bool      `super:"created"`
-}
-
-type DropTableInfo struct {
-	Table   string    `super:"table"`
-	ID      uuid.UUID `super:"id"`
-	Dropped bool      `super:"dropped"`
 }
 
 type InsertInfo struct {
@@ -195,6 +184,11 @@ func (s *Script) Pull(done bool) (vector.Any, error) {
 			s.setQuery(q)
 		default:
 			info, err := s.command(stmt)
+			if info == nil && err == nil {
+				// A command with nothing to report (i.e., a successful
+				// CREATE TABLE or DROP TABLE) produces no status record.
+				continue
+			}
 			return s.status(info, err), nil
 		}
 	}
@@ -286,9 +280,9 @@ func (s *Script) command(stmt ast.Stmt) (any, error) {
 	}
 	switch stmt := stmt.(type) {
 	case *ast.CreateTableStmt:
-		return s.createTable(stmt)
+		return nil, s.createTable(stmt)
 	case *ast.DropTableStmt:
-		return s.dropTable(stmt)
+		return nil, s.dropTable(stmt)
 	case *ast.InsertStmt:
 		return s.insert(stmt)
 	default:
@@ -309,41 +303,31 @@ func stmtName(stmt ast.Stmt) string {
 	}
 }
 
-func (s *Script) createTable(stmt *ast.CreateTableStmt) (any, error) {
+func (s *Script) createTable(stmt *ast.CreateTableStmt) error {
 	root := s.env.DB()
 	name := stmt.Name.Text
-	info := CreateTableInfo{Table: name}
-	if id, err := root.TableID(s.rctx, name); err == nil {
+	if _, err := root.TableID(s.rctx, name); err == nil {
 		if stmt.IfNotExists {
-			info.ID = id
-			return info, nil
+			return nil
 		}
-		return nil, fmt.Errorf("%s: %w", name, tables.ErrExists)
+		return fmt.Errorf("%s: %w", name, tables.ErrExists)
 	} else if !errors.Is(err, tables.ErrNotFound) {
-		return nil, err
+		return err
 	}
 	typ, err := s.tableType(stmt)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	sortKeys, err := sortKeys(stmt.OrderBy)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	table, err := root.CreateTable(s.rctx, name, sortKeys, 0, 0, typ, len(stmt.Columns) > 0)
-	if err != nil {
-		if stmt.IfNotExists && errors.Is(err, tables.ErrExists) {
-			// Another client created the table first.
-			if id, err := root.TableID(s.rctx, name); err == nil {
-				info.ID = id
-				return info, nil
-			}
-		}
-		return nil, err
+	_, err = root.CreateTable(s.rctx, name, sortKeys, 0, 0, typ, len(stmt.Columns) > 0)
+	if stmt.IfNotExists && errors.Is(err, tables.ErrExists) {
+		// Another client created the table first.
+		return nil
 	}
-	info.ID = table.ID
-	info.Created = true
-	return info, nil
+	return err
 }
 
 // tableType returns the type for the table created by stmt, which is the
@@ -447,23 +431,17 @@ func exprToPath(e ast.Expr) (field.Path, bool) {
 	return nil, false
 }
 
-func (s *Script) dropTable(stmt *ast.DropTableStmt) (any, error) {
+func (s *Script) dropTable(stmt *ast.DropTableStmt) error {
 	root := s.env.DB()
 	name := stmt.Name.Text
-	info := DropTableInfo{Table: name}
 	id, err := root.TableID(s.rctx, name)
 	if err != nil {
 		if stmt.IfExists && errors.Is(err, tables.ErrNotFound) {
-			return info, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
-	if err := root.RemoveTable(s.rctx, id); err != nil {
-		return nil, err
-	}
-	info.ID = id
-	info.Dropped = true
-	return info, nil
+	return root.RemoveTable(s.rctx, id)
 }
 
 func (s *Script) insert(stmt *ast.InsertStmt) (any, error) {

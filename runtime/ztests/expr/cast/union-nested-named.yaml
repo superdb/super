@@ -1,0 +1,16 @@
+spq: |
+  type U = int64|string
+  type V = U|bool
+  values this::V
+
+input: |
+  1
+  "foo"
+  true
+
+output: |
+  type U=int64|string
+  type V=U|bool
+  1::U::V
+  "foo"::U::V
+  true::V
