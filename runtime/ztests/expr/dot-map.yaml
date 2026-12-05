@@ -39,7 +39,7 @@ output: |
 
 spq: |
   const m = map{"x":1,"y":"s"}
-  values m.x + 1, m.y, m.zz, m?.zz ?? 0
+  values (m.x.(int64) ?? 0) + 1, m.y, m.zz, m?.zz ?? 0
 
 output: |
   2
