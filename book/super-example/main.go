@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"runtime/debug"
@@ -14,12 +15,17 @@ import (
 	"syscall/js"
 
 	"github.com/superdb/super"
+	"github.com/superdb/super/cli/inputflags"
+	"github.com/superdb/super/cli/outputflags"
 	"github.com/superdb/super/compiler"
 	"github.com/superdb/super/compiler/parser"
+	"github.com/superdb/super/mdtest/spqflags"
 	"github.com/superdb/super/pkg/storage"
 	"github.com/superdb/super/runtime"
+	"github.com/superdb/super/runtime/exec"
 	"github.com/superdb/super/sio"
 	"github.com/superdb/super/sio/anyio"
+	"github.com/superdb/super/sio/supio"
 	"github.com/superdb/super/vector/vio"
 	"github.com/teamortix/golang-wasm/wasm"
 )
@@ -36,6 +42,11 @@ type opts struct {
 	Input        js.Value `wasm:"input"`
 	InputFormat  string   `wasm:"inputFormat"`
 	OutputFormat string   `wasm:"outputFormat"`
+	// Flags, if it's a string, holds the super flags of a docs example,
+	// separated by spaces (see package spqflags).  The query runs with
+	// these flags and the defaults they don't override, as mdtest runs
+	// the example, and OutputFormat is ignored.
+	Flags js.Value `wasm:"flags"`
 }
 
 // chunk represents a chunk in a ReadableStream
@@ -71,25 +82,44 @@ func run(opts opts) wasm.Promise {
 		default:
 			return "", errInvalidInput
 		}
+		eng := storage.NewInternalEngine()
+		env := exec.NewEnvironment(eng, nil)
+		writerOpts := anyio.WriterOpts{Format: opts.OutputFormat}
+		if opts.Flags.Type() == js.TypeString {
+			var inputFlags inputflags.Flags
+			inputFlags, writerOpts, err = parseFlags(opts.Flags.String())
+			if err != nil {
+				return "", err
+			}
+			env.Dynamic = inputFlags.Dynamic
+			env.ReaderOpts = inputFlags.ReaderOpts
+			env.Static = inputFlags.Static
+		}
 		var buf bytes.Buffer
 		sctx := super.NewContext()
-		zwc, err := anyio.NewWriter(sctx, sio.NopCloser(&buf), anyio.WriterOpts{Format: opts.OutputFormat})
+		zwc, err := anyio.NewWriter(sctx, sio.NopCloser(&buf), writerOpts)
 		if err != nil {
 			return "", err
 		}
 		defer zwc.Close()
-		eng := storage.NewInternalEngine()
 		if r != nil {
 			flowgraph.PrependFileScan([]string{"stdio:stdin"})
 			eng.AddReader("stdio:stdin", r)
 		}
-		comp := compiler.NewCompiler(eng)
+		comp := compiler.NewCompilerWithEnv(env)
 		query, err := runtime.CompileQuery(context.Background(), sctx, comp, flowgraph)
 		if err != nil {
 			return "", err
 		}
 		defer query.Pull(true)
-		if err := vio.Copy(zwc, query); err != nil {
+		// Like the super command, write only the main output and the
+		// debug output, which the command writes to standard error as SUP
+		// whatever the output format.
+		out := map[string]vio.Pusher{
+			"main":  zwc,
+			"debug": supio.NewWriter(sio.NopCloser(&buf), supio.WriterOpts{}),
+		}
+		if err := vio.CopyMux(out, query); err != nil {
 			return "", err
 		}
 		if err := zwc.Close(); err != nil {
@@ -97,6 +127,31 @@ func run(opts opts) wasm.Promise {
 		}
 		return buf.String(), nil
 	})
+}
+
+// parseFlags parses the flags of a docs example, plus the defaults they don't
+// override, with the super command's own flag definitions.
+func parseFlags(s string) (inputflags.Flags, anyio.WriterOpts, error) {
+	var inputFlags inputflags.Flags
+	var outputFlags outputflags.Flags
+	args, err := spqflags.Args(strings.Fields(s))
+	if err != nil {
+		return inputFlags, anyio.WriterOpts{}, err
+	}
+	fs := flag.NewFlagSet("super", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	inputFlags.SetFlags(fs)
+	outputFlags.SetFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return inputFlags, anyio.WriterOpts{}, err
+	}
+	if err := inputFlags.Init(); err != nil {
+		return inputFlags, anyio.WriterOpts{}, err
+	}
+	if err := outputFlags.Init(); err != nil {
+		return inputFlags, anyio.WriterOpts{}, err
+	}
+	return inputFlags, outputFlags.Options(), nil
 }
 
 func parse(program string) (interface{}, error) {

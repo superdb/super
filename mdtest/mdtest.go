@@ -60,7 +60,13 @@
 // contains the word "fails", in which case the exit status must indicate
 // failure (i.e. be nonzero).
 //
-//	```mdtest-spq [fails]
+// SPQ tests run with the super flags "-static" and "-s" by default.  Words in
+// the info string that begin with "-" are super flags that change this, e.g.,
+// "-dynamic" or "-superfused".  The docs playground runs the test in the
+// browser with the same flags and shows them to the reader.  See package
+// spqflags for the flags allowed.
+//
+//	```mdtest-spq [fails] [flags]
 //	# spq
 //	values a
 //	# input
@@ -82,6 +88,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/superdb/super/mdtest/spqflags"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -220,14 +227,17 @@ func parseMarkdown(source []byte) (map[string]string, []*Test, error) {
 			})
 		case "mdtest-spq":
 			var fails bool
-			var superfused bool
+			var flags []string
 			for _, word := range fcbInfoWords(fcb, source)[1:] {
-				switch word {
-				case "fails":
+				switch {
+				case word == "fails":
 					fails = true
-				case "superfused":
-					superfused = true
+				case spqflags.IsFlag(word):
+					flags = append(flags, word)
 				}
+			}
+			if _, err := spqflags.Args(flags); err != nil {
+				return ast.WalkStop, fcbError(fcb, source, "mdtest-spq "+err.Error())
 			}
 			lines := fcbLines(fcb, source)
 			if !strings.HasPrefix(lines, "#") {
@@ -240,12 +250,12 @@ func parseMarkdown(source []byte) (map[string]string, []*Test, error) {
 				return ast.WalkStop, fcbError(fcb, source, msg)
 			}
 			tests = append(tests, &Test{
-				Expected:   sections[3],
-				Fails:      fails,
-				Line:       fcbLineNumber(fcb, source),
-				Input:      sections[2],
-				SPQ:        sections[1],
-				Superfused: superfused,
+				Expected: sections[3],
+				Fails:    fails,
+				Line:     fcbLineNumber(fcb, source),
+				Input:    sections[2],
+				SPQ:      sections[1],
+				Flags:    flags,
 			})
 		}
 		return ast.WalkContinue, nil
@@ -263,8 +273,14 @@ func fcbError(fcb *ast.FencedCodeBlock, source []byte, msg string) error {
 	return lineError{line: fcbLineNumber(fcb, source), msg: msg}
 }
 
+// fcbInfoWords splits the info string of fcb as mdBook does when it makes the
+// words into classes of the code element.  The docs playground reads the
+// flags of an mdtest-spq example from those classes, so this ensures it runs
+// the example with the same flags as mdtest.
 func fcbInfoWords(fcb *ast.FencedCodeBlock, source []byte) []string {
-	return strings.Fields(string(fcb.Info.Segment.Value(source)))
+	return strings.FieldsFunc(string(fcb.Info.Segment.Value(source)), func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ','
+	})
 }
 
 func fcbLineNumber(fcb *ast.FencedCodeBlock, source []byte) int {

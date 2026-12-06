@@ -32,7 +32,7 @@ Currently, there are two supported pragmas.
 
 _Controlling indexing and slicing_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 pragma index_base = 1
 values {

@@ -58,7 +58,7 @@ false
 
 _Error values are not null values_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values {out:y}
 # input

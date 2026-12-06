@@ -141,7 +141,7 @@ fused type together with its _subtype_, which is the type the value had
 before it was fused.  The [`superfuse`](./operators/superfuse.md) operator
 upcasts each input value to the superfused type, recording a subtype
 wherever a super type appears:
-```mdtest-spq superfused {data-layout="stacked"}
+```mdtest-spq -superfused {data-layout="stacked"}
 # spq
 superfuse
 # input

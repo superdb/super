@@ -45,7 +45,7 @@ By default, slice indexes are zero based.
 
 _Simple slices_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values a[1:3]
 # input
@@ -64,7 +64,7 @@ set[2,3]
 
 _1-based slices_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 pragma index_base = 1
 values a[1:3]
@@ -84,7 +84,7 @@ set[1,2]
 
 _Prefix and suffix slices_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values {prefix:a[:2],suffix:a[-2:-1]}
 # input
