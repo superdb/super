@@ -39,6 +39,7 @@ class Super {
    * @param {string | ReadableStream} [opts.input] - The input data for the query.
    * @param {'auto' | 'arrows' | 'bsup' | 'csv' | 'json' | 'line' | 'parquet' | 'sup' | 'tsv' | 'zeek' | 'zjson'} [opts.inputFormat] - The format of the input data.
    * @param {'arrows' | 'bsup' | 'csv' | 'json' | 'line' | 'parquet' | 'sup' | 'tsv' | 'zeek' | 'zjson'} [opts.outputFormat] - The desired format of the output data.
+   * @param {string[]} [opts.flags] - The super flags of a docs example (see mdtest/spqflags).  If given, the query runs with these flags and the defaults they don't override, and outputFormat is ignored.
    * @returns {Promise<any[]>} A promise that resolves to the processed query result.
    */
   run(args) {
@@ -47,6 +48,7 @@ class Super {
       inputFormat: args.inputFormat,
       program: args.query,
       outputFormat: args.outputFormat,
+      flags: args.flags?.join(' '),
     });
   }
 
@@ -80,7 +82,8 @@ export async function super_(...args) {
   try {
     return await db.run(...args);
   } catch (e) {
-    return e.toString();
+    // Show an error as the super command does, without an "Error: " prefix.
+    return e instanceof Error ? e.message : String(e);
   }
 }
 

@@ -69,7 +69,7 @@ values, and each record holds `missing` for the field it doesn't have.
 
 Reading a field where it's absent is an [error](error.md), just as it is for
 a field that doesn't exist at all:
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 fuse | values b
 # input

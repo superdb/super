@@ -197,6 +197,66 @@ expected
 			},
 		},
 		{
+			name: "mdtest-spq with flags",
+			markdown: `
+~~~mdtest-spq fails -dynamic {data-layout="stacked"} -superfused
+#
+spq
+#
+input
+#
+expected
+~~~
+`,
+			tests: []*Test{
+				{Expected: "expected\n", Fails: true, Line: 2, Input: "input\n", SPQ: "spq\n", Flags: []string{"-dynamic", "-superfused"}},
+			},
+		},
+		{
+			name: "mdtest-spq with flags separated by commas and tabs",
+			markdown: `
+~~~mdtest-spq fails,-dynamic	-superfused
+#
+spq
+#
+input
+#
+expected
+~~~
+`,
+			tests: []*Test{
+				{Expected: "expected\n", Fails: true, Line: 2, Input: "input\n", SPQ: "spq\n", Flags: []string{"-dynamic", "-superfused"}},
+			},
+		},
+		{
+			name: "mdtest-spq with default flag",
+			markdown: `
+~~~mdtest-spq -static
+#
+spq
+#
+input
+#
+expected
+~~~
+`,
+			strerror: `line 2: mdtest-spq flag "-static" is the default and should be omitted`,
+		},
+		{
+			name: "mdtest-spq with unsupported flag",
+			markdown: `
+~~~mdtest-spq -o=out.sup
+#
+spq
+#
+input
+#
+expected
+~~~
+`,
+			strerror: `line 2: mdtest-spq unsupported flag "-o=out.sup" (supported flags are -dynamic, -S, -j, -J, -f=csv, -f=line, -f=tsv, -superfused)`,
+		},
+		{
 			name: "mdtest-spq with leading garbage",
 			markdown: `
 ~~~mdtest-spq

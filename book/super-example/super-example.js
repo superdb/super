@@ -25,6 +25,10 @@ for (const [i, pre] of preNodes.entries()) {
         .map((c) => c.slice(1, -1).replaceAll('&', ' '))
         .join(' ');
 
+  // Words of the info string that begin with '-' are super flags (see
+  // mdtest/spqflags).
+  const flags = Array.from(codeNode.classList).filter((c) => c.startsWith('-'));
+
   const html = `
   <article class="super-example ${input.length === 0 ? 'no-input' : ''}" ${attributes}>
     <div class="editor query">
@@ -36,7 +40,23 @@ for (const [i, pre] of preNodes.entries()) {
       <pre><code></code></pre>
     </div>
     <div class="editor result">
-      <header class="repel"><label>Result</label></header>
+      <header class="repel">
+        <label>Result</label>
+        <button type="button" class="flags" hidden
+          title="This example runs with these super flags. Click to see or change them."></button>
+      </header>
+      <div class="tools">
+        <button type="button" class="settings-button" aria-expanded="false"
+          aria-label="Settings" title="Settings: the super flags this example runs with">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor"
+              stroke-width="3.5" stroke-dasharray="3.338 3.338"/>
+            <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor"
+              stroke-width="2.5"/>
+          </svg>
+        </button>
+      </div>
+      <div class="settings" hidden></div>
       <pre><code></code></pre>
     </div>
   </article>
@@ -51,7 +71,7 @@ for (const [i, pre] of preNodes.entries()) {
   node.querySelector('.input code').textContent = input;
   node.querySelector('.result code').textContent = expected;
 
-  SuperPlayground.setup(node, null);
+  SuperPlayground.setup(node, null, flags);
 
   // Prevent keydown from bubbling up to book.js listeners.
   node.addEventListener('keydown', (e) => e.stopPropagation());

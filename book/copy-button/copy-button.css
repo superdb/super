@@ -1,6 +1,15 @@
+/* A copy button shows when the pointer is over its code block or panel or
+   the keyboard focus is in it.  Devices without hover always show it. */
 pre:has(> code),
 .editor {
   position: relative;
+
+  &:hover,
+  &:has(:focus-visible) {
+    & .copy-button {
+      opacity: 1;
+    }
+  }
 }
 
 .copy-button {
@@ -35,12 +44,19 @@ pre:has(> code),
   }
 
   &:hover,
-  &:focus {
+  &:focus-visible {
     opacity: 1 !important;
   }
 
   &[aria-pressed='true'] {
     display: block;
+    opacity: 1;
+  }
+}
+
+/* After the rule above so it overrides its opacity. */
+@media (hover: none) {
+  .copy-button {
     opacity: 1;
   }
 }
