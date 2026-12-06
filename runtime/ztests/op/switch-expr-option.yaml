@@ -1,0 +1,77 @@
+# A switch case matches an option whose payload equals it, as == compares
+# them, and an option's none matches no case of a value that isn't a none
+# (e.g., 0, whose encoding is empty as a none's is).
+spq: |
+  values 1, some(2), 2, none::int64, 0
+  | switch this
+      case 2 ( values {two:this} )
+      case 0 ( values {zero:this} )
+      default ( values {other:this} )
+  | sort this
+
+output: |
+  {other:1}
+  {other?:none::int64}
+  {two:2}
+  {two?:2}
+  {zero:0}
+
+---
+
+# A case of an option matches a value equal to its payload.
+spq: |
+  values 1, some(1), 2
+  | switch this case some(1) ( values {one:this} ) default ( values {other:this} )
+  | sort this
+
+output: |
+  {one:1}
+  {one?:1}
+  {other:2}
+
+---
+
+# Only the first of cases that match the same values receives them.
+spq: |
+  values 1, some(1), 2
+  | switch this
+      case 1 ( values {a:this} )
+      case some(1) ( values {b:this} )
+      default ( values {c:this} )
+  | sort this
+
+output: |
+  {a:1}
+  {a?:1}
+  {c:2}
+
+---
+
+# A none, an option's or not, matches only a case of a none, as none equals
+# only none, and not a case of a value whose encoding is empty like a none's.
+spq: |
+  values {x?:none::int64}, {y:1}, {x?:0}, {x:0}, {x?:5}
+  | switch this?.x
+      case none ( values {n:this} )
+      case 0 ( values {z:this} )
+      default ( values {d:this} )
+  | sort this
+
+output: |
+  {d:{x?:5}}
+  {n:{x?:none::int64}}
+  {n:{y:1}}
+  {z:{x:0}}
+  {z:{x?:0}}
+
+---
+
+spq: |
+  values {x?:none::int64}, {y:1}, {x?:3}
+  | switch this?.x case none::int64 ( values {n:this} ) default ( values {d:this} )
+  | sort this
+
+output: |
+  {d:{x?:3}}
+  {n:{x?:none::int64}}
+  {n:{y:1}}

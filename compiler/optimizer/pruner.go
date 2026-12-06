@@ -118,14 +118,18 @@ func compare(op string, lhs, rhs dag.Expr) *dag.BinaryExpr {
 	return dag.NewBinaryExpr(op, call, &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: "0"})
 }
 
+// literalComparison returns the field reference, literal, and operator of a
+// comparison of a field with a literal other than none, which a minimum
+// and maximum can't rule out since they omit nones (e.g., those of an
+// optional field or from ?. where a field is missing).
 func literalComparison(e *dag.BinaryExpr) (*dag.ThisExpr, *dag.PrimitiveExpr, string) {
 	switch lhs := e.LHS.(type) {
 	case *dag.ThisExpr:
-		if rhs, ok := e.RHS.(*dag.PrimitiveExpr); ok {
+		if rhs, ok := e.RHS.(*dag.PrimitiveExpr); ok && rhs.Value != "none" {
 			return lhs, rhs, e.Op
 		}
 	case *dag.PrimitiveExpr:
-		if rhs, ok := e.RHS.(*dag.ThisExpr); ok {
+		if rhs, ok := e.RHS.(*dag.ThisExpr); ok && lhs.Value != "none" {
 			return rhs, lhs, reverseComparator(e.Op)
 		}
 	}
@@ -271,6 +275,11 @@ func metaPrunerBinaryExpr(e *dag.BinaryExpr) dag.Expr {
 			} else {
 				ret = dag.NewBinaryExpr("or", ret, b)
 			}
+		}
+		if ret == nil {
+			// There are no literals, e.g., since an element isn't
+			// one.  (Returning ret would give a non-nil dag.Expr.)
+			return nil
 		}
 		return ret
 	default:

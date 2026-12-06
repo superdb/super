@@ -1,5 +1,5 @@
-# An option compares with an option, but comparing it with a value of its
-# payload type is an error until it's unwrapped or handled with ??.
+# An option compares with an option or, by its payload, with a value of its
+# payload type.
 
 script: |
   super -o test.bsup -
@@ -7,8 +7,7 @@ script: |
   echo ===
   super -s -c 'from test.bsup | where b==some(1)'
   echo ===
-  # the option isn't handled
-  ! super -s -c 'from test.bsup | where b==1'
+  super -s -c 'from test.bsup | where b==1'
 
 inputs:
   - name: stdin
@@ -23,8 +22,4 @@ outputs:
       ===
       {a:1,b?:1}
       ===
-  - name: stderr
-    data: |
-      option(int64): option value not handled (consider ??) at line 1, column 24:
-      from test.bsup | where b==1
-                             ~~~~
+      {a:1,b?:1}
