@@ -1,0 +1,84 @@
+# An option group key is in the group of a key equal to its payload, as ==
+# compares them, and since SQL has no none, an option's none is in the group
+# of null.
+spq: |
+  select x, count(*) as c
+  from (values {x?:1},{x:1},{x?:none::int64},{x:null})
+  group by x
+  order by x
+
+output: |
+  {x:1,c:2}
+  {x:null,c:2}
+
+---
+
+# A plain none key is too.
+spq: |
+  select case when a = 1 then 1 when a = 2 then null else none end as k, count(*) as c
+  from (values (1),(2),(3)) as t(a)
+  group by k
+  order by k
+
+output: |
+  {k:1,c:1}
+  {k:null,c:2}
+
+---
+
+# The key column's type is the payload type or null.
+spq: |
+  select x + 1 as y
+  from (select x, count(*) as c from (values {x?:1},{x?:none::int64}) group by x)
+  order by y
+
+output: |
+  {y:2}
+  {y:null}
+
+---
+
+# DISTINCT compares each column as GROUP BY does, rather than the row as a
+# whole.
+spq: |
+  select distinct x, y
+  from (values {x?:1,y:'a'},{x:1,y:'a'},{x:1,y?:'a'},{x:1,y:'b'})
+  order by y
+
+output: |
+  {x?:1,y:"a"}
+  {x:1,y:"b"}
+
+---
+
+# A none column is null in the comparison, as in GROUP BY.
+spq: |
+  select distinct x
+  from (values {x?:none::int64},{x:null},{x?:1})
+  | count()
+
+output: |
+  2
+
+---
+
+# A none column is null whichever side of a UNION it's on.
+spq: |
+  select x from (values {x:null})
+  union distinct
+  select x from (values {x?:none::int64})
+  | count()
+
+output: |
+  1
+
+---
+
+spq: |
+  select x from (values {x?:1},{x?:2})
+  union distinct
+  select x from (values {x:1},{x:3})
+  | count()
+
+output: |
+  3

@@ -194,8 +194,9 @@ func (d *dagen) op(op sem.Op) dag.Op {
 		}
 	case *sem.DistinctOp:
 		return &dag.DistinctOp{
-			Kind: "DistinctOp",
-			Expr: d.expr(op.Expr),
+			Kind:  "DistinctOp",
+			Expr:  d.expr(op.Expr),
+			Tuple: op.Tuple,
 		}
 	case *sem.DropOp:
 		return &dag.DropOp{

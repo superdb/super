@@ -130,6 +130,9 @@ type (
 	DistinctOp struct {
 		ast.Node
 		Expr Expr
+		// Tuple is true when Expr is a record expression of a SQL
+		// query's columns, each of which is compared on its own.
+		Tuple bool
 	}
 	DropOp struct {
 		ast.Node
@@ -396,8 +399,9 @@ func CopyOp(op Op) Op {
 		}
 	case *DistinctOp:
 		return &DistinctOp{
-			Node: op.Node,
-			Expr: CopyExpr(op.Expr),
+			Node:  op.Node,
+			Expr:  CopyExpr(op.Expr),
+			Tuple: op.Tuple,
 		}
 	case *DropOp:
 		return &DropOp{
