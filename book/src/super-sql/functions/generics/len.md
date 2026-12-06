@@ -11,6 +11,7 @@ len(val: array|bytes|ip|map|net|null|record|set|string|type) -> int64
 ## Description
 
 The _len_ function returns the length of its argument `val`.
+`length` is an alias for `len`.
 The semantics of this length depend on the value's [type](../../types/intro.md).
 
 For values of each of the supported types listed below, `len` describes the

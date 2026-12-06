@@ -129,6 +129,8 @@
             - [abs](super-sql/functions/math/abs.md)
             - [ceil](super-sql/functions/math/ceil.md)
             - [floor](super-sql/functions/math/floor.md)
+            - [greatest](super-sql/functions/math/greatest.md)
+            - [least](super-sql/functions/math/least.md)
             - [log](super-sql/functions/math/log.md)
             - [pow](super-sql/functions/math/pow.md)
             - [round](super-sql/functions/math/round.md)
