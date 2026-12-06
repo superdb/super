@@ -176,6 +176,31 @@ Functions, etc.
 
 ![Large Block Examples](large-block-examples.png)
 
+### Flags for mdtest-spq examples
+
+Playground examples run as if their input were piped to
+`super -static -s -c <query> -`, both when mdtest tests them and when the
+playground runs them in a reader's browser.  To run an example with other
+`super` flags, add the flags to the info string of its fenced code block,
+e.g.,
+
+````
+```mdtest-spq -dynamic
+````
+
+The flags appear next to the example's **Result** label so readers can see
+how it ran, and the settings panel behind the example's gear button shows all
+of the flags it runs with and lets readers change them.
+
+The supported flags are `-dynamic`, `-S`, `-j`, `-J`, `-f=csv`, `-f=line`,
+`-f=tsv`, and `-superfused` (see `mdtest/spqflags`).  Write `-f=csv` rather
+than `-f csv`, since words in the info string are separated by spaces.
+mdtest rejects other flags and flags that match the defaults.
+
+Prefer examples that work with the default static type checking.  If an
+example needs `-dynamic`, consider whether it could be rewritten so it
+doesn't.
+
 ## llms.txt
 
 `src/llms.txt` is a guide to these docs for LLMs and AI agents, following the

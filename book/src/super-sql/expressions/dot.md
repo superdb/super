@@ -61,7 +61,7 @@ with an index-style reference, e.g., `this["field with spaces"]`.
 
 _Dereference a map, a record, and a record type_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values this.x.y
 # input
@@ -97,7 +97,7 @@ error({message:"no such field 'b'",on:<int64>})
 
 _Reference a field that may be missing_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values a, this?.a ?? 0
 # input

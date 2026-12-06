@@ -60,7 +60,7 @@ cut a,c
 ---
 
 _Missing fields show up as errors_
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 cut a,d
 # input
@@ -72,7 +72,7 @@ cut a,d
 ---
 
 _Non-record values generate errors for fields not present in a non-record `this`_
-```mdtest-spq {data-layout="stacked"}
+```mdtest-spq -dynamic {data-layout="stacked"}
 # spq
 cut a,b
 # input

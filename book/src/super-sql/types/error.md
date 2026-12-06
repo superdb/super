@@ -135,7 +135,7 @@ approach because it lacks first-class errors.
 But SuperSQL has first-class errors so
 a reference to something that does not exist is an error.
 For example,
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values x
 # input
