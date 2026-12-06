@@ -1,0 +1,32 @@
+# Check that a table scan skips frames using its zone maps, loads only
+# the fields the query needs, and keeps sort order.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k -framecap 2 t
+  super db use -q t
+  seq 1 10 | super -c '{k:this,a:f"a{this}",b:this*2}' - | super db load -q -
+  stats() { super -s -c 'values {frames_scanned,frames_skipped_meta_filter,data_bytes_loaded}' -; }
+  super db -s -stats -c 'from t | k==5 | values b' 2>&1 >/dev/null | stats
+  super db -s -stats -c 'from t | k==5 | values this' 2>&1 >/dev/null | stats
+  super db -s -c 'from t | k>=5 and k<=6 | values a'
+  echo ===
+  # The scan of overlapping objects must load the sort key to merge them.
+  super db create -q -orderby k o
+  seq 1 2 7 | super -c '{k:this,a:f"a{this}"}' - | super db load -q -use o -
+  seq 2 2 8 | super -c '{k:this,a:f"a{this}"}' - | super db load -q -use o -
+  super db -s -c 'from o | values a | head 5'
+
+outputs:
+  - name: stdout
+    data: |
+      {frames_scanned:1,frames_skipped_meta_filter:4,data_bytes_loaded:48}
+      {frames_scanned:1,frames_skipped_meta_filter:4,data_bytes_loaded:68}
+      "a5"
+      "a6"
+      ===
+      "a1"
+      "a2"
+      "a3"
+      "a4"
+      "a5"

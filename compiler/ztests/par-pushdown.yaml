@@ -2,7 +2,7 @@ script: |
   super db init -q test
   super db attach -q test
   super db create -q -orderby ts test
-  super db compile -P 3 "from test | x==1" | super -s -c 'unnest body | kind=="ScatterOp" | unnest paths | values this[0].filter.kind' -
+  super db compile -P 3 "from test | x==1" | super -s -c 'unnest body | kind=="ScatterOp" | unnest paths | values this[0].pushdown.data_filter.expr.kind' -
 
 outputs:
   - name: stdout

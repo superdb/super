@@ -95,7 +95,7 @@ func (d *Deleter) nextDeletion() (vio.Puller, error) {
 		}
 		// Use a no-op progress so stats are not inflated.
 		var progress vio.Progress
-		scanner, object, err := newScanner(d.rctx.Context, d.rctx.Sctx, d.table, d.unmarshaler, d.pruner, d.where, &progress, vals[0])
+		scanner, object, err := newScanner(d.rctx.Context, d.rctx.Sctx, d.table, d.unmarshaler, d.pruner, nil, d.where, &progress, vals[0])
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +105,7 @@ func (d *Deleter) nextDeletion() (vio.Puller, error) {
 }
 
 func (d *Deleter) hasDeletes(val super.Value) (bool, error) {
-	scanner, object, err := newScanner(d.rctx.Context, d.rctx.Sctx, d.table, d.unmarshaler, d.pruner, d.where, d.progress, val)
+	scanner, object, err := newScanner(d.rctx.Context, d.rctx.Sctx, d.table, d.unmarshaler, d.pruner, nil, d.where, d.progress, val)
 	if err != nil {
 		return false, err
 	}
