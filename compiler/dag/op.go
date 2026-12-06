@@ -107,6 +107,7 @@ type (
 		RightAlias string `json:"right_alias"`
 		LeftKey    Expr   `json:"left_key"`
 		RightKey   Expr   `json:"right_key"`
+		Tuple      bool   `json:"tuple"`
 	}
 	HeadOp struct {
 		Kind  string `json:"kind" unpack:""`

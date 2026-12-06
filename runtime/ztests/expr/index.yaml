@@ -132,7 +132,9 @@ output: |
 
 ---
 
-# Test map index with option keys and option index values
+# Test map index with option keys and option index values.  An index is
+# compared with the keys as == compares them, so an option index finds a key
+# equal to its payload and an option's none finds a none key.
 spq: val[idx]
 
 input: |
@@ -147,5 +149,7 @@ input: |
 output: |
   "foo"
   "bar"
+  "bar"
+  "foo"
   "foo"
   "foo"

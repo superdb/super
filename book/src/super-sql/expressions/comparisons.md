@@ -85,9 +85,14 @@ types that are coerced to a common type as in SQL.
 * Any value is comparable with `null`.
 * An option is comparable with an option whose payload type is comparable
   with its own: their payloads are compared, and `none` equals only `none`.
-  An option compared with a value that isn't an option is an error until the
-  option is handled, e.g., with `??` or `unwrap`, or the value is wrapped
-  with `some`.
+* With `==` and `!=`, an option is also comparable with a value that isn't
+  an option when its payload type is comparable with the value's type: its
+  payload is compared, and its `none` equals only `none`, so
+  `none::int64 == 1` is false and `none::int64 != 1` is true.  This applies
+  to an operand itself, not to an option in a record, array, set, or map, so
+  `{a?:1} == {a:1}` is an error.  An ordering comparison of an option with a
+  value that isn't an option is an error until the option is handled, e.g.,
+  with `??` or `unwrap`, or the value is wrapped with `some`.
 
 For values of type [bool](../types/bool.md), `false` is less than `true`.
 
@@ -237,6 +242,36 @@ values {x:1},{x:"foo"}
 # expected output
 {narrowed:true,compared:true}
 {narrowed:false,compared:false}
+```
+
+---
+
+_An option compared with a value that isn't an option_
+
+```mdtest-spq
+# spq
+values {input:this, eq:x==1, ne:x!=1}
+# input
+{x?:1}
+{x?:none::int64}
+# expected output
+{input:{x?:1},eq:true,ne:false}
+{input:{x?:none::int64},eq:false,ne:true}
+```
+
+---
+
+_An option ordered against a value that isn't an option is an error_
+
+```mdtest-spq fails
+# spq
+values {x?:1},{x?:none::int64} | values x < 2
+# input
+
+# expected output
+option(int64): option value not handled (consider ??) at line 1, column 41:
+values {x?:1},{x?:none::int64} | values x < 2
+                                        ~~~~~
 ```
 
 ---

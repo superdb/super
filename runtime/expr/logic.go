@@ -227,13 +227,36 @@ func (i *In) Eval(this vector.Any) vector.Any {
 }
 
 func (i *In) eval(vecs ...vector.Any) vector.Any {
+	if vecs[0].Kind() == vector.KindOption {
+		// An option is compared by its payload as == compares it, so a
+		// some is in a value holding its payload and an option none is
+		// in one holding a none.
+		lhs := vector.UnderOption(vecs[0]).Any
+		return vector.Apply(vector.ApplyRipUnions, i.evalPayload, lhs, vecs[1])
+	}
 	if vec, ok := CatchFirst(i.sctx, CatchAll, vecs, "'in' operator"); ok {
 		return vec
 	}
-	if rtyp := vecs[1].Type(); !i.isContainable(vecs[0].Type(), rtyp) {
-		return vector.NewStringError(i.sctx, coerce.InMismatch(rtyp), vecs[0].Len())
+	return i.evalCaught(vecs[0], vecs[1])
+}
+
+// evalPayload is eval for the payload of an option, which is a none (but
+// not an unhandled one) for an option none.
+func (i *In) evalPayload(vecs ...vector.Any) vector.Any {
+	if vecs[0].Kind() != vector.KindNone {
+		return i.eval(vecs...)
 	}
-	return i.pw.Eval(vecs[0], vecs[1])
+	if vec, ok := CatchFirst(i.sctx, CatchAll, vecs[1:], "'in' operator"); ok {
+		return vec
+	}
+	return i.evalCaught(vecs[0], vecs[1])
+}
+
+func (i *In) evalCaught(lhs, rhs vector.Any) vector.Any {
+	if rtyp := rhs.Type(); !i.isContainable(lhs.Type(), rtyp) {
+		return vector.NewStringError(i.sctx, coerce.InMismatch(rtyp), lhs.Len())
+	}
+	return i.pw.Eval(lhs, rhs)
 }
 
 func (i *In) isContainable(a, b super.Type) bool {

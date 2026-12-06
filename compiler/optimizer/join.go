@@ -101,12 +101,14 @@ func replaceJoinWithHashJoin(seq dag.Seq) {
 			rights = append(rights, right)
 		}
 		var left, right dag.Expr
+		var tuple bool
 		if len(lefts) == 1 {
 			left, right = lefts[0], rights[0]
 		} else {
 			// XXX Perhaps we should merge record expressions?
 			left = buildTuple(lefts)
 			right = buildTuple(rights)
+			tuple = true
 		}
 		style := j.Style
 		if style == "cross" {
@@ -119,6 +121,7 @@ func replaceJoinWithHashJoin(seq dag.Seq) {
 			RightAlias: j.RightAlias,
 			LeftKey:    left,
 			RightKey:   right,
+			Tuple:      tuple,
 		}
 	})
 }

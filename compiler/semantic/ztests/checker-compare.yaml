@@ -149,13 +149,14 @@ output: |
 
 ---
 
-# An option must be handled before it's compared.
-spq: values {r:{x?:"a"}} | values r.x=="a"
+# An equality operator compares an option with a value that isn't an option
+# by its payload.
+spq: values {r:{x?:"a"}} | values r.x=="a", r.x!="a", r.x=="b"
 
-error: |
-  option(string): option value not handled (consider ??) at line 1, column 30:
-  values {r:{x?:"a"}} | values r.x=="a"
-                               ~~~~~~~~
+output: |
+  true
+  false
+  false
 
 ---
 
@@ -172,10 +173,11 @@ output: |
 
 ---
 
+# The payload of an option must be comparable with the other operand.
 spq: values {a:1} | where some(a)=="x"
 
 error: |
-  option(int64): option value not handled (consider ??) at line 1, column 22:
+  type mismatch: option(int64) == string at line 1, column 22:
   values {a:1} | where some(a)=="x"
                        ~~~~~~~~~~~~
 
@@ -214,13 +216,13 @@ output: |
 
 ---
 
-# A named none isn't null, so an option compared with it is still an error.
-spq: type n=none values some(1) == none::n
+# A named none isn't null, so an option compared with it is compared by its
+# payload, and only an option's none equals it.
+spq: type n=none values some(1) == none::n, none::int64 == none::n
 
-error: |
-  option(int64): option value not handled (consider ??) at line 1, column 20:
-  type n=none values some(1) == none::n
-                     ~~~~~~~~~~~~~~~~~~
+output: |
+  false
+  true
 
 ---
 
@@ -233,8 +235,8 @@ output: |
 
 ---
 
-# An option ordered against a value that isn't an option is an error, as for
-# equality.
+# An option ordered against a value that isn't an option is an error, unlike
+# for equality.
 spq: values some(1) < 2
 
 error: |
@@ -259,9 +261,9 @@ output: |
 ---
 
 # The operands of not in are checked like those of in.
-spq: values some(1) not in [1]
+spq: values some(1) not in ["a"]
 
 error: |
-  option(int64): none not handled (consider ?? or ?.) at line 1, column 8:
-  values some(1) not in [1]
+  left-hand side of in operator not compatible with array type at line 1, column 8:
+  values some(1) not in ["a"]
          ~~~~~~~

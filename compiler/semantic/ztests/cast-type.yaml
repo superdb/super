@@ -105,12 +105,12 @@ output: |
 ---
 
 # A value that may be none is cast to that type or its option's none.
-spq: values "1", "a" | values ok(this::int64)::string | values this == "1"
+spq: values "1", "a" | values ok(this::int64)::string | values this < "1"
 
 error: |
   string|option(string): option value not handled (consider ??) at line 1, column 59:
-  values "1", "a" | values ok(this::int64)::string | values this == "1"
-                                                            ~~~~~~~~~~~
+  values "1", "a" | values ok(this::int64)::string | values this < "1"
+                                                            ~~~~~~~~~~
 
 ---
 

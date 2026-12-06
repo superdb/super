@@ -27,6 +27,9 @@ In this first form, the expression `<expr>` is evaluated for each input value
 and its result is
 compared with all of the case values, which must be distinct, compile-time constant
 expressions.  The value is propagated to the matching branch.
+As with [`==`](../expressions/comparisons.md), an option and a case that isn't
+an option match when the option's payload matches the case, and vice versa, and
+a `none` matches only a `none` case (e.g., `case none` or `case none::int64`).
 
 In the second form, each case is evaluated for each input value
 in the order that the cases appear.
