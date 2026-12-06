@@ -67,7 +67,15 @@ func (d *DotExpr) eval(vecs ...vector.Any) vector.Any {
 	case *vector.Null:
 		return vec
 	case *vector.Const:
-		return vector.NewConst(d.eval(vec.Any), vec.Len())
+		out := d.eval(vec.Any)
+		switch out.(type) {
+		case *vector.View, *vector.Dynamic, *vector.Union, *vector.Const:
+			// A constant's value must be a flat, single-value
+			// vector, e.g., not the view of a map lookup or the
+			// dynamic of a union-valued map's values.
+			return vector.Pick(out, make([]uint32, vec.Len()))
+		}
+		return vector.NewConst(out, vec.Len())
 	case *vector.Missing:
 		if d.noneish {
 			return vec
@@ -123,7 +131,16 @@ func (d *DotExpr) eval(vecs ...vector.Any) vector.Any {
 		return d.derefTypeValue(vec)
 	case *vector.Map:
 		keyVec := vector.NewConstString(d.key, vec.Len())
-		return indexMap(d.mapKeyEq, vec, keyVec)
+		if super.TypeUnder(vec.Typ.KeyType) != super.TypeString {
+			return indexMap(d.mapKeyEq, vec, keyVec)
+		}
+		// A key that isn't in a map with string keys is handled like a
+		// field that isn't in a record.
+		vals, absent := lookupMap(d.mapKeyEq, vec, keyVec)
+		if len(absent) > 0 {
+			return vector.Combine(vals, absent, d.missing(vector.Pick(vec, absent)))
+		}
+		return vals
 	case *vector.View:
 		return vector.Pick(d.eval(vec.Any), vec.Index)
 	case *vector.Error:
