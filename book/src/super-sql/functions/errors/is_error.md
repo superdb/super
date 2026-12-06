@@ -11,7 +11,7 @@ is_error(val: any) -> bool
 ## Description
 
 The `is_error` function returns true if its argument's type is an error.
-`is_error(v)` is shorthand for `kind(v)=="error"`,
+`is_error(v)` is shorthand for `kind(v)=="error"`.
 
 ## Examples
 

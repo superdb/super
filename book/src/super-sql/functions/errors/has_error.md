@@ -38,3 +38,18 @@ a.x := a.y + 1 | values has_error(this)
 # expected output
 true
 ```
+
+---
+
+_An error inside an array_
+
+```mdtest-spq
+# spq
+values {in:this, has_error:has_error(this)}
+# input
+[1,2]
+[1,error("oops")]
+# expected output
+{in:[1,2],has_error:false}
+{in:[1,error("oops")],has_error:true}
+```
