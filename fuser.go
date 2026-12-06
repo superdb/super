@@ -26,6 +26,8 @@ type Fuser struct {
 	subtypes map[Type]struct{}
 	// ordered caches super with ordered record fields.
 	ordered Type
+	// fusedType caches FusedType's result.
+	fusedType Type
 	// fused and merged memoize fuse and merge by the IDs of their operands.
 	fused  map[uint64]Type
 	merged map[uint64]Type
@@ -51,6 +53,13 @@ func (f *Fuser) SuperType() Type {
 }
 
 func (f *Fuser) FusedType() Type {
+	// FusedType merges every subtype into the super type so cache its
+	// result, since callers like the superfuse operator call it for every
+	// vector they upcast, which is otherwise quadratic in the number of
+	// subtypes.
+	if f.fusedType != nil {
+		return f.fusedType
+	}
 	sup := f.SuperType()
 	for sub := range f.subtypes {
 		sup = f.merge(sup, sub)
@@ -60,6 +69,7 @@ func (f *Fuser) FusedType() Type {
 	if sup != nil {
 		sup = f.sctx.AnyToSuper(sup)
 	}
+	f.fusedType = sup
 	return sup
 }
 
@@ -69,6 +79,7 @@ func (f *Fuser) Fuse(t Type) {
 	}
 	f.subtypes[t] = struct{}{}
 	f.ordered = nil
+	f.fusedType = nil
 	t = f.normalize(t)
 	if f.super == nil {
 		f.super = t
