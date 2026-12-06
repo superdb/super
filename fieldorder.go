@@ -33,9 +33,11 @@ type fieldOrderer struct {
 	memo  map[Type]Type
 }
 
-// fieldVotes holds the pairwise margins of the fields of a record type.
+// fieldVotes holds the field orders of the fused record types for a record
+// type of the supertype, where each order is a list of indexes of the
+// supertype's fields.
 type fieldVotes struct {
-	margins [][]int32
+	orders [][]int
 }
 
 func (o *fieldOrderer) vote(super, sub Type) {
@@ -107,25 +109,16 @@ func (o *fieldOrderer) vote(super, sub Type) {
 func (o *fieldOrderer) voteRecord(super, sub *TypeRecord) {
 	v, ok := o.votes[super]
 	if !ok {
-		n := len(super.Fields)
-		v = &fieldVotes{margins: make([][]int32, n)}
-		for i := range v.margins {
-			v.margins[i] = make([]int32, n)
-		}
+		v = &fieldVotes{}
 		o.votes[super] = v
 	}
-	cols := make([]int, 0, len(sub.Fields))
+	order := make([]int, 0, len(sub.Fields))
 	for _, field := range sub.Fields {
 		if k, ok := super.IndexOfField(field.Name); ok {
-			cols = append(cols, k)
+			order = append(order, k)
 		}
 	}
-	for i, x := range cols {
-		for _, y := range cols[i+1:] {
-			v.margins[x][y]++
-			v.margins[y][x]--
-		}
-	}
+	v.orders = append(v.orders, order)
 }
 
 // reorder returns typ with the fields of its record types ordered by the
@@ -180,12 +173,23 @@ func (o *fieldOrderer) reorder(typ Type) Type {
 // field that has already been taken.
 func (v *fieldVotes) rank(fields []Field) []Field {
 	n := len(fields)
+	if out, ok := v.chain(n); ok {
+		return permute(fields, out)
+	}
+	return v.rankByMargins(fields)
+}
+
+// rankByMargins is rank computed from the pairwise margins, which takes time
+// and space quadratic in the number of fields.
+func (v *fieldVotes) rankByMargins(fields []Field) []Field {
+	n := len(fields)
+	margins := v.margins(n)
 	copeland := make([]int, n)
 	net := make([]int, n)
 	// beaten[i] is the number of remaining fields that beat field i.
 	beaten := make([]int, n)
 	for i := range n {
-		for j, margin := range v.margins[i] {
+		for j, margin := range margins[i] {
 			if j == i {
 				continue
 			}
@@ -224,7 +228,7 @@ func (v *fieldVotes) rank(fields []Field) []Field {
 		taken[best] = true
 		out = append(out, fields[best])
 		// Remove best from the scores of the remaining fields.
-		for j, margin := range v.margins[best] {
+		for j, margin := range margins[best] {
 			if taken[j] {
 				continue
 			}
@@ -237,6 +241,79 @@ func (v *fieldVotes) rank(fields []Field) []Field {
 			}
 			net[j] += int(margin)
 		}
+	}
+	return out
+}
+
+// chain returns the field order that rank would compute, in linear time, when
+// the fused field orders agree and together determine a single order, i.e.,
+// when the graph whose edges join adjacent fields of each order is acyclic
+// and has a unique topological order (e.g., when there is a single fused
+// record type or the fused types share their fields in the same order).
+// Then the majority relation agrees with that order, and each field is beaten
+// by its predecessor, so at each step of rank the first remaining field is
+// the only one no remaining field beats.  Otherwise, chain returns false.
+func (v *fieldVotes) chain(n int) ([]int, bool) {
+	succs := make([][]int, n)
+	indegree := make([]int, n)
+	for _, order := range v.orders {
+		for k := 1; k < len(order); k++ {
+			succs[order[k-1]] = append(succs[order[k-1]], order[k])
+			indegree[order[k]]++
+		}
+	}
+	// Kahn's algorithm where the order is unique only if there is a single
+	// field ready at each step.
+	ready := -1
+	for i := range n {
+		if indegree[i] == 0 {
+			if ready >= 0 {
+				return nil, false
+			}
+			ready = i
+		}
+	}
+	out := make([]int, 0, n)
+	for ready >= 0 {
+		x := ready
+		ready = -1
+		out = append(out, x)
+		for _, y := range succs[x] {
+			if indegree[y]--; indegree[y] == 0 {
+				if ready >= 0 {
+					return nil, false
+				}
+				ready = y
+			}
+		}
+	}
+	// A cycle leaves fields out.
+	return out, len(out) == n
+}
+
+// margins returns the pairwise margins of the fields, where margins[x][y] is
+// the number of orders in which x precedes y minus the number in which y
+// precedes x.
+func (v *fieldVotes) margins(n int) [][]int32 {
+	margins := make([][]int32, n)
+	for i := range margins {
+		margins[i] = make([]int32, n)
+	}
+	for _, order := range v.orders {
+		for i, x := range order {
+			for _, y := range order[i+1:] {
+				margins[x][y]++
+				margins[y][x]--
+			}
+		}
+	}
+	return margins
+}
+
+func permute(fields []Field, order []int) []Field {
+	out := make([]Field, len(order))
+	for k, i := range order {
+		out[k] = fields[i]
 	}
 	return out
 }
