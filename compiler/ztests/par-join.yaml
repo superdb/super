@@ -16,9 +16,15 @@ outputs:
           | scatter
             (
               seqscan ...
+                  data-filter project [] (
+                    true
+                  )
             )
             (
               seqscan ...
+                  data-filter project [] (
+                    true
+                  )
             )
           | merge ts asc nulls last
         )
@@ -28,9 +34,15 @@ outputs:
           | scatter
             (
               seqscan ...
+                  data-filter project [] (
+                    true
+                  )
             )
             (
               seqscan ...
+                  data-filter project [] (
+                    true
+                  )
             )
           | merge ts asc nulls last
         )

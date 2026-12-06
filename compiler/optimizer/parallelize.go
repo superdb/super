@@ -103,7 +103,7 @@ func (o *Optimizer) parallelizeFileScan(seq dag.Seq, replicas int) (dag.Seq, err
 
 func (o *Optimizer) parallelizeSeqScan(seq dag.Seq, replicas int) (dag.Seq, error) {
 	scan := seq[0].(*dag.SeqScan)
-	if len(seq) == 1 && scan.Filter == nil {
+	if len(seq) == 1 && scan.Pushdown.DataFilter == nil {
 		// We don't try to parallelize the path if it's simply scanning and does no
 		// other work.  We might want to revisit this down the road if
 		// the system would benefit for parallel reading and merging.

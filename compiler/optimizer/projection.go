@@ -12,35 +12,39 @@ func setProjections(table demandTable) {
 	for op, downstream := range table {
 		switch op := op.(type) {
 		case *dag.FileScan:
-			if mf := op.Pushdown.MetaFilter; mf != nil {
-				mf.HasProjection = true
-				mf.Projection = demand.Fields(demand.WithoutTypes(demandForExpr(mf.Expr)))
-			}
-			if df := op.Pushdown.DataFilter; df != nil {
-				// The filters don't use projections with assertions.
-				exprDemand := demand.WithoutAsserts(demandForExpr(df.Expr))
-				if demand.IsAll(exprDemand) {
-					// If the predicate wants to look at the entire this, then it is a candidate
-					// for search.  We don't check for sure if it is and let the compiler do
-					// that later, but this dataflow analysis here lets us put the candidate
-					// in place.
-					op.Pushdown.SearchFilter = &dag.ScanFilter{Expr: df.Expr}
-				} else {
-					df.HasProjection = true
-					df.Projection = demand.Fields(exprDemand)
-					df.TypeProjection = demand.TypeFields(exprDemand)
-				}
-			}
-			op.Pushdown.HasProjection = !demand.IsAll(downstream)
-			op.Pushdown.Projection = demand.Fields(downstream)
-			op.Pushdown.TypeProjection = demand.TypeFields(downstream)
-			op.Pushdown.AssertProjection = field.FlattenAsserts(demand.AssertProjection(downstream))
+			setPushdownProjections(&op.Pushdown, downstream)
 		case *dag.SeqScan:
-			d := demand.Union(downstream, demandForExpr(op.Filter))
-			d = demand.Union(d, demandForExpr(op.KeyPruner))
-			op.Fields = demand.Fields(demand.WithoutTypes(d))
+			setPushdownProjections(&op.Pushdown, downstream)
 		}
 	}
+}
+
+// setPushdownProjections sets the projections of p and its filters given
+// the demand downstream of the scan.
+func setPushdownProjections(p *dag.Pushdown, downstream demand.Demand) {
+	if mf := p.MetaFilter; mf != nil {
+		mf.HasProjection = true
+		mf.Projection = demand.Fields(demand.WithoutTypes(demandForExpr(mf.Expr)))
+	}
+	if df := p.DataFilter; df != nil {
+		// The filters don't use projections with assertions.
+		exprDemand := demand.WithoutAsserts(demandForExpr(df.Expr))
+		if demand.IsAll(exprDemand) {
+			// If the predicate wants to look at the entire this, then it is a candidate
+			// for search.  We don't check for sure if it is and let the compiler do
+			// that later, but this dataflow analysis here lets us put the candidate
+			// in place.
+			p.SearchFilter = &dag.ScanFilter{Expr: df.Expr}
+		} else {
+			df.HasProjection = true
+			df.Projection = demand.Fields(exprDemand)
+			df.TypeProjection = demand.TypeFields(exprDemand)
+		}
+	}
+	p.HasProjection = !demand.IsAll(downstream)
+	p.Projection = demand.Fields(downstream)
+	p.TypeProjection = demand.TypeFields(downstream)
+	p.AssertProjection = field.FlattenAsserts(demand.AssertProjection(downstream))
 }
 
 // demandForExpr returns the demand of expr on its input.

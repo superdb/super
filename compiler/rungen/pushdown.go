@@ -25,10 +25,16 @@ type dagFilter struct {
 
 var _ vio.Pushdown = (*pushdown)(nil)
 
+// The filter methods compile a fresh evaluator for each call since scanners
+// may cache state in them.  Scanners may call them concurrently at run time
+// so they lock the builder.
+
 func (p *pushdown) DataFilter() (*vio.Filter, error) {
 	if p.dataFilter == nil {
 		return nil, nil
 	}
+	p.builder.mu.Lock()
+	defer p.builder.mu.Unlock()
 	e, err := p.builder.compileVamExpr(p.dataFilter.expr)
 	if err != nil {
 		return nil, err
@@ -40,6 +46,8 @@ func (p *pushdown) SearchFilter() (vio.SearchEvaluator, error) {
 	if p.searchFilter == nil {
 		return nil, nil
 	}
+	p.builder.mu.Lock()
+	defer p.builder.mu.Unlock()
 	return CompileSearch(p.builder.sctx(), p.searchFilter.expr)
 }
 
@@ -47,6 +55,8 @@ func (p *pushdown) MetaFilter() (*vio.Filter, error) {
 	if p.metaFilter == nil {
 		return nil, nil
 	}
+	p.builder.mu.Lock()
+	defer p.builder.mu.Unlock()
 	e, err := p.builder.compileVamExpr(p.metaFilter.expr)
 	if err != nil {
 		return nil, err
@@ -60,6 +70,28 @@ func (p *pushdown) Projection() field.Projection {
 
 func (p *pushdown) Unordered() bool {
 	return p.unordered
+}
+
+// compilePushdown returns the vio.Pushdown for p.
+func (b *Builder) compilePushdown(p *dag.Pushdown) (*pushdown, error) {
+	var metaFilter *dagFilter
+	if mf := p.MetaFilter; mf != nil {
+		metaFilter = &dagFilter{field.NewProjectionMaybe(mf.HasProjection, mf.Projection, mf.TypeProjection, nil), mf.Expr}
+	}
+	var dataFilter *dagFilter
+	if df := p.DataFilter; df != nil {
+		dataFilter = &dagFilter{field.NewProjectionMaybe(df.HasProjection, df.Projection, df.TypeProjection, nil), df.Expr}
+	}
+	var searchFilter *dagFilter
+	if sf := p.SearchFilter; sf != nil {
+		searchFilter = &dagFilter{nil, sf.Expr}
+	}
+	asserts, err := b.resolveAsserts(p.AssertProjection)
+	if err != nil {
+		return nil, err
+	}
+	projection := field.NewProjectionMaybe(p.HasProjection, p.Projection, p.TypeProjection, asserts)
+	return b.newPushdown(projection, metaFilter, searchFilter, dataFilter, p.Unordered), nil
 }
 
 // resolveAsserts returns the Projection for asserts with the DAG type ID of
