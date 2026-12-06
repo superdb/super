@@ -197,7 +197,12 @@ func (a *demandAnalyzer) demandForSimpleOp(op dag.Op, downstream demand.Demand) 
 	case *dag.RobotScan:
 		return demand.Union(a.demandForExpr(op.Expr), a.demandForExpr(op.Method), a.demandForExpr(op.Headers), a.demandForExpr(op.Body))
 	case *dag.SeqScan:
-		a.demandForExpr(op.Filter)
+		if mf := op.Pushdown.MetaFilter; mf != nil {
+			a.demandForExpr(mf.Expr)
+		}
+		if df := op.Pushdown.DataFilter; df != nil {
+			a.demandForExpr(df.Expr)
+		}
 		a.demandForExpr(op.KeyPruner)
 		return demand.None()
 	case *dag.SlicerOp:
