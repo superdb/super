@@ -94,7 +94,7 @@ values {...this, c:3}
 ---
 
 _Missing fields show up as errors_
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 put d:=e
 # input

@@ -64,7 +64,7 @@ superfuse
 ---
 
 _Fuse two records_
-```mdtest-spq superfused
+```mdtest-spq -superfused
 # spq
 superfuse
 # input
@@ -78,7 +78,7 @@ superfuse
 ---
 
 _Fuse records with type variation_
-```mdtest-spq superfused
+```mdtest-spq -superfused
 # spq
 superfuse
 # input
@@ -92,7 +92,7 @@ superfuse
 ---
 
 _Fuse records with complex type variation_
-```mdtest-spq superfused {data-layout="stacked"}
+```mdtest-spq -superfused {data-layout="stacked"}
 # spq
 superfuse
 # input

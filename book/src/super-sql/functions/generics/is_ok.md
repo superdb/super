@@ -33,7 +33,7 @@ switch
 
 ---
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values {yes:is_ok(foo),no:is_ok(bar)}
 # input
@@ -55,7 +55,7 @@ values {yes: foo[1].is_ok(),no:foo[4].is_ok()}
 
 ---
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values {yes:foo.bar.is_ok(),no:foo.baz.is_ok()}
 # input
@@ -66,7 +66,7 @@ values {yes:foo.bar.is_ok(),no:foo.baz.is_ok()}
 
 ---
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values {yes:is_ok(foo+1),no:is_ok(bar+1)}
 # input
@@ -77,7 +77,7 @@ values {yes:is_ok(foo+1),no:is_ok(bar+1)}
 
 ---
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values bar.is_ok()
 # input

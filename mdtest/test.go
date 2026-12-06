@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/pmezard/go-difflib/difflib"
+	"github.com/superdb/super/mdtest/spqflags"
 	"github.com/superdb/super/ztest"
 )
 
@@ -23,9 +24,9 @@ type Test struct {
 	GoExample string
 
 	// For SPQ tests
-	Input      string
-	SPQ        string
-	Superfused bool // If true do not defuse output
+	Input string
+	SPQ   string
+	Flags []string // Flags from the info string (see package spqflags)
 }
 
 // Run runs t, returning nil on success.  If t.GoExample is empty, Run runs the
@@ -37,10 +38,13 @@ func (t *Test) Run(dir string) error {
 	}
 	var c *exec.Cmd
 	if t.SPQ != "" {
-		c = exec.Command("super", "-i=auto", "-s", "-c", t.SPQ)
-		if t.Superfused {
-			c.Args = append(c.Args, "-superfused")
+		flags, err := spqflags.Args(t.Flags)
+		if err != nil {
+			return err
 		}
+		c = exec.Command("super", "-i=auto")
+		c.Args = append(c.Args, flags...)
+		c.Args = append(c.Args, "-c", t.SPQ)
 		if s := t.Input; strings.TrimSpace(s) != "" {
 			c.Args = append(c.Args, "-")
 			c.Stdin = strings.NewReader(s)

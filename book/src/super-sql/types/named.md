@@ -59,12 +59,7 @@ type foo=int64
 
 _Emit a type name defined in the input data_
 
-> [!NOTE]
-> This query doesn't work properly yet as a recent change to SuperSQL requires
-> compile-time types and the input is not yet being scanned in the playground
-> examples to compute those types.
-
-```mdtest-spq-skip
+```mdtest-spq
 # spq
 values <foo>
 # input

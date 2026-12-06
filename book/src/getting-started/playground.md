@@ -8,7 +8,8 @@ echo <values> | super -c <query> -
 ```
 But you can also experiment with SuperDB using the browser-embedded
 playground.  The SuperDB code has been compiled to WebAssembly
-and executes a `super -c <query> -` command like this:
+and runs each query much like a `super -c <query> -` command
+(see [Settings](#settings) for the difference):
 ```mdtest-spq
 # spq
 SELECT upper(message) AS out
@@ -36,6 +37,48 @@ id,message
 1,"Goodbye"
 ```
 `super` will detect this as CSV and you will get the same result.
+
+## Settings
+
+The playground runs each example as if its input were piped to `super`, with
+one difference: the input is statically type checked, as with the `-static`
+flag.  At the shell, input on standard input is dynamically typed by default,
+because static type checking must read all of the input before the query
+starts (see [type checking of inputs](../command/input.md#type-checking)).
+Playground inputs are small enough that this costs nothing, so the
+playground checks them statically, just as `super` does for a SUP file.
+
+For example, a reference to a field that no input value has is a
+compile-time error:
+```mdtest-spq fails
+# spq
+where x==1
+# input
+{a:1}
+{b:"foo"}
+{a:10.0.0.1,b:"bar"}
+# expected output
+no such field "x" at line 1, column 7:
+where x==1
+      ~
+```
+When an example runs with flags other than the defaults, they appear next to
+its RESULT label.  Here, `-dynamic` turns off static type checking, so the
+same query runs and simply finds no matching values:
+```mdtest-spq -dynamic
+# spq
+where x==1
+# input
+{a:1}
+{b:"foo"}
+{a:10.0.0.1,b:"bar"}
+# expected output
+```
+Point at the RESULT panel of an example and click its gear button to see all
+of the flags it runs with, including the default `-static` and `-s`
+(line-oriented [SUP](../formats/sup.md) output).  You can change them there,
+e.g., to switch the type checking or to see the result in another output
+format, and **Reset** returns to the example's own flags.
 
 ## Examples
 

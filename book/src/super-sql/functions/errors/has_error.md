@@ -30,7 +30,7 @@ false
 
 ---
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 a.x := a.y + 1 | values has_error(this)
 # input
