@@ -87,6 +87,11 @@ generally more efficient than scans in the opposite order.
 Values that lack the sort key are treated as having a null key and
 can't benefit from range scans.  A table without a sort key is unsorted.
 
+A table may also have secondary sort keys, which order the values whose
+primary keys are equal, e.g., `ORDER BY host, ts DESC`.  Only the primary key
+is used to skip objects.  The order of values whose sort keys are all equal
+is undefined.
+
 ## Branches and Commits
 
 A database follows a model loosely based on [Git](https://git-scm.com/):

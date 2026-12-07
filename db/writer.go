@@ -15,8 +15,6 @@ import (
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/runtime/expr"
-	samexpr "github.com/superdb/super/runtime/sam/expr"
-	"github.com/superdb/super/sbuf"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vbuild"
 	"github.com/superdb/super/vector/vio"
@@ -206,57 +204,31 @@ func (s *ImportStats) Copy() ImportStats {
 	}
 }
 
-func ImportComparator(sctx *super.Context, table *Table) *samexpr.Comparator {
-	var exprs []samexpr.SortExpr
+// SortComparator returns a comparator for the table's sort order.  The order of
+// values with equal sort keys is undefined.
+func SortComparator(sctx *super.Context, table *Table) *expr.Comparator {
+	var exprs []expr.SortExpr
 	for _, s := range table.SortKeys {
-		exprs = append(exprs, samexpr.NewSortExpr(samexpr.NewDottedExpr(sctx, s.Path), s.Order, s.Order.NullsMax(true)))
+		exprs = append(exprs, expr.NewSortExpr(newSortKeyExpr(sctx, s.Path), s.Order, s.Order.NullsMax(true)))
 	}
-	var o order.Which
-	if sortKey, ok := table.SortKeys.Primary(); ok {
-		o = sortKey.Order
-	}
-	// valueAsBytes establishes a total order.
-	exprs = append(exprs, samexpr.NewSortExpr(&valueAsBytes{}, o, o.NullsMax(true)))
-	return samexpr.NewComparator(exprs...)
+	return expr.NewComparator(exprs...)
 }
 
-type valueAsBytes struct{}
-
-func (v *valueAsBytes) Eval(val super.Value) super.Value {
-	return super.NewBytes(val.Bytes())
-}
-
+// sort returns vec in the table's sort order and the first and last values of
+// its primary sort key in that order.
 func (w *Writer) sort(vec vector.Any) (vector.Any, super.Value, super.Value) {
-	if vec, minVal, maxVal := w.fastSort(vec); vec != nil {
-		return vec, minVal, maxVal
+	if vec, first, last := w.fastSort(vec); vec != nil {
+		return vec, first, last
 	}
-	c := ImportComparator(w.sctx, w.table)
-	sortKey, ok := w.table.SortKeys.Primary()
-	if !ok {
-		panic(w.table)
-	}
-	primaryKey := samexpr.NewDottedExpr(w.sctx, sortKey.Path)
-	reader := c.SortStableReader(sbuf.Materialize(vec).Values())
-	out := vector.NewDynamicValueBuilder()
-	var minVal, maxVal super.Value
-	first := true
-	for {
-		val, err := reader.Read()
-		if err != nil {
-			panic(err)
-		}
-		if val == nil {
-			return out.Build(w.sctx), minVal, maxVal
-		}
-		if first {
-			first = false
-			minVal = primaryKey.Eval(*val)
-			minVal = minVal.MissingAsNull()
-		}
-		maxVal = primaryKey.Eval(*val)
-		maxVal = maxVal.MissingAsNull()
-		out.Write(*val)
-	}
+	c := SortComparator(w.sctx, w.table)
+	keys := c.Eval(vec)
+	index := span(0, vec.Len())
+	slices.SortStableFunc(index, func(a, b uint32) int {
+		return c.Compare(keys, a, keys, b)
+	})
+	first := keys.Value(0, index[0])
+	last := keys.Value(0, index[len(index)-1])
+	return vector.Pick(vec, index), first.MissingAsNull(), last.MissingAsNull()
 }
 
 func (w *Writer) fastSort(vec vector.Any) (vector.Any, super.Value, super.Value) {
@@ -446,6 +418,13 @@ func (w *Writer) fastSortWithKey(vec, key vector.Any, o order.Which) (vector.Any
 }
 
 func (w *Writer) deref(vec vector.Any, path field.Path) vector.Any {
-	e := expr.NewDottedExpr(w.sctx, path.Chain())
-	return e.Eval(vec)
+	return newSortKeyExpr(w.sctx, path).Eval(vec)
+}
+
+// newSortKeyExpr returns an evaluator for a sort key of a table.  The key of
+// a value without the key's path is missing, so it sorts and is recorded in
+// an object's key range as null, as when tables were written with row-based
+// expressions.
+func newSortKeyExpr(sctx *super.Context, path field.Path) expr.Evaluator {
+	return expr.NewMissingIfError(expr.NewDottedExpr(sctx, path.Chain()))
 }

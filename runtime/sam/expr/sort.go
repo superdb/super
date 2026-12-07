@@ -124,6 +124,12 @@ func (c *Comparator) Compare(a, b super.Value) int {
 	return 0
 }
 
+// CompareValues compares a and b as a Comparator does for a sort expression
+// whose value is the whole value and with nulls ordered according to nullsMax.
+func CompareValues(a, b super.Value, nullsMax bool) int {
+	return compareValues(a, b, nullsMax)
+}
+
 func compareValues(a, b super.Value, nullsMax bool) int {
 	a = a.Under()
 	b = b.Under()

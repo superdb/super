@@ -3,6 +3,7 @@ package op
 import (
 	"bytes"
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"uuid"
@@ -51,6 +52,12 @@ func tableOrder(p *db.Table) order.Which {
 }
 
 func NewListerFromObjects(ctx context.Context, sctx *super.Context, table *db.Table, objects []*data.Object, pruner expr.Evaluator) *Lister {
+	// Order the objects by ID, which orders them by when they were written,
+	// so the scan is deterministic.  Then, if the table is sorted, order them
+	// by key range, keeping write order for equal ranges.
+	slices.SortFunc(objects, func(a, b *data.Object) int {
+		return bytes.Compare(a.ID[:], b.ID[:])
+	})
 	if sortKey, ok := table.SortKeys.Primary(); ok {
 		sortObjects(objects, sortKey.Order)
 	}
@@ -107,9 +114,7 @@ func sortObjects(objects []*data.Object, o order.Which) {
 		if bytes.Equal(aTo.Bytes(), bTo.Bytes()) {
 			// If the sort keys are equal for both the first and last values
 			// in the object, we return false here so that the stable sort preserves
-			// the commit order of the objects in the log. XXX we might want to
-			// simply sort by commit timestamp for a more robust API that does not
-			// presume commit-order in the object snapshot.
+			// the write order of the objects.
 			return false
 		}
 		return cmp(aTo, bTo) < 0
