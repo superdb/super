@@ -146,12 +146,23 @@ func indexRecord(sctx *super.Context, vec, indexVec vector.Any, base1 bool) vect
 }
 
 // indexMap looks up indexVec in map vec, comparing keys with keyEq, a lenient
-// == comparison.
+// == comparison.  The result for a key that isn't in the map is none.
 func indexMap(keyEq *Compare, vec, indexVec vector.Any) vector.Any {
-	// XXX At some point we'll want to optimize having a const indexVec.
 	if _, ok := indexVec.(*vector.Error); ok {
 		return indexVec
 	}
+	vals, absent := lookupMap(keyEq, vec, indexVec)
+	if len(absent) > 0 {
+		return vector.Combine(vals, absent, vector.NewNone(uint32(len(absent))))
+	}
+	return vals
+}
+
+// lookupMap looks up indexVec in map vec, comparing keys with keyEq, and
+// returns the values of the keys that are present (in slot order) and the
+// slots of the keys that are absent.
+func lookupMap(keyEq *Compare, vec, indexVec vector.Any) (vector.Any, []uint32) {
+	// XXX At some point we'll want to optimize having a const indexVec.
 	m := vector.PushViewOrConst(vec).(*vector.Map)
 	var pick []uint32
 	for i := range vec.Len() {
@@ -159,7 +170,7 @@ func indexMap(keyEq *Compare, vec, indexVec vector.Any) vector.Any {
 			pick = append(pick, i)
 		}
 	}
-	var valIndexes, nones []uint32
+	var valIndexes, absent []uint32
 	hits := vector.Apply(vector.ApplyRipSupers|vector.ApplyRipUnions, keyEq.evalAllowingOption, vector.Pick(indexVec, pick), m.Keys)
 	bits := FlattenBool(hits).Bits
 	for i := range vec.Len() {
@@ -173,14 +184,10 @@ func indexMap(keyEq *Compare, vec, indexVec vector.Any) vector.Any {
 		if selected != -1 {
 			valIndexes = append(valIndexes, uint32(selected))
 		} else {
-			nones = append(nones, i)
+			absent = append(absent, i)
 		}
 	}
-	vals := vector.Pick(vector.Deunion(m.Values), valIndexes)
-	if len(nones) > 0 {
-		return vector.Combine(vals, nones, vector.NewNone(uint32(len(nones))))
-	}
-	return vals
+	return vector.Pick(vector.Deunion(m.Values), valIndexes), absent
 }
 
 // indexTypeValue returns the type for each type value in vec indexed by the
