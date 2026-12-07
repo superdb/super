@@ -386,13 +386,12 @@ func (t *translator) inferSchema(loc ast.Node, types []super.Type) *staticTable 
 	return &staticTable{typ: recType}
 }
 
-// genDistinct appends a distinct operator for the rows given by e, a record
-// with table's columns.  Its key is a record expression of the columns so
-// that each column is compared on its own, as a GROUP BY key is (e.g., an
-// option equals a value that's equal to its payload), rather than the row
-// as a whole.
-// genDistinct appends a distinct operator for the rows of tables, whose
-// columns are named by the first table.  For a UNION, tables holds both sides.
+// genDistinct appends a distinct operator for the rows given by e, whose
+// columns are named by the first of tables (for a UNION, tables holds both
+// sides).  Its key is a record expression of the columns so that each
+// column is compared on its own, as a GROUP BY key is (e.g., an option
+// equals a value that's equal to its payload), rather than the row as a
+// whole.
 func (t *translator) genDistinct(loc ast.Node, e *sem.ThisExpr, tables []*staticTable, seq sem.Seq) sem.Seq {
 	table := tables[0]
 	if table == nil {
