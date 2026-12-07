@@ -134,7 +134,7 @@ func (t *translator) sqlSelect(sel *ast.SQLSelect, demand []ast.Expr, seq sem.Se
 		}
 	}
 	if sel.Distinct {
-		seq = t.genDistinct(sem.NewThis(sel, field.NewChain("out")), seq)
+		seq = t.genDistinct(sel, sem.NewThis(sel, field.NewChain("out")), []*staticTable{scope.out}, seq)
 	}
 	return seq, scope
 }
@@ -164,6 +164,12 @@ func (t *translator) groupedExpr(scope *selectScope, e ast.Expr, inType super.Ty
 
 func (t *translator) replaceGroupings(scope *selectScope, columns []column) {
 	for k, c := range columns {
+		if exprMatch(c.semExpr, scope.groupings) >= 0 {
+			// A column that's a group key has the key's type, whose
+			// options are unwrapped (see checker.unwrapOptions), but
+			// with null for a none (see genAggregate).
+			columns[k].typ = t.checker.missingAsNull(t.checker.noneAsMissing(t.checker.unwrapOptions(c.typ)))
+		}
 		columns[k].semExpr, _ = replaceGroupings(t, c.semExpr, scope.groupings)
 	}
 }
@@ -282,10 +288,16 @@ func (t *translator) genAggregate(loc ast.Loc, scope *selectScope, seq sem.Seq) 
 	}
 	var keyCols []sem.Assignment
 	for k, e := range scope.groupings {
+		key := e.expr
+		if t.checker.mayBeNoneKey(e.typ) {
+			// SQL has no none, so a none key (e.g., an option's
+			// none) is in the group of null, and the key is null.
+			key = t.noneAsNull(e.loc, key)
+		}
 		keyCols = append(keyCols, sem.Assignment{
 			Node: e.loc,
 			LHS:  sem.NewThis(loc, field.NewChain(groupTmp(k))),
-			RHS:  e.expr,
+			RHS:  key,
 		})
 	}
 	return append(seq, &sem.AggregateOp{
@@ -293,6 +305,18 @@ func (t *translator) genAggregate(loc ast.Loc, scope *selectScope, seq sem.Seq) 
 		Aggs: aggCols,
 		Keys: keyCols,
 	})
+}
+
+// noneAsNull returns an expression whose value is null where e is a none
+// (a plain none or an option's none) and otherwise is e with any option
+// unwrapped.
+func (t *translator) noneAsNull(n ast.Node, e sem.Expr) sem.Expr {
+	return &sem.BinaryExpr{
+		Node: n,
+		Op:   "??",
+		LHS:  e,
+		RHS:  sem.NewLiteral(n, super.Null, t.defs),
+	}
 }
 
 func aggTmp(k int) string {
@@ -362,10 +386,38 @@ func (t *translator) inferSchema(loc ast.Node, types []super.Type) *staticTable 
 	return &staticTable{typ: recType}
 }
 
-func (t *translator) genDistinct(e sem.Expr, seq sem.Seq) sem.Seq {
+// genDistinct appends a distinct operator for the rows given by e, whose
+// columns are named by the first of tables (for a UNION, tables holds both
+// sides).  Its key is a record expression of the columns so that each
+// column is compared on its own, as a GROUP BY key is (e.g., an option
+// equals a value that's equal to its payload), rather than the row as a
+// whole.
+func (t *translator) genDistinct(loc ast.Node, e *sem.ThisExpr, tables []*staticTable, seq sem.Seq) sem.Seq {
+	table := tables[0]
+	if table == nil {
+		return append(seq, &sem.DistinctOp{Node: loc, Expr: e})
+	}
+	var elems []sem.RecordElem
+	for k, f := range table.typ.Fields {
+		// A column whose value is a plain none is absent from the
+		// row, so it's read with ?., and as in GROUP BY, a none
+		// column is null in the key, whichever table it comes from.
+		var col sem.Expr = sem.NewThis(loc, slices.Clone(e.Chain).Append(f.Name, true))
+		if slices.ContainsFunc(tables, func(table *staticTable) bool {
+			return table == nil || t.checker.mayBeNoneKey(table.typ.Fields[k].Type)
+		}) {
+			col = t.noneAsNull(loc, col)
+		}
+		elems = append(elems, &sem.FieldElem{
+			Node:  loc,
+			Name:  f.Name,
+			Value: col,
+		})
+	}
 	return append(seq, &sem.DistinctOp{
-		Node: e,
-		Expr: e,
+		Node:  loc,
+		Expr:  &sem.RecordExpr{Node: loc, Elems: elems},
+		Tuple: true,
 	})
 }
 
@@ -513,7 +565,7 @@ func (t *translator) sqlQueryBody(query ast.SQLQueryBody, demand []ast.Expr, seq
 			&sem.MergeOp{Node: query},
 		}
 		if query.Distinct {
-			out = t.genDistinct(sem.NewThis(query, nil), out)
+			out = t.genDistinct(query, sem.NewThis(query, nil), []*staticTable{leftTable, rightTable}, out)
 		}
 		return out, leftTable
 	default:

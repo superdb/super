@@ -74,7 +74,7 @@ func eqOp(aop, bop sem.Op) bool {
 		return ok && eqExpr(a.Expr, b.Expr)
 	case *sem.DistinctOp:
 		b, ok := bop.(*sem.DistinctOp)
-		return ok && eqExpr(a.Expr, b.Expr)
+		return ok && eqExpr(a.Expr, b.Expr) && a.Tuple == b.Tuple
 	case *sem.DropOp:
 		b, ok := bop.(*sem.DropOp)
 		return ok && eqExprs(a.Args, b.Args)

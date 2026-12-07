@@ -1,3 +1,4 @@
+# An option is the same key as a value equal to its payload, as with ==.
 spq: distinct b
 
 input: |
@@ -9,7 +10,6 @@ input: |
 output: |
   {a:1,b?:"foo"}
   {a:1,b?:none::string}
-  {a:1,b:"foo"}
 
 ---
 

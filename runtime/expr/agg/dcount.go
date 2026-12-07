@@ -26,7 +26,30 @@ func (d *dcount) Resize(n uint32) {
 }
 
 func (d *dcount) Consume(groups []uint32, vec vector.Any) {
-	if vec.Kind() == vector.KindNull {
+	switch vec.Kind() {
+	case vector.KindNull, vector.KindNone:
+		// Nulls aren't counted, and nones are skipped as by other
+		// aggregate functions (e.g., those a filter clause gives).
+		return
+	case vector.KindOption:
+		// An option counts as its payload, as == compares them (and as
+		// group keys are), so some(1) and 1 are one distinct value, and
+		// its none is skipped like any none.
+		d.Consume(groups, vector.UnderOption(vec).Any)
+		return
+	}
+	if u, ok := vec.(*vector.Union); ok {
+		// An option's payload can be a union, which is counted by
+		// its elemental values, as other unions are.
+		vec = u.Dynamic()
+	}
+	if dynamic, ok := vec.(*vector.Dynamic); ok {
+		// An option's payload can mix somes with its none.
+		for tag, slots := range dynamic.ReverseTagMap() {
+			if len(slots) > 0 {
+				d.Consume(pick(groups, slots), dynamic.Values[tag])
+			}
+		}
 		return
 	}
 	// append type id to vals so we get a unique count where the bytes are same
