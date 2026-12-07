@@ -66,6 +66,10 @@ func findZTests() (map[string]struct{}, error) {
 		if err != nil {
 			return err
 		}
+		// Skip hidden directories (e.g., .git and .worktrees).
+		if info.IsDir() && path != "." && strings.HasPrefix(info.Name(), ".") {
+			return filepath.SkipDir
+		}
 		if !info.IsDir() && strings.HasSuffix(path, ".yaml") && re.MatchString(path) {
 			dirs[filepath.Dir(path)] = struct{}{}
 		}
