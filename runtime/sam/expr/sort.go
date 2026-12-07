@@ -83,7 +83,7 @@ func (c *Comparator) sortStableIndices(vals []super.Value) []uint32 {
 				ival = expr.Eval(vals[iidx])
 				jval = expr.Eval(vals[jidx])
 			}
-			if v := compareValues(ival, jval, expr.nullsMax()); v != 0 {
+			if v := CompareValues(ival, jval, expr.nullsMax()); v != 0 {
 				return v < 0
 			}
 		}
@@ -117,14 +117,16 @@ func (c *Comparator) Compare(a, b super.Value) int {
 		if k.Order == order.Desc {
 			aval, bval = bval, aval
 		}
-		if v := compareValues(aval, bval, k.nullsMax()); v != 0 {
+		if v := CompareValues(aval, bval, k.nullsMax()); v != 0 {
 			return v
 		}
 	}
 	return 0
 }
 
-func compareValues(a, b super.Value, nullsMax bool) int {
+// CompareValues compares a and b as a Comparator does for a sort expression
+// whose value is the whole value and with nulls ordered according to nullsMax.
+func CompareValues(a, b super.Value, nullsMax bool) int {
 	a = a.Under()
 	b = b.Under()
 	// Handle nulls according to nullsMax
@@ -189,7 +191,7 @@ func compareValues(a, b super.Value, nullsMax bool) int {
 			}
 			aa := super.NewValue(innerType, ait.Next())
 			bb := super.NewValue(innerType, bit.Next())
-			if v := compareValues(aa, bb, nullsMax); v != 0 {
+			if v := CompareValues(aa, bb, nullsMax); v != 0 {
 				return v
 			}
 		}

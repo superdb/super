@@ -56,12 +56,11 @@ func (b *Builder) compileVam(o dag.Op, parents []vio.Puller) ([]vio.Puller, erro
 		join := op.NewNestedLoopJoin(b.rctx, parents[0], parents[1], o.Style, o.LeftAlias, o.RightAlias, cond)
 		return []vio.Puller{join}, nil
 	case *dag.MergeOp:
-		exprs, err := b.compileSortExprs(o.Exprs)
+		exprs, err := b.compileVamSortExprs(o.Exprs)
 		if err != nil {
 			return nil, err
 		}
-		cmp := samexpr.NewComparator(exprs...)
-		return []vio.Puller{op.NewMerge(b.rctx, parents, cmp.Compare)}, nil
+		return []vio.Puller{op.NewMerge(b.rctx, parents, expr.NewComparator(exprs...))}, nil
 	case *dag.ScatterOp:
 		return b.compileVamScatter(o, parents)
 	case *dag.SwitchOp:

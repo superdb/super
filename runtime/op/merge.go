@@ -4,16 +4,19 @@ import (
 	"container/heap"
 	"context"
 
-	"github.com/superdb/super"
-	samexpr "github.com/superdb/super/runtime/sam/expr"
-	"github.com/superdb/super/scode"
+	"github.com/superdb/super/runtime/expr"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vio"
 )
 
+// Merge merges its parents, each of which is in the order of cmp, into a
+// single sequence in that order.  It evaluates cmp's sort keys a vector at a
+// time and reads nothing else of the values.  The order of values whose sort
+// keys are equal is undefined, but Merge takes them from the parent that
+// comes first in its parents.
 type Merge struct {
 	ctx context.Context
-	cmp samexpr.CompareFn
+	cmp *expr.Comparator
 
 	eos     bool
 	heap    []*mergeParent
@@ -21,7 +24,7 @@ type Merge struct {
 	parents []*mergeParent
 }
 
-func NewMerge(ctx context.Context, parents []vio.Puller, cmp samexpr.CompareFn) *Merge {
+func NewMerge(ctx context.Context, parents []vio.Puller, cmp *expr.Comparator) *Merge {
 	var mergeParents []*mergeParent
 	for i, p := range parents {
 		mp := newMergeParent(ctx, p, uint32(i))
@@ -87,7 +90,7 @@ func (m *Merge) wakeAndReplenishParents() error {
 		}
 	}
 	for _, parent := range m.parents {
-		ok, err := parent.replenish()
+		ok, err := parent.replenish(m.cmp)
 		if err != nil {
 			return err
 		}
@@ -107,11 +110,10 @@ func (m *Merge) nextTag() (tag uint32, endOfVector bool) {
 func (m *Merge) updateHeap() error {
 	min := m.heap[0]
 	if min.off < min.vec.Len() {
-		min.updateVal()
 		heap.Fix(m, 0)
 		return nil
 	}
-	ok, err := min.replenish()
+	ok, err := min.replenish(m.cmp)
 	if err != nil {
 		return err
 	}
@@ -141,10 +143,19 @@ func (m *Merge) createViews() []vector.Any {
 	return views
 }
 
-func (m *Merge) Len() int           { return len(m.heap) }
-func (m *Merge) Less(i, j int) bool { return m.cmp(m.heap[i].val, m.heap[j].val) < 0 }
-func (m *Merge) Swap(i, j int)      { m.heap[i], m.heap[j] = m.heap[j], m.heap[i] }
-func (m *Merge) Push(x any)         { m.heap = append(m.heap, x.(*mergeParent)) }
+func (m *Merge) Len() int      { return len(m.heap) }
+func (m *Merge) Swap(i, j int) { m.heap[i], m.heap[j] = m.heap[j], m.heap[i] }
+func (m *Merge) Push(x any)    { m.heap = append(m.heap, x.(*mergeParent)) }
+
+// Less orders parents by the sort keys of their next values and then by their
+// positions in Merge's parents.
+func (m *Merge) Less(i, j int) bool {
+	a, b := m.heap[i], m.heap[j]
+	if c := m.cmp.Compare(a.keys, a.off, b.keys, b.off); c != 0 {
+		return c < 0
+	}
+	return a.tag < b.tag
+}
 
 func (m *Merge) Pop() any {
 	x := m.heap[m.Len()-1]
@@ -162,10 +173,9 @@ type mergeParent struct {
 	waitCh   chan struct{}
 
 	vec     vector.Any
+	keys    *expr.SortKeys // Sort keys of vec
 	off     uint32
 	lastOff uint32
-	sb      scode.Builder
-	val     super.Value
 }
 
 func newMergeParent(ctx context.Context, parent vio.Puller, tag uint32) *mergeParent {
@@ -214,23 +224,20 @@ func (m *mergeParent) run() {
 // replenish tries to receive the next vector.  It returns false when EOS
 // is encountered and its goroutine will then block until resumed or
 // canceled.
-func (m *mergeParent) replenish() (bool, error) {
+func (m *mergeParent) replenish(cmp *expr.Comparator) (bool, error) {
 	select {
 	case r := <-m.resultCh:
 		if r.vector == nil || r.err != nil {
 			m.vec = nil
+			m.keys = nil
 			return false, r.err
 		}
 		m.vec = r.vector
+		m.keys = cmp.Eval(r.vector)
 		m.off = 0
 		m.lastOff = 0
-		m.updateVal()
 		return true, nil
 	case <-m.ctx.Done():
 		return false, m.ctx.Err()
 	}
-}
-
-func (m *mergeParent) updateVal() {
-	m.val = vector.ValueAt(&m.sb, m.vec, m.off)
 }

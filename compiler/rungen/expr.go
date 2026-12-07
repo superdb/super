@@ -63,6 +63,18 @@ func (b *Builder) compileLval(e dag.Expr) (*samexpr.Lval, error) {
 	return nil, fmt.Errorf("internal error: invalid lval %#v", e)
 }
 
+func (b *Builder) compileVamSortExprs(sortExprs []dag.SortExpr) ([]expr.SortExpr, error) {
+	var out []expr.SortExpr
+	for _, se := range sortExprs {
+		e, err := b.compileVamExpr(se.Key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, expr.NewSortExpr(e, se.Order, se.Nulls))
+	}
+	return out, nil
+}
+
 func (b *Builder) compileSortExprs(sortExprs []dag.SortExpr) ([]samexpr.SortExpr, error) {
 	var out []samexpr.SortExpr
 	for _, se := range sortExprs {

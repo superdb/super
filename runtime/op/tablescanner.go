@@ -146,7 +146,7 @@ func newObjectsScanner(ctx context.Context, sctx *super.Context, table *db.Table
 	if len(pullers) == 1 {
 		return pullers[0], nil
 	}
-	return NewMerge(ctx, pullers, db.ImportComparator(sctx, table).Compare), nil
+	return NewMerge(ctx, pullers, db.SortComparator(sctx, table)), nil
 }
 
 func newObjectScanner(ctx context.Context, sctx *super.Context, table *db.Table, object *data.Object, pushdown vio.Pushdown, filter expr.Evaluator, progress *vio.Progress) (vio.Puller, error) {

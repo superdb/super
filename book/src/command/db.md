@@ -107,6 +107,11 @@ The sort key is specified with the [create](#super-db-create) sub-command.
 For example, a time series database with time represented by a timestamp
 `ts` could use `ts` as the sort key.
 
+A table may have multiple sort keys that order its values, each ascending or
+descending, e.g., `host,ts:desc`.  Values are ordered by the primary key
+first, then by the secondary key if their primary keys are equal, and so on.
+The order of values whose sort keys are all equal is undefined.
+
 ## Running a Query
 
 When `super db` is invoked without a `db` sub-command and
@@ -330,11 +335,11 @@ creates a commit on HEAD replacing the old objects with the new ones.
 ### super db create
 
 ```
-super db create [-orderby key[,key...][:asc|:desc]] [-type type] <name>
+super db create [-orderby key[:asc|:desc][,key[:asc|:desc]...]] [-type type] <name>
 ```
 * `-framecap n` target number of values in each BSUP frame of a data object (default 20000)
 * `-objectcap n` target number of values in each data object (default 1048576)
-* `-orderby key` sort key with optional :asc or :desc suffix to organize data in the table (cannot be changed)
+* `-orderby keys` comma-separated sort keys, primary first, each with optional :asc or :desc suffix, to organize data in the table (cannot be changed)
 * `-type type` [SUP](../formats/sup.md) type to which all values loaded into the table are cast (cannot be changed)
 * `-use` select created table as the current working table (default "false")
 * [Global](options.md#global)
@@ -346,6 +351,9 @@ which may be any valid UTF-8 string.
 
 The `-orderby` option indicates the [sort key](#sort-key) that is used to sort
 the data in the table, which may be in ascending or descending order.
+Multiple sort keys may be given, primary key first, separated by commas, e.g.,
+`-orderby host,ts:desc` sorts by `host` ascending and then by `ts` descending.
+A key without a suffix is ascending.
 
 If a sort key is not specified, the table is unsorted.
 

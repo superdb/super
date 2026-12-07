@@ -31,10 +31,7 @@ func (o *Optimizer) analyzeSortKeys(op dag.Op, in order.SortKeys) (order.SortKey
 	case *dag.TopOp:
 		return sortKeysOfSortExprs(op.Exprs), nil
 	}
-	// We should handle secondary keys at some point.
-	// See issue #2657.
-	key, ok := in.Primary()
-	if !ok {
+	if in.IsNil() {
 		return nil, nil
 	}
 	switch op := op.(type) {
@@ -55,50 +52,106 @@ func (o *Optimizer) analyzeSortKeys(op dag.Op, in order.SortKeys) (order.SortKey
 		if !ok {
 			return nil, nil
 		}
-		return analyzeAssignments(assignments, in), nil
+		// Each key's order survives independently but the order of a
+		// secondary key is meaningful only if the keys before it survive.
+		// Values keeps only the fields it assigns, so a key survives only
+		// as one of them.
+		var out order.SortKeys
+		for _, key := range in {
+			keys := analyzeAssignments(assignments, order.SortKeys{key})
+			if keys.IsNil() || !slices.ContainsFunc(assignments, func(a dag.Assignment) bool {
+				return fieldOf(a.LHS).Equal(keys[0].Path)
+			}) {
+				break
+			}
+			out = append(out, keys...)
+		}
+		return out, nil
 	case *dag.DropOp:
+		var paths []field.Path
 		for _, f := range op.Args {
-			if fieldOf(f).Equal(key.Path) {
+			paths = append(paths, fieldOf(f))
+		}
+		return truncateSortKeys(in, paths), nil
+	case *dag.RenameOp:
+		out := slices.Clone(in)
+		for _, assignment := range op.Args {
+			lhs, rhs := fieldOf(assignment.LHS), fieldOf(assignment.RHS)
+			if lhs == nil || rhs == nil {
 				return nil, nil
 			}
-		}
-		return in, nil
-	case *dag.RenameOp:
-		out := in
-		for _, assignment := range op.Args {
-			if fieldOf(assignment.RHS).Equal(key.Path) {
-				lhs := fieldOf(assignment.LHS)
-				out = order.SortKeys{order.NewSortKey(key.Order, lhs)}
+			// Keys under the destination are clobbered unless they're
+			// also under the source.
+			for k, key := range out {
+				if overlaps(key.Path, lhs) && !key.Path.HasPrefix(rhs) {
+					out = out[:k]
+					break
+				}
 			}
+			// Keys under the source move to the destination.
+			for k, key := range out {
+				if key.Path.HasPrefix(rhs) {
+					path := append(slices.Clone(lhs), key.Path[len(rhs):]...)
+					out[k] = order.NewSortKey(key.Order, path)
+				}
+			}
+		}
+		if len(out) == 0 {
+			return nil, nil
 		}
 		return out, nil
 	case *dag.AggregateOp:
+		// The output is in the order of the primary grouping key only.
 		if isKeyOfAggregate(op, in) {
-			return in, nil
+			return in[:1], nil
 		}
 		return nil, nil
 	case *dag.PutOp:
+		var paths []field.Path
 		for _, assignment := range op.Args {
-			if fieldOf(assignment.LHS).Equal(key.Path) {
-				return nil, nil
-			}
+			paths = append(paths, fieldOf(assignment.LHS))
 		}
-		return in, nil
+		return truncateSortKeys(in, paths), nil
 	default:
 		return nil, nil
 	}
 }
 
+// truncateSortKeys returns the keys of in that precede the first key that is
+// changed by an assignment to or removal of any of paths since the order of
+// a key is meaningful only if the keys before it are unchanged.  A nil path
+// is presumed to change any key.
+func truncateSortKeys(in order.SortKeys, paths []field.Path) order.SortKeys {
+	for k, key := range in {
+		for _, path := range paths {
+			if path == nil || overlaps(key.Path, path) {
+				if k == 0 {
+					return nil
+				}
+				return in[:k]
+			}
+		}
+	}
+	return in
+}
+
+// overlaps returns true if a change to either path changes the other.
+func overlaps(a, b field.Path) bool {
+	return a.HasPrefix(b) || b.HasPrefix(a)
+}
+
+// sortKeysOfSortExprs returns the sort keys for the longest prefix of exprs
+// that are field references.
 func sortKeysOfSortExprs(exprs []dag.SortExpr) order.SortKeys {
-	// XXX Only single sort keys.  See issue #2657.
-	if len(exprs) != 1 {
-		return nil
+	var keys order.SortKeys
+	for _, e := range exprs {
+		key, ok := sortKeyOfExpr(e.Key, e.Order)
+		if !ok {
+			break
+		}
+		keys = append(keys, key)
 	}
-	key, ok := sortKeyOfExpr(exprs[0].Key, exprs[0].Order)
-	if !ok {
-		return nil
-	}
-	return order.SortKeys{key}
+	return keys
 }
 
 func sortKeyOfExpr(e dag.Expr, o order.Which) (order.SortKey, bool) {

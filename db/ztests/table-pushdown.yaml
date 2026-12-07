@@ -1,5 +1,6 @@
 # Check that a table scan skips frames using its zone maps, loads only
-# the fields the query needs, and keeps sort order.
+# the fields the query needs, and keeps sort order, loading only the sort
+# key to merge overlapping objects.
 script: |
   super db init -q test
   super db attach -q test
@@ -17,6 +18,11 @@ script: |
   seq 2 2 8 | super -c '{k:this,a:f"a{this}"}' - | super db load -q -use o -
   super db -s -c 'from o | values a | head 5'
   super db -s -c 'from o | values typeof(this) | uniq -c'
+  # The merge reads only the sort key, so a type-only query loads only k.
+  bytes() { super -s -c 'values data_bytes_loaded' -; }
+  super db -s -stats -c 'from o | values typeof(this) | uniq -c' 2>&1 >/dev/null | bytes
+  super db -s -stats -c 'from o | values k | uniq -c' 2>&1 >/dev/null | bytes
+  super db -s -stats -c 'from o | values this | uniq -c' 2>&1 >/dev/null | bytes
 
 outputs:
   - name: stdout
@@ -32,3 +38,6 @@ outputs:
       "a4"
       "a5"
       {value:<{k:int64,a:string}>,count:8}
+      48
+      48
+      104
