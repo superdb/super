@@ -280,24 +280,10 @@ func (b *Builder) compileVamLeaf(o dag.Op, parent vio.Puller) (vio.Puller, error
 		if parent == nil {
 			parent = vio.NewPuller(vector.NewNull(1))
 		}
-		var metaFilter *dagFilter
-		if mf := o.Pushdown.MetaFilter; mf != nil {
-			metaFilter = &dagFilter{field.NewProjectionMaybe(mf.HasProjection, mf.Projection, mf.TypeProjection, nil), mf.Expr}
-		}
-		var dataFilter *dagFilter
-		if df := o.Pushdown.DataFilter; df != nil {
-			dataFilter = &dagFilter{field.NewProjectionMaybe(df.HasProjection, df.Projection, df.TypeProjection, nil), df.Expr}
-		}
-		var searchFilter *dagFilter
-		if sf := o.Pushdown.SearchFilter; sf != nil {
-			searchFilter = &dagFilter{nil, sf.Expr}
-		}
-		asserts, err := b.resolveAsserts(o.Pushdown.AssertProjection)
+		pushdown, err := b.compilePushdown(&o.Pushdown)
 		if err != nil {
 			return nil, err
 		}
-		projection := field.NewProjectionMaybe(o.Pushdown.HasProjection, o.Pushdown.Projection, o.Pushdown.TypeProjection, asserts)
-		pushdown := b.newPushdown(projection, metaFilter, searchFilter, dataFilter, o.Pushdown.Unordered)
 		return op.NewFileScan(b.rctx, b.env, parent, o.Paths, o.Formats, o.Delim, pushdown, b.progress), nil
 	case *dag.FilterOp:
 		e, err := b.compileVamExpr(o.Expr)
@@ -402,13 +388,11 @@ func (b *Builder) compileVamLeaf(o dag.Op, parent vio.Puller) (vio.Puller, error
 				return nil, err
 			}
 		}
-		var newFilter op.FilterFactory
-		if o.Filter != nil {
-			if newFilter, err = b.newFilterFactory(o.Filter); err != nil {
-				return nil, err
-			}
+		pushdown, err := b.compilePushdown(&o.Pushdown)
+		if err != nil {
+			return nil, err
 		}
-		return op.NewTableScanner(b.rctx, parent, table, newFilter, pruner, b.progress), nil
+		return op.NewTableScanner(b.rctx, parent, table, pushdown, pruner, b.progress), nil
 	case *dag.SkipOp:
 		return op.NewSkip(parent, o.Count), nil
 	case *dag.SlicerOp:

@@ -95,9 +95,27 @@ func (c *ColumnWriter) WriteControl(val super.Value) error {
 }
 
 // WriteSuperFrame writes the entire BSUP columns file from a single vector.
-// It should be called only once without any calls to Push.
+// It should be called only once without any calls to Push.  vec is split into
+// column frames of at most the writer's frame cap values so frames can be
+// skipped by the metadata filter.
 func (c *ColumnWriter) WriteSuperFrame(vec vector.Any) (uint64, error) {
-	c.Push(vec)
+	n := uint64(vec.Len())
+	if c.framecap == 0 || n <= c.framecap {
+		c.Push(vec)
+	} else {
+		// Push copies the values into the frame builder so index can be
+		// reused for each frame.
+		index := make([]uint32, 0, c.framecap)
+		for off := uint64(0); off < n; off += c.framecap {
+			index = index[:0]
+			for k := off; k < min(off+c.framecap, n); k++ {
+				index = append(index, uint32(k))
+			}
+			if err := c.Push(vector.Pick(vec, index)); err != nil {
+				return 0, err
+			}
+		}
+	}
 	err := c.pushFrame()
 	return c.size, err
 }
