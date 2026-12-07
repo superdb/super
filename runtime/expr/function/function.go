@@ -2,6 +2,7 @@ package function
 
 import (
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/superdb/super"
@@ -27,6 +28,15 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 	switch name {
 	case "abs":
 		f = &Abs{sctx}
+	case "acos":
+		f = newUnaryMath(sctx, name, math.Acos)
+	case "asin":
+		f = newUnaryMath(sctx, name, math.Asin)
+	case "atan":
+		f = newUnaryMath(sctx, name, math.Atan)
+	case "atan2":
+		argmin, argmax = 2, 2
+		f = &Atan2{sctx}
 	case "base64":
 		f = &Base64{sctx}
 	case "bucket":
@@ -54,6 +64,8 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 		argmin = 1
 		argmax = -1
 		f = &Concat{sctx: sctx}
+	case "cos":
+		f = newUnaryMath(sctx, name, math.Cos)
 	case "date_part":
 		argmin = 2
 		argmax = 2
@@ -66,6 +78,8 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 		f = newDowncast(sctx)
 	case "error":
 		f = &Error{sctx}
+	case "exp":
+		f = newUnaryMath(sctx, name, math.Exp)
 	case "flatten":
 		f = newFlatten(sctx)
 	case "floor":
@@ -143,6 +157,9 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 		f = newParseURI(sctx)
 	case "paths":
 		f = newPaths(sctx)
+	case "pi":
+		argmin, argmax = 0, 0
+		f = &Pi{}
 	case "position":
 		argmin, argmax = 2, 2
 		f = &Position{sctx}
@@ -161,6 +178,8 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 		f = &Replace{sctx}
 	case "round":
 		f = &Round{sctx}
+	case "sin":
+		f = newUnaryMath(sctx, name, math.Sin)
 	case "some":
 		f = newSome(sctx)
 	case "split":
@@ -175,6 +194,8 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 		f = &SumType{sctx}
 	case "supertypeof":
 		f = &SuperTypeOf{sctx}
+	case "tan":
+		f = newUnaryMath(sctx, name, math.Tan)
 	case "trim":
 		f = &Trim{sctx}
 	case "typename":

@@ -64,6 +64,30 @@ func (a *Abs) abs(vec vector.Any) vector.Any {
 	}
 }
 
+type Atan2 struct {
+	sctx *super.Context
+}
+
+func (a *Atan2) Call(args ...vector.Any) vector.Any {
+	if vec, ok := expr.CatchFirst(a.sctx, expr.CatchAll, args, "atan2"); ok {
+		return vec
+	}
+	y, x := vector.Under(args[0]), vector.Under(args[1])
+	if !isNumeric(y.Type().ID()) {
+		return vector.NewWrappedError(a.sctx, "atan2: not a number", y)
+	}
+	if !isNumeric(x.Type().ID()) {
+		return vector.NewWrappedError(a.sctx, "atan2: not a number", x)
+	}
+	y = cast.To(a.sctx, y, super.TypeFloat64)
+	x = cast.To(a.sctx, x, super.TypeFloat64)
+	vals := make([]float64, y.Len())
+	for i := range y.Len() {
+		vals[i] = math.Atan2(vector.FloatValue(y, i), vector.FloatValue(x, i))
+	}
+	return vector.NewFloat(super.TypeFloat64, vals)
+}
+
 type Ceil struct {
 	sctx *super.Context
 }
@@ -172,6 +196,14 @@ func (l *Log) Call(args ...vector.Any) vector.Any {
 	return out
 }
 
+type Pi struct{}
+
+func (*Pi) needsInput() {}
+
+func (*Pi) Call(args ...vector.Any) vector.Any {
+	return vector.NewConstFloat(super.TypeFloat64, math.Pi, args[0].Len())
+}
+
 type Pow struct {
 	sctx *super.Context
 }
@@ -240,4 +272,50 @@ func (s *Sqrt) Call(args ...vector.Any) vector.Any {
 		vals[i] = math.Sqrt(v)
 	}
 	return vector.NewFloat(super.TypeFloat64, vals)
+}
+
+// isNumeric is like super.IsNumber but excludes durations and times.
+func isNumeric(id int) bool {
+	return super.IsInteger(id) || super.IsFloat(id)
+}
+
+// unaryMath implements a function like sin that takes a number and returns
+// a float64.  A NaN computed from an argument that isn't NaN (e.g., asin(2))
+// is an error, as in log.
+type unaryMath struct {
+	sctx *super.Context
+	name string
+	fn   func(float64) float64
+}
+
+func newUnaryMath(sctx *super.Context, name string, fn func(float64) float64) *unaryMath {
+	return &unaryMath{sctx: sctx, name: name, fn: fn}
+}
+
+func (u *unaryMath) Call(args ...vector.Any) vector.Any {
+	if vec, ok := expr.CatchFirst(u.sctx, expr.CatchAll, args, u.name); ok {
+		return vec
+	}
+	arg := vector.Under(args[0])
+	if !isNumeric(arg.Type().ID()) {
+		return vector.NewWrappedError(u.sctx, u.name+": not a number", arg)
+	}
+	vec := cast.To(u.sctx, arg, super.TypeFloat64)
+	var errs []uint32
+	floats := make([]float64, 0, vec.Len())
+	for i := range vec.Len() {
+		v := vector.FloatValue(vec, i)
+		f := u.fn(v)
+		if math.IsNaN(f) && !math.IsNaN(v) {
+			errs = append(errs, i)
+			continue
+		}
+		floats = append(floats, f)
+	}
+	out := vector.NewFloat(super.TypeFloat64, floats)
+	if len(errs) > 0 {
+		err := vector.NewWrappedError(u.sctx, u.name+": illegal argument", vector.Pick(arg, errs))
+		return vector.Combine(out, errs, err)
+	}
+	return out
 }
