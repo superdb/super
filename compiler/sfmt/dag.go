@@ -375,15 +375,7 @@ func (c *canonDAG) op(o dag.Op) {
 		if o.Type != "" {
 			c.write(" type %s", o.Type)
 		}
-		if o.Pushdown.Unordered {
-			c.write(" unordered")
-		}
-		if o.Pushdown.HasProjection {
-			c.project(o.Pushdown.Projection, o.Pushdown.TypeProjection, o.Pushdown.AssertProjection)
-		}
-		c.scanFilter("meta-filter", o.Pushdown.MetaFilter)
-		c.scanFilter("search-filter", o.Pushdown.SearchFilter)
-		c.scanFilter("data-filter", o.Pushdown.DataFilter)
+		c.pushdown(&o.Pushdown)
 	case *dag.HTTPScan:
 		c.next()
 		if o.Method != "" && !strings.EqualFold(o.Method, "GET") {
@@ -452,14 +444,7 @@ func (c *canonDAG) op(o dag.Op) {
 			c.expr(o.KeyPruner, "")
 			c.write(")")
 		}
-		if len(o.Fields) > 0 {
-			c.project(o.Fields, nil, nil)
-		}
-		if o.Filter != nil {
-			c.write(" filter (")
-			c.expr(o.Filter, "")
-			c.write(")")
-		}
+		c.pushdown(&o.Pushdown)
 		c.close()
 	case *dag.TableScan:
 		c.next()
@@ -699,6 +684,18 @@ func (c *canonDAG) scanFilter(which string, sf *dag.ScanFilter) {
 		c.write(")")
 		c.close()
 	}
+}
+
+func (c *canonDAG) pushdown(p *dag.Pushdown) {
+	if p.Unordered {
+		c.write(" unordered")
+	}
+	if p.HasProjection {
+		c.project(p.Projection, p.TypeProjection, p.AssertProjection)
+	}
+	c.scanFilter("meta-filter", p.MetaFilter)
+	c.scanFilter("search-filter", p.SearchFilter)
+	c.scanFilter("data-filter", p.DataFilter)
 }
 
 func (c *canonDAG) project(fields, typeFields []field.Path, asserts []field.AssertPath) {

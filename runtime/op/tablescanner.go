@@ -24,7 +24,7 @@ type FilterFactory func() (expr.Evaluator, error)
 type TableScanner struct {
 	parent      vio.Puller
 	scanner     vio.Puller
-	where       FilterFactory
+	pushdown    vio.Pushdown
 	pruner      samexpr.Evaluator
 	rctx        *runtime.Context
 	table       *db.Table
@@ -34,13 +34,13 @@ type TableScanner struct {
 	err         error
 }
 
-func NewTableScanner(rctx *runtime.Context, parent vio.Puller, table *db.Table, where FilterFactory, pruner samexpr.Evaluator, progress *vio.Progress) *TableScanner {
+func NewTableScanner(rctx *runtime.Context, parent vio.Puller, table *db.Table, pushdown vio.Pushdown, pruner samexpr.Evaluator, progress *vio.Progress) *TableScanner {
 	u := super.NewUnmarshaler()
 	u.SetContext(rctx.Sctx)
 	return &TableScanner{
 		rctx:        rctx,
 		parent:      parent,
-		where:       where,
+		pushdown:    pushdown,
 		pruner:      pruner,
 		table:       table,
 		progress:    progress,
@@ -74,7 +74,7 @@ func (t *TableScanner) Pull(done bool) (vector.Any, error) {
 				return nil, err
 			}
 			val := vector.ValueAt(nil, vec, 0)
-			t.scanner, _, err = newScanner(t.rctx.Context, t.rctx.Sctx, t.table, t.unmarshaler, t.pruner, t.where, t.progress, val)
+			t.scanner, _, err = newScanner(t.rctx.Context, t.rctx.Sctx, t.table, t.unmarshaler, t.pruner, t.pushdown, nil, t.progress, val)
 			if err != nil {
 				t.close(err)
 				return nil, err
@@ -97,7 +97,7 @@ func (t *TableScanner) close(err error) {
 	t.done = true
 }
 
-func newScanner(ctx context.Context, sctx *super.Context, table *db.Table, u *super.Unmarshaler, pruner samexpr.Evaluator, where FilterFactory, progress *vio.Progress, val super.Value) (vio.Puller, *data.Object, error) {
+func newScanner(ctx context.Context, sctx *super.Context, table *db.Table, u *super.Unmarshaler, pruner samexpr.Evaluator, pushdown vio.Pushdown, where FilterFactory, progress *vio.Progress, val super.Value) (vio.Puller, *data.Object, error) {
 	named, ok := val.Type().(*super.TypeNamed)
 	if !ok {
 		return nil, nil, errors.New("system error: SequenceScanner encountered unnamed object")
@@ -116,11 +116,11 @@ func newScanner(ctx context.Context, sctx *super.Context, table *db.Table, u *su
 		}
 		objects = part.Objects
 	}
-	scanner, err := newObjectsScanner(ctx, sctx, table, objects, pruner, where, progress)
+	scanner, err := newObjectsScanner(ctx, sctx, table, objects, pruner, pushdown, where, progress)
 	return scanner, objects[0], err
 }
 
-func newObjectsScanner(ctx context.Context, sctx *super.Context, table *db.Table, objects []*data.Object, pruner samexpr.Evaluator, newFilter FilterFactory, progress *vio.Progress) (vio.Puller, error) {
+func newObjectsScanner(ctx context.Context, sctx *super.Context, table *db.Table, objects []*data.Object, pruner samexpr.Evaluator, pushdown vio.Pushdown, newFilter FilterFactory, progress *vio.Progress) (vio.Puller, error) {
 	pullers := make([]vio.Puller, 0, len(objects))
 	pullersDone := func() {
 		for _, puller := range pullers {
@@ -136,7 +136,7 @@ func newObjectsScanner(ctx context.Context, sctx *super.Context, table *db.Table
 				return nil, err
 			}
 		}
-		s, err := newObjectScanner(ctx, sctx, table, object, filter, progress)
+		s, err := newObjectScanner(ctx, sctx, table, object, pushdown, filter, progress)
 		if err != nil {
 			pullersDone()
 			return nil, err
@@ -149,8 +149,8 @@ func newObjectsScanner(ctx context.Context, sctx *super.Context, table *db.Table
 	return NewMerge(ctx, pullers, db.ImportComparator(sctx, table).Compare), nil
 }
 
-func newObjectScanner(ctx context.Context, sctx *super.Context, table *db.Table, object *data.Object, filter expr.Evaluator, progress *vio.Progress) (vio.Puller, error) {
-	reader, err := table.NewReader(ctx, sctx, object, nil, progress, 1)
+func newObjectScanner(ctx context.Context, sctx *super.Context, table *db.Table, object *data.Object, pushdown vio.Pushdown, filter expr.Evaluator, progress *vio.Progress) (vio.Puller, error) {
+	reader, err := table.NewReader(ctx, sctx, object, pushdown, progress, 1)
 	if err != nil {
 		return nil, err
 	}

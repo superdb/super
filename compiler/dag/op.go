@@ -323,12 +323,11 @@ type (
 		Kind string `json:"kind" unpack:""`
 	}
 	SeqScan struct {
-		Kind      string       `json:"kind" unpack:""`
-		Table     uuid.UUID    `json:"table"`
-		Commit    uuid.UUID    `json:"commit"`
-		Fields    []field.Path `json:"fields"`
-		Filter    Expr         `json:"filter"`
-		KeyPruner Expr         `json:"key_pruner"`
+		Kind      string    `json:"kind" unpack:""`
+		Table     uuid.UUID `json:"table"`
+		Commit    uuid.UUID `json:"commit"`
+		Pushdown  Pushdown  `json:"pushdown"`
+		KeyPruner Expr      `json:"key_pruner"`
 	}
 )
 

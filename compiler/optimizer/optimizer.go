@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/superdb/super/compiler/dag"
+	"github.com/superdb/super/compiler/optimizer/demand"
 	"github.com/superdb/super/db"
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/field"
@@ -158,9 +159,44 @@ func (o *Optimizer) optimizeSeq(seq dag.Seq) (dag.Seq, error) {
 	for removeDeadFields(table) {
 		table = analyzeDemand(seq)
 	}
+	if err := o.addSortKeyDemand(seq, table); err != nil {
+		return nil, err
+	}
 	setProjections(table)
 	setPushdownUnordered(seq, false)
 	return seq, nil
+}
+
+// addSortKeyDemand adds the table's sort key to the demand for each
+// SeqScan preceded by a SlicerOp since the scan merges the overlapping
+// objects of each slice by the sort key.  The merge also reads whole values,
+// so demand for types is replaced with demand for data, as type-only vectors
+// have no data to read.
+func (o *Optimizer) addSortKeyDemand(seq dag.Seq, table demandTable) error {
+	return dag.WalkTWithError(reflect.ValueOf(&seq), func(seq dag.Seq) (dag.Seq, error) {
+		for k := 1; k < len(seq); k++ {
+			scan, ok := seq[k].(*dag.SeqScan)
+			if !ok {
+				continue
+			}
+			if _, ok := seq[k-1].(*dag.SlicerOp); !ok {
+				continue
+			}
+			sortKeys, err := o.sortKeysOfSource(scan)
+			if err != nil {
+				return nil, err
+			}
+			d, ok := table[scan]
+			if !ok {
+				continue
+			}
+			for _, key := range sortKeys {
+				d = demand.Union(d, demandForExpr(dag.NewThis(key.Path.Chain())))
+			}
+			table[scan] = demand.WithoutTypes(d)
+		}
+		return seq, nil
+	})
 }
 
 func (o *Optimizer) OptimizeDeleter(main *dag.Main, replicas int) error {
@@ -258,13 +294,20 @@ func (o *Optimizer) optimizeSourcePaths(seq dag.Seq) (dag.Seq, error) {
 			if orderRequired {
 				seq = append(seq, &dag.SlicerOp{Kind: "SlicerOp"})
 			}
-			seq = append(seq, &dag.SeqScan{
+			scan := &dag.SeqScan{
 				Kind:      "SeqScan",
 				Table:     op.ID,
 				Commit:    op.Commit,
-				Filter:    filter,
 				KeyPruner: lister.KeyPruner,
-			})
+			}
+			if filter != nil {
+				// Table objects are BSUP so the reader applies the
+				// filter.  The demand pass comes subsequently and will
+				// add the projections.
+				scan.Pushdown.DataFilter = &dag.ScanFilter{Expr: filter}
+				scan.Pushdown.MetaFilter = newMetaFilter(filter)
+			}
+			seq = append(seq, scan)
 			seq = append(seq, chain...)
 		case *dag.FileScan:
 			o.nent++

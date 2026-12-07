@@ -129,31 +129,61 @@ outputs:
       ===
       lister table xxx commit xxx
       | slicer
-      | seqscan table xxx project [a,x] filter (x=="hello" or x==1.)
+      | seqscan table xxx project [a,ts]
+          meta-filter project [max.x,min.x] (
+            compare("hello", min.x, true)>=0 and compare("hello", max.x, true)<=0 or compare(1., min.x, true)>=0 and compare(1., max.x, true)<=0
+          )
+          data-filter project [x] (
+            x=="hello" or x==1.
+          )
       | values a
       | output main
       ===
       lister table xxx commit xxx
       | slicer
-      | seqscan table xxx filter (x>1 and y<=1.)
+      | seqscan table xxx
+          meta-filter project [max.x,min.y] (
+            compare(max.x, 1, true)>0 and compare(min.y, 1., true)<=0
+          )
+          data-filter project [x,y] (
+            x>1 and y<=1.
+          )
       | output main
       ===
       lister table xxx commit xxx
       | slicer
-      | seqscan table xxx filter (x=="hello" or x!=1.)
+      | seqscan table xxx
+          data-filter project [x] (
+            x=="hello" or x!=1.
+          )
       | output main
       ===
       lister table xxx commit xxx
       | slicer
-      | seqscan table xxx filter (x=="hello" or !(y==2 or y==3))
+      | seqscan table xxx
+          data-filter project [x,y] (
+            x=="hello" or !(y==2 or y==3)
+          )
       | output main
       ===
       lister table xxx commit xxx pruner (compare(0, superdefuse(max), true)>0 or compare(2, superdefuse(min), true)<0)
       | slicer
-      | seqscan table xxx pruner (compare(0, superdefuse(max), true)>0 or compare(2, superdefuse(min), true)<0) filter (ts>=0 and ts<=2)
+      | seqscan table xxx pruner (compare(0, superdefuse(max), true)>0 or compare(2, superdefuse(min), true)<0)
+          meta-filter project [max.ts,min.ts] (
+            compare(max.ts, 0, true)>=0 and compare(min.ts, 2, true)<=0
+          )
+          data-filter project [ts] (
+            ts>=0 and ts<=2
+          )
       | output main
       ===
       lister table xxx commit xxx pruner (compare(0, superdefuse(max), true)>0 or compare(2, superdefuse(min), true)<0)
       | slicer
-      | seqscan table xxx pruner (compare(0, superdefuse(max), true)>0 or compare(2, superdefuse(min), true)<0) filter (ts>=0 and ts<=2 and x=="hello")
+      | seqscan table xxx pruner (compare(0, superdefuse(max), true)>0 or compare(2, superdefuse(min), true)<0)
+          meta-filter project [max.ts,max.x,min.ts,min.x] (
+            compare(max.ts, 0, true)>=0 and compare(min.ts, 2, true)<=0 and compare("hello", min.x, true)>=0 and compare("hello", max.x, true)<=0
+          )
+          data-filter project [ts,x] (
+            ts>=0 and ts<=2 and x=="hello"
+          )
       | output main
