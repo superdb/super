@@ -282,14 +282,15 @@ var createTableToolDef = tool{
 	Description: `Create a table.  By default, a table has no type and accepts values of any type.
 If type is given, each value loaded into the table is cast to it (e.g.,
 {ts:timestamp,status:int64,path:string}).  If orderby is given, the table's data is
-organized by that key (e.g., "ts" or "ts:desc").  Neither can be changed later.
+organized by those keys (e.g., "ts", "ts:desc", or "host,ts:desc").  Neither can be
+changed later.
 Returns the table's name and ID.`,
 	InputSchema: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"table":         map[string]any{"type": "string", "description": "The new table's name."},
 			"type":          map[string]any{"type": "string", "description": "A SUP type to which all values loaded into the table are cast."},
-			"orderby":       map[string]any{"type": "string", "description": `A sort key with optional ":asc" or ":desc" suffix (e.g., "ts:desc").`},
+			"orderby":       map[string]any{"type": "string", "description": `Comma-separated sort keys, primary first, each with optional ":asc" or ":desc" suffix (e.g., "ts:desc" or "host,ts:desc").`},
 			"if_not_exists": map[string]any{"type": "boolean", "default": false, "description": "If true, succeed without change when the table already exists."},
 		},
 		"required": []string{"table"},

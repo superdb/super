@@ -1,7 +1,6 @@
 package order
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -43,25 +42,30 @@ func (s SortKeys) Equal(to SortKeys) bool {
 	})
 }
 
+// ParseSortKeys parses a comma-separated list of sort keys, primary key first,
+// where each key is a dotted field path with an optional ":asc" or ":desc"
+// suffix (ascending if omitted), e.g., "ts:desc,id".
 func ParseSortKeys(s string) (SortKeys, error) {
 	if s == "" {
 		return nil, nil
 	}
-	which := Asc
-	parts := strings.Split(s, ":")
-	if len(parts) > 1 {
-		if len(parts) > 2 {
-			return nil, errors.New("only one order clause allowed in sortkey description")
-		}
-		var err error
-		which, err = Parse(parts[1])
-		if err != nil {
-			return nil, err
-		}
-	}
-	keys := field.DottedList(parts[0])
 	var sortKeys []SortKey
-	for _, path := range keys {
+	for _, part := range strings.Split(s, ",") {
+		which := Asc
+		key, suffix, ok := strings.Cut(part, ":")
+		if ok {
+			if strings.Contains(suffix, ":") {
+				return nil, fmt.Errorf("only one order allowed for sort key %q", part)
+			}
+			var err error
+			if which, err = Parse(suffix); err != nil {
+				return nil, err
+			}
+		}
+		if key == "" {
+			return nil, fmt.Errorf("missing field in sort key %q", s)
+		}
+		path := field.Dotted(key)
 		if len(path) == 1 && path[0] == "this" {
 			path = nil
 		}

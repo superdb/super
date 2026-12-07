@@ -17,7 +17,7 @@ import (
 
 var spec = &charm.Spec{
 	Name:  "create",
-	Usage: "create [-orderby key[:asc|:desc]] [-type type] name",
+	Usage: "create [-orderby key[:asc|:desc][,key[:asc|:desc]...]] [-type type] name",
 	Short: "create a new data table",
 	Long: `
 See https://superdb.org/command/db.html#super-db-create
@@ -43,7 +43,7 @@ func New(parent charm.Command, f *flag.FlagSet) (charm.Command, error) {
 	f.Uint64Var(&c.frameCap, "framecap", bsup.DefaultFrameCap, "target number of values BSUP frames")
 	f.Uint64Var(&c.objectCap, "objectcap", data.DefaultObjectCap, "target number of values in table data objects")
 	f.BoolVar(&c.use, "use", false, "configure new table as the current table")
-	f.StringVar(&c.sortKey, "orderby", "", "sort key with optional :asc or :desc suffix to organize data in a table (cannot be changed)")
+	f.StringVar(&c.sortKey, "orderby", "", "comma-separated sort keys, primary first, each with optional :asc or :desc suffix, to organize data in a table (cannot be changed)")
 	f.StringVar(&c.typ, "type", "", "SUP type to which all values loaded into the table are cast (cannot be changed)")
 	return c, nil
 }

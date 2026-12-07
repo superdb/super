@@ -8,6 +8,14 @@ script: |
     curl -H "Accept: application/json" -d "{\"query\":$query,\"head\":{\"table\":\"test1\"}}" $DB_URL/query/describe |
       super -J -c 'sources := (unnest sources | id := "XXX" | collect(this))' -
   done
+  # Secondary sort keys survive until an operator changes a key, and only
+  # the keys before it survive then.
+  super db create -q -orderby host,ts:desc test3
+  for query in "from test3 | where x>1" "from test3 | put ts:=1" "from test3 | put host:=1" "from test3 | rename h:=host" "from test3 | drop ts" "from test3 | values {host,ts,x}" "from test3 | values {host,x}" "from test1 | sort a, b desc, c+1" "from test3 | count() by host"; do
+    echo "// === $query ==="
+    curl -H "Accept: application/json" -d "{\"query\":\"$query\",\"head\":{\"table\":\"test1\"}}" $DB_URL/query/describe |
+      super -s -c 'values channels[0].sort' -
+  done
 
 
 inputs:
@@ -249,3 +257,21 @@ outputs:
           }
         ]
       }
+      // === from test3 | where x>1 ===
+      [{order:"asc",path:["host"]},{order:"desc",path:["ts"]}]
+      // === from test3 | put ts:=1 ===
+      [{order:"asc",path:["host"]}]
+      // === from test3 | put host:=1 ===
+      []
+      // === from test3 | rename h:=host ===
+      [{order:"asc",path:["h"]},{order:"desc",path:["ts"]}]
+      // === from test3 | drop ts ===
+      [{order:"asc",path:["host"]}]
+      // === from test3 | values {host,ts,x} ===
+      [{order:"asc",path:["host"]},{order:"desc",path:["ts"]}]
+      // === from test3 | values {host,x} ===
+      [{order:"asc",path:["host"]}]
+      // === from test1 | sort a, b desc, c+1 ===
+      [{order:"asc",path:["a"]},{order:"desc",path:["b"]}]
+      // === from test3 | count() by host ===
+      []

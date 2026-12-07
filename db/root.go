@@ -334,9 +334,6 @@ func (r *Root) CreateTable(ctx context.Context, name string, sortKeys order.Sort
 	if r.tables.LookupByName(ctx, name) != nil {
 		return nil, fmt.Errorf("%s: %w", name, tables.ErrExists)
 	}
-	if len(sortKeys) > 1 {
-		return nil, errors.New("secondary sort keys not yet supported")
-	}
 	if objectCap == 0 {
 		objectCap = data.DefaultObjectCap
 	}
