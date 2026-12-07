@@ -23,6 +23,18 @@ func TestFuserSamePrimitiveTypeTwice(t *testing.T) {
 	}
 }
 
+// TestFusedTypeCache checks that FusedType's cached result is recomputed
+// after another type is fused.
+func TestFusedTypeCache(t *testing.T) {
+	sctx := super.NewContext()
+	f := super.NewFuser(sctx)
+	f.Fuse(super.TypeInt64)
+	require.Equal(t, super.TypeInt64, f.FusedType())
+	require.Equal(t, super.TypeInt64, f.FusedType())
+	f.Fuse(super.TypeString)
+	require.Equal(t, "super(int64|string)", sup.FormatType(f.FusedType()))
+}
+
 // TestFusedTypeRoundTrip checks that the supertype of a set of values has
 // no super types and that each value upcasts to the fused type and defuses
 // back to itself.
