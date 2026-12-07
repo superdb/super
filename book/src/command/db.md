@@ -107,8 +107,9 @@ The sort key is specified with the [create](#super-db-create) sub-command.
 For example, a time series database with time represented by a timestamp
 `ts` could use `ts` as the sort key.
 
-A table may have secondary sort keys that order the values whose primary
-keys are equal, and so on, each ascending or descending, e.g., `host,ts:desc`.
+A table may have multiple sort keys that order its values, each ascending or
+descending, e.g., `host,ts:desc`.  Values are ordered by the primary key
+first, then by the secondary key if their primary keys are equal, and so on.
 The order of values whose sort keys are all equal is undefined.
 
 ## Running a Query
@@ -350,7 +351,7 @@ which may be any valid UTF-8 string.
 
 The `-orderby` option indicates the [sort key](#sort-key) that is used to sort
 the data in the table, which may be in ascending or descending order.
-Secondary keys may follow the primary key, separated by commas, e.g.,
+Multiple sort keys may be given, primary key first, separated by commas, e.g.,
 `-orderby host,ts:desc` sorts by `host` ascending and then by `ts` descending.
 A key without a suffix is ascending.
 

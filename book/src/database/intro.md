@@ -87,10 +87,10 @@ generally more efficient than scans in the opposite order.
 Values that lack the sort key are treated as having a null key and
 can't benefit from range scans.  A table without a sort key is unsorted.
 
-A table may also have secondary sort keys, which order the values whose
-primary keys are equal, e.g., `ORDER BY host, ts DESC`.  Only the primary key
-is used to skip objects.  The order of values whose sort keys are all equal
-is undefined.
+A table may also have multiple sort keys, e.g., `ORDER BY host, ts DESC`.
+Values are ordered by the primary key first, then by the secondary key if
+their primary keys are equal, and so on.  Only the primary key is used to skip
+objects.  The order of values whose sort keys are all equal is undefined.
 
 ## Branches and Commits
 
