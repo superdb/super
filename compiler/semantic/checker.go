@@ -814,6 +814,17 @@ func (c *checker) missingAsNone(typ super.Type) super.Type {
 	return c.orNone(rest)
 }
 
+// isStringKeyedMap reports whether typ is a map type with string keys.
+func isStringKeyedMap(typ super.Type) bool {
+	m, ok := coerce.Under(typ).(*super.TypeMap)
+	return ok && coerce.Under(m.KeyType) == super.TypeString
+}
+
+func isRecordType(typ super.Type) bool {
+	_, ok := coerce.Under(typ).(*super.TypeRecord)
+	return ok
+}
+
 // hasField reports whether typ is a record type with a field named field or
 // is a type other than a record type, i.e., whether a field access on a value
 // of type typ is something other than a record without the field.
@@ -1515,6 +1526,10 @@ func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish b
 		// none is true if e?.f is a plain none for a record type in the
 		// union without field f.
 		var none bool
+		// A map with string keys may have any key, which can't be checked,
+		// so when the union has one (e.g., the data was a record and is now
+		// a map), a record type without the field isn't an error either.
+		stringMap := slices.ContainsFunc(typ.Types, isStringKeyedMap)
 		for _, t := range typ.Types {
 			if t == super.TypeNull {
 				types = append(types, t)
@@ -1522,6 +1537,9 @@ func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish b
 			}
 			if noneish && !hasField(t, field) {
 				none = true
+				continue
+			}
+			if stringMap && isRecordType(t) && !hasField(t, field) {
 				continue
 			}
 			c.pushErrs()
