@@ -9,6 +9,8 @@ input: |
   4.::(float64|null)
   null::(float64|null)
   "9"
+  1h
+  2020-01-01T00:00:00Z
 
 output: |
   2.
@@ -18,4 +20,6 @@ output: |
   null
   2.
   null
-  error({message:"sqrt: number argument required",on:"9"})
+  error({message:"sqrt: not a number",on:"9"})
+  error({message:"sqrt: not a number",on:1h})
+  error({message:"sqrt: not a number",on:2020-01-01T00:00:00Z})
