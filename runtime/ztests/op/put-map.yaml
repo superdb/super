@@ -46,3 +46,40 @@ output: |
   type K=string
   map{"c"::K:2}
   <map{K:int64}>
+
+---
+
+# Spreads in a record put into a map set the keys of their fields as
+# they'd merge into a record, including when the spread's fields vary by row.
+spq: |
+  put a:={...m, w:0}
+
+flags: -dynamic
+
+input: |
+  {a:map{"x":1},m:{y:2}}
+  {a:map{"x":1},m:{x:5,z:"s"}}
+  {a:map{"x":1},m:map{"v":3}}
+  {a:map{"x":1},m:3}
+  {a:{x:1},m:{y:2}}
+
+output: |
+  {a:map{"w":0,"x":1,"y":2},m:{y:2}}
+  {a:map{"w":0,"x":5,"z":"s"},m:{x:5,z:"s"}}
+  {a:map{"v":3,"w":0,"x":1},m:map{"v":3}}
+  {a:map{"w":0,"x":1},m:3}
+  {a:{x:1,y:2,w:0},m:{y:2}}
+
+---
+
+# The named types of a map's values are kept.
+spq: |
+  type T={x:int64}
+  values map{"a":{x:1}::T}
+  | put c:=1
+  | values this, {...this}
+
+output: |
+  type T={x:int64}
+  map{"a":{x:1}::T,"c":1}
+  {a:{x:1}::T,c:1}

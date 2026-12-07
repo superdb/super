@@ -114,9 +114,11 @@ different values have records of many different types.
 The `-json.maps` flag causes the objects at a path in the JSON input (e.g.,
 the `stars` field of each value or the elements of an array in that field)
 to be read as [maps](../super-sql/types/map.md) with string keys
-when they look like maps, i.e., they have at least 64 distinct keys and
-each key appears in at most 10% of the objects on average (or in only one
-object on average, as for a single object with many keys).  The input is
+when they look like maps, i.e., there are at least two of them with at least
+64 distinct keys and each key appears in at most 10% of the objects on
+average (or in only one object on average, as for two objects whose keys
+don't overlap).  A lone object with many keys is read as a record since it
+could as well be a wide record.  The input is
 read in batches and once the objects at a path in a batch are read as maps,
 they're read as maps in the batches read after it, though objects at that
 path in earlier batches may be records.

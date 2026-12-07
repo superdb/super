@@ -7,6 +7,9 @@ import "slices"
 const (
 	// MinMapKeys is the minimum number of distinct keys.
 	MinMapKeys = 64
+	// MinMapObjects is the minimum number of objects, so a lone object with
+	// many keys, which could as well be a wide record, isn't taken for a map.
+	MinMapObjects = 2
 	// MaxMapKeyFraction is the maximum fraction of the objects that a key
 	// appears in on average (unless keys appear only once on average).
 	MaxMapKeyFraction = 0.1
@@ -128,9 +131,10 @@ func (p *MapPaths) add(path []pathElem) {
 }
 
 // Detect adds to p the paths of the records in v that look like maps, i.e.,
-// that have at least MinMapKeys distinct keys, each of which appears in at
-// most MaxMapKeyFraction of the objects on average (or in only one object on
-// average), and reports whether it added any.
+// that are at least MinMapObjects objects with at least MinMapKeys distinct
+// keys, each of which appears in at most MaxMapKeyFraction of the objects on
+// average (or in only one object on average), and reports whether it added
+// any.
 func (p *MapPaths) Detect(v Value) bool {
 	n := p.Len()
 	p.detect(v, nil)
@@ -164,7 +168,7 @@ func (p *MapPaths) detect(v Value, path []pathElem) {
 
 func looksLikeMap(r *Record) bool {
 	keys := len(r.Fields)
-	if keys < MinMapKeys || r.rows == 0 {
+	if keys < MinMapKeys || r.rows < MinMapObjects {
 		return false
 	}
 	// avg is the average number of objects each key appears in.

@@ -31,13 +31,18 @@ type entries struct {
 }
 
 func newEntries(vec vector.Any) *entries {
-	vec = vector.Under(vec)
-	if view, ok := vec.(*vector.View); ok {
+	// Look under a named type only for a union or dynamic so the values of
+	// other named types keep their types.
+	under := vector.Under(vec)
+	if view, ok := under.(*vector.View); ok {
 		if _, ok := view.Any.(*vector.Union); ok {
-			vec = vector.Pick(view.Any, view.Index)
+			under = vector.Pick(view.Any, view.Index)
 		}
 	}
-	vec = vector.Deunion(vec)
+	switch under.(type) {
+	case *vector.Union, *vector.Dynamic:
+		vec = vector.Deunion(under)
+	}
 	if d, ok := vec.(*vector.Dynamic); ok {
 		return &entries{vecs: d.Values, tags: d.Tags, idxs: d.ForwardTagMap()}
 	}
@@ -119,18 +124,22 @@ func mapToRecords(sctx *super.Context, m *vector.Map) vector.Any {
 	var groups []*group
 	sigs := map[string]uint32{}
 	rowTags := make([]uint32, n)
+	keyVec := vector.Under(m.Keys)
 	var sig []byte
 	var names []string
 	var tags, idxs []uint32
+	seen := map[string]struct{}{}
 	for i := range n {
 		sig, names, tags, idxs = sig[:0], names[:0], tags[:0], idxs[:0]
+		clear(seen)
 		for off := m.Offsets[i]; off < m.Offsets[i+1]; off++ {
-			name := vector.StringValue(vector.Under(m.Keys), off)
-			if slices.Contains(names, name) {
+			name := vector.StringValue(keyVec, off)
+			if _, ok := seen[name]; ok {
 				// A map shouldn't have duplicate keys but keep only
 				// the first if it does.
 				continue
 			}
+			seen[name] = struct{}{}
 			tag, idx := vals.at(off)
 			names = append(names, name)
 			tags = append(tags, tag)
@@ -172,9 +181,9 @@ func mapToRecords(sctx *super.Context, m *vector.Map) vector.Any {
 	return vector.NewDynamic(rowTags, recs)
 }
 
-// putMap returns the maps of m with the keys in names set to the values in
-// vecs, as the put operator does for the fields of a record.  A key whose
-// value is a plain none is deleted.
+// putMap returns the maps of m with the keys in names, which are distinct,
+// set to the values in vecs, as the put operator does for the fields of a
+// record.  A key whose value is a plain none is deleted.
 func putMap(sctx *super.Context, m *vector.Map, names []string, vecs []vector.Any) vector.Any {
 	n := m.Len()
 	var b valuesBuilder
@@ -189,6 +198,11 @@ func putMap(sctx *super.Context, m *vector.Map, names []string, vecs []vector.An
 	keys := vector.NewStringEmpty(0)
 	offsets := make([]uint32, 1, n+1)
 	set := make([]bool, len(names))
+	index := make(map[string]int, len(names))
+	for k, name := range names {
+		index[name] = k
+	}
+	keyVec := vector.Under(m.Keys)
 	put := func(k int, slot uint32) {
 		tag, idx := news[k].at(slot)
 		if news[k].vecs[tag].Type() == super.TypeNone {
@@ -200,8 +214,8 @@ func putMap(sctx *super.Context, m *vector.Map, names []string, vecs []vector.An
 	for i := range n {
 		clear(set)
 		for off := m.Offsets[i]; off < m.Offsets[i+1]; off++ {
-			name := vector.StringValue(vector.Under(m.Keys), off)
-			if k := slices.Index(names, name); k >= 0 {
+			name := vector.StringValue(keyVec, off)
+			if k, ok := index[name]; ok {
 				// Replace the value in place as for a record field.
 				if !set[k] {
 					set[k] = true
@@ -238,8 +252,9 @@ func newMapLike(sctx *super.Context, m *vector.Map, offsets []uint32, keys *vect
 // mapKeys returns the keys of the entries of m.
 func mapKeys(m *vector.Map) []string {
 	keys := make([]string, m.Offsets[len(m.Offsets)-1])
+	keyVec := vector.Under(m.Keys)
 	for off := range keys {
-		keys[off] = vector.StringValue(vector.Under(m.Keys), uint32(off))
+		keys[off] = vector.StringValue(keyVec, uint32(off))
 	}
 	return keys
 }

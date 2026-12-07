@@ -194,23 +194,64 @@ func (r *recordExpr) spread(vec vector.Any) {
 	}
 }
 
-// putMap returns the maps of m with the keys of r's fields set to the values
-// in vecs.
+// putMap returns the maps of m with keys set by the elements of r after the
+// first, whose values are in vecs: a field sets its key, and a spread sets the
+// keys of its record's fields (e.g., for put a:={...b} into a map a, which
+// merges b's fields into a as it would for a record a).
 func (r *recordExpr) putMap(m *vector.Map, vecs []vector.Any) vector.Any {
-	names := make([]string, 0, len(vecs))
-	values := make([]vector.Any, 0, len(vecs))
-	for k, vec := range vecs {
-		// The elements after the first are fields (see NewPutRecordExpr).
-		field := r.elems[k+1].(*FieldElem)
-		if v, ok := Catch(r.sctx, CatchError|CatchNull, vec, ""); ok {
-			vec = v
-		}
-		if i := slices.Index(names, field.Name); i >= 0 {
+	return r.putMapFrom(1, m, vecs)
+}
+
+// putMapFrom is putMap for the elements of r starting at r.elems[start].
+func (r *recordExpr) putMapFrom(start int, m *vector.Map, vecs []vector.Any) vector.Any {
+	var names []string
+	var values []vector.Any
+	index := map[string]int{}
+	set := func(name string, vec vector.Any) {
+		if i, ok := index[name]; ok {
 			values[i] = vec
-			continue
+			return
 		}
-		names = append(names, field.Name)
+		index[name] = len(names)
+		names = append(names, name)
 		values = append(values, vec)
+	}
+	for k, vec := range vecs {
+		switch elem := r.elems[start+k].(type) {
+		case *FieldElem:
+			if v, ok := Catch(r.sctx, CatchError|CatchNull, vec, ""); ok {
+				vec = v
+			}
+			set(elem.Name, vec)
+		case *SpreadElem:
+			under := vector.Under(vec)
+			if union, ok := under.(*vector.Union); ok {
+				under = union.Dynamic()
+			}
+			if d, ok := under.(*vector.Dynamic); ok {
+				// The spread's fields vary by row, so put the keys so far
+				// and then put the rest for each of the spread's types.
+				out := putMap(r.sctx, m, names, values)
+				rest := append([]vector.Any{out, d}, vecs[k+1:]...)
+				next := start + k
+				return vector.Apply(vector.ApplyNone, func(vecs ...vector.Any) vector.Any {
+					m, ok := stringKeyedMap(vecs[0])
+					if !ok {
+						return vecs[0]
+					}
+					return r.putMapFrom(next, m, vecs[1:])
+				}, rest...)
+			}
+			if rec, ok := vector.PushViewOrConst(under).(*vector.Record); ok {
+				for j, f := range super.TypeRecordOf(rec.Type()).Fields {
+					set(f.Name, rec.Fields[j])
+				}
+			}
+			// As for a record, a spread value that isn't a record adds
+			// no fields.
+		default:
+			panic(elem)
+		}
 	}
 	return putMap(r.sctx, m, names, values)
 }
