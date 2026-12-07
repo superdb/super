@@ -169,7 +169,9 @@ func (o *Optimizer) optimizeSeq(seq dag.Seq) (dag.Seq, error) {
 
 // addSortKeyDemand adds the table's sort key to the demand for each
 // SeqScan preceded by a SlicerOp since the scan merges the overlapping
-// objects of each slice by the sort key.
+// objects of each slice by the sort key.  The merge also reads whole values,
+// so demand for types is replaced with demand for data, as type-only vectors
+// have no data to read.
 func (o *Optimizer) addSortKeyDemand(seq dag.Seq, table demandTable) error {
 	return dag.WalkTWithError(reflect.ValueOf(&seq), func(seq dag.Seq) (dag.Seq, error) {
 		for k := 1; k < len(seq); k++ {
@@ -191,7 +193,7 @@ func (o *Optimizer) addSortKeyDemand(seq dag.Seq, table demandTable) error {
 			for _, key := range sortKeys {
 				d = demand.Union(d, demandForExpr(dag.NewThis(key.Path.Chain())))
 			}
-			table[scan] = d
+			table[scan] = demand.WithoutTypes(d)
 		}
 		return seq, nil
 	})

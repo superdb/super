@@ -103,9 +103,11 @@ func (c *ColumnWriter) WriteSuperFrame(vec vector.Any) (uint64, error) {
 	if c.framecap == 0 || n <= c.framecap {
 		c.Push(vec)
 	} else {
+		// Push copies the values into the frame builder so index can be
+		// reused for each frame.
+		index := make([]uint32, 0, c.framecap)
 		for off := uint64(0); off < n; off += c.framecap {
-			// Pick may keep index so allocate a new one for each frame.
-			index := make([]uint32, 0, min(c.framecap, n-off))
+			index = index[:0]
 			for k := off; k < min(off+c.framecap, n); k++ {
 				index = append(index, uint32(k))
 			}

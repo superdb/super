@@ -16,6 +16,7 @@ script: |
   seq 1 2 7 | super -c '{k:this,a:f"a{this}"}' - | super db load -q -use o -
   seq 2 2 8 | super -c '{k:this,a:f"a{this}"}' - | super db load -q -use o -
   super db -s -c 'from o | values a | head 5'
+  super db -s -c 'from o | values typeof(this) | uniq -c'
 
 outputs:
   - name: stdout
@@ -30,3 +31,4 @@ outputs:
       "a3"
       "a4"
       "a5"
+      {value:<{k:int64,a:string}>,count:8}
