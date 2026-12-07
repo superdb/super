@@ -32,6 +32,12 @@ func (d *distinct) Resize(n uint32) {
 }
 
 func (d *distinct) Consume(groups []uint32, vec vector.Any) {
+	if vec.Kind() == vector.KindOption {
+		// An option is the same value as its payload, as == compares
+		// them (and as group keys are), so some(1) and 1 are one
+		// distinct value.  Its somes and none are split below.
+		vec = vector.UnderOption(vec).Any
+	}
 	if u, ok := vec.(*vector.Union); ok {
 		// Values of an anonymous union are compared by their elemental
 		// values (e.g., 1::(int64|string) is the same as 1) since

@@ -10,3 +10,18 @@ input: |
 
 output: |
   {dcount:4}
+
+---
+
+# A filter clause gives a none for each row it excludes, which isn't counted.
+spq: |
+  aggregate d:=dcount(v) filter (y==2041) by k | sort k
+
+input: |
+  {k:1,v:1,y:2041}
+  {k:1,v:2,y:2040}
+  {k:2,v:3,y:2040}
+
+output: |
+  {k:1,d:1}
+  {k:2,d:0}

@@ -1,0 +1,10 @@
+# An option key matches a key equal to its payload, as == compares them, and
+# an option's none matches a plain none (here, a missing field).
+spq: |
+  values {x?:1},{x:1},{x?:none::int64},{y:2},{x:1::int32}
+  | distinct this?.x
+
+output: |
+  {x?:1}
+  {x?:none::int64}
+  {x:1::int32}

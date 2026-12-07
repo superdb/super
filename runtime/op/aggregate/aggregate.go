@@ -82,7 +82,11 @@ func (a *Aggregate) Pull(done bool) (vector.Any, error) {
 		}
 		var keys, vals []vector.Any
 		for _, e := range a.keyExprs {
-			keys = append(keys, a.defuse.Eval(e.Eval(vec)))
+			// Keys are grouped by their encodings, so options are
+			// unwrapped to group with values equal to their payloads
+			// as they compare with == (and as hash join keys match).
+			// An option's none is thus in the group of a plain none.
+			keys = append(keys, expr.UnwrapOptions(a.defuse.Eval(e.Eval(vec))))
 		}
 		if a.partialsIn {
 			for _, e := range a.aggExprs {

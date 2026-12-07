@@ -91,6 +91,7 @@ func (c *checker) op(typ super.Type, op sem.Op) super.Type {
 		keyPaths := c.assignments(typ, op.Keys)
 		for k, path := range keyPaths {
 			c.groupKey(op.Keys[k].RHS, path.typ)
+			keyPaths[k].typ = c.unwrapOptions(path.typ)
 		}
 		return c.pathsToType(append(keyPaths, aggPaths...))
 	case *sem.BadOp:
@@ -2194,6 +2195,38 @@ func (c *checker) aggFunc(name string, arg ast.Node, argType super.Type, filter 
 // the values where the field is absent form the none group.
 func (c *checker) groupKey(loc ast.Node, typ super.Type) {
 	c.notMissing(loc, typ)
+}
+
+// unwrapOptions returns the type of the values of type typ with their options
+// unwrapped, as for group keys, which are grouped as == compares them: an
+// option's some is its payload and its none is a plain none (see
+// expr.UnwrapOptions).
+func (c *checker) unwrapOptions(typ super.Type) super.Type {
+	if hasUnknown(typ) || !hasOption(defuse(typ)) {
+		return typ
+	}
+	var types []super.Type
+	under := coerce.Under(defuse(typ))
+	if u, ok := under.(*super.TypeUnion); ok {
+		types = u.Types
+	} else {
+		types = []super.Type{under}
+	}
+	var out []super.Type
+	for _, t := range types {
+		if o, ok := coerce.Under(t).(*super.TypeOption); ok {
+			out = append(out, defuse(o.Type), super.TypeNone)
+		} else {
+			out = append(out, t)
+		}
+	}
+	return c.t.sctx.MustLookupTypeSuper(c.t.sctx.MustLookupTypeUnion(super.Flatten(out)))
+}
+
+// mayBeNoneKey reports whether a group key whose expression has type typ may
+// be a plain none, which leaves the key out of the aggregate's output record.
+func (c *checker) mayBeNoneKey(typ super.Type) bool {
+	return hasUnknown(typ) || hasNone(defuse(c.unwrapOptions(typ)))
 }
 
 // result reports an error at loc if typ, the type of a value the query

@@ -81,8 +81,9 @@ type (
 		Filter Expr   `json:"filter"`
 	}
 	DistinctOp struct {
-		Kind string `json:"kind" unpack:""`
-		Expr Expr   `json:"expr"`
+		Kind  string `json:"kind" unpack:""`
+		Expr  Expr   `json:"expr"`
+		Tuple bool   `json:"tuple"`
 	}
 	DropOp struct {
 		Kind string `json:"kind" unpack:""`

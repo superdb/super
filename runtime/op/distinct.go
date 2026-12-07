@@ -37,7 +37,10 @@ func (d *Distinct) Pull(done bool) (vector.Any, error) {
 			clear(d.tables)
 			return nil, err
 		}
-		keyVec := d.defuse.Eval(d.expr.Eval(vec))
+		// Keys are compared by their encodings, so options are unwrapped
+		// to match values equal to their payloads as they do with ==
+		// (and as hash join keys do).
+		keyVec := expr.UnwrapOptions(d.defuse.Eval(d.expr.Eval(vec)))
 		d.index = d.index[:0]
 		d.insert(keyVec, nil)
 		if len(d.index) > 0 {

@@ -49,7 +49,7 @@ outputs:
       ===
       file f unordered project [a,b]
       | aggregate
-          t0:=max(this!.b) by k0:=this!.a
+          t0:=max(this!.b) by k0:=this!.a??null
       | aggregate
           min:=min(t0) by a:=k0
       | output main

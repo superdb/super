@@ -31,11 +31,11 @@ func (b *Builder) compileVam(o dag.Op, parents []vio.Puller) ([]vio.Puller, erro
 		if len(parents) != 2 {
 			return nil, ErrJoinParents
 		}
-		leftKey, err := b.compileHashJoinKey(o.LeftKey, o.Tuple)
+		leftKey, err := b.compileTupleKey(o.LeftKey, o.Tuple)
 		if err != nil {
 			return nil, err
 		}
-		rightKey, err := b.compileHashJoinKey(o.RightKey, o.Tuple)
+		rightKey, err := b.compileTupleKey(o.RightKey, o.Tuple)
 		if err != nil {
 			return nil, err
 		}
@@ -177,15 +177,17 @@ func (b *Builder) compileVamSwitch(swtch *dag.SwitchOp, parent vio.Puller) ([]vi
 	return exits, nil
 }
 
-// compileHashJoinKey compiles the key of a hash join.  If tuple is true, the
-// optimizer has combined the keys of a join on several equality conditions
-// into a record, so each of its fields is compiled as a hash key (see
-// expr.NewHashKey), e.g., so an option in it matches its payload as it does
-// in a single key.  A field whose key is a none (e.g., an option's none) is
-// left out of the record and thus matches only a none.  A record written as
-// a key in the query isn't such a record, so an option in it isn't
-// unwrapped, as == doesn't unwrap an option in a record.
-func (b *Builder) compileHashJoinKey(e dag.Expr, tuple bool) (expr.Evaluator, error) {
+// compileTupleKey compiles the key of a hash join or distinct operator.  If
+// tuple is true, the key is a record that stands for several keys (the
+// optimizer has combined the keys of a join on several equality conditions,
+// or a SQL DISTINCT compares a row's columns), so each of its fields is
+// compiled as a hash key (see expr.NewHashKey), e.g., so an option in it
+// matches its payload as it does in a single key.  A field whose key is a
+// none (e.g., an option's none) is left out of the record and thus matches
+// only a none.  A record written as a key in the query isn't such a record,
+// so an option in it isn't unwrapped, as == doesn't unwrap an option in a
+// record.
+func (b *Builder) compileTupleKey(e dag.Expr, tuple bool) (expr.Evaluator, error) {
 	rec, ok := e.(*dag.RecordExpr)
 	if !tuple || !ok {
 		return b.compileVamExpr(e)
@@ -264,7 +266,7 @@ func (b *Builder) compileVamLeaf(o dag.Op, parent vio.Puller) (vio.Puller, error
 		}
 		return op.NewDeleter(b.rctx, sbuf.NewMaterializer(parent), table, whereNot, pruner, b.progress, b.deletes), nil
 	case *dag.DistinctOp:
-		e, err := b.compileVamExpr(o.Expr)
+		e, err := b.compileTupleKey(o.Expr, o.Tuple)
 		if err != nil {
 			return nil, err
 		}

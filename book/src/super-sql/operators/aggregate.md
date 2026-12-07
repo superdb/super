@@ -60,6 +60,12 @@ is a plain `none` (e.g., `ok(x)` when `x` is missing) disappears from its
 output record, so the values whose key is `none` form a group whose record
 has no field for that key.
 
+Grouping keys are compared as [`==`](../expressions/comparisons.md) compares
+an option with a value that isn't an option: an option is in the group of a
+value equal to its payload, the group's key is the payload, and an option's
+`none` is in the `none` group.  Numbers of different types are still
+different keys, e.g., `1` and `1::int32`.
+
 When the result of `aggregate` is a single value (e.g., a single aggregate
 function without grouping expressions or a single grouping expression without aggregates)
 and there is no field name specified, then
@@ -239,4 +245,19 @@ by k | sort
 "bar"
 "baz"
 "foo"
+```
+
+---
+
+_An optional field is grouped by its payload_
+```mdtest-spq
+# spq
+count() by k | sort this
+# input
+{k?:"foo"}
+{k:"foo"}
+{k?:none::string}
+# expected output
+{count:1}
+{k:"foo",count:2}
 ```

@@ -11,7 +11,10 @@ dcount(any) -> int64
 ## Description
 
 The _dcount_ aggregate function uses hyperloglog to estimate distinct values
-of the input in a memory efficient manner.
+of the input in a memory efficient manner.  Values are distinct as
+[grouping keys](../operators/aggregate.md#description) are, e.g., an option is
+the same value as a value equal to its payload.  A null or a
+[none](../types/none.md) isn't counted.
 
 ## Examples
 

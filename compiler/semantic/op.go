@@ -825,6 +825,7 @@ func (t *translator) semOp(o ast.Op, seq sem.Seq, inType super.Type) (sem.Seq, s
 		t.checkStaticAssignment(o.Keys, keys)
 		for k, path := range keyPaths {
 			t.checker.groupKey(o.Keys[k].RHS, path.typ)
+			keyPaths[k].typ = t.checker.unwrapOptions(path.typ)
 		}
 		if len(keys) == 0 && len(o.Aggs) == 1 {
 			if seq, typ := t.singletonAgg(&o.Aggs[0], seq, inType); seq != nil {
@@ -1472,7 +1473,7 @@ func (t *translator) singletonKey(agg ast.Assignment, seq sem.Seq, inType super.
 			Keys: []sem.Assignment{out},
 		},
 		sem.NewValues(out.Node, key),
-	), t.checker.values([]super.Type{path.typ})
+	), t.checker.values([]super.Type{t.checker.unwrapOptions(path.typ)})
 }
 
 // semDecls enters a block of declarations into the current scope.  We do late binding
