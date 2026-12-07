@@ -173,7 +173,7 @@ func (l *Log) Call(args ...vector.Any) vector.Any {
 		return vec
 	}
 	arg := vector.Under(args[0])
-	if !super.IsNumber(arg.Type().ID()) {
+	if !isNumeric(arg.Type().ID()) {
 		return vector.NewWrappedError(l.sctx, "log: not a number", arg)
 	}
 	// No error casting number to float so no need to Apply.
@@ -213,10 +213,10 @@ func (p *Pow) Call(args ...vector.Any) vector.Any {
 		return vec
 	}
 	a, b := vector.Under(args[0]), vector.Under(args[1])
-	if !super.IsNumber(a.Type().ID()) {
+	if !isNumeric(a.Type().ID()) {
 		return vector.NewWrappedError(p.sctx, "pow: not a number", args[0])
 	}
-	if !super.IsNumber(b.Type().ID()) {
+	if !isNumeric(b.Type().ID()) {
 		return vector.NewWrappedError(p.sctx, "pow: not a number", args[1])
 	}
 	a = cast.To(p.sctx, a, super.TypeFloat64)
@@ -262,8 +262,8 @@ func (s *Sqrt) Call(args ...vector.Any) vector.Any {
 		return vec
 	}
 	vec := vector.Under(args[0])
-	if !super.IsNumber(vec.Type().ID()) {
-		return vector.NewWrappedError(s.sctx, "sqrt: number argument required", vec)
+	if !isNumeric(vec.Type().ID()) {
+		return vector.NewWrappedError(s.sctx, "sqrt: not a number", vec)
 	}
 	vec = cast.To(s.sctx, vec, super.TypeFloat64)
 	vals := make([]float64, vec.Len())

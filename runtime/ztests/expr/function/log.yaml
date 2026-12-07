@@ -8,6 +8,8 @@ input: |
   null
   null::(null|float64)
   error("missing")
+  1h
+  2020-01-01T00:00:00Z
 
 output: |
   1.3862943611198906
@@ -17,3 +19,5 @@ output: |
   null
   null
   error({message:"log: error value encountered",on:error("missing")})
+  error({message:"log: not a number",on:1h})
+  error({message:"log: not a number",on:2020-01-01T00:00:00Z})
