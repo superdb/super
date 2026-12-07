@@ -51,7 +51,7 @@ input: |
 output: |
   [1.,1.5]
   set[1.,1.5]
-  [1.,1.5,error({message:"sqrt: number argument required",on:"a"})]
+  [1.,1.5,error({message:"sqrt: not a number",on:"a"})]
 
 ---
 

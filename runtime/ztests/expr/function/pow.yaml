@@ -14,6 +14,8 @@ input: |
   // error cases
   {a:"foo",b:2}
   {b:2,a:"bar"}
+  {a:1h,b:2}
+  {a:2,b:2020-01-01T00:00:00Z}
 
 output: |
   4.
@@ -28,3 +30,5 @@ output: |
   null
   error({message:"pow: not a number",on:"foo"})
   error({message:"pow: not a number",on:"bar"})
+  error({message:"pow: not a number",on:1h})
+  error({message:"pow: not a number",on:2020-01-01T00:00:00Z})
