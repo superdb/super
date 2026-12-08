@@ -1,0 +1,181 @@
+# A switch case matches a value that equals it as == compares them, e.g., a
+# number of another type or a record whose fields are equal.
+spq: |
+  switch this
+    case 1 ( values {one:this} )
+    case {a:1} ( values {rec:this} )
+    default ( values {other:this} )
+  | sort this
+
+input: |
+  1::uint8
+  1::int32
+  1.0
+  1
+  {a:1::uint8}
+  {a:1.0}
+  2
+
+output: |
+  {one:1::uint8}
+  {one:1::int32}
+  {one:1}
+  {one:1.}
+  {other:2}
+  {rec:{a:1::uint8}}
+  {rec:{a:1.}}
+
+---
+
+# A value doesn't match a case it can't be compared with, even when their
+# encodings are the same (e.g., 0x02 and 1, or "" and 0), and neither a
+# null nor an error matches a case of another value.
+spq: |
+  switch this
+    case 1 ( values {one:this} )
+    case 0 ( values {zero:this} )
+    case "x" ( values {x:this} )
+  | sort this
+
+input: |
+  0x02
+  ""
+  0x
+  null
+  error("x")
+  1
+  0
+  "x"
+
+output: |
+  {one:1}
+  {x:"x"}
+  {zero:0}
+
+---
+
+# A null or an error with no case of its own goes to the default branch.
+spq: |
+  switch this
+    case 1 ( values {one:this} )
+    default ( values {other:this} )
+  | sort this
+
+input: |
+  null
+  error("x")
+  1
+
+output: |
+  {one:1}
+  {other:null}
+  {other:error("x")}
+
+---
+
+# Unlike with ==, a null matches a case of a null, and only a null does.
+spq: |
+  switch this
+    case 0 ( values {zero:this} )
+    case null ( values {nul:this} )
+    default ( values {other:this} )
+  | sort this
+
+input: |
+  null
+  null::(int64|null)
+  0
+  ""
+  1
+
+output: |
+  {nul:null}
+  {nul:null::(int64|null)}
+  {other:1}
+  {other:""}
+  {zero:0}
+
+---
+
+# The same holds when every value is a null.
+spq: |
+  switch this
+    case 0 ( values {zero:this} )
+    case null ( values {nul:this} )
+    default ( values {other:this} )
+
+input: |
+  null
+  null
+
+output: |
+  {nul:null}
+  {nul:null}
+
+---
+
+# A case of a union or named type, or an option of one, matches as its
+# value does.
+spq: |
+  type foo=string
+  switch this
+    case 1::(int64|string) ( values {one:this} )
+    case null::(int64|null) ( values {nul:this} )
+    case "a"::foo ( values {a:this} )
+    case some("b"::foo) ( values {b:this} )
+    default ( values {other:this} )
+  | sort this
+
+input: |
+  1
+  null
+  "a"
+  "b"
+  2
+
+output: |
+  {a:"a"}
+  {b:"b"}
+  {nul:null}
+  {one:1}
+  {other:2}
+
+---
+
+# A case of an option in a union matches as the option does.
+spq: |
+  switch this?.x
+    case cast(some(1), <option(int64)|string>) ( values {one:this} )
+    case cast(none::option(int64), <option(int64)|string>) ( values {nada:this} )
+    default ( values {other:this} )
+  | sort this
+
+input: |
+  {x?:1}
+  {x?:none::int64}
+  {x:2}
+  {x:1}
+
+output: |
+  {nada:{x?:none::int64}}
+  {one:{x:1}}
+  {one:{x?:1}}
+  {other:{x:2}}
+
+---
+
+# A value goes only to the first case it equals.
+spq: |
+  switch this
+    case 1.0 ( values {float:this} )
+    case 1 ( values {int:this} )
+  | sort this
+
+input: |
+  1
+  1.0
+  2
+
+output: |
+  {float:1}
+  {float:1.}
