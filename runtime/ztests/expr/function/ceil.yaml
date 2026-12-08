@@ -6,6 +6,8 @@ input: |
   1::uint8
   1.5::float32
   1.5::(float64|string)
+  1h30m
+  2024-01-01T00:00:00.5Z
   "foo"
 
 output: |
@@ -14,4 +16,6 @@ output: |
   1::uint8
   2.::float32
   2.
+  error({message:"ceil: not a number",on:1h30m})
+  error({message:"ceil: not a number",on:2024-01-01T00:00:00.5Z})
   error({message:"ceil: not a number",on:"foo"})
