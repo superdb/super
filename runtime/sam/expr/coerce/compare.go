@@ -290,6 +290,8 @@ func Under(typ super.Type) super.Type {
 		switch t := typ.(type) {
 		case *super.TypeNamed:
 			typ = t.Type
+		case *super.TypeRef:
+			typ = t.Type
 		case *super.TypeSuper:
 			if t.Type == super.TypeAll {
 				return super.TypeAny

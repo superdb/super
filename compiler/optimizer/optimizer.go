@@ -693,7 +693,9 @@ func liftFilterOps(seq dag.Seq) dag.Seq {
 			}
 			re, ok1 := y.Exprs[0].(*dag.RecordExpr)
 			f, ok2 := seq[i+1].(*dag.FilterOp)
-			if !ok1 || !ok2 || hasThisWithEmptyPath(f) || hasSubqueryWithThis(f) {
+			// Lifting a filter past a values operator that calls
+			// put would skip or repeat the put.
+			if !ok1 || !ok2 || hasThisWithEmptyPath(f) || hasSubqueryWithThis(f) || hasPut(re) {
 				continue
 			}
 			fields, spread, ok := recordElemsFieldsAndSpread(re.Elems)
@@ -741,7 +743,10 @@ func mergeValuesOps(seq dag.Seq) dag.Seq {
 				continue
 			}
 			re1, ok := v1.Exprs[0].(*dag.RecordExpr)
-			if !ok {
+			// Merging a values operator that calls put would drop
+			// the put if its field isn't used or repeat it if it's
+			// used more than once.
+			if !ok || hasPut(re1) {
 				continue
 			}
 			v1TopLevelFields, v1TopLevelSpread, ok := recordElemsFieldsAndSpread(re1.Elems)

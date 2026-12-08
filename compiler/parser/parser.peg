@@ -1704,6 +1704,14 @@ EasyType
           Loc: loc(c),
       }, nil
     }
+  / "ref" __ "(" __ table:UUIDLiteral __ "," __ t:Type __ ")" {
+      return &ast.TypeTableRef{
+          Kind: "TypeTableRef",
+          Table: table.(*ast.Primitive).Text,
+          Type: t.(ast.Type),
+          Loc: loc(c),
+      }, nil
+    }
   / "{" __ fields:TypeFieldList __ "}" {
       return &ast.TypeRecord{
           Kind: "TypeRecord",

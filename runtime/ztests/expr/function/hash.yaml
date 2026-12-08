@@ -1,0 +1,45 @@
+# hash returns the BLAKE3 hash, truncated to 16 bytes, of the canonical
+# serialization of a value's type followed by the value's bytes.  The value
+# for "hi" can be checked independently, e.g., in Python with
+#   blake3.blake3(b'\x01\x1dhi').hexdigest()[:32]
+# where 0x1d (29) is the type value of string.
+spq: values hash(this)
+
+input: |
+  "hi"
+
+output: |
+  0xddfda1f487b6f9502ecfe8817e397fda
+
+---
+
+# Values of different types hash differently, including records whose
+# fields are in a different order.
+spq: |
+  values hash(1) != hash(1::int32),
+         hash({a:1,b:2}) != hash({b:2,a:1}),
+         hash({a:1,b:2}) == hash({a:1,b:2})
+
+output: |
+  true
+  true
+  true
+
+---
+
+# A value in a union hashes as the value itself, a hash is a 16-byte value
+# that hashes like any other, and an error is returned as is.
+spq: |
+  values hash(this)==hash(1), len(hash(this)), typeof(hash(this)),
+         hash([hash("a"),hash("b")]) == hash([hash("a"),hash("b")]),
+         hash(error("x"))
+
+input: |
+  1::(int64|string)
+
+output: |
+  true
+  16
+  <bytes>
+  true
+  error("x")

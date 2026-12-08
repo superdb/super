@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/araddon/dateparse"
 	"github.com/shellyln/go-sql-like-expr/likeexpr"
@@ -14,6 +15,7 @@ import (
 	"github.com/superdb/super/compiler/ast"
 	"github.com/superdb/super/compiler/semantic/sem"
 	"github.com/superdb/super/compiler/sfmt"
+	"github.com/superdb/super/dbid"
 	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/pkg/nano"
 	"github.com/superdb/super/pkg/reglob"
@@ -716,6 +718,228 @@ func (t *translator) semCaseExpr(c *ast.CaseExpr, inType super.Type) (sem.Expr, 
 	return out, t.checker.fuse(types)
 }
 
+// semGet translates get(table, key), which looks up the row of table whose
+// primary key (the table's primary sort key) is key, or none if there's no
+// such row, into get(<table ID>, <ref>, <commit ID>, key).  table is a table
+// argument (see tableArg) and is resolved at compile time to the commit it
+// reads: the head of its branch or the commit it names.
+func (t *translator) semGet(call *ast.CallExpr, inType super.Type) (sem.Expr, super.Type) {
+	if err := function.CheckArgCount(len(call.Args), 2, 2); err != nil {
+		t.error(call, err)
+		return badExpr, t.checker.unknown
+	}
+	tbl, ok := t.tableArg("get", call)
+	if !ok {
+		return badExpr, t.checker.unknown
+	}
+	key, keyType := t.expr(call.Args[1], inType)
+	t.checker.notMissing(key, keyType)
+	args := append(tbl.args(call.Args[0], t.defs), key)
+	typ := t.tableType(call, tbl.id, tbl.commit)
+	if !isUnknown(typ) {
+		typ = t.checker.orNone(typ)
+	}
+	return sem.NewCall(call, "get", args), typ
+}
+
+// semPut translates put(table, row), which puts row into table if the table
+// has no row with row's primary key (see op.Putter) and evaluates to row's
+// primary key, into put(<table ID>, <branch>, <commit ID>, row), where commit
+// is the head of the branch at compile time, which put checks for the key.
+// table is a table argument (see tableArg) that must name a branch.
+func (t *translator) semPut(call *ast.CallExpr, inType super.Type) (sem.Expr, super.Type) {
+	if err := function.CheckArgCount(len(call.Args), 2, 2); err != nil {
+		t.error(call, err)
+		return badExpr, t.checker.unknown
+	}
+	tbl, ok := t.tableArg("put", call)
+	if !ok {
+		return badExpr, t.checker.unknown
+	}
+	if tbl.isCommit {
+		t.error(call.Args[0], fmt.Errorf("put: cannot write to commit %s (name a branch)", tbl.ref))
+		return badExpr, t.checker.unknown
+	}
+	row, rowType := t.expr(call.Args[1], inType)
+	t.checker.notMissing(row, rowType)
+	args := append(tbl.args(call.Args[0], t.defs), row)
+	typ := t.checker.unknown
+	if keyPath, ok := t.env.TableKey(t.ctx, tbl.id); ok {
+		if keyType := keyTypeOf(rowType, keyPath); keyType != nil {
+			typ = t.sctx.LookupTypeRef(tbl.id, keyType)
+		}
+	}
+	return sem.NewCall(call, "put", args), typ
+}
+
+// keyTypeOf returns the type of the field at path in values of type typ or
+// nil if it can't be determined statically (e.g., typ is unknown or isn't a
+// record type).
+func keyTypeOf(typ super.Type, path field.Path) super.Type {
+	for _, name := range path {
+		if typ == nil || hasUnknown(typ) {
+			return nil
+		}
+		rec, ok := typ.(*super.TypeRecord)
+		if !ok {
+			return nil
+		}
+		f, ok := rec.TypeOfField(name)
+		if !ok {
+			return nil
+		}
+		typ = f
+	}
+	if typ == nil || hasUnknown(typ) {
+		return nil
+	}
+	if _, ok := typ.(*super.TypeSuper); ok {
+		return nil
+	}
+	return typ
+}
+
+// semDeref translates deref(ref), which evaluates to the row of a table that
+// ref refers to (see op.Deref).  If the type of ref is a ref type (or a union
+// of them), the type of deref is that of the rows of the tables' main
+// branches or none.
+func (t *translator) semDeref(call *ast.CallExpr, inType super.Type) (sem.Expr, super.Type) {
+	if err := function.CheckArgCount(len(call.Args), 1, 1); err != nil {
+		t.error(call, err)
+		return badExpr, t.checker.unknown
+	}
+	ref, refType := t.expr(call.Args[0], inType)
+	t.checker.notMissing(ref, refType)
+	e := sem.NewCall(call, "deref", []sem.Expr{ref})
+	if refType == nil || hasUnknown(refType) {
+		return e, t.checker.unknown
+	}
+	var refs []*super.TypeRef
+	var passed []super.Type
+	collectRefs(refType, &refs, &passed)
+	if len(refs) == 0 {
+		t.error(call.Args[0], fmt.Errorf("deref: argument of type %s is not a ref", t.checker.formatType(refType)))
+		return badExpr, t.checker.unknown
+	}
+	types := passed
+	for _, ref := range refs {
+		commit, err := t.env.CommitObject(t.ctx, ref.Table, "main")
+		if err != nil {
+			// The table may have been removed since the refs were
+			// created, so deref reports an error for each of its refs
+			// when the query runs instead of failing the query.
+			return e, t.checker.unknown
+		}
+		tableType := t.tableType(call, ref.Table, commit)
+		if isUnknown(tableType) {
+			return e, t.checker.unknown
+		}
+		types = append(types, tableType)
+	}
+	return e, t.checker.orNone(t.checker.fuse(types))
+}
+
+// collectRefs appends the ref types that values of type typ may be (looking
+// inside named types, unions, and options) to refs and the null and error
+// types, which deref passes through, to passed.
+func collectRefs(typ super.Type, refs *[]*super.TypeRef, passed *[]super.Type) {
+	switch t := typ.(type) {
+	case *super.TypeNamed:
+		collectRefs(t.Type, refs, passed)
+	case *super.TypeRef:
+		if !slices.Contains(*refs, t) {
+			*refs = append(*refs, t)
+		}
+	case *super.TypeOption:
+		collectRefs(t.Type, refs, passed)
+	case *super.TypeUnion:
+		for _, member := range t.Types {
+			collectRefs(member, refs, passed)
+		}
+	case *super.TypeError:
+		*passed = append(*passed, t)
+	default:
+		if typ == super.TypeNull {
+			*passed = append(*passed, typ)
+		}
+	}
+}
+
+// tableRef is a table argument of get or put resolved at compile time.
+type tableRef struct {
+	id       uuid.UUID
+	ref      string    // branch name or commit ID
+	isCommit bool      // ref is a commit ID
+	commit   uuid.UUID // ref's commit (the head of the branch or the commit)
+}
+
+// args returns the arguments of a call of get or put that identify r.
+func (r tableRef) args(n ast.Node, defs *super.Context) []sem.Expr {
+	return []sem.Expr{
+		sem.NewLiteral(n, super.NewString(r.id.String()), defs),
+		sem.NewLiteral(n, super.NewString(r.ref), defs),
+		sem.NewLiteral(n, super.NewString(r.commit.String()), defs),
+	}
+}
+
+// tableArg resolves the first argument of call, a call of the function fn,
+// which names a table and optionally a branch or commit of it.  The argument
+// is a table name (an identifier or a string), a table ID (a uuid literal or a
+// string), or a string of the form "table@branch" or "table@commit", where
+// table is a name or ID and commit is a commit ID.  The branch is main if it
+// isn't given.
+func (t *translator) tableArg(fn string, call *ast.CallExpr) (tableRef, bool) {
+	var name string
+	var quoted bool
+	switch arg := call.Args[0].(type) {
+	case *ast.IDExpr:
+		name = arg.Name
+	case *ast.DoubleQuoteExpr:
+		name, quoted = arg.Text, true
+	case *ast.Primitive:
+		if arg.Type == "uuid" {
+			name = arg.Text
+		} else if arg.Type == "string" {
+			name, quoted = arg.Text, true
+		}
+	}
+	if name == "" {
+		t.error(call.Args[0], fmt.Errorf("%s: first argument must name a table", fn))
+		return tableRef{}, false
+	}
+	ref := "main"
+	if quoted {
+		c, err := dbid.ParseCommittish(name)
+		if err != nil {
+			t.error(call.Args[0], fmt.Errorf("%s: %w", fn, err))
+			return tableRef{}, false
+		}
+		name = c.Table
+		if c.Branch != "" {
+			ref = c.Branch
+		}
+	}
+	if !t.env.IsAttached() {
+		t.error(call, fmt.Errorf("%s: no database attached", fn))
+		return tableRef{}, false
+	}
+	tableID, err := t.env.TableID(t.ctx, name)
+	if err != nil {
+		t.error(call.Args[0], err)
+		return tableRef{}, false
+	}
+	r := tableRef{id: tableID, ref: ref}
+	if commit, err := dbid.ParseID(ref); err == nil {
+		r.commit, r.isCommit = commit, true
+		return r, true
+	}
+	if r.commit, err = t.env.CommitObject(t.ctx, tableID, ref); err != nil {
+		t.error(call.Args[0], err)
+		return tableRef{}, false
+	}
+	return r, true
+}
+
 // isOk returns the expression for is_ok(e), i.e., (ok(e) ?? none) != none,
 // where okCall is ok(e).
 func isOk(call *ast.CallExpr, okCall sem.Expr, defs *super.Context) sem.Expr {
@@ -747,6 +971,15 @@ func (t *translator) semCall(call *ast.CallExpr, inType super.Type) (sem.Expr, s
 			e, typ := t.expr(call.Args[0], inType)
 			call := sem.NewCall(call, "ok", []sem.Expr{e})
 			return call, t.checker.checkOk(typ, call, t.checker.popErrs())
+		}
+		if strings.EqualFold(f.Name, "get") && t.scope.lookupEntry(f.Name) == nil {
+			return t.semGet(call, inType)
+		}
+		if strings.EqualFold(f.Name, "put") && t.scope.lookupEntry(f.Name) == nil {
+			return t.semPut(call, inType)
+		}
+		if strings.EqualFold(f.Name, "deref") && t.scope.lookupEntry(f.Name) == nil {
+			return t.semDeref(call, inType)
 		}
 		if strings.EqualFold(f.Name, "is_ok") {
 			// is_ok(e) is ok(e) != none so the type errors in e are

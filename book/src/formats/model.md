@@ -138,6 +138,8 @@ the value type,
 
 The type system comprises a total order:
 * All [named types](#3-named-type) are ordered before any other types.
+* All [ref types](#4-ref-type) are ordered after named types and before
+  any other types.
 * All primitive types are ordered before any complex types.
 * The order of primitive types corresponds to the order in the table above.
 * The order of complex type categories corresponds to the order above.
@@ -335,3 +337,20 @@ do not have the same type.
 
 Named types are ordered before all other types and are
 ordered lexicographically by name.
+
+## 4. Ref Type
+
+A _ref type_ is the type of a reference to a row of a database table,
+i.e., the value of the row's primary key.  A ref type is defined by the
+ID of the table, a UUID, and the type of its keys, called its key type.
+A ref's value is a value of its key type, so a ref type is a distinct type
+from its key type, as a named type is from its underlying type.
+
+For example, a value of type `ref(01a2655e-0000-7000-8000-000000000000,bytes)`
+refers to the row of the table with ID `01a2655e-0000-7000-8000-000000000000`
+whose key is the value.  Refs to the rows of different tables have different
+ref types even if their keys have the same type.
+
+Ref types are ordered after named types and before all other types and are
+ordered by the bytes of their table IDs and then by the order of their key
+types.

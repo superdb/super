@@ -54,6 +54,7 @@ func (f *Super) strings(c *collector)  { f.Values.strings(c) }
 func (a *Array) strings(c *collector)  { a.Values.strings(c) }
 func (o *Option) strings(c *collector) { o.Values.strings(c) }
 func (n *Named) strings(c *collector)  { n.Values.strings(c) }
+func (r *Ref) strings(c *collector)    { r.Values.strings(c) }
 func (e *Error) strings(c *collector)  { e.Values.strings(c) }
 func (d *Dict) strings(c *collector)   { d.Values.strings(c) }
 

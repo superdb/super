@@ -100,6 +100,8 @@ func New(sctx *super.Context, name string, narg int) (expr.Function, error) {
 		f = &Has{sctx: sctx}
 	case "has_error":
 		f = HasError{sctx}
+	case "hash":
+		f = NewHash(sctx)
 	case "hex":
 		f = &Hex{sctx}
 	case "is":

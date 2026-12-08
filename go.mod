@@ -31,6 +31,7 @@ require (
 	github.com/teamortix/golang-wasm/wasm v0.0.0-20230719150929-5d000994c833
 	github.com/x448/float16 v0.8.4
 	github.com/yuin/goldmark v1.4.13
+	github.com/zeebo/blake3 v0.3.0
 	go.uber.org/mock v0.5.1
 	go.uber.org/zap v1.23.0
 	golang.org/x/exp v0.0.0-20260112195511-716be5621a96

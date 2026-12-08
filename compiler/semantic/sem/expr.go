@@ -525,6 +525,8 @@ func valueToExpr(loc ast.Node, typ super.Type, bytes scode.Bytes, defs *super.Co
 	case *super.TypeNamed:
 		_, _ = defs.LookupTypeNamed(typ.Name, typ.Type)
 		return NewCast(loc, valueToExpr(loc, typ.Type, bytes, defs), typ, defs)
+	case *super.TypeRef:
+		return NewCast(loc, valueToExpr(loc, typ.Type, bytes, defs), typ, defs)
 	case *super.TypeRecord:
 		return recordToExpr(loc, typ, bytes, defs)
 	case *super.TypeArray:

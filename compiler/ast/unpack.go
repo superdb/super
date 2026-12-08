@@ -97,6 +97,7 @@ var unpacker = unpack.New(
 	TypePrimitive{},
 	TypeRecord{},
 	TypeRef{},
+	TypeTableRef{},
 	TypeSet{},
 	TypeUnion{},
 	TypeValue{},

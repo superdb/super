@@ -378,6 +378,9 @@ func (m *shadowMarshaler) marshal(path []string, shadow loader.Shadow) error {
 	case *loader.Named:
 		node, name = &s.Node, "Named"
 		children = []child{{"", s.Values}}
+	case *loader.Ref:
+		node, name = &s.Node, "Ref"
+		children = []child{{"", s.Values}}
 	case *loader.SuperAll:
 		node, name, segs = &s.Node, "Super", []bsup.Segment{s.Subtypes.Values}
 		children = []child{{"values", s.Values}}

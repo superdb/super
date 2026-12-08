@@ -17,12 +17,16 @@ func (n *Named) Type() super.Type {
 	return n.Typ
 }
 
+// Under returns v with any named or ref vectors around it removed.
 func Under(v Any) Any {
 	for {
-		n, ok := v.(*Named)
-		if !ok {
+		switch n := v.(type) {
+		case *Named:
+			v = n.Any
+		case *Ref:
+			v = n.Any
+		default:
 			return v
 		}
-		v = n.Any
 	}
 }

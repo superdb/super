@@ -109,6 +109,10 @@ func (c *complexCaster) castOne(vec vector.Any, to super.Type) vector.Any {
 		return c.wrap(c.cast(vec, to.Type), to.Type, func(vec vector.Any) vector.Any {
 			return vector.NewNamed(to, vec)
 		})
+	case *super.TypeRef:
+		return c.wrap(c.cast(vec, to.Type), to.Type, func(vec vector.Any) vector.Any {
+			return vector.NewRef(to, vec)
+		})
 	case *super.TypeSuper:
 		if to.Type != super.TypeAll {
 			return c.error(vec, to)
@@ -157,6 +161,8 @@ func constOf(vec vector.Any, n uint32) vector.Any {
 		return vector.NewOptionSome(v.Typ, constOf(v.Any, n))
 	case *vector.Named:
 		return vector.NewNamed(v.Typ, constOf(v.Any, n))
+	case *vector.Ref:
+		return vector.NewRef(v.Typ, constOf(v.Any, n))
 	case *vector.Error:
 		return vector.NewError(v.Typ, constOf(v.Vals, n))
 	case *vector.Super:
@@ -563,8 +569,11 @@ func retype(vec vector.Any, typ super.Type) vector.Any {
 		return vec
 	}
 	vec = vector.Under(vec)
-	if named, ok := typ.(*super.TypeNamed); ok {
-		return vector.NewNamed(named, retype(vec, named.Type))
+	switch t := typ.(type) {
+	case *super.TypeNamed:
+		return vector.NewNamed(t, retype(vec, t.Type))
+	case *super.TypeRef:
+		return vector.NewRef(t, retype(vec, t.Type))
 	}
 	return vec
 }
