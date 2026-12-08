@@ -14,8 +14,12 @@ type projBuilder struct {
 	stack   []*trie
 }
 
-func NewProjectionBuilder(proj field.List) Builder {
-	b := NewBuilder()
+// NewProjectionBuilder returns a Builder that builds only the paths in proj
+// with the objects at the paths in maps (which may be nil) built as maps.
+// Since only the projected keys of an object above a projected path are
+// built, only objects within the projected paths can look like maps.
+func NewProjectionBuilder(proj field.List, maps *MapPaths) Builder {
+	b := NewMapBuilder(maps)
 	return &projBuilder{
 		Builder: b,
 		builder: b,

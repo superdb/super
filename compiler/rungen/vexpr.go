@@ -292,11 +292,24 @@ func (b *Builder) compileVamMapExpr(m *dag.MapExpr) (expr.Evaluator, error) {
 }
 
 func (b *Builder) compileVamRecordExpr(e *dag.RecordExpr) (expr.Evaluator, error) {
+	return b.compileVamRecordExprOf(e, false)
+}
+
+// compileVamRecordExprOf compiles e and, if put is true, compiles e and its
+// nested record expressions as record expressions of the put operator (see
+// mergeRecordExprWithChain and expr.NewPutRecordExpr).
+func (b *Builder) compileVamRecordExprOf(e *dag.RecordExpr, put bool) (expr.Evaluator, error) {
 	var elems []expr.RecordElem
 	for _, elem := range e.Elems {
 		switch elem := elem.(type) {
 		case *dag.Field:
-			e, err := b.compileVamExpr(elem.Value)
+			var e expr.Evaluator
+			var err error
+			if rec, ok := elem.Value.(*dag.RecordExpr); ok && put {
+				e, err = b.compileVamRecordExprOf(rec, true)
+			} else {
+				e, err = b.compileVamExpr(elem.Value)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -313,6 +326,9 @@ func (b *Builder) compileVamRecordExpr(e *dag.RecordExpr) (expr.Evaluator, error
 		default:
 			panic(elem)
 		}
+	}
+	if put {
+		return expr.NewPutRecordExpr(b.sctx(), elems), nil
 	}
 	return expr.NewRecordExpr(b.sctx(), elems), nil
 }

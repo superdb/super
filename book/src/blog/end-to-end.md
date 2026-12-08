@@ -26,7 +26,7 @@ is thrown away.
 ## What JSON Leaves Out
 
 The usual way to send a value somewhere is to serialize it as JSON, and as
-we saw in [JSON Can't Tell a Map from a Record](json-map-or-record.md),
+[JSON Can't Tell a Map from a Record](json-map-or-record.md) explains,
 JSON has nowhere to put most of what the compiler knew.  A struct becomes
 an object that could just as well be a map.  Every integer becomes a
 number.  And a sum type like `Dimensions` has no counterpart at all, so the

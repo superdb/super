@@ -26,6 +26,7 @@ func (f *Float) OnBool(v bool) Value     { return ToUnion(f).OnBool(v) }
 func (f *Float) OnInt(v int64) Value     { return ToUnion(f).OnInt(v) }
 func (f *Float) OnString(v string) Value { return ToUnion(f).OnString(v) }
 func (f *Float) BeginRecord() Value      { return ToUnion(f).BeginRecord() }
+func (f *Float) BeginMap() Value         { return ToUnion(f).BeginMap() }
 func (f *Float) Field(key string) Value  { panic("system error") }
 func (f *Float) EndRecord()              { panic("system error") }
 func (f *Float) BeginArray() Value       { return ToUnion(f).BeginArray() }

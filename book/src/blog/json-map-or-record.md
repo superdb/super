@@ -1,6 +1,6 @@
 # JSON Can't Tell a Map from a Record
 
-_November 2026_
+_December 2026_
 
 Here is a JSON object:
 ```
@@ -12,7 +12,8 @@ that can be anything at all?
 
 JSON can't say.  The syntax is the same either way.
 
-SuperDB doesn't need JSON to say.  It reads JSON objects as records,
+SuperDB doesn't need JSON to say.  It reads JSON objects as records
+(or, if you ask, as maps when they look like maps, as we'll see at the end),
 gives every value a precise type, and uses
 [type fusion](../super-sql/type-fusion.md) under the hood to combine
 the varying types of messy data into one type the compiler can check
@@ -265,6 +266,78 @@ super -s -c 'from shapes.bsup | values dimensions.radius.ok()'
 That's the static checking you'd get from a struct in Go or Rust, without
 declaring a struct.  The type comes from the data, and the compiler
 reads it.
+
+## When the object really is a map
+
+So far every object in our shapes was a record.  But some JSON objects
+really are maps.  Here the keys of `stars` aren't field names at all.
+They're user IDs, a different set in every repo (`stars.json`):
+```mdtest-input stars.json
+{"repo":"super","stars":{"u1":3,"u2":2,"u3":4,"u4":1}}
+{"repo":"zed","stars":{"u5":1,"u6":5,"u7":1,"u8":3}}
+{"repo":"brim","stars":{"u9":5,"u10":1,"u11":5,"u12":2}}
+{"repo":"arrow","stars":{"u13":1,"u14":1,"u15":4,"u16":4}}
+{"repo":"duckdb","stars":{"u17":1,"u18":2,"u19":1,"u20":5}}
+{"repo":"polars","stars":{"u21":4,"u22":1,"u23":5,"u24":1}}
+{"repo":"datafusion","stars":{"u25":2,"u26":5,"u27":1,"u28":5}}
+{"repo":"clickhouse","stars":{"u29":5,"u30":4,"u31":1,"u32":2}}
+{"repo":"pandas","stars":{"u33":1,"u34":5,"u35":2,"u36":3}}
+{"repo":"spark","stars":{"u37":4,"u38":2,"u39":5,"u40":1}}
+{"repo":"flink","stars":{"u41":5,"u42":3,"u43":5,"u44":2}}
+{"repo":"kafka","stars":{"u45":1,"u46":5,"u47":5,"u48":2}}
+{"repo":"postgres","stars":{"u49":3,"u50":1,"u51":5,"u52":1}}
+{"repo":"sqlite","stars":{"u53":5,"u54":1,"u55":5,"u56":2}}
+{"repo":"redis","stars":{"u57":4,"u58":5,"u59":4,"u60":3}}
+{"repo":"nats","stars":{"u61":4,"u62":5,"u63":4,"u64":3}}
+```
+Read as records, each `stars` object gets its own record type, and their
+fused type is a record with a field for every user who ever starred anything,
+64 of them here and millions in real data:
+```mdtest-command
+super -s -c 'from stars.json | values typeof(stars) | aggregate types:=count(distinct this)'
+super -s -c 'from stars.json | aggregate t:=fuse(this) | values len(keys(t.stars))'
+```
+```mdtest-output
+{types:16}
+64
+```
+JSON gives SuperDB no way to know better, so you can tell it.  With the
+`-json.maps` flag, objects that look like maps, i.e., that have lots of
+keys and rarely repeat them, are read as
+[maps](../super-sql/types/map.md) with string keys:
+```mdtest-command
+super -json.maps -S -c 'from stars.json | aggregate fuse(this)'
+```
+```mdtest-output
+<{
+  repo: string,
+  stars: map{string:int64}
+}>
+```
+The flag is a heuristic, not a schema: it decides for each place in the
+data (here, `stars`), and objects elsewhere, like the `dimensions` of our
+shapes, are still records.  So the same query has to work either way, and
+it does.  A key of a map with string keys is dereferenced like a field,
+spreading a map gives a record, and `put`, `drop`, and `rename` work on its
+keys as they do on fields:
+```mdtest-command
+super -s -c 'from stars.json | values stars?.u7 ?? 0 | aggregate total:=sum(this)'
+super -json.maps -s -c 'from stars.json | values stars?.u7 ?? 0 | aggregate total:=sum(this)'
+super -s -c 'from stars.json | where repo=="super" | put stars.u100:=5 | drop stars.u1 | values stars'
+super -json.maps -s -c 'from stars.json | where repo=="super" | put stars.u100:=5 | drop stars.u1 | values stars'
+```
+```mdtest-output
+{total:1}
+{total:1}
+{u2:2,u3:4,u4:1,u100:5}
+map{"u2":2,"u3":4,"u4":1,"u100":5}
+```
+Unlike a JSON column, this map is still precisely typed: its keys are
+strings and its values are `int64`, and a map whose values vary in type gets
+a union, just like an array.  What a map gives up is what any map gives up,
+that the compiler can't check its keys.  That's the right trade for user
+IDs and the wrong one for `width` and `height`, and because the type
+system keeps the difference, each gets the one it needs.
 
 ## Time to move on
 

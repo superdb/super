@@ -39,6 +39,7 @@ func (a *Array) OnInt(v int64) Value     { return ToUnion(a).OnInt(v) }
 func (a *Array) OnFloat(v float64) Value { return ToUnion(a).OnFloat(v) }
 func (a *Array) OnString(v string) Value { return ToUnion(a).OnString(v) }
 func (a *Array) BeginRecord() Value      { return ToUnion(a).BeginRecord() }
+func (a *Array) BeginMap() Value         { return ToUnion(a).BeginMap() }
 func (a *Array) Field(v string) Value    { panic("system error") }
 func (a *Array) EndRecord()              { panic("system error") }
 func (a *Array) Kind() vector.Kind       { return vector.KindArray }

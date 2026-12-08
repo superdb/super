@@ -33,6 +33,9 @@ type Record struct {
 	scratch []byte
 	seen    []uint32
 	rows    uint32
+	// present is the number of fields in all of the rows, which is used
+	// to decide whether the record is better as a map (see MapPaths.Detect).
+	present int
 }
 
 func NewRecord() *Record {
@@ -63,6 +66,7 @@ func (r *Record) Field(name string) Value {
 		return &Element{err: fmt.Errorf("duplicate field %q", name)}
 	}
 	r.seen[idx] = r.rows
+	r.present++
 	r.scratch = binary.AppendUvarint(r.scratch, uint64(idx))
 	r.RLEs[idx].Touch(uint32(len(r.tags)))
 	return r.Fields[idx]
@@ -83,6 +87,7 @@ func (r *Record) OnBool(v bool) Value     { return ToUnion(r).OnBool(v) }
 func (r *Record) OnInt(v int64) Value     { return ToUnion(r).OnInt(v) }
 func (r *Record) OnFloat(v float64) Value { return ToUnion(r).OnFloat(v) }
 func (r *Record) OnString(v string) Value { return ToUnion(r).OnString(v) }
+func (r *Record) BeginMap() Value         { return ToUnion(r).BeginMap() }
 func (r *Record) BeginArray() Value       { return ToUnion(r).BeginArray() }
 func (r *Record) EnterArray() Value       { panic("system error") }
 func (r *Record) EndArray(Value)          {}
@@ -124,6 +129,11 @@ func (f *Element) OnFloat(v float64) Value {
 
 func (f *Element) BeginRecord() Value {
 	f.Value = f.Value.BeginRecord()
+	return f
+}
+
+func (f *Element) BeginMap() Value {
+	f.Value = f.Value.BeginMap()
 	return f
 }
 

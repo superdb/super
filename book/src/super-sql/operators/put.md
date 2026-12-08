@@ -38,7 +38,13 @@ a dotted path or sequence of constant index operations on `this`, e.g., `a.b`.
 
 Each right-hand side `<expr>` can be any expression.
 
-For any input value that is not a record, a structured error is emitted
+When the input value, or the value of a field on the path of an assignment,
+is a [map](../types/map.md) with string keys, the assigned fields are
+keys of the map, which remains a map, e.g., `put b:=2` on `map{"a":1}` is
+`map{"a":1,"b":2}`, so a `put` works the same on a map with string keys as
+on a record.
+
+For any other input value, a structured error is emitted
 having the form:
 ```
 error({message:"put: not a record",on:<value>})
@@ -101,6 +107,20 @@ put d:=e
 {a:1,b:2,c:3}
 # expected output
 {a:1,b:2,c:3,d:error("no such field e")}
+```
+
+---
+
+_Put keys into a map with string keys_
+```mdtest-spq {data-layout="stacked"}
+# spq
+put stars.u3:=3
+# input
+{id:1,stars:map{"u1":1,"u2":2}}
+{id:2,stars:{u1:1}}
+# expected output
+{id:1,stars:map{"u1":1,"u2":2,"u3":3}}
+{id:2,stars:{u1:1,u3:3}}
 ```
 
 ---

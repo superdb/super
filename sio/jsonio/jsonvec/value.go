@@ -12,6 +12,9 @@ type Value interface {
 	OnFloat(float64) Value
 	OnString(string) Value
 	BeginRecord() Value
+	// BeginMap is like BeginRecord for an object whose keys are a map's
+	// rather than a record's fields (see Map).
+	BeginMap() Value
 	Field(string) Value
 	EndRecord()
 	BeginArray() Value
@@ -33,6 +36,7 @@ func (Unknown) OnInt(v int64) Value     { return NewInt().OnInt(v) }
 func (Unknown) OnFloat(v float64) Value { return NewFloat().OnFloat(v) }
 func (Unknown) OnString(v string) Value { return NewString().OnString(v) }
 func (Unknown) BeginRecord() Value      { return NewRecord().BeginRecord() }
+func (Unknown) BeginMap() Value         { return NewMap().BeginMap() }
 func (Unknown) Field(string) Value      { panic("system error") }
 func (Unknown) EndRecord()              { panic("system error") }
 func (Unknown) BeginArray() Value       { return NewArray() }

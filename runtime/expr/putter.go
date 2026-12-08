@@ -12,7 +12,7 @@ type putter struct {
 }
 
 // NewPutter wraps e to implement the behavior of the put operator, which emits
-// an error when an input value is not a record.
+// an error when an input value is not a record or a map with string keys.
 func NewPutter(sctx *super.Context, e Evaluator) Evaluator {
 	return &putter{sctx, e, NewSuperDefuse(sctx)}
 }
@@ -29,6 +29,13 @@ func (p *putter) eval(vecs ...vector.Any) vector.Any {
 	switch vec.Kind() {
 	case vector.KindRecord:
 		return p.e.Eval(vec)
+	case vector.KindMap:
+		if _, ok := stringKeyedMap(vec); ok {
+			// The fields are put into the map as keys (see
+			// NewPutRecordExpr).
+			return p.e.Eval(vec)
+		}
+		return vector.NewWrappedError(p.sctx, "put: not a record or map with string keys", vec)
 	case vector.KindError:
 		return vec
 	default:
