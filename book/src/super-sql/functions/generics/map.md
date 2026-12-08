@@ -14,6 +14,8 @@ The `map` function applies a single-argument function `f`,
 in the form of an existing function or a lambda expression,
 to every element in array or set `v` and
 returns an array or set of the results.
+Like any set, a set result holds each value once,
+so it can have fewer elements than `v`.
 
 The function `f` may reference
 a [declared function](../../declarations/functions.md) or
@@ -68,4 +70,17 @@ values map(this, lambda x:cast(x*1000000000, <timestamp>))
 [1697151533.41415,1697151540.716529]
 # expected output
 [2023-10-12T22:58:53.414149888Z,2023-10-12T22:59:00.716528896Z]
+```
+
+---
+
+_A set result holds each value once_
+
+```mdtest-spq
+# spq
+values {input:this, abs:map(this, &abs)}
+# input
+set[1,-1,2]
+# expected output
+{input:set[1,-1,2],abs:set[1,2]}
 ```

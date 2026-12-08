@@ -1,7 +1,11 @@
 package expr
 
 import (
+	"bytes"
+	"slices"
+
 	"github.com/superdb/super"
+	"github.com/superdb/super/scode"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vbuild"
 )
@@ -43,6 +47,7 @@ func (m *mapCall) eval(vecs ...vector.Any) vector.Any {
 		out = vector.NewArray(typ, offsets, inner)
 	case *vector.Set:
 		typ := m.sctx.LookupTypeSet(inner.Type())
+		offsets, inner = normalizeSets(offsets, inner)
 		out = vector.NewSet(typ, offsets, inner)
 	default:
 		panic(vec)
@@ -62,4 +67,43 @@ func elements(vec vector.Any) (vector.Any, []uint32, bool) {
 	default:
 		return nil, nil, false
 	}
+}
+
+// normalizeSets sorts the elements of each set and removes duplicates, as
+// super.NormalizeSet does for a single set value.
+func normalizeSets(offsets []uint32, inner vector.Any) ([]uint32, vector.Any) {
+	newOffsets := make([]uint32, 1, len(offsets))
+	index := make([]uint32, 0, inner.Len())
+	var b scode.Builder
+	var starts []int
+	var order []uint32
+	var base uint32
+	elem := func(off uint32) []byte {
+		k := off - base
+		return b.Bytes()[starts[k]:starts[k+1]]
+	}
+	cmp := func(x, y uint32) int {
+		return bytes.Compare(elem(x), elem(y))
+	}
+	for i := range len(offsets) - 1 {
+		base = offsets[i]
+		b.Truncate()
+		starts = starts[:0]
+		order = order[:0]
+		for off := offsets[i]; off < offsets[i+1]; off++ {
+			starts = append(starts, len(b.Bytes()))
+			inner.Serialize(&b, off)
+			order = append(order, off)
+		}
+		starts = append(starts, len(b.Bytes()))
+		slices.SortFunc(order, cmp)
+		for k, off := range order {
+			if k > 0 && cmp(off, order[k-1]) == 0 {
+				continue
+			}
+			index = append(index, off)
+		}
+		newOffsets = append(newOffsets, uint32(len(index)))
+	}
+	return newOffsets, vector.Pick(inner, index)
 }

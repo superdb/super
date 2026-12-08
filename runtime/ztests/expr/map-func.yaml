@@ -75,3 +75,19 @@ outputs:
   - name: stdout
     data: |
       [1.,1.5]
+
+---
+
+# A function that gives two elements of a set the same result, or changes
+# their order, gives a set with each result once, in set order, like a set
+# literal.  len() and indexing used to see the duplicates and the old order.
+spq: |
+  values {m:map(this, lambda x: 10 - abs(x))} | values {m, len:len(m), first:m[0]}
+
+input: |
+  set[1,-1]
+  set[1,2,3]
+
+output: |
+  {m:set[9],len:1,first:9}
+  {m:set[7,8,9],len:3,first:7}
