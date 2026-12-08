@@ -10,10 +10,11 @@ import (
 
 type Len struct {
 	sctx *super.Context
+	name string
 }
 
-func newLen(sctx *super.Context) *Len {
-	return &Len{sctx: sctx}
+func newLen(sctx *super.Context, name string) *Len {
+	return &Len{sctx: sctx, name: name}
 }
 
 func (l *Len) Call(args ...vector.Any) vector.Any {
@@ -51,14 +52,14 @@ func (l *Len) Call(args ...vector.Any) vector.Any {
 			out.Append(int64(len(super.AppendNet(nil, net))))
 		}
 	case *super.TypeError:
-		return vector.NewWrappedError(l.sctx, "len()", val)
+		return vector.NewWrappedError(l.sctx, l.name+": error value encountered", val)
 	case *super.TypeOfType:
 		for i := uint32(0); i < val.Len(); i++ {
 			typ := vector.TypeValueValue(val, i)
 			out.Append(int64(function.TypeLength(typ)))
 		}
 	default:
-		return vector.NewWrappedError(l.sctx, "len: bad type", val)
+		return vector.NewWrappedError(l.sctx, l.name+": bad type", val)
 	}
 	return out
 }

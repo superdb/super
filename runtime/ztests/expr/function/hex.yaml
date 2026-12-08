@@ -4,11 +4,13 @@ input: |
   "68656c6c6f20776f726c64"::(string|int64)
   0x68656c6c6f20776f726c64::(bytes|int64)
   "foo"
+  1
   null
 
 output: |
   0x68656c6c6f20776f726c64
   "68656c6c6f20776f726c64"
   error({message:"hex: string argument is not hexadecimal",on:"foo"})
+  error({message:"hex: argument must be a bytes or string type",on:1})
   null
 

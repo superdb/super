@@ -65,9 +65,9 @@ output: |
   2
   2
   1
-  error({message:"len()",on:error(null)})
-  error({message:"len()",on:error("")})
-  error({message:"len()",on:error("error")})
+  error({message:"len: error value encountered",on:error(null)})
+  error({message:"len: error value encountered",on:error("")})
+  error({message:"len: error value encountered",on:error("error")})
 
 ---
 
