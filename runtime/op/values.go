@@ -63,3 +63,33 @@ func interleave(vals []vector.Any) vector.Any {
 	}
 	return vector.Stitch(vector.NewDynamic(tags, vals))
 }
+
+// Map implements SubqueryStage.
+func (v *Values) Map(vec vector.Any) (vector.Any, []uint32) {
+	var out vector.Any
+	var index []uint32
+	switch len(v.exprs) {
+	case 0:
+		return nil, nil
+	case 1:
+		out = v.exprs[0].Eval(vec)
+	default:
+		vals := make([]vector.Any, 0, len(v.exprs))
+		for _, e := range v.exprs {
+			vals = append(vals, e.Eval(vec))
+		}
+		out = interleave(vals)
+		// Slot k of the interleaved values comes from slot k/len(vals)
+		// of vec.
+		nvals := uint32(len(vals))
+		index = make([]uint32, out.Len())
+		for k := range index {
+			index[k] = uint32(k) / nvals
+		}
+	}
+	out, kept := dropPlainNonesIndex(out)
+	if out == nil {
+		return nil, nil
+	}
+	return out, composeIndex(index, kept)
+}

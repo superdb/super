@@ -14,16 +14,23 @@ import (
 // dropped.  A none of a named type and an option's none are values and
 // are kept.
 func dropPlainNones(vec vector.Any) vector.Any {
+	vec, _ = dropPlainNonesIndex(vec)
+	return vec
+}
+
+// dropPlainNonesIndex is like dropPlainNones but also returns the slots of
+// vec that were kept or nil if all of them were.
+func dropPlainNonesIndex(vec vector.Any) (vector.Any, []uint32) {
 	if vec == nil {
-		return nil
+		return nil, nil
 	}
 	nones, all := plainNoneSlots(vec)
 	n := vec.Len()
 	if all || len(nones) == int(n) {
-		return nil
+		return nil, nil
 	}
 	if len(nones) == 0 {
-		return vec
+		return vec, nil
 	}
 	rest := make([]uint32, 0, int(n)-len(nones))
 	var k int
@@ -34,7 +41,7 @@ func dropPlainNones(vec vector.Any) vector.Any {
 		}
 		rest = append(rest, slot)
 	}
-	return vector.Pick(vec, rest)
+	return vector.Pick(vec, rest), rest
 }
 
 // plainNoneSlots returns the slots of vec, in order, whose values are plain

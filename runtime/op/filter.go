@@ -42,3 +42,16 @@ func applyMask(vec, mask vector.Any) (vector.Any, bool) {
 	}
 	return vector.Pick(vec, b.ToArray()), true
 }
+
+// Map implements SubqueryStage.
+func (f *Filter) Map(vec vector.Any) (vector.Any, []uint32) {
+	b, _ := expr.BoolMask(f.expr.Eval(vec))
+	if b.IsEmpty() {
+		return nil, nil
+	}
+	if b.GetCardinality() == uint64(vec.Len()) {
+		return vec, nil
+	}
+	index := b.ToArray()
+	return vector.Pick(vec, index), index
+}

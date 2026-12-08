@@ -1,0 +1,104 @@
+# Correlated subqueries whose bodies are stateless operators, optionally
+# with a keyless aggregation, are evaluated a vector at a time (see
+# op.VectorSubquery).  These check that the result for each value is as if
+# the body were run on that value alone.
+
+# A scalar subquery is an error for a value that produces more than one
+# value and none for a value that produces none.
+spq: values {r:(unnest this | where this > 1)}
+
+input: |
+  [1,2,3]
+  []::[int64]
+  [5]
+  [0]
+
+output: |
+  {r:error("query expression produced multiple values (consider [subquery])")}
+  {}
+  {r:5}
+  {}
+
+---
+
+# A keyless aggregation produces a value for a value that produces no
+# values for it to aggregate.
+spq: values (unnest this | count())
+
+input: |
+  [1,2,3]
+  []
+  [5]
+  [0]
+
+output: |
+  3
+  0
+  1
+  1
+
+---
+
+spq: values [unnest this | where this % 2 == 1 | values this * 10]
+
+input: |
+  [1,2,3]
+  []::[int64]
+  [4]
+
+output: |
+  [10,30]
+  []
+  []
+
+---
+
+# The values of a values operator with several expressions are in order
+# for each value.
+spq: values [values this, this+1 | where this != 2]
+
+input: |
+  1
+  2
+
+output: |
+  [1]
+  [3]
+
+---
+
+spq: values [unnest this | values [unnest this | values this+1]]
+
+input: |
+  [[1,2],[3]]
+  []
+
+output: |
+  [[2,3],[4]]
+  []
+
+---
+
+spq: values [unnest this | put y:=x*2 | drop x | rename z:=y]
+
+input: |
+  [{x:1},{x:2}]
+  [{x:3}]
+
+output: |
+  [{z:2},{z:4}]
+  [{z:6}]
+
+---
+
+spq: unnest this into (sum(this))
+
+input: |
+  [1,2]
+  []::[int64]
+  [5]
+
+output: |
+  3
+  null
+  5

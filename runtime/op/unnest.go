@@ -241,3 +241,31 @@ func (u *Unnest) newRecord(typ *super.TypeRecord, vecs []vector.Any) vector.Any 
 	}
 	return vector.NewRecord(u.sctx.MustLookupTypeRecord(fields), out, n)
 }
+
+// Map implements SubqueryStage.
+func (u *Unnest) Map(vec vector.Any) (vector.Any, []uint32) {
+	out, offsets := u.flatten(ripUnions(u.expr.Eval(vec)), u.field != "")
+	if out == nil {
+		return nil, nil
+	}
+	var index []uint32
+	if offsets != nil {
+		// The values of slot k of vec are at offsets[k] up to
+		// offsets[k+1] in out.  Otherwise (e.g., for errors), out maps
+		// one-to-one to vec.
+		index = make([]uint32, 0, out.Len())
+		for slot := range uint32(len(offsets) - 1) {
+			for range offsets[slot+1] - offsets[slot] {
+				index = append(index, slot)
+			}
+		}
+		if len(index) != int(out.Len()) {
+			panic("unnest: offsets do not match unnested values")
+		}
+	}
+	out, kept := dropPlainNonesIndex(out)
+	if out == nil {
+		return nil, nil
+	}
+	return out, composeIndex(index, kept)
+}

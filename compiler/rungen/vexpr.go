@@ -7,9 +7,11 @@ import (
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/dag"
+	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/runtime/expr"
 	"github.com/superdb/super/runtime/expr/function"
 	"github.com/superdb/super/runtime/op"
+	"github.com/superdb/super/runtime/op/aggregate"
 	samexpr "github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/sup"
 	"github.com/superdb/super/vector/vio"
@@ -326,6 +328,9 @@ func (b *Builder) compileVamSubquery(query *dag.SubqueryExpr) (expr.Evaluator, e
 		body := b.combineVam(exits)
 		return op.NewCachedSubquery(b.sctx(), body, query.SQL), nil
 	}
+	if e, ok, err := b.compileVectorSubquery(query); ok || err != nil {
+		return e, err
+	}
 	var create func() *op.Subquery
 	create = func() *op.Subquery {
 		subquery := op.NewSubquery(b.rctx.Context, b.sctx(), query.SQL, func() *op.Subquery {
@@ -341,6 +346,52 @@ func (b *Builder) compileVamSubquery(query *dag.SubqueryExpr) (expr.Evaluator, e
 		return subquery
 	}
 	return create(), nil
+}
+
+// compileVectorSubquery compiles a correlated subquery into an
+// op.VectorSubquery if its body is a sequence of stateless operators and
+// keyless aggregations (e.g., an array subquery, which ends with collect).
+// Otherwise, it returns false and the subquery is evaluated a slot at a time
+// by op.Subquery.
+func (b *Builder) compileVectorSubquery(query *dag.SubqueryExpr) (expr.Evaluator, bool, error) {
+	var steps []op.SubqueryStep
+	for _, o := range query.Body {
+		switch o := o.(type) {
+		case *dag.PassOp:
+		case *dag.DropOp, *dag.FilterOp, *dag.PutOp, *dag.RenameOp, *dag.UnnestOp, *dag.ValuesOp:
+			p, err := b.compileVamLeaf(o, nil)
+			if err != nil {
+				return nil, false, err
+			}
+			stage, ok := p.(op.SubqueryStage)
+			if !ok {
+				return nil, false, nil
+			}
+			steps = append(steps, op.SubqueryStep{Stage: stage})
+		case *dag.AggregateOp:
+			if len(o.Keys) != 0 || o.PartialsIn || o.PartialsOut {
+				return nil, false, nil
+			}
+			var aggNames []field.Path
+			var aggs []*expr.Aggregator
+			for _, assignment := range o.Aggs {
+				aggNames = append(aggNames, assignment.LHS.(*dag.ThisExpr).Chain.Path())
+				ag, err := b.compileVamAgg(assignment.RHS.(*dag.AggExpr))
+				if err != nil {
+					return nil, false, err
+				}
+				aggs = append(aggs, ag)
+			}
+			segmented, err := aggregate.NewSegmented(b.sctx(), aggs, aggNames)
+			if err != nil {
+				return nil, false, err
+			}
+			steps = append(steps, op.SubqueryStep{Agg: segmented})
+		default:
+			return nil, false, nil
+		}
+	}
+	return op.NewVectorSubquery(b.sctx(), query.SQL, steps), true, nil
 }
 
 func (b *Builder) compileVamRegexpMatch(match *dag.RegexpMatchExpr) (expr.Evaluator, error) {
