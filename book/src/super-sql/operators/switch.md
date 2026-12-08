@@ -25,10 +25,16 @@ based on case matching.
 
 In this first form, the expression `<expr>` is evaluated for each input value
 and its result is
-compared with all of the case values, which must be distinct, compile-time constant
-expressions.  The value is propagated to the matching branch.
-As with [`==`](../expressions/comparisons.md), an option and a case that isn't
-an option match when the option's payload matches the case, and vice versa, and
+compared with the case values, which must be compile-time constant
+expressions.  The value is propagated to the branch of the first case
+whose value it equals, as [`==`](../expressions/comparisons.md) compares them.
+For example, `1::uint8` and `1.0` both match `case 1`, and an option and
+a case that isn't an option match when the option's payload matches the case,
+and vice versa.
+A value whose type can't be compared with a case's doesn't match it
+(e.g., `"1"` doesn't match `case 1`), and an error matches no case
+(a case's value can't be an error).
+A `null` matches a `null` case, even though `null == null` is `null`, and
 a `none` matches only a `none` case (e.g., `case none` or `case none::int64`).
 
 In the second form, each case is evaluated for each input value
@@ -89,4 +95,30 @@ switch this
 "2"
 "3"
 "4"
+```
+
+---
+
+_Values match the first case they equal_
+```mdtest-spq
+# spq
+switch this
+  case 1 ( values {input:this,case:"1"} )
+  case null ( values {input:this,case:"null"} )
+  default ( values {input:this,case:"default"} )
+| sort case, input
+# input
+1
+1::uint8
+1.0
+"1"
+null
+0
+# expected output
+{input:1,case:"1"}
+{input:1::uint8,case:"1"}
+{input:1.,case:"1"}
+{input:0,case:"default"}
+{input:"1",case:"default"}
+{input:null,case:"null"}
 ```
