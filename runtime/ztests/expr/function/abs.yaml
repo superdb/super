@@ -11,6 +11,8 @@ input: |
   null
   2::(int64|null)
   null::(int64|null)
+  -1h
+  1960-01-01T00:00:00Z
   "foo"
 
 output: |
@@ -24,4 +26,6 @@ output: |
   null
   2
   null
+  1h
+  error({message:"abs: not a number",on:1960-01-01T00:00:00Z})
   error({message:"abs: not a number",on:"foo"})
