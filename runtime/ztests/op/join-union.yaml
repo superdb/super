@@ -20,8 +20,8 @@ outputs:
   - name: stdout
     data: |
       // hash join
-      {a:1}
-      {a:"bar"}
+      {a:1}::({a:int64}|{a:string})
+      {a:"bar"}::({a:int64}|{a:string})
       // nested loop join
-      {a:1}
-      {a:2}
+      {a:1}::({a:int64}|{a:string})
+      {a:2}::({a:int64}|{a:string})
