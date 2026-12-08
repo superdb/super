@@ -103,6 +103,32 @@ which some Windows applications write, is ignored.
 > Parquet requires a seekable input and cannot be operated upon
 > when read on standard input.
 
+## JSON Maps
+
+A JSON object may be a record, whose keys are field names, or a map, e.g.,
+an object whose keys are IDs, and JSON doesn't say which.  By default, JSON
+objects are read as records, so an object of the latter kind becomes a
+record with a field for every key, and objects at the same place in
+different values have records of many different types.
+
+The `-json.maps` flag causes the objects at a path in the JSON input (e.g.,
+the `stars` field of each value or the elements of an array in that field)
+to be read as [maps](../super-sql/types/map.md) with string keys
+when they look like maps, i.e., there are at least two of them with at least
+64 distinct keys and each key appears in at most 10% of the objects on
+average (or in only one object on average, as for two objects whose keys
+don't overlap).  A lone object with many keys is read as a record since it
+could as well be a wide record.  The input is
+read in batches and once the objects at a path in a batch are read as maps,
+they're read as maps in the batches read after it, though objects at that
+path in earlier batches may be records.
+
+The values of a map's keys are [fused](../super-sql/type-fusion.md) as are
+the elements of an array, and a key of a map with string keys is
+dereferenced with the [dot operator](../super-sql/expressions/dot.md) like a
+field, so queries like `stars.u123` or `stars?.u123 ?? 0` work whether
+the objects are read as records or maps.
+
 ## Type Checking
 
 When possible, the compiler determines the

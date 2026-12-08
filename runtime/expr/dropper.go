@@ -8,8 +8,9 @@ import (
 
 // Dropper drops one or more fields in a record.  If it drops all fields of a
 // top-level record, the record is replaced by an empty record.  If it drops all
-// fields of a nested record, the nested record is dropped.  Dropper does not
-// modify non-records.
+// fields of a nested record, the nested record is dropped.  The keys of a map
+// with string keys are dropped like fields but a map that loses all of its
+// keys remains an (empty) map.  Dropper does not modify other values.
 type Dropper struct {
 	sctx   *super.Context
 	defuse *SuperDefuse
@@ -30,6 +31,12 @@ func (d *Dropper) Eval(vec vector.Any) vector.Any {
 
 func (d *Dropper) eval(vecs ...vector.Any) vector.Any {
 	vec := vecs[0]
+	if m, ok := stringKeyedMap(vec); ok {
+		if vec2, ok := d.dropMap(m, d.fm); ok {
+			return vec2
+		}
+		return vec
+	}
 	if vec.Type().Kind() != super.RecordKind {
 		return vec
 	}
@@ -84,6 +91,10 @@ func (d *Dropper) drop(val vector.Any, fm fieldsMap) (vector.Any, bool) {
 		}
 		typ := d.sctx.MustLookupTypeRecord(typFields)
 		return vector.NewRecord(typ, vecFields, val.Len()), true
+	case *vector.Map:
+		if m, ok := stringKeyedMap(val); ok {
+			return d.dropMap(m, fm)
+		}
 	case *vector.Dict:
 		if newVec, ok := d.drop(val.Any, fm); ok {
 			return vector.NewDict(newVec, val.Index, val.Counts), true
@@ -119,4 +130,85 @@ func (f fieldsMap) Add(path field.Path) {
 		}
 		ff.Add(path[1:])
 	}
+}
+
+// dropMap drops the keys in fm from the maps of m, dropping fields from (or
+// keys from) the values of the keys with nested fields in fm.  It returns
+// nil, false if no keys were dropped or modified.  Unlike for a record, a
+// map with no keys left remains an empty map.
+func (d *Dropper) dropMap(m *vector.Map, fm fieldsMap) (vector.Any, bool) {
+	keys := mapKeys(m)
+	// nested holds, for each key with nested fields to drop, the offsets of
+	// its entries.
+	nested := map[string][]uint32{}
+	var changed bool
+	for off, key := range keys {
+		if ff, ok := fm[key]; ok {
+			changed = true
+			if ff != nil {
+				nested[key] = append(nested[key], uint32(off))
+			}
+		}
+	}
+	if !changed {
+		return nil, false
+	}
+	// srcs[0] is m's values and srcs[k] for k > 0 is the result of dropping
+	// fields from the values of the entries of a key with nested fields.
+	srcs := []vector.Any{m.Values}
+	// replaced maps an offset to its source and slot in it or to a dropped
+	// entry (whose source is -1).
+	type ref struct {
+		src int
+		idx uint32
+	}
+	replaced := map[uint32]ref{}
+	for key, offs := range nested {
+		// Drop from each type of the values (e.g., each record type of
+		// a union) separately.
+		vals := newEntries(vector.Pick(m.Values, offs))
+		partSrc := make([]int, len(vals.vecs))
+		for tag, part := range vals.vecs {
+			if part == nil {
+				continue
+			}
+			out, ok := d.drop(part, fm[key])
+			switch {
+			case !ok:
+				out = part
+			case out == nil:
+				partSrc[tag] = -1
+				continue
+			}
+			partSrc[tag] = len(srcs)
+			srcs = append(srcs, out)
+		}
+		for k, off := range offs {
+			tag, idx := vals.at(uint32(k))
+			replaced[off] = ref{partSrc[tag], idx}
+		}
+	}
+	offsets := make([]uint32, 1, len(m.Offsets))
+	var outKeys []string
+	var tags, idxs []uint32
+	for i := range m.Len() {
+		for off := m.Offsets[i]; off < m.Offsets[i+1]; off++ {
+			key := keys[off]
+			if ff, ok := fm[key]; ok && ff == nil {
+				continue
+			}
+			r, ok := replaced[off]
+			if !ok {
+				r = ref{0, off}
+			} else if r.src < 0 {
+				// All of the nested fields were dropped.
+				continue
+			}
+			outKeys = append(outKeys, key)
+			tags = append(tags, uint32(r.src))
+			idxs = append(idxs, r.idx)
+		}
+		offsets = append(offsets, uint32(len(outKeys)))
+	}
+	return rebuildMap(d.sctx, m, offsets, outKeys, srcs, tags, idxs), true
 }

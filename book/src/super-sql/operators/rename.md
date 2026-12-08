@@ -15,7 +15,9 @@ in the input records from the right-hand side name to the left-hand side name
 for each assignment listed.  When `<oldfield>` references a field that does not
 exist, there is no effect and the input is copied to the output.
 
-Non-record input values are copied to the output without modification.
+The keys of a [map](../types/map.md) with string keys are renamed like
+fields, e.g., `rename c:=a` on `map{"a":1,"b":2}` is `map{"b":2,"c":1}`.
+Other non-record input values are copied to the output without modification.
 
 Each `<field>` must be a field reference as a dotted path and the old name
 and new name must refer to the same record in the case of nested records.
@@ -24,8 +26,8 @@ same on the left- and right-hand sides.  To perform more sophisticated
 renaming of fields, you can use [`cut`](cut.md), [`put`](put.md)
 or [record expressions](../types/record.md#record-expressions).
 
-If a rename operation conflicts with an existing field name, then the
-offending record is wrapped in a structured error along with an error message
+If a rename operation conflicts with an existing field name (or key), then the
+offending record (or map) is wrapped in a structured error along with an error message
 and the error is emitted.
 
 ## Examples

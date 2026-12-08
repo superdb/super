@@ -341,7 +341,7 @@ func (b *Builder) compileVamLeaf(o dag.Op, parent vio.Puller) (vio.Puller, error
 			return nil, err
 		}
 		mergeRecordExprWithChain(rec, nil)
-		e, err := b.compileVamRecordExpr(rec)
+		e, err := b.compileVamRecordExprOf(rec, true)
 		if err != nil {
 			return nil, err
 		}

@@ -1,0 +1,20 @@
+# drop drops the keys of a map with string keys like fields, though a map
+# whose keys are all dropped remains a map.
+spq: |
+  drop a, s.x, s.k.y
+
+flags: -dynamic
+
+input: |
+  map{"a":1,"b":2}
+  map{"a":1}
+  {a:1,s:map{"x":1,"k":{y:1,z:2}}}
+  {a:1,s:{x:1,k:{y:1,z:2}}}
+  map{1:2}
+
+output: |
+  map{"b":2}
+  map{}
+  {s:map{"k":{z:2}}}
+  {s:{k:{z:2}}}
+  map{1:2}
