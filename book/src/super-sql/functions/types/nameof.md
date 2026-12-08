@@ -29,7 +29,7 @@ type port=int16
 80
 # expected output
 "port"
-error({message:"nameof: not a type",on:80})
+error({message:"nameof: not a value of a named type",on:80})
 ```
 
 ---

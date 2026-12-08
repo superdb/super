@@ -21,7 +21,7 @@ func (d *DatePart) Call(args ...vector.Any) vector.Any {
 		return vector.NewWrappedError(d.sctx, "date_part: string value required for part argument", args[0])
 	}
 	if args[1].Type().ID() != super.IDTimestamp {
-		return vector.NewWrappedError(d.sctx, "date_part: time value required for time argument", args[1])
+		return vector.NewWrappedError(d.sctx, "date_part: timestamp value required for time argument", args[1])
 	}
 	partArg, timeArg := vector.Under(args[0]), vector.Under(args[1])
 	if _, ok := partArg.(*vector.Const); !ok {

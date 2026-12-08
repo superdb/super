@@ -125,7 +125,7 @@ error("hello")
 # expected output
 {that:true,kind:"primitive",type:<bool>,len:error({message:"len: bad type",on:true})}
 {that:10m30s,kind:"primitive",type:<duration>,len:error({message:"len: bad type",on:10m30s})}
-{that:error("hello"),kind:"error",type:<error(string)>,len:error({message:"len()",on:error("hello")})}
+{that:error("hello"),kind:"error",type:<error(string)>,len:error({message:"len: error value encountered",on:error("hello")})}
 {that:1,kind:"primitive",type:<int64>,len:error({message:"len: bad type",on:1})}
 {that:2024-07-30T20:05:15.118252Z,kind:"primitive",type:<timestamp>,len:error({message:"len: bad type",on:2024-07-30T20:05:15.118252Z})}
 ```

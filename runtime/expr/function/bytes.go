@@ -43,7 +43,7 @@ func (b *Base64) Call(args ...vector.Any) vector.Any {
 		err := vector.NewWrappedError(b.sctx, "base64: string argument is not base64", errvals)
 		return vector.NewDynamic(tags, []vector.Any{out, err})
 	default:
-		return vector.NewWrappedError(b.sctx, "base64: argument must a bytes or string type", val)
+		return vector.NewWrappedError(b.sctx, "base64: argument must be a bytes or string type", val)
 	}
 }
 
@@ -81,6 +81,6 @@ func (h *Hex) Call(args ...vector.Any) vector.Any {
 		err := vector.NewWrappedError(h.sctx, "hex: string argument is not hexadecimal", errvals)
 		return vector.NewDynamic(tags, []vector.Any{out, err})
 	default:
-		return vector.NewWrappedError(h.sctx, "hex: argument must a bytes or string type", val)
+		return vector.NewWrappedError(h.sctx, "hex: argument must be a bytes or string type", val)
 	}
 }

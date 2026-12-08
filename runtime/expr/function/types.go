@@ -137,7 +137,7 @@ func (n *NameOf) Call(args ...vector.Any) vector.Any {
 		return vector.NewConstString(named.Name, vec.Len())
 	}
 	if typ.ID() != super.IDType {
-		return vector.NewWrappedError(n.sctx, "nameof: not a type", vec)
+		return vector.NewWrappedError(n.sctx, "nameof: not a value of a named type", vec)
 	}
 	out := vector.NewStringEmpty(vec.Len())
 	var errs []uint32
