@@ -21,7 +21,7 @@ func (a *Abs) Call(args ...vector.Any) vector.Any {
 	switch id := vec.Type().ID(); {
 	case super.IsUnsigned(id):
 		return vec
-	case super.IsSigned(id) || super.IsFloat(id):
+	case isNumeric(id) || id == super.IDDuration:
 		return a.abs(vec)
 	}
 	return vector.NewWrappedError(a.sctx, "abs: not a number", vec)
@@ -100,7 +100,7 @@ func (c *Ceil) Call(args ...vector.Any) vector.Any {
 	switch id := vec.Type().ID(); {
 	case super.IsFloat(id):
 		return c.ceil(vec)
-	case super.IsNumber(id):
+	case isNumeric(id):
 		return vec
 	}
 	return vector.NewWrappedError(c.sctx, "ceil: not a number", vec)
@@ -138,7 +138,7 @@ func (f *Floor) Call(args ...vector.Any) vector.Any {
 	switch id := vec.Type().ID(); {
 	case super.IsFloat(id):
 		return f.floor(vec)
-	case super.IsNumber(id):
+	case isNumeric(id):
 		return vec
 	}
 	return vector.NewWrappedError(f.sctx, "floor: not a number", vec)
@@ -247,7 +247,7 @@ func (r *Round) Call(args ...vector.Any) vector.Any {
 			vals[i] = math.Round(v)
 		}
 		return vector.NewFloat(vec.Type(), vals)
-	case super.IsNumber(id):
+	case isNumeric(id):
 		return vec
 	}
 	return vector.NewWrappedError(r.sctx, "round: not a number", vec)
