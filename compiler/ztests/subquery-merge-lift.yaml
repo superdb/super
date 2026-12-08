@@ -1,0 +1,37 @@
+# Merging a values operator into the next operator or lifting a filter past
+# it doesn't rewrite this inside a subquery, whose operators after the first
+# see their own values as this.
+spq: |
+  values {c:[{y:"b"},{y:"a"}],k:1}
+  | values {r:(unnest c | collect(y))}
+
+output: |
+  {r:["b","a"]}
+
+---
+
+spq: |
+  values {c:[{y:"b"},{y:"a"}],k:1}
+  | where (unnest c | where y=="a" | count()) > 0
+  | values k
+
+output: |
+  1
+
+---
+
+spq: |
+  values {c:[{colonne:"a",texte:"x"}]}
+  | values {r:(unnest this.c | values texte)}
+
+output: |
+  {r:"x"}
+
+---
+
+spq: |
+  values {c:[{colonne:"a",texte:"x"},{colonne:"b",texte:"y"}]}
+  | values {r:(unnest this.c | where colonne=="b" | values texte) ?? null}
+
+output: |
+  {r:"y"}
