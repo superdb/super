@@ -4,6 +4,7 @@ input: |
   "aGVsbG8gd29ybGQ="
   0x68656c6c6f20776f726c64
   "foo"
+  1
   null
   "aGVsbG8="::(string|null)
   null::(string|null)
@@ -12,6 +13,7 @@ output: |
   0x68656c6c6f20776f726c64
   "aGVsbG8gd29ybGQ="
   error({message:"base64: string argument is not base64",on:"foo"})
+  error({message:"base64: argument must be a bytes or string type",on:1})
   null
   0x68656c6c6f
   null

@@ -111,7 +111,7 @@ func (s *Strftime) Call(args ...vector.Any) vector.Any {
 		return vector.NewWrappedError(s.sctx, "strftime: string value required for format arg", formatVec)
 	}
 	if timeVec.Type().ID() != super.IDTimestamp {
-		return vector.NewWrappedError(s.sctx, "strftime: time value required for time arg", args[1])
+		return vector.NewWrappedError(s.sctx, "strftime: timestamp value required for time arg", args[1])
 	}
 	if _, ok := formatVec.(*vector.Const); ok {
 		return s.fastPath(formatVec, timeVec)

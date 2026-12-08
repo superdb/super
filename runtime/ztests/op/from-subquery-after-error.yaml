@@ -12,10 +12,10 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      {f:"absent.txt",n:error({message:"len()",on:error("absent.txt: file does not exist")})}
+      {f:"absent.txt",n:error({message:"len: error value encountered",on:error("absent.txt: file does not exist")})}
       {f:"ok.txt",n:2}
       ===
-      error({message:"len()",on:error("absent.txt: file does not exist")})
+      error({message:"len: error value encountered",on:error("absent.txt: file does not exist")})
       2
-      error({message:"len()",on:error("absent.txt: file does not exist")})
+      error({message:"len: error value encountered",on:error("absent.txt: file does not exist")})
       2

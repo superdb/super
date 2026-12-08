@@ -7,3 +7,12 @@ input: |
 output: |
   {LENGTH:13}
   {LENGTH:6}
+
+---
+
+# Errors name the function as called.
+spq: values length(1), length(error("x"))
+
+output: |
+  error({message:"length: bad type",on:1})
+  error({message:"length: error value encountered",on:error("x")})

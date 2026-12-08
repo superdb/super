@@ -40,4 +40,4 @@ output: |
   1
   null
   null
-  error({message:"date_part: time value required for time argument",on:{x:1}})
+  error({message:"date_part: timestamp value required for time argument",on:{x:1}})
