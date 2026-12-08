@@ -91,3 +91,21 @@ input: |
 output: |
   {m:set[9],len:1,first:9}
   {m:set[7,8,9],len:3,first:7}
+
+---
+
+# map() over the sets of a filtered input, or over a constant set, gives
+# each value its own result, with each element once.
+spq: |
+  where k >= 2
+  | values {k, m:map(s, &abs), c:map(set[1,-1], &abs)}
+  | values {k, m, lm:len(m), c, lc:len(c)}
+
+input: |
+  {k:1,s:set[1,-1]}
+  {k:2,s:set[2,-2,3]}
+  {k:3,s:set[4,-5]}
+
+output: |
+  {k:2,m:set[2,3],lm:2,c:set[1],lc:1}
+  {k:3,m:set[4,5],lm:2,c:set[1],lc:1}

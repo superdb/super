@@ -42,7 +42,7 @@ func (m *mapCall) eval(vecs ...vector.Any) vector.Any {
 		typ := m.sctx.LookupTypeArray(inner.Type())
 		out = vector.NewArray(typ, offsets, inner)
 	case *vector.Set:
-		return NormalizeSet(m.sctx, offsets, inner)
+		out = NormalizeSet(m.sctx, offsets, inner)
 	default:
 		panic(vec)
 	}
