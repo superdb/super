@@ -688,7 +688,7 @@ func liftFilterOps(seq dag.Seq) dag.Seq {
 			}
 			re, ok1 := y.Exprs[0].(*dag.RecordExpr)
 			f, ok2 := seq[i+1].(*dag.FilterOp)
-			if !ok1 || !ok2 || hasThisWithEmptyPath(f) {
+			if !ok1 || !ok2 || hasThisWithEmptyPath(f) || hasSubqueryWithThis(f) {
 				continue
 			}
 			fields, spread, ok := recordElemsFieldsAndSpread(re.Elems)
@@ -732,7 +732,7 @@ func mergeValuesOps(seq dag.Seq) dag.Seq {
 	return Walk(seq, func(seq dag.Seq) dag.Seq {
 		for i := 0; i+1 < len(seq); i++ {
 			v1, ok := seq[i].(*dag.ValuesOp)
-			if !ok || len(v1.Exprs) != 1 || hasThisWithEmptyPath(seq[i+1]) {
+			if !ok || len(v1.Exprs) != 1 || hasThisWithEmptyPath(seq[i+1]) || hasSubqueryWithThis(seq[i+1]) {
 				continue
 			}
 			re1, ok := v1.Exprs[0].(*dag.RecordExpr)
@@ -791,6 +791,30 @@ func mergeValuesOps(seq dag.Seq) dag.Seq {
 		}
 		return seq
 	})
+}
+
+// hasSubqueryWithThis reports whether v contains a subquery that references
+// this after the first operator of its body.  Those operators see their own
+// values as this, not the subquery's input, so the rewrites of this that
+// merge or lift an operator past a values operator would change them.
+func hasSubqueryWithThis(v any) bool {
+	var found bool
+	walkT(reflect.ValueOf(v), func(s *dag.SubqueryExpr) *dag.SubqueryExpr {
+		if len(s.Body) > 1 && hasThis(s.Body[1:]) {
+			found = true
+		}
+		return s
+	})
+	return found
+}
+
+func hasThis(v any) bool {
+	var found bool
+	walkT(reflect.ValueOf(v), func(this *dag.ThisExpr) *dag.ThisExpr {
+		found = true
+		return this
+	})
+	return found
 }
 
 func hasThisWithEmptyPath(v any) bool {
