@@ -2,7 +2,6 @@ package expr
 
 import (
 	"github.com/superdb/super"
-	"github.com/superdb/super/scode"
 	"github.com/superdb/super/vector"
 )
 
@@ -37,19 +36,5 @@ func (s *setExpr) Eval(this vector.Any) vector.Any {
 
 func (a *setExpr) eval(in ...vector.Any) vector.Any {
 	offsets, inner := buildList(a.sctx, a.elems, in)
-	return NormalizeSet(a.sctx, offsets, inner)
-}
-
-func NormalizeSet(sctx *super.Context, offsets []uint32, inner vector.Any) vector.Any {
-	// Dedupe list elems
-	vb := vector.NewValueBuilder(sctx.LookupTypeSet(inner.Type()))
-	var b scode.Builder
-	for i := range len(offsets) - 1 {
-		b.Truncate()
-		for off := offsets[i]; off < offsets[i+1]; off++ {
-			inner.Serialize(&b, off)
-		}
-		vb.Write(super.NormalizeSet(b.Bytes()))
-	}
-	return vb.Build(sctx)
+	return vector.NormalizeSet(a.sctx.LookupTypeSet(inner.Type()), offsets, inner)
 }
