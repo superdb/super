@@ -17,9 +17,12 @@ occurs in string `s`, counting Unicode code points as
 If `sub` is not a sub-string of `s` then 0 is returned.
 The index is always 1-based, whatever the
 [index_base](../../declarations/pragmas.md) pragma is set to.
-Subtract 1 to get a 0-based index, e.g., for a slice. Check for 0 first,
-since a substring that isn't found then gives -1, and a slice that starts
-at -1 begins at the last character.
+Check for 0 before using the result in a slice or in `substring`.  With the
+default 0-based `index_base`, subtract 1 from the result; without the check,
+a not-found result becomes -1, and a slice or `substring` that starts at -1
+begins at the last character.  With `index_base` set to 1, use the result as
+is; without the check, a not-found result of 0 begins a slice or `substring`
+at the first character.
 
 The second form in the synopsis is SQL syntax, and it works in pipe queries
 too.
