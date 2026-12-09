@@ -123,7 +123,7 @@ read in batches and once the objects at a path in a batch are read as maps,
 they're read as maps in the batches read after it, though objects at that
 path in earlier batches may be records.
 
-The values of a map's keys are [fused](../super-sql/type-fusion.md) as are
+The values of a map's keys are [fused](../type-fusion.md) as are
 the elements of an array, and a key of a map with string keys is
 dereferenced with the [dot operator](../super-sql/expressions/dot.md) like a
 field, so queries like `stars.u123` or `stars?.u123 ?? 0` work whether
@@ -132,7 +132,7 @@ the objects are read as records or maps.
 ## Type Checking
 
 When possible, the compiler determines the
-[fused type](../super-sql/type-fusion.md) of each input to statically
+[fused type](../type-fusion.md) of each input to statically
 [type check](../super-sql/intro.md#type-checking) the query.
 An input whose type isn't determined is _dynamically typed_: it is modeled
 as having type [`any`](../super-sql/types/intro.md#the-any-type) and its

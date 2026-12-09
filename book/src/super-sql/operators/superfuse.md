@@ -28,7 +28,7 @@ the type it had in the input.
 Since the subtypes are kept, `superfuse` can be inverted exactly:
 [superdefuse](../functions/types/superdefuse.md) converts each super value
 back to its subtype and yields the original input.  See
-[Fused Types and Super Types](../type-fusion.md#fused-types-and-super-types)
+[Fused Types and Super Types](../../type-fusion.md#fused-types-and-super-types)
 for a comparison with `fuse`.
 
 A super value behaves like the value it represents, e.g.,

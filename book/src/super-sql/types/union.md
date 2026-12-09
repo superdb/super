@@ -146,7 +146,7 @@ values <((int64|bool)|(int64|string))>
 ```
 Likewise, when a value of an anonymous union is cast to another union, the
 value under the union is cast, so unions never nest, and
-[type fusion](../type-fusion.md) merges unions into one flat union.
+[type fusion](../../type-fusion.md) merges unions into one flat union.
 
 A [named type](named.md) is a distinct type from its underlying type,
 however, so a named type whose underlying type is a union may be a member of

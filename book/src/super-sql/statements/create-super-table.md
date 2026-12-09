@@ -84,7 +84,7 @@ Given some messy event data:
 ```
 we can load it into a table without a type, then compute a
 [sum type](../functions/types/sum_type.md) with one named type for each
-kind of event by [fusing](../type-fusion.md) the types of each kind,
+kind of event by [fusing](../../type-fusion.md) the types of each kind,
 and create a table of that type:
 ```mdtest-command
 super db -c "create table raw" > /dev/null

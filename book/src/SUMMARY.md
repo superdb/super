@@ -3,7 +3,7 @@
 
 - [Introduction](intro.md)
 - [The Algebraic Data Model](adm.md)
-- [Type Fusion](super-sql/type-fusion.md)
+- [Type Fusion](type-fusion.md)
 - [Getting Started](getting-started/intro.md)
     - [TL;DR](getting-started/tldr.md)
     - [Installation](getting-started/install.md)

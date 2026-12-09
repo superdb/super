@@ -447,7 +447,7 @@ of its inputs allow.
 
 ### Fused Type Checking
 
-The type of a statically typed input is its [fused type](type-fusion.md),
+The type of a statically typed input is its [fused type](../type-fusion.md),
 i.e., one type that describes every value of the input, no matter how
 heterogeneous.  When the values have different types, the fused type
 says exactly how they differ: a field whose type varies has a
@@ -493,12 +493,12 @@ For example, this query is an error because some of its input doesn't
 have a field `a`:
 ```mdtest-spq fails
 # spq
-values {a:1},{b:2} | values a ?? 0
+values {a:1},{b:2} | values a+1
 # input
 
 # expected output
 field may be missing (consider ok() or ?.) at line 1, column 29:
-values {a:1},{b:2} | values a ?? 0
+values {a:1},{b:2} | values a+1
                             ~
 ```
 The query must instead say what to do with such values, e.g., with a

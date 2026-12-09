@@ -32,7 +32,7 @@ simple field references, the _cut_ operation resembles the Unix shell command, e
 ... | cut a,c | ...
 ```
 
-If an input value to cut is not a record, then cut still operates as defined
+If an input value to cut is not a record, then cut still operates as defined,
 resulting in errors for expressions that reference fields of `this`.
 
 A field that is absent from some of the input is a type error, or for

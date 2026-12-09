@@ -27,7 +27,7 @@ An empty array value has the form `[]` and
 an empty array type defaults to an array of type [none](none.md), i.e., `[none]`,
 unless otherwise cast, e.g., `[]::[int64]` represents an empty array
 of integers.  Since an array of type `[none]` can have no elements, the
-element type `none` is absorbed when it is [fused](../type-fusion.md) with
+element type `none` is absorbed when it is [fused](../../type-fusion.md) with
 another array type, e.g., `[none]` fused with `[int64]` is `[int64]`.
 
 Arrays can be created by reading external data (SUP files,

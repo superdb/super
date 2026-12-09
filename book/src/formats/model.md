@@ -95,7 +95,7 @@ e.g., a nullable string has type `string|null`.
 The _missing_ type is a primitive type whose only value is `missing`,
 which marks a field that is absent from some of the values described by
 one type, e.g., a field of a record type formed by
-[type fusion](../super-sql/type-fusion.md) that is absent from some of
+[type fusion](../type-fusion.md) that is absent from some of
 the original records.
 
 The _none_ type is a primitive type whose only value is `none`, which
@@ -275,7 +275,7 @@ is the tag that tells which original type the value had.  Unlike a union tag,
 the subtype is not limited to a fixed list: it may be any type whose values
 can be encoded in the fused type.
 
-Super types are created by [type fusion](../super-sql/type-fusion.md),
+Super types are created by [type fusion](../type-fusion.md),
 which allows values of many different types to be stored as values of
 a single fused type without losing their original types.
 For example, the values `{a:1}` and `{b:"x"}` may be stored as

@@ -43,7 +43,7 @@ its own precise type, and the type checker treats a value of type `any` as
 possibly having any type, so a query over it is checked like a query over
 [dynamically typed](../intro.md#type-checking) data.
 
-The type `any` also arises from [type fusion](../type-fusion.md), where it
+The type `any` also arises from [type fusion](../../type-fusion.md), where it
 absorbs every type it is merged with other than `missing`, and it is the type
 the [type checker](../intro.md#type-checking) gives to data whose type
 isn't known.

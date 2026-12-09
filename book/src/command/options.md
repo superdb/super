@@ -62,7 +62,7 @@ The output command-line options are available to commands that produce output:
 * `-s` shortcut for `-f sup -pretty=0`, i.e., line-oriented SUP
 * `-split split` output into one file per data type in this directory
 * `-splitsize` if >0 and -split is set, split into files at least this big rather than by data type
-* `-superfused` display [super values](../super-sql/types/super.md) as is rather than defusing them
+* `-superfused` display [super values](../super-sql/types/super.md) as is rather than [defusing](../super-sql/functions/types/superdefuse.md) them
 * `-unbuffered` disable output buffering
 
 An optional [SuperSQL](../super-sql/intro.md)

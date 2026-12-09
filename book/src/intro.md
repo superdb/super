@@ -104,7 +104,7 @@ To ease adoption, SuperSQL's SQL compatibility targets
 and operators that take advantage of the ADM.
 
 Under the covers, SuperSQL makes extensive use of a novel data type called a
-[super type](super-sql/types/super.md).  Using [type fusion](super-sql/type-fusion.md),
+[super type](super-sql/types/super.md).  Using [type fusion](type-fusion.md),
 the varying types of messy data like JSON are combined into a single algebraic
 type, and super values provide a means to recover the original type of any
 fused value.

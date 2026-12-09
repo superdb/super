@@ -10,7 +10,7 @@ superfuse(any) -> type
 
 ## Description
 
-The _superfuse_ aggregate function applies [type fusion](../type-fusion.md)
+The _superfuse_ aggregate function applies [type fusion](../../type-fusion.md)
 to its input and returns the fused type.  A superfused type differs
 from a [fused type](fuse.md) as it includes
 [super types](../types/super.md) in the nested type hierarchy
@@ -27,7 +27,7 @@ every input value exactly, where a plain fused type cannot.
 
 A part of the type that is the same in every input value has no super type.
 See
-[Fused Types and Super Types](../type-fusion.md#fused-types-and-super-types)
+[Fused Types and Super Types](../../type-fusion.md#fused-types-and-super-types)
 for more detail.
 
 ## Examples

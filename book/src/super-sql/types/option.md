@@ -65,7 +65,7 @@ Options are created by
   as is.
 
 The [optionize](../functions/types/optionize.md) function turns the
-`missing|T` fields of a [fused type](../type-fusion.md) into optional fields
+`missing|T` fields of a [fused type](../../type-fusion.md) into optional fields
 of type `option(T)`.
 
 For example, `ok()` turns a field that may be absent into `none`, and a cast

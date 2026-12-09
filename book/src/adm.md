@@ -271,7 +271,7 @@ super -s -c 'from shapes.bsup | values typeof(this)'
 <{id:int64,type:string,dimensions:{radius:int64}}>
 <{id:int64,type:string,dimensions:[int64]}>
 ```
-Under the covers, SuperDB [fuses](super-sql/type-fusion.md) these types into
+Under the covers, SuperDB [fuses](type-fusion.md) these types into
 one type that describes the whole collection, which the type checker uses to
 check queries:
 ```mdtest-command
@@ -529,7 +529,7 @@ direct counterpart, shown here for SuperDB's ADM:
 | `struct` | object type | [record](super-sql/types/record.md) |
 | `enum` with data | discriminated union | [union](super-sql/types/union.md) of [named types](super-sql/types/named.md) |
 | `enum` without data | union of string literals | [enum](super-sql/types/enum.md) |
-| `Option<T>` | optional property | [option](formats/model.md#29-option) |
+| `Option<T>` | optional property | [option](super-sql/types/option.md) |
 | `Vec<T>` | `T[]` | [array](super-sql/types/array.md) |
 | `HashSet<T>` | `Set<T>` | [set](super-sql/types/set.md) |
 | `HashMap<K, V>` | `Map<K, V>` | [map](super-sql/types/map.md) |

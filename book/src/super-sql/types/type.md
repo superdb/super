@@ -43,7 +43,7 @@ and a record type used as a value
 ```
 
 First-class types are quite powerful because types can
-serve as grouping keys or be used in [_data shaping_](../type-fusion.md) logic.
+serve as grouping keys or be used in [_data shaping_](../../type-fusion.md) logic.
 A common workflow for data introspection is to first perform a search of
 exploratory data and then count the shapes of each type of data as follows:
 ```

@@ -36,7 +36,7 @@ type <id> = ( <query> )
 where `<query>` is any [query](../queries.md) that produces a single
 [type value](../types/type.md).  The query is run when the query that
 contains the declaration is compiled, so it may read data, e.g., to declare
-the [fused type](../type-fusion.md) of a file:
+the [fused type](../../type-fusion.md) of a file:
 ```mdtest-command
 echo '{x:1} {x:2,y:"foo"}' > a.sup
 super -s -c 'type T = (from a.sup | fuse(this)) values <T>'
