@@ -225,7 +225,7 @@ It's in JSON files, CSV files, Parquet files, and SQL tables, and SuperDB
 is built to fit into that world as it is.  SuperSQL is (aspirationally)
 backward compatible with SQL.  A relational table is a special case of the
 model.  The `super` command reads and writes the common formats.  And
-[type fusion](../super-sql/type-fusion.md) lets SuperDB give messy JSON a
+[type fusion](../type-fusion.md) lets SuperDB give messy JSON a
 precise type and query it at high performance without anyone writing
 a schema.
 

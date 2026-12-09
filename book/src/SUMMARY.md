@@ -3,6 +3,7 @@
 
 - [Introduction](intro.md)
 - [The Algebraic Data Model](adm.md)
+- [Type Fusion](type-fusion.md)
 - [Getting Started](getting-started/intro.md)
     - [TL;DR](getting-started/tldr.md)
     - [Installation](getting-started/install.md)
@@ -63,6 +64,7 @@
         - [Sets](super-sql/types/set.md)
         - [Maps](super-sql/types/map.md)
         - [Unions](super-sql/types/union.md)
+        - [Options](super-sql/types/option.md)
         - [Super Types](super-sql/types/super.md)
         - [Enums](super-sql/types/enum.md)
         - [Errors](super-sql/types/error.md)
@@ -225,7 +227,6 @@
         - [sum](super-sql/aggregates/sum.md)
         - [superfuse](super-sql/aggregates/superfuse.md)
         - [union](super-sql/aggregates/union.md)
-    - [Type Fusion](super-sql/type-fusion.md)
 !!- [Tutorials](tutorials/intro.md)
 !!    - [Super-structured Data](tutorials/super-structured.md)
 !!    - [Pipe Joins](tutorials/join.md)

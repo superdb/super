@@ -25,6 +25,30 @@ Functions are not first-class values and cannot be assigned to values
 as there are no function values in the [ADM](../../formats/model.md).
 Instead, functions may only be called or passed as a reference to another function.
 
+## Method Syntax
+
+A function may also be called with _method syntax_, where the first argument
+is written before the function name using the dot operator:
+```
+<expr> . <name> ( [ <arg> [ , <arg> ... ]] )
+```
+This is the same as calling `<name>` with `<expr>` as its first argument
+followed by any remaining arguments, i.e.,
+```
+<name> ( <expr> [ , <arg> ... ] )
+```
+For example, `x.ok()` is `ok(x)` and `s.split(",")` is `split(s, ",")`.
+
+Method syntax is merely a different way to write a function call
+and applies to built-in and [declared](../declarations/functions.md)
+functions alike.  It is not a method lookup on a value's type: there are no
+methods in the [ADM](../../formats/model.md).
+
+Method calls bind as tightly as the dot operator, so they may be chained,
+e.g., `a.b.ok()` is `ok(a.b)` and `s.lower().split(",")` is
+`split(lower(s), ",")`.  Without the parentheses, `x.len` is a
+[dot expression](dot.md) referring to the field `len` of `x`.
+
 ## Lambda Expressions
 
 A lambda expression is an [anonymous function](https://en.wikipedia.org/wiki/Anonymous_function) having the form
@@ -91,6 +115,21 @@ values pow(2,3), lower("ABC")||upper("def"), typeof(1)
 8.
 "abcDEF"
 <int64>
+```
+
+---
+
+_Method syntax_
+
+```mdtest-spq
+# spq
+fn inc(x):x+1
+values s.lower().split(","), n.inc()
+# input
+{s:"A,B,C",n:1}
+# expected output
+["a","b","c"]
+2
 ```
 
 ---

@@ -33,7 +33,7 @@ If an error is encountered, the result is a structured error whose message
 names the type that a value couldn't be converted to and whose `on` field
 holds that value.
 
-A value [fused](../../type-fusion.md#plain-fusion) by the
+A value [fused](../../../type-fusion.md#plain-fusion) by the
 [fuse](../../operators/fuse.md) operator has been upcast to the fused type,
 so `downcast` can recover the original value given its original type, e.g.,
 a type saved with [typeof](typeof.md) before fusing.  This recovers what

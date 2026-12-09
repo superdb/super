@@ -11,7 +11,7 @@ unwrap(val: any) -> any
 ## Description
 
 The `unwrap` function is inspired by the Rust language pattern of the same
-name and returns the value of an [option](../../../formats/model.md#29-option)
+name and returns the value of an [option](../../types/option.md)
 `val`, e.g., `unwrap(some(1))` is `1`.  It is the inverse of [some](some.md).
 
 If `val` is the `none` of an option type, e.g., `none::int64`, it has no

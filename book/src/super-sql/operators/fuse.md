@@ -29,7 +29,7 @@ original types, so `fuse` cannot in general be undone:
 fields, but it can't tell, e.g., which values were union values to begin
 with.  To fuse data in a way that can be inverted exactly, use
 [superfuse](superfuse.md).  See
-[Fused Types and Super Types](../type-fusion.md#fused-types-and-super-types)
+[Fused Types and Super Types](../../type-fusion.md#fused-types-and-super-types)
 for a comparison.
 
 Because all values of the input must be read to compute the fused type,

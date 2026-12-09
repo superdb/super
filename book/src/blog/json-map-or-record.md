@@ -15,7 +15,7 @@ JSON can't say.  The syntax is the same either way.
 SuperDB doesn't need JSON to say.  It reads JSON objects as records
 (or, if you ask, as maps when they look like maps, as we'll see at the end),
 gives every value a precise type, and uses
-[type fusion](../super-sql/type-fusion.md) under the hood to combine
+[type fusion](../type-fusion.md) under the hood to combine
 the varying types of messy data into one type the compiler can check
 queries against.
 

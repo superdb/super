@@ -10,7 +10,7 @@ fuse(any) -> type
 
 ## Description
 
-The _fuse_ aggregate function applies [type fusion](../type-fusion.md)
+The _fuse_ aggregate function applies [type fusion](../../type-fusion.md)
 to its input and returns the fused type, a single type to which every
 input value can be [upcast](../functions/types/upcast.md).  In the fused
 type, a record field that is absent from some of the input values has a
@@ -22,7 +22,7 @@ The result is a plain fused type made only of ordinary types.  Unlike
 [super types](../types/super.md), so a value upcast to the fused type has
 no record of its original type and it is not possible in general
 to recover the original input from a fused input.  See
-[Fused Types and Super Types](../type-fusion.md#fused-types-and-super-types)
+[Fused Types and Super Types](../../type-fusion.md#fused-types-and-super-types)
 for the difference.
 
 It is useful with grouped aggregation for data exploration and discovery

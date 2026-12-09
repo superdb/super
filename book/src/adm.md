@@ -120,6 +120,28 @@ type definition for JSON using the SuperSQL syntax as follows:
 type JSON = float64 | bool | string | null | [JSON] | map{string:JSON}
 ```
 This one very specific type is the type of every JSON value ever written.
+Since JSON numbers that are integers are read as `int64`, we can add `int64`
+to this type and then cast any JSON value to it, e.g.,
+```mdtest-spq {data-layout="stacked"}
+# spq
+type JSON = null|bool|int64|float64|string|[JSON]|map{string:JSON}
+values this::JSON
+# input
+{"id":1,"name":"alice","tags":["a","b"],"addr":{"city":"Berkeley","zip":null}}
+# expected output
+type JSON=int64|float64|bool|string|null|[JSON]|map{string:JSON}
+map{"id":1::JSON,"addr":map{"zip":null,"city":"Berkeley"::JSON},"name":"alice"::JSON,"tags":["a","b"]::[JSON]::JSON}
+```
+
+The Parquet Variant type is the same recursive sum type with
+more primitive types, roughly
+```
+type VARIANT = null | bool | int8 | int16 | int32 | int64 | float32 | float64
+  | date | time | timestamp | timestamp_ntz | bytes | string | uuid
+  | [VARIANT] | map{string:VARIANT}
+```
+plus decimal types.  So in the ADM, JSON and Variant are not special column
+types with their own semantics but ordinary types that can be written down.
 
 Making matters worse, many applications serialize their algebraically
 typed data into JSON, losing the original type detail of the host language's
@@ -249,7 +271,7 @@ super -s -c 'from shapes.bsup | values typeof(this)'
 <{id:int64,type:string,dimensions:{radius:int64}}>
 <{id:int64,type:string,dimensions:[int64]}>
 ```
-Under the covers, SuperDB [fuses](super-sql/type-fusion.md) these types into
+Under the covers, SuperDB [fuses](type-fusion.md) these types into
 one type that describes the whole collection, which the type checker uses to
 check queries:
 ```mdtest-command
@@ -507,7 +529,7 @@ direct counterpart, shown here for SuperDB's ADM:
 | `struct` | object type | [record](super-sql/types/record.md) |
 | `enum` with data | discriminated union | [union](super-sql/types/union.md) of [named types](super-sql/types/named.md) |
 | `enum` without data | union of string literals | [enum](super-sql/types/enum.md) |
-| `Option<T>` | optional property | [option](formats/model.md#29-option) |
+| `Option<T>` | optional property | [option](super-sql/types/option.md) |
 | `Vec<T>` | `T[]` | [array](super-sql/types/array.md) |
 | `HashSet<T>` | `Set<T>` | [set](super-sql/types/set.md) |
 | `HashMap<K, V>` | `Map<K, V>` | [map](super-sql/types/map.md) |

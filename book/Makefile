@@ -17,4 +17,4 @@ vet:
 
 .PHONY: codespell
 codespell:
-	git ls-files -c -o --exclude-standard | xargs codespell -S src/tutorials/prs.json
+	git ls-files -c -o --exclude-standard | xargs codespell -S src/tutorials/prs.json -L nmae

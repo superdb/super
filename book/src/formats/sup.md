@@ -401,7 +401,11 @@ A _union type_ has the form:
 <type> | <type> | ...
 ```
 where there are at least two types in the list and
-none is itself a union type.
+none is itself a union type, e.g., `(int64|string)|bool` is not a valid
+union type and the union of these types is written `int64|string|bool`.
+A [named type](#258-named-type) whose underlying type is a union
+is not a union type, so it may appear in the list, e.g., given
+`type num=int64|float64`, the type `num|string` is a union of two types.
 A union type may be enclosed in parentheses, which are needed
 where a union type would otherwise be ambiguous, e.g., when a decorator
 is a union type as in `1::(int64|string)`.
