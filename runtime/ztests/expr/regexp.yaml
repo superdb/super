@@ -8,8 +8,8 @@ input: |
   "xfoobazbar"
   "foobazbarx"
   super("foolbar"::(null|string),<string>)
-  127.0.0.1
   null
+  127.0.0.1
 
 output: |
   false
@@ -19,5 +19,5 @@ output: |
   false
   false
   true
-  false
   null
+  error("type mismatch: ip ~ string")
