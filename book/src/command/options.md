@@ -40,9 +40,11 @@ e.g., `super -c`, `super db load`:
 * `-bsup.threads` number of Super Binary read threads
 * `-bsup.validate` validate format when reading Super Binary
 * `-csv.delim` CSV field delimiter
+* `-dynamic` dynamically type all inputs, disabling static type checking of inputs (see [Type Checking](input.md#type-checking))
 * `-e` stop upon input errors
 * `-i` format of input data
 * `-json.maps` read JSON objects that look like maps as maps (see [JSON Maps](input.md#json-maps))
+* `-static` statically type check all inputs, reading into memory any input that can be read only once (see [Type Checking](input.md#type-checking))
 
 ## Output
 
@@ -60,6 +62,7 @@ The output command-line options are available to commands that produce output:
 * `-s` shortcut for `-f sup -pretty=0`, i.e., line-oriented SUP
 * `-split split` output into one file per data type in this directory
 * `-splitsize` if >0 and -split is set, split into files at least this big rather than by data type
+* `-superfused` display [super values](../super-sql/types/super.md) as is rather than defusing them
 * `-unbuffered` disable output buffering
 
 An optional [SuperSQL](../super-sql/intro.md)

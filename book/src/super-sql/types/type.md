@@ -21,8 +21,8 @@ Note that the type of a type value is simply `type`.
 Here are a few examples of complex types:
 * a simple record type - `{x:int64,y:int64}`
 * an array of integers - `[int64]`
-* a set of strings - `|[string]|`
-* a map of strings keys to integer values - `|{string,int64}|`
+* a set of strings - `set[string]`
+* a map of string keys to integer values - `map{string:int64}`
 * a union of string and integer  - `string|int64`
 
 Complex types may be composed in a nested fashion,

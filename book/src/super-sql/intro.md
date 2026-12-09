@@ -423,46 +423,121 @@ giving the same result
 
 ## Type Checking
 
-Data in SuperSQL is always strongly typed.
+Data in SuperSQL is always strongly typed: every value carries its own
+precise type, whether it was read from a relational table, a Parquet file,
+or a file of messy JSON.  The question is not whether data has types but
+whether the compiler knows those types before a query runs.
 
-Like relational SQL, SuperSQL data sequences
-can conform to a static schema that is type-checked at compile time.
-And like
+Like relational SQL, SuperSQL type checks a query against the types of its
+inputs when the query is compiled.  And like
 [document databases](https://en.wikipedia.org/wiki/Document-oriented_database)
 and [SQL++](https://asterixdb.apache.org/files/SQL_Book.pdf),
-data sequences may also be dynamically typed, but unlike these systems,
-SuperSQL data is always strongly typed.
+SuperSQL can also run a query over data whose types aren't known in advance.
+SuperSQL combines the two in a single, _hybrid_ type checker:
+* an input whose type is known is _statically typed_ and type errors in a
+  query over it are reported when the query is compiled, while
+* an input whose type isn't known is _dynamically typed_ and is modeled as
+  having type [`any`](types/intro.md#the-any-type), so type errors in a
+  query over it are found when it runs and are reported as
+  [first-class errors](types/error.md).
 
-To perform type checking of dynamic data, SuperSQL utilizes a novel
-approach based on [fused types](type-fusion.md).  Here, the compiler interrogates
-the data sources for their fused type and uses these types (instead of
-relational schemas) to perform type checking.  This is called _fused type checking_.
+The same query may combine both, e.g., a join of a database table with a
+JSON file, and each part of the query is checked as precisely as the types
+of its inputs allow.
 
-Because a relational schema is a special case of a fused type, fused type checking
-works for both traditional SQL as well as for pipe queries.
-These fused types are maintained in the SuperDB database and the binary
-forms of the super file formats provide efficient ways to retrieve their
-fused type.
+### Fused Type Checking
 
-For traditional formats like JSON or CSV, computing the fused type requires
-reading all of the data at compile time, so by default these inputs are
-dynamically typed and type errors in queries over them are instead
-runtime errors.  The `-static` flag causes the compiler to read such inputs
-and compute their fused types on the fly.  See
-[type checking of inputs](../command/input.md#type-checking) for the details.
+The type of a statically typed input is its [fused type](type-fusion.md),
+i.e., one type that describes every value of the input, no matter how
+heterogeneous.  When the values have different types, the fused type
+says exactly how they differ: a field whose type varies has a
+[union](types/union.md) type and a field that is absent from some of the
+values has a type that includes [`missing`](types/none.md#missing).  When
+every value has the same record type, the fused type is that record type,
+which is just a relational schema.  Because a relational schema is a special
+case of a fused type, _fused type checking_ works for both traditional SQL
+and pipe queries over messy data.
 
-In other words, dynamic data is statically type checked when possible.
-This works by computing fused types of each operator's output and propagating
-these types in a [dataflow analysis](https://en.wikipedia.org/wiki/Data-flow_analysis).  When types are unknown, the
-analysis flexibly models them as having any possible type.
+The compiler computes the types of each operator's output from the types of
+its input and propagates these types through the query in a
+[dataflow analysis](https://en.wikipedia.org/wiki/Data-flow_analysis),
+narrowing them where a filter rules out some of the types, e.g., after
+`where is(a, <int64>)`, the field `a` is known to be an `int64`.
+Where a type is unknown, the analysis flexibly models it as `any`.
+
+Fused types are maintained in the SuperDB database and in the metadata of
+BSUP, Parquet, and Arrow files, so the type of such an input is obtained
+without reading its data.  Data stored as [super values](types/super.md) is checked against the
+fused type of its super type, since that is the type the query sees for
+every value.  For formats that don't carry types, like JSON or CSV, computing
+the fused type requires reading all of the data when the query is compiled,
+so by default these inputs are dynamically typed (SUP files are the exception
+and are scanned for their type).  The
+[`-static` and `-dynamic` flags](../command/input.md#type-checking)
+override these defaults.
+
+### Strict and Supple Checking
+
+Where the type of a value is known, type checking is _strict_: an operation
+must work for every type the value might have, since the query hasn't said
+what to do with a value of any other type.  In particular,
+* every member of a union must work with an operation, e.g., `a+1` is an
+  error when `a` has type `int64|string`
+  (see [union value semantics](types/union.md#union-value-semantics)),
+* a field that may be absent must be handled, e.g., with `?.` or
+  [ok](functions/generics/ok.md) (see [missing](types/none.md#missing)),
+* an [option](types/option.md) must be unwrapped, e.g., with `??`, and
+* a [none](types/none.md#none) must be handled, e.g., with `??`.
+
+For example, this query is an error because some of its input doesn't
+have a field `a`:
+```mdtest-spq fails
+# spq
+values {a:1},{b:2} | values a ?? 0
+# input
+
+# expected output
+field may be missing (consider ok() or ?.) at line 1, column 29:
+values {a:1},{b:2} | values a ?? 0
+                            ~
+```
+The query must instead say what to do with such values, e.g., with a
+filter that narrows the type of `a` to the values that have it:
+```mdtest-spq
+# spq
+values {a:1},{b:2} | where is_ok(a) | values a+1
+# input
+
+# expected output
+2
+```
+Narrowing with a filter, a [type assertion](expressions/type-assertions.md),
+or [match](expressions/match.md), along with `??`, `?.`, and `ok()`,
+provide the means to handle every possible type of messy data explicitly
+and concisely.
+
+Where the type of a value isn't known, i.e., it has type `any`, type
+checking is _supple_: any operation is allowed since the value might have a
+type that works, and an operation on a value of the wrong type is an error
+when the query runs.  In SQL queries, such errors become SQL `NULL` as SQL
+expects.
+
+There is one deliberate exception to strict checking: a value that may be
+`null` is treated as SQL treats it, so nulls need not be handled explicitly
+(see [nulls and type checking](types/null.md#nulls-and-type-checking)).
+Also, even when a reference is wrapped in `ok()`, a reference to a field
+that no value of a known type can have is an error, since it is almost
+certainly a mistake like a misspelled field name.
+
+### Examples
 
 For example, this query produces the expected output
 ```sh
 $ super -c "select b from (values (1,2),(3,4)) as T(b,c)"
 {b:1}
-{b:2}
+{b:3}
 ```
-But this query produced a compile-time error:
+But this query produces a compile-time error:
 ```sh
 $ super -c "select a from (values (1,2),(3,4)) as T(b,c)"
 column "a": does not exist at line 1, column 8:
@@ -474,7 +549,9 @@ Now supposing this data is in the file `input.json`:
 {"b":1,"c":2}
 {"b":3,"c":4}
 ```
-If we run the query from above without type checking data from the source
+With `-static`, the query is type checked against the fused type of the
+file and produces a compile-time error.  But
+if we run the query without type checking data from the source
 (the default for JSON, or for any input with the `-dynamic` flag), then the
 query runs even though there are type errors.  In this case, dynamic type
 errors turn into SQL NULL for SQL queries:
@@ -485,7 +562,7 @@ $ super -dynamic -c "select a from input.json"
 ```
 Even though the reference to column "a" is dynamically evaluated, all
 the data is still strongly typed, i.e.,
- ```sh
+```sh
 $ super -c "from input.json | values typeof(this)"
 <{b:int64,c:int64}>
 <{b:int64,c:int64}>

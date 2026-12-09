@@ -133,20 +133,55 @@ the objects are read as records or maps.
 
 When possible, the compiler determines the
 [fused type](../super-sql/type-fusion.md) of each input to statically
-type check the query.  An input whose type isn't determined is
-_dynamically typed_ and its type errors are found at run time.
+[type check](../super-sql/intro.md#type-checking) the query.
+An input whose type isn't determined is _dynamically typed_: it is modeled
+as having type [`any`](../super-sql/types/intro.md#the-any-type) and its
+type errors are found at run time.
 
-By default, the compiler determines the type of an input for local file
-when the format carries its type, i.e., BSUP, Parquet, and Arrow.
-Other formats (e.g., JSON and CSV, or compressed files) are dynamically
-typed by default.
+By default,
+* a local file is statically typed when its reader can determine its type,
+  i.e., BSUP, Parquet, and Arrow, whose types are obtained from their
+  metadata, and SUP, whose type is computed by scanning the file,
+* other formats (e.g., JSON and CSV), compressed files, and inputs that can't
+  be read twice (e.g., standard input, URLs, and cloud objects) are
+  dynamically typed, since computing their fused type would require reading
+  all of their data before the query runs, and
+* database tables are statically typed since the database keeps the fused
+  type of each table.
 
 The `-static` flag causes all inputs to be statically typed.  For formats
-that don't carry types or for non-seekable inputs, the compiler reads an input
-as needed to compute its fused type, then the query scans from memory
-when it runs.
+that don't carry types, the compiler reads each input to compute its fused
+type before the query runs.  An input that can be read only once (e.g.,
+standard input or an HTTP response) is read into memory and the query then
+scans it from memory.  Use `-static` to catch errors in a query over JSON or
+CSV, e.g., a misspelled field name, before it runs, at the cost of reading the
+input twice.
 
-The `-dynamic` flag causes all inputs to be dynamically typed.
+The `-dynamic` flag causes all inputs to be dynamically typed, so a query
+runs even when it has type errors and those errors become
+[error values](../super-sql/types/error.md) in its output (or SQL `NULL`
+in SQL expressions).  Use `-dynamic` for exploring data with a query that
+deliberately mixes types or when the cost of determining the fused type of
+an input isn't warranted.
 
-Database tables are statically typed unless `-dynamic` is given since the
-database keeps the fused type of each table.
+The two flags may not be used together.
+
+For example, the misspelled field `nmae` here is reported only as a runtime
+error by default since the input is JSON, which is dynamically typed:
+```mdtest-command
+echo '{"name":"foo"}' > in.json
+super -s -c "values nmae" in.json
+```
+```mdtest-output
+error("no such field nmae")
+```
+but with `-static`, it's reported as a compile-time error:
+```mdtest-command fails
+echo '{"name":"foo"}' > in.json
+super -s -static -c "values nmae" in.json
+```
+```mdtest-output
+no such field "nmae" at line 1, column 8:
+values nmae
+       ~~~~
+```

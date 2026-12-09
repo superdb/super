@@ -72,7 +72,7 @@ differ in whether a fused value remembers the type it had before it was fused.
 
 The [`fuse`](./aggregates/fuse.md) aggregate function computes a plain
 fused type, built only from the ordinary types of the
-[super data model](../formats/model.md):
+[ADM](../formats/model.md):
 ```mdtest-spq
 # spq
 aggregate fuse(this)
@@ -188,7 +188,7 @@ going in.  See [super types](types/super.md) for details.
 | A fused value | has the fused type | has the fused type and remembers its subtype |
 | Inverse | [`defuse`](functions/types/defuse.md), approximate | [`superdefuse`](functions/types/superdefuse.md), exact |
 
-Use plain fusion when data is leaving the super data model, e.g., to write
+Use plain fusion when data is leaving the ADM, e.g., to write
 Parquet or CSV or to load a relational table in another system, or when you
 simply want to see the shape of some data.  Such formats can't represent
 a super type, so the original data must be altered to fit their rigid
@@ -199,6 +199,40 @@ keep its own type.  This is the form SuperDB itself relies on:
 [BSUP](../formats/bsup.md) column frames store values of many types as
 super values of one fused type, which gives heterogeneous data the
 performance of a columnar format without losing the type of any value.
+
+## Fused Types and Optional Fields
+
+A field that is absent from some of the values has a fused type that includes
+`missing`, e.g., `int64|missing`, and each fused value holds `missing` for a
+field it doesn't have.  The type `missing` describes how data was fused and
+isn't meant to be computed with, so a query must handle such a field, e.g., with
+`?.` or [ok](functions/generics/ok.md) (see [missing](types/none.md#missing)).
+
+When fused data is to be kept as a schema, e.g., to define a
+[table](statements/create-table.md) or to write Parquet, a field that may be
+absent is better expressed as an
+[optional field](types/option.md#optional-fields), whose type
+`option(T)` says that the field may be absent without the `missing` type.
+The [optionize](functions/types/optionize.md) function converts a fused
+type to this form by replacing each `missing|T` with `option(T)`, and a
+[cast](expressions/cast.md) to the result turns each absent field into the
+none of its option type, e.g., given the fused type
+`{a:int64,b:string|missing}` of these records:
+```mdtest-spq
+# spq
+values cast(this, optionize(<{a:int64,b:string|missing}>))
+# input
+{a:1}
+{a:2,b:"x"}
+# expected output
+{a:1,b?:none::string}
+{a:2,b?:"x"}
+```
+
+Conversely, an optional field in the input to fusion is an option type like
+any other, so optional fields of the same name are merged by merging their
+types and an optional field merged with a plain field of the same name is
+the sum of the two types.
 
 ## The Mechanism
 

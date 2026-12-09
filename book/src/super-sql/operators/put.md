@@ -38,6 +38,11 @@ a dotted path or sequence of constant index operations on `this`, e.g., `a.b`.
 
 Each right-hand side `<expr>` can be any expression.
 
+There is no syntax for assigning an
+[optional field](../types/option.md#optional-fields).  Instead, assign
+a value that is an option, e.g., `put x:=some(y)`
+(see [Assigning Optional Fields](../types/option.md#assigning-optional-fields)).
+
 When the input value, or the value of a field on the path of an assignment,
 is a [map](../types/map.md) with string keys, the assigned fields are
 keys of the map, which remains a map, e.g., `put b:=2` on `map{"a":1}` is

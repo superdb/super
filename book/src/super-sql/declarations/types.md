@@ -9,15 +9,43 @@ This creates a new type with the given name in the type system.
 
 Type declarations must appear in the declaration section of a [scope](../queries.md#scope).
 
-Any named type that appears in the body of a type declaration must be previously
-declared in the same scope or in an ancestor scope, i.e., types cannot contain
-forward references to other named types.  In particular, named types cannot be recursive.
+The declarations of a scope are bound together, so a type declaration may
+refer to other named types declared in the same scope in any order, to types
+declared in an ancestor scope, and to itself.  Thus, recursive and mutually
+recursive types may be declared, e.g., a linked list
+```
+type List = {val:string,next?:List}
+```
+or the type of any JSON value
+```
+type JSON = float64 | bool | string | null | [JSON] | map{string:JSON}
+```
 
->[!NOTE]
-> A future version of SuperSQL may include recursive types.  This is a research topic
-> for the SuperDB project.
+A named type is [immutable](../types/named.md#immutable-names), so
+a name may not be declared as two different types, and input data may not
+define a named type that conflicts with a type declaration, which causes an
+error.
 
-Input data may create [named types](../../formats/model.md#3-named-type) that conflict with type declarations, which causes an error.
+## Type Queries
+
+A type declaration may also bind a name to a type computed by a query,
+which has the form
+```
+type <id> = ( <query> )
+```
+where `<query>` is any [query](../queries.md) that produces a single
+[type value](../types/type.md).  The query is run when the query that
+contains the declaration is compiled, so it may read data, e.g., to declare
+the [fused type](../type-fusion.md) of a file:
+```mdtest-command
+echo '{x:1} {x:2,y:"foo"}' > a.sup
+super -s -c 'type T = (from a.sup | fuse(this)) values <T>'
+```
+```mdtest-output
+type T={x:int64,y:string|missing}
+<T>
+```
+A type query may refer to other declared types.
 
 Types can also be bound to identifiers without creating a named type using a
 [constant](constants.md) declaration binding the name to a [type value](../types/type.md).

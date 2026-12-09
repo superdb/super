@@ -12,7 +12,9 @@ a union type has the form
 ```
 <type> | <type>, ...
 ```
-where `<type>` is any type and the set of types are unique.
+where `<type>` is any type other than an anonymous union type
+(see [Flat Unions and Named Unions](#flat-unions-and-named-unions))
+and the set of types are unique.
 
 A union literal can be created by casting a literal that is a member
 of a union type to that union type, e.g.,
@@ -22,7 +24,7 @@ of a union type to that union type, e.g.,
 When the type of the value cast to a union is not a member of that union,
 an attempt is made to coerce the value to one of available member types.
 
-To precisely such control coercion, an explicit first cast may be used as in
+To precisely control such coercion, an explicit first cast may be used as in
 ```
 1::int8::(int8|int64|string)
 ```
@@ -115,6 +117,61 @@ used to express the underlying value explicitly.  For example,
 values typeof(under(1::(int64|string)))
 ```
 results in `<int64>`.
+
+## Flat Unions and Named Unions
+
+Union types are _flat_: the member types of a union may not themselves be
+anonymous union types.  A union is a set of types, and a union of unions
+would be the same set of types written a different way, so it is simply
+the union of all of their member types, e.g., the members of `int64|string`
+together with `bool` make up the union `int64|bool|string`:
+```mdtest-spq
+# spq
+values union_type([<int64|string>,<bool>])
+# input
+
+# expected output
+<int64|bool|string>
+```
+Writing an anonymous union inside of a union is an error:
+```mdtest-spq fails
+# spq
+values <((int64|bool)|(int64|string))>
+# input
+
+# expected output
+anonymous union inside union at line 1, column 10:
+values <((int64|bool)|(int64|string))>
+         ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+Likewise, when a value of an anonymous union is cast to another union, the
+value under the union is cast, so unions never nest, and
+[type fusion](../type-fusion.md) merges unions into one flat union.
+
+A [named type](named.md) is a distinct type from its underlying type,
+however, so a named type whose underlying type is a union may be a member of
+another union.  This is how a sum type of named types is nested in a larger
+sum type, as with the enums of languages like Rust, and each level of the
+nesting is preserved, e.g., [under](../functions/generics/under.md) strips
+one level at a time:
+```mdtest-spq {data-layout="stacked"}
+# spq
+values under(this), under(under(this)), under(under(under(this)))
+# input
+type Bar={x:int64}
+type Baz={y:string}
+type Foo=(Bar|Baz)
+{x:1}::Bar::Foo
+# expected output
+type Bar={x:int64}
+type Baz={y:string}
+{x:1}::Bar::(Bar|Baz)
+{x:1}::Bar
+{x:1}
+```
+Here, the value `{x:1}::Bar::Foo` is a value of the named union `Foo`, so
+`under` first gives the value of the union `Bar|Baz`, then the value of the
+named type `Bar`, and finally the record `{x:1}`.
 
 ## Union Dispatch
 

@@ -120,6 +120,28 @@ type definition for JSON using the SuperSQL syntax as follows:
 type JSON = float64 | bool | string | null | [JSON] | map{string:JSON}
 ```
 This one very specific type is the type of every JSON value ever written.
+Since JSON numbers that are integers are read as `int64`, we can add `int64`
+to this type and then cast any JSON value to it, e.g.,
+```mdtest-spq {data-layout="stacked"}
+# spq
+type JSON = null|bool|int64|float64|string|[JSON]|map{string:JSON}
+values this::JSON
+# input
+{"id":1,"name":"alice","tags":["a","b"],"addr":{"city":"Berkeley","zip":null}}
+# expected output
+type JSON=int64|float64|bool|string|null|[JSON]|map{string:JSON}
+map{"id":1::JSON,"addr":map{"zip":null,"city":"Berkeley"::JSON},"name":"alice"::JSON,"tags":["a","b"]::[JSON]::JSON}
+```
+
+The Parquet Variant type is the same recursive sum type with
+more primitive types, roughly
+```
+type VARIANT = null | bool | int8 | int16 | int32 | int64 | float32 | float64
+  | date | time | timestamp | timestamp_ntz | bytes | string | uuid
+  | [VARIANT] | map{string:VARIANT}
+```
+plus decimal types.  So in the ADM, JSON and Variant are not special column
+types with their own semantics but ordinary types that can be written down.
 
 Making matters worse, many applications serialize their algebraically
 typed data into JSON, losing the original type detail of the host language's

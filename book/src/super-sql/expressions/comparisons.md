@@ -29,14 +29,15 @@ The null comparators have the form
 ```
 <expr> is null
 ```
-and is true if `<expr>` is a null value of any type.  Likewise,
+and is true if `<expr>` is `null`.  Likewise,
 ```
 <expr> is not null
 ```
-is true if `<expr>` is not a null value of any type.
-As with SQL, any comparison of a null value to any other value is a null
-value of type `bool`, i.e., `null::bool`.  This is because comparing an unknown
-value with any other value has an unknown result.
+is true if `<expr>` is not `null`.
+As with SQL, any comparison of a null value to any other value is `null`
+(there are no [typed nulls](../types/null.md#no-typed-nulls)).
+This is because comparing an unknown value with any other value has an
+unknown result.
 
 The `like` comparator has the form
 ```
