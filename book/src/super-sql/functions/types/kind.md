@@ -21,7 +21,7 @@ which is one of:
 If `val` is a type value, then the type category of the referenced type is
 returned.  The kind of a [named type](../../types/named.md) is the kind of
 its underlying type.  An optional field's type is an
-[option type](../../../formats/model.md#29-option), so its value has kind
+[option type](../../types/option.md), so its value has kind
 "option".  A value of a [super type](../../types/super.md) has the kind of
 its subtype, so "super" comes only from a type value that refers to a super
 type, such as the result of [`supertypeof`](supertypeof.md).

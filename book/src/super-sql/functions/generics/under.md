@@ -14,7 +14,7 @@ The _under_ function returns the value underlying the argument `val`:
 * for [unions](../../types/union.md), it returns the value as its elemental type of the union,
 * for [errors](../../types/error.md), it returns the value that the error wraps,
 * for [name-typed](../../types/named.md) values, it returns the value with the named type's underlying type,
-* for [options](../../../formats/model.md#29-option), it returns the option's
+* for [options](../../types/option.md), it returns the option's
   value, or a plain [none](../../types/none.md#none) for the `none` of an
   option type,
 * for [type values](../../types/type.md), it returns

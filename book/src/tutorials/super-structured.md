@@ -5,7 +5,7 @@
  difference is the key to a unified model.**
 
 >[!NOTE]
-> **TL;DR** The super data model defines a new and easy way to manage, store,
+> **TL;DR** The ADM defines a new and easy way to manage, store,
 > and process data utilizing an collections of strongly yet heterogeneously
 typed values.
 > The [data model specification](../formats/model.md) defines the type system
@@ -103,7 +103,7 @@ or more simply, _"the hybrid pattern"_.
 
 ## A Super-structured Pattern
 
-The [super data model](../formats/model.md) removes the tabular and schema concepts from
+The [ADM](../formats/model.md) removes the tabular and schema concepts from
 the underlying data model altogether and replaces them with a granular and
 modern type system inspired by general-purpose programming languages.
 Instead of defining a single, composite schema to
@@ -166,7 +166,7 @@ This is super-structuredness in a nutshell.
 
 ### Schemas
 
-While the super data model removes the schema constraint,
+While the ADM removes the schema constraint,
 the implication here is not that schemas are unimportant;
 to the contrary, schemas are foundational.  Schemas not only define agreement
 and semantics between communicating entities, but also serve as the cornerstone
@@ -185,7 +185,7 @@ the scope of the data layer can decide how to adapt to the structural
 changes with or without administrative intervention.
 
 To this end, whether all the values must conform to a schema and
-how schemas are managed, revised, and enforced is all outside the scope of the super data model;
+how schemas are managed, revised, and enforced is all outside the scope of the ADM;
 rather, the data model provides a flexible and rich foundation
 for schema interpretation and management.
 
@@ -202,14 +202,14 @@ JSON object structures.
 A few rare applications carry unique data values as JSON object keys,
 though this is considered bad practice.
 
-Even so, this is all manageable in the super data model as types are localized
+Even so, this is all manageable in the ADM as types are localized
 in scope.  The number of types that must be defined in a stream of values
 is linear in the input size.  Since data is self-describing and there is
 no need for a global schema registry in SuperDB, this hypothetical problem is moot.
 
 ### Analytics Performance
 
-One might think that removing schemas from the super data model would conflict
+One might think that removing schemas from the ADM would conflict
 with an efficient columnar format, which is critical for
 high-performance analytics.
 After all, database
@@ -227,7 +227,7 @@ object is just as performant as a traditional schema-based columnar format like 
 ### First-class Types
 
 With [first-class types](../super-sql/types/type.md), any type can also be a value, which means that in
-a properly designed query and analytics system based on the super data model, a type can appear
+a properly designed query and analytics system based on the ADM, a type can appear
 anywhere that a value can appear.  In particular, types can be grouping keys.
 
 This is very powerful for data discovery and introspection.  For example,
@@ -259,7 +259,7 @@ result in cryptic messages or null values offering little insight as to the
 actual cause of the error.
 
 By comparison, SuperDB includes [first-class errors](../super-sql/types/error.md).
-When combined with the super data model,
+When combined with the ADM,
 error values may appear anywhere in the output and operators
 can propagate or easily wrap errors so complicated analytics pipelines
 can be debugged by observing the location of errors in the output results.
@@ -271,17 +271,17 @@ is solidified in the [data model specification](../formats/model.md),
 which defines the model but not the serialization formats.
 
 A set of companion documents define a family of tightly integrated
-serialization formats that all adhere to the same super data model,
+serialization formats that all adhere to the same ADM,
 providing a unified approach to row, columnar, and human-readable formats:
 
 * [Super (SUP)](../formats/sup.md) is a human-readable format for super-structured data.  All JSON
 documents are SUP values as the SUP format is a strict superset of the JSON syntax.
 * [Super Binary (BSUP)](../formats/bsup.md) is an efficient binary representation
 of a sequence of arbitrarily-typed values in either rows, a bit like Parquet's Variant encoding, or
-columns, somewhat like Parquet or ORC, that embodies the super data model for
+columns, somewhat like Parquet or ORC, that embodies the ADM for
 heterogeneous and self-describing schemas.
 
-Because all of the formats conform to the same super data model, conversions between
+Because all of the formats conform to the same ADM, conversions between
 a human-readable form and a binary row or columnar form can
 be trivially carried out with no loss of information.  This is the best of both worlds:
 the same data can be easily expressed in and converted between a human-friendly

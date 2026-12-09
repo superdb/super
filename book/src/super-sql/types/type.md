@@ -21,8 +21,8 @@ Note that the type of a type value is simply `type`.
 Here are a few examples of complex types:
 * a simple record type - `{x:int64,y:int64}`
 * an array of integers - `[int64]`
-* a set of strings - `|[string]|`
-* a map of strings keys to integer values - `|{string,int64}|`
+* a set of strings - `set[string]`
+* a map of string keys to integer values - `map{string:int64}`
 * a union of string and integer  - `string|int64`
 
 Complex types may be composed in a nested fashion,
@@ -43,7 +43,7 @@ and a record type used as a value
 ```
 
 First-class types are quite powerful because types can
-serve as grouping keys or be used in [_data shaping_](../type-fusion.md) logic.
+serve as grouping keys or be used in [_data shaping_](../../type-fusion.md) logic.
 A common workflow for data introspection is to first perform a search of
 exploratory data and then count the shapes of each type of data as follows:
 ```

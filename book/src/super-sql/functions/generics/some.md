@@ -11,12 +11,15 @@ some(val: any) -> any
 ## Description
 
 The `some` function is inspired by the Rust language's `Some` and returns
-`val` as an [option](../../../formats/model.md#29-option) whose value is
+`val` as an [option](../../types/option.md) whose value is
 present, e.g., `some(1)` is a value of type `option(int64)`.  Such a value is
 written `some(<value>)` in [SUP](../../../formats/sup.md#249-option-value).
 
-An option in a record is an optional field, so `{a:some(x)}` is a record with
-an optional field `a`.  In a
+An option in a record is an
+[optional field](../../types/option.md#optional-fields), so `{a:some(x)}` is
+a record with an optional field `a`.  Since the field assignments of
+[cut](../../operators/cut.md) and [put](../../operators/put.md) have no syntax
+for optional fields, `some` is how they assign one, e.g., `cut x:=some(y)`.  In a
 [record expression](../../types/record.md#record-expressions), the field
 `a?:x` is the same as `a:some(x)`.
 
@@ -61,6 +64,19 @@ values {opt:{a?:this}, some:{a:some(this)}}
 1
 # expected output
 {opt:{a?:1},some:{a?:1}}
+```
+
+---
+
+_Create an optional field with `cut`_
+
+```mdtest-spq
+# spq
+cut a, b:=some(b)
+# input
+{a:1,b:"foo"}
+# expected output
+{a:1,b?:"foo"}
 ```
 
 ---

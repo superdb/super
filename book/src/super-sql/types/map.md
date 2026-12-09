@@ -24,9 +24,10 @@ whose type is
 map{string:int64}
 ```
 
-An empty map value has the form `|{}|` and
-an empty map type defaults to a map with null types, i.e., `|{null:null}|`,
-unless otherwise cast, e.g., `|{}|::|{string:int64}|` represents an empty
+An empty map value has the form `map{}` and
+an empty map type defaults to a map with key and value types of
+[none](none.md), i.e., `map{none:none}`,
+unless otherwise cast, e.g., `map{}::map{string:int64}` represents an empty
 map of string keys and integer values.
 
 Maps can be created by reading external data (SUP files,

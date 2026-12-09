@@ -94,6 +94,90 @@ input scope.
 > * allows the binding of table aliases to relational data sources, and
 > * can be combined with [JOIN](join.md) clauses to implement relational joins.
 
+## Table Expression Examples
+
+---
+
+_A table subquery with a table alias naming its columns_
+
+```mdtest-spq
+# spq
+SELECT x+y AS s
+FROM (VALUES (1,2),(3,4)) AS T(x,y)
+# input
+
+# expected output
+{s:3}
+{s:7}
+```
+
+---
+
+_A common-table expression referenced as a named query_
+
+```mdtest-spq
+# spq
+WITH people(id,name) AS (
+    VALUES (1,'alice'), (2,'bob')
+)
+SELECT name FROM people WHERE id > 1
+# input
+
+# expected output
+{name:"bob"}
+```
+
+---
+
+_A declared query referenced as a named query with a table alias_
+
+```mdtest-spq
+# spq
+let people = (
+    SELECT * FROM (VALUES (1,'alice'), (2,'bob')) AS T(id,name)
+)
+SELECT p.name FROM people AS p WHERE p.id = 1
+# input
+
+# expected output
+{name:"alice"}
+```
+
+---
+
+_Join two table subqueries_
+
+```mdtest-spq
+# spq
+SELECT p.name, o.item
+FROM (VALUES (1,'alice'), (2,'bob')) AS p(id,name)
+JOIN (VALUES (1,'book'), (1,'pen'), (2,'cup')) AS o(pid,item)
+  ON p.id = o.pid
+ORDER BY p.name, o.item
+# input
+
+# expected output
+{name:"alice",item:"book"}
+{name:"alice",item:"pen"}
+{name:"bob",item:"cup"}
+```
+
+---
+
+_A pipe query as a table subquery_
+
+```mdtest-spq
+# spq
+SELECT count(*) AS n
+FROM (values {a:1},{a:2},{a:3} | where a > 1) AS T
+# input
+
+# expected output
+{n:2}
+```
+
+---
+
 ## File Examples
 
 ---

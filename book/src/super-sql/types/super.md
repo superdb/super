@@ -47,7 +47,7 @@ can be any type whose values can be encoded in the fused type.
 
 ## Why Super Types
 
-[Type fusion](../type-fusion.md) merges a set of types into one type that
+[Type fusion](../../type-fusion.md) merges a set of types into one type that
 can represent all of them, e.g., the records `{a:1}` and `{b:"x"}` fuse into
 the type `{a:int64|missing,b:string|missing}`.  A plain fused type, as computed
 by the [fuse](../aggregates/fuse.md) aggregate function, is lossy: once the

@@ -7,16 +7,16 @@ of the output type such that any value of an input type is representable in
 a _reasonable way_ (e.g., by marking absent fields as missing) as an
 equivalent value in the output type.
 
-Type fusion is implemented by the [`fuse`](./aggregates/fuse.md) and
-[`superfuse`](./aggregates/superfuse.md) aggregate functions.
+Type fusion is implemented by the [`fuse`](super-sql/aggregates/fuse.md) and
+[`superfuse`](super-sql/aggregates/superfuse.md) aggregate functions.
 
 A fused type determined by a collection of data can in turn be used in a
 cast operation over that collection of data to create a new collection of
 data comprising the single, fused type.  The process of transforming data
 in this fashion is called _data fusion_.
 
-Data fusion is implemented by the [`fuse`](./operators/fuse.md) and
-[`superfuse`](./operators/superfuse.md) operators.
+Data fusion is implemented by the [`fuse`](super-sql/operators/fuse.md) and
+[`superfuse`](super-sql/operators/superfuse.md) operators.
 
 The simplest fusion function is a
 [sum type](https://en.wikipedia.org/wiki/Tagged_union), e.g., `int64` and `string` fuse
@@ -31,7 +31,7 @@ fuse to the type
 {a:int64|missing,b:string|missing}
 ```
 where a field that is absent from some of the input types is marked
-[`missing`](types/none.md#missing).
+[`missing`](super-sql/types/none.md#missing).
 
 When the output type models a relational schema and the input types are derived
 from semi-structured data, then this technique resembles
@@ -40,7 +40,7 @@ _schema inference_ in other systems.
 >[!NOTE]
 > Schema inference also involves the inference of particular primitive data types from
 > string data when the strings represent dates, times, IP addresses, etc.
-> The [infer](operators/infer.md) operator performs this function and can be easily applied to the
+> The [infer](super-sql/operators/infer.md) operator performs this function and can be easily applied to the
 > output of type fusion.
 
 A fused type computed over heterogeneous data represents a typical
@@ -70,9 +70,9 @@ differ in whether a fused value remembers the type it had before it was fused.
 
 ### Plain Fusion
 
-The [`fuse`](./aggregates/fuse.md) aggregate function computes a plain
+The [`fuse`](super-sql/aggregates/fuse.md) aggregate function computes a plain
 fused type, built only from the ordinary types of the
-[super data model](../formats/model.md):
+[ADM](formats/model.md):
 ```mdtest-spq
 # spq
 aggregate fuse(this)
@@ -82,8 +82,8 @@ aggregate fuse(this)
 # expected output
 <{a:int64|missing,b:string|missing}>
 ```
-The [`fuse`](./operators/fuse.md) operator
-[upcasts](functions/types/upcast.md) each input value to this type.
+The [`fuse`](super-sql/operators/fuse.md) operator
+[upcasts](super-sql/functions/types/upcast.md) each input value to this type.
 A field absent from a value is filled in with `missing`, and a value of a
 field whose type varies becomes a value of a union:
 ```mdtest-spq
@@ -101,7 +101,7 @@ fixed-schema format like Parquet or CSV needs.
 
 But plain fusion is _lossy_.  A fused value has the fused type and nothing
 records the type it started with.  The
-[`defuse`](functions/types/defuse.md) function undoes what it can by
+[`defuse`](super-sql/functions/types/defuse.md) function undoes what it can by
 removing unions and missing fields, and for many values that is enough.
 But in general the original can't be recovered, because fusion discards
 * whether a value was a value of a union type before it was fused,
@@ -124,8 +124,8 @@ fuse | defuse(this)
 
 ### Super Fusion
 
-The [`superfuse`](./aggregates/superfuse.md) aggregate function computes the
-same fused type but wraps a [super type](types/super.md) around each part
+The [`superfuse`](super-sql/aggregates/superfuse.md) aggregate function computes the
+same fused type but wraps a [super type](super-sql/types/super.md) around each part
 of it where the input types differ:
 ```mdtest-spq
 # spq
@@ -138,7 +138,7 @@ aggregate superfuse(this)
 ```
 A value of a super type, called a _super value_, is a value encoded in the
 fused type together with its _subtype_, which is the type the value had
-before it was fused.  The [`superfuse`](./operators/superfuse.md) operator
+before it was fused.  The [`superfuse`](super-sql/operators/superfuse.md) operator
 upcasts each input value to the superfused type, recording a subtype
 wherever a super type appears:
 ```mdtest-spq -superfused {data-layout="stacked"}
@@ -156,7 +156,7 @@ The first record's `a` is the value `1` encoded in the fused type
 `missing`, i.e., the field wasn't there.
 
 Because every super value carries its subtype, super fusion is
-_invertible_.  The [`superdefuse`](functions/types/superdefuse.md) function
+_invertible_.  The [`superdefuse`](super-sql/functions/types/superdefuse.md) function
 converts each super value back to its subtype and recovers exactly the
 value that went in, including the union that plain fusion lost above:
 ```mdtest-spq
@@ -171,24 +171,24 @@ superfuse | superdefuse(this)
 ```
 
 A super value behaves like the value it represents, so
-[`typeof`](functions/types/typeof.md) returns its subtype, and super values
+[`typeof`](super-sql/functions/types/typeof.md) returns its subtype, and super values
 in query results are displayed as their original values unless the
-`-superfused` option of [super](../command/super.md) is given.  The
+`-superfused` option of [super](command/super.md) is given.  The
 `superfuse` example above shows super values only because it turns that
 option on.  Normally, superfused data looks the same coming out as it did
-going in.  See [super types](types/super.md) for details.
+going in.  See [super types](super-sql/types/super.md) for details.
 
 ### Choosing Between Them
 
 | | Plain fusion | Super fusion |
 |---|---|---|
-| Aggregate function | [`fuse`](./aggregates/fuse.md) | [`superfuse`](./aggregates/superfuse.md) |
-| Operator | [`fuse`](./operators/fuse.md) | [`superfuse`](./operators/superfuse.md) |
+| Aggregate function | [`fuse`](super-sql/aggregates/fuse.md) | [`superfuse`](super-sql/aggregates/superfuse.md) |
+| Operator | [`fuse`](super-sql/operators/fuse.md) | [`superfuse`](super-sql/operators/superfuse.md) |
 | Fused type | ordinary types only | super types where input types differ |
 | A fused value | has the fused type | has the fused type and remembers its subtype |
-| Inverse | [`defuse`](functions/types/defuse.md), approximate | [`superdefuse`](functions/types/superdefuse.md), exact |
+| Inverse | [`defuse`](super-sql/functions/types/defuse.md), approximate | [`superdefuse`](super-sql/functions/types/superdefuse.md), exact |
 
-Use plain fusion when data is leaving the super data model, e.g., to write
+Use plain fusion when data is leaving the ADM, e.g., to write
 Parquet or CSV or to load a relational table in another system, or when you
 simply want to see the shape of some data.  Such formats can't represent
 a super type, so the original data must be altered to fit their rigid
@@ -196,9 +196,43 @@ structure and can't always be restored.
 
 Use super fusion when the data is staying in SuperDB and each value must
 keep its own type.  This is the form SuperDB itself relies on:
-[BSUP](../formats/bsup.md) column frames store values of many types as
+[BSUP](formats/bsup.md) column frames store values of many types as
 super values of one fused type, which gives heterogeneous data the
 performance of a columnar format without losing the type of any value.
+
+## Fused Types and Optional Fields
+
+A field that is absent from some of the values has a fused type that includes
+`missing`, e.g., `int64|missing`, and each fused value holds `missing` for a
+field it doesn't have.  The type `missing` describes how data was fused and
+isn't meant to be computed with, so a query must handle such a field, e.g., with
+`?.` or [ok](super-sql/functions/generics/ok.md) (see [missing](super-sql/types/none.md#missing)).
+
+When fused data is to be kept as a schema, e.g., to define a
+[table](super-sql/statements/create-table.md) or to write Parquet, a field that may be
+absent is better expressed as an
+[optional field](super-sql/types/option.md#optional-fields), whose type
+`option(T)` says that the field may be absent without the `missing` type.
+The [optionize](super-sql/functions/types/optionize.md) function converts a fused
+type to this form by replacing each `missing|T` with `option(T)`, and a
+[cast](super-sql/expressions/cast.md) to the result turns each absent field into the
+none of its option type, e.g., given the fused type
+`{a:int64,b:string|missing}` of these records:
+```mdtest-spq
+# spq
+values cast(this, optionize(<{a:int64,b:string|missing}>))
+# input
+{a:1}
+{a:2,b:"x"}
+# expected output
+{a:1,b?:none::string}
+{a:2,b?:"x"}
+```
+
+Conversely, an optional field in the input to fusion is an option type like
+any other, so optional fields of the same name are merged by merging their
+types and an optional field merged with a plain field of the same name is
+the sum of the two types.
 
 ## The Mechanism
 
@@ -332,6 +366,6 @@ values of different types were combined, and each such place in a
 superfused value records the subtype needed to invert the fusion.
 
 For further information and examples of type fusion, see the documentation for the
-[`fuse`](./aggregates/fuse.md) and [`superfuse`](./aggregates/superfuse.md)
-aggregate functions and the [`fuse`](./operators/fuse.md) and
-[`superfuse`](./operators/superfuse.md) pipe operators.
+[`fuse`](super-sql/aggregates/fuse.md) and [`superfuse`](super-sql/aggregates/superfuse.md)
+aggregate functions and the [`fuse`](super-sql/operators/fuse.md) and
+[`superfuse`](super-sql/operators/superfuse.md) pipe operators.

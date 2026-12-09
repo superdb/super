@@ -148,7 +148,7 @@ error("no such field x")
 
 SuperSQL does have a type called `missing`, but it plays a different role.
 When values of different shapes are described by one type, e.g., after
-[type fusion](../type-fusion.md), the type must say which fields are absent
+[type fusion](../../type-fusion.md), the type must say which fields are absent
 from some of the values.  A field of type `int64|missing`, for instance,
 is an `int64` in the records that include the field and absent from records
 that do not include it.
