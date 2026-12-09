@@ -1,0 +1,35 @@
+# Set literals and casts to sets sort and de-duplicate the elements of each
+# set, including elements whose first eight bytes are equal ("prefix_a" and
+# "prefix_b" with their tags) and sets already in order.  len() and spreading
+# into an array show the elements as stored, which SUP output would hide.
+spq: |
+  values {sa:set[...a], sb:set[...b], ca:a::set[string], cb:b::set[int64]}
+  | values {n:[len(sa),len(sb),len(ca),len(cb)], sa:[...sa], sb:[...sb], ca:[...ca], cb:[...cb]}
+
+input: |
+  {a:["prefix_b","prefix_a","prefix_b","x"],b:[300,2,300,-1]}
+  {a:["x","prefix_a"],b:[2,300]}
+  {a:["y"],b:[7]}
+  {a:[]::[string],b:[]::[int64]}
+
+output: |
+  {n:[3,3,3,3],sa:["x","prefix_a","prefix_b"],sb:[-1,2,300],ca:["x","prefix_a","prefix_b"],cb:[-1,2,300]}
+  {n:[2,2,2,2],sa:["x","prefix_a"],sb:[2,300],ca:["x","prefix_a"],cb:[2,300]}
+  {n:[1,1,1,1],sa:["y"],sb:[7],ca:["y"],cb:[7]}
+  {n:[0,0,0,0],sa:[]::[string],sb:[]::[int64],ca:[]::[string],cb:[]::[int64]}
+
+---
+
+# The same for elements of more than one type, including casts where some
+# elements become errors.
+spq: |
+  values {s:set[...a], c:a::set[int64]}
+  | values {n:[len(s),len(c)], s:[...s], c:[...c]}
+
+input: |
+  {a:[2,"b",2,"1","b",[1]]}
+  {a:["x",1]}
+
+output: |
+  {n:[4,4],s:[2,"1","b",[1]],c:[1,2,error({message:"cannot cast to int64",on:"b"}),error({message:"cannot cast to int64",on:[1]})]}
+  {n:[2,2],s:[1,"x"],c:[1,error({message:"cannot cast to int64",on:"x"})]}
