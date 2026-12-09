@@ -298,14 +298,24 @@ func (t *TypeSet) Kind() Kind {
 // NormalizeSet interprets zv as a set body and returns an equivalent set body
 // that is normalized according to the BSUP specification (i.e., each element's
 // tag-counted value is lexicographically greater than that of the preceding
-// element).
+// element).  If zv is already normalized, NormalizeSet returns it unchanged.
 func NormalizeSet(zv scode.Bytes) scode.Bytes {
+	it := zv.Iter()
+	var prev scode.Bytes
+	for !it.Done() {
+		elem := it.NextTagAndBody()
+		if prev != nil && bytes.Compare(prev, elem) >= 0 {
+			return normalizeSet(zv)
+		}
+		prev = elem
+	}
+	return zv
+}
+
+func normalizeSet(zv scode.Bytes) scode.Bytes {
 	elements := make([]scode.Bytes, 0, 8)
 	for it := zv.Iter(); !it.Done(); {
 		elements = append(elements, it.NextTagAndBody())
-	}
-	if len(elements) < 2 {
-		return zv
 	}
 	sort.Slice(elements, func(i, j int) bool {
 		return bytes.Compare(elements[i], elements[j]) == -1

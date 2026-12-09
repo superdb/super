@@ -362,11 +362,7 @@ func (c *complexCaster) toList(vec vector.Any, to, toInner super.Type) vector.An
 	_, isSet := to.(*super.TypeSet)
 	if elems.tags == nil && elems.pieces[0].Type() == toInner {
 		// Every element was cast to toInner.
-		out := newList(to, offsets, elems.pieces[0])
-		if isSet {
-			out = c.normalize(out, super.NormalizeSet)
-		}
-		return out
+		return newList(to, offsets, elems.pieces[0])
 	}
 	groups := map[string]*listGroup{}
 	var order []*listGroup
@@ -403,9 +399,6 @@ func (c *complexCaster) toList(vec vector.Any, to, toInner super.Type) vector.An
 				}
 			}
 			out = newList(typ, g.offsets, vals)
-			if isSet {
-				out = c.normalize(out, super.NormalizeSet)
-			}
 		}
 		outs = append(outs, out)
 	}
@@ -421,9 +414,11 @@ type listGroup struct {
 	offsets []uint32
 }
 
+// newList returns an array or set vector.  Casting the elements may change
+// their order or make them equal, so a set's elements are normalized.
 func newList(typ super.Type, offsets []uint32, vals vector.Any) vector.Any {
 	if typ, ok := typ.(*super.TypeSet); ok {
-		return vector.NewSet(typ, offsets, vals)
+		return vector.NormalizeSet(typ, offsets, vals)
 	}
 	return vector.NewArray(typ.(*super.TypeArray), offsets, vals)
 }
@@ -440,7 +435,7 @@ func (c *complexCaster) toMap(vec vector.Any, to *super.TypeMap) vector.Any {
 	vals := newElems(c.sctx, c.cast(m.Values, to.ValType))
 	if keys.tags == nil && vals.tags == nil && keys.pieces[0].Type() == to.KeyType && vals.pieces[0].Type() == to.ValType {
 		// Every key and value was cast to the target types.
-		return c.normalize(vector.NewMap(to, m.Offsets, keys.pieces[0], vals.pieces[0]), super.NormalizeMap)
+		return c.normalizeMap(vector.NewMap(to, m.Offsets, keys.pieces[0], vals.pieces[0]))
 	}
 	type mapGroup struct {
 		tag     uint32
@@ -477,7 +472,7 @@ func (c *complexCaster) toMap(vec vector.Any, to *super.TypeMap) vector.Any {
 			if keyType != to.KeyType || valType != to.ValType {
 				typ = c.sctx.LookupTypeMap(keyType, valType)
 			}
-			out = c.normalize(vector.NewMap(typ, g.offsets, keyVals, valVals), super.NormalizeMap)
+			out = c.normalizeMap(vector.NewMap(typ, g.offsets, keyVals, valVals))
 		}
 		outs = append(outs, out)
 	}
@@ -487,10 +482,10 @@ func (c *complexCaster) toMap(vec vector.Any, to *super.TypeMap) vector.Any {
 	return vector.NewDynamic(rowGroups, outs)
 }
 
-// normalize applies fn (super.NormalizeSet or super.NormalizeMap) to the body
-// of each value of vec, a set or map vector, since casting the elements may
-// change their order or make them equal.
-func (c *complexCaster) normalize(vec vector.Any, fn func(scode.Bytes) scode.Bytes) vector.Any {
+// normalizeMap applies super.NormalizeMap to the body of each value of vec,
+// a map vector, since casting the keys may change their order or make them
+// equal.
+func (c *complexCaster) normalizeMap(vec vector.Any) vector.Any {
 	b := vector.NewValueBuilder(vec.Type())
 	var sb scode.Builder
 	for i := range vec.Len() {
@@ -498,7 +493,7 @@ func (c *complexCaster) normalize(vec vector.Any, fn func(scode.Bytes) scode.Byt
 		vec.Serialize(&sb, i)
 		bytes := sb.Bytes().Body()
 		if bytes != nil {
-			bytes = fn(bytes)
+			bytes = super.NormalizeMap(bytes)
 		}
 		b.Write(bytes)
 	}
