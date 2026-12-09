@@ -14,15 +14,16 @@ The `upcast` function is like [cast](cast.md) but does not perform any
 type coercion and converts a value `val` from its type to any supertype of its type
 as indicated by the `target` type argument.
 
-When a record value does not contain a field in the super type, the super type's
+When a record value does not contain a field in the supertype, the supertype's
 corresponding field must be optional and the missing value will appear as "none".
 
 A type is a supertype of a subtype if all paths through the subtype are valid
 paths through the supertype.
 
-Upcasting is used by the [fuse](../../operators/fuse.md) operator.
+Upcasting is used by the [fuse](../../operators/fuse.md) operator, and
+[downcast](downcast.md) converts a value to a subtype of its type.
 
-When an upcast is successful, the return value of `cast` always has the target type.
+When an upcast is successful, the return value of `upcast` always has the target type.
 
 If an error is encountered, the offending value and target type are returned
 in a structured error.
