@@ -426,7 +426,7 @@ func (b *Builder) compileVamLeaf(o dag.Op, parent vio.Puller) (vio.Puller, error
 	case *dag.TableMetaScan:
 		return op.NewTableMetaScanner(b.rctx.Context, b.sctx(), b.env.DB(), o.ID, o.Meta)
 	case *dag.TopOp:
-		exprs, err := b.compileSortExprs(o.Exprs)
+		exprs, err := b.compileVamSortExprs(o.Exprs)
 		if err != nil {
 			return nil, err
 		}
