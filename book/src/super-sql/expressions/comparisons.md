@@ -92,7 +92,8 @@ types that are coerced to a common type as in SQL.
   to an operand itself, not to an option in a record, array, set, or map, so
   `{a?:1} == {a:1}` is an error.  An ordering comparison of an option with a
   value that isn't an option is an error until the option is handled, e.g.,
-  with `??` or `unwrap`, or the value is wrapped with `some`.
+  with `??` or [unwrap](../functions/generics/unwrap.md), or the value is
+  wrapped with [some](../functions/generics/some.md).
 
 For values of type [bool](../types/bool.md), `false` is less than `true`.
 

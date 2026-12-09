@@ -5,14 +5,14 @@ undo the effects of complete fusion
 ## Synopsis
 
 ```
-superdefuse(val any) -> any
+superdefuse(val: any) -> any
 ```
 
 ## Description
 
 The `superdefuse` function converts a value `val` containing any super types
-into its original type by downcasting all instances of super values to their
-subtype equivalent.
+into its original type by [downcasting](downcast.md) all instances of super
+values to their subtype equivalent.
 
 ## Examples
 
