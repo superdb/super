@@ -104,7 +104,6 @@ func (n *nestedLoopJoin) join(yield func(vector.Any, error) bool) {
 				if innerIsLeft {
 					leftVec, rightVec = rightVec, leftVec
 				}
-				leftVec, rightVec = vector.Deunion(leftVec), vector.Deunion(rightVec)
 				joinedVec := vector.Apply(vector.ApplyNone, n.makeResult, leftVec, rightVec)
 				if n.style != "cross" {
 					// Ignore condition errors.

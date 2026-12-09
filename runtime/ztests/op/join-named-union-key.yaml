@@ -1,0 +1,23 @@
+# Keys that are unions, named or not, match the values of their members.
+script: |
+  super -dynamic -s -c 'from a.sup | inner join (from b.sup) on left.k=right.k | values {l:left.v,r:right.v} | sort'
+
+inputs:
+  - name: a.sup
+    data: |
+      type foo = int64|string
+      {k:1::foo,v:"a1"}
+      {k:"x"::foo,v:"a2"}
+      {k:2::(int64|string),v:"a3"}
+  - name: b.sup
+    data: |
+      {k:1,v:"b1"}
+      {k:"x",v:"b2"}
+      {k:2,v:"b3"}
+
+outputs:
+  - name: stdout
+    data: |
+      {l:"a1",r:"b1"}
+      {l:"a2",r:"b2"}
+      {l:"a3",r:"b3"}
