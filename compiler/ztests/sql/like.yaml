@@ -30,3 +30,34 @@ outputs:
       ===
       {exact:true,part:false,not_part:true}
       {exact:false,part:false,not_part:true}
+
+---
+
+# LIKE matches strings only: it doesn't look into records or arrays.
+spq: values x LIKE '%b%'
+
+input: |
+  {x:"abc"}
+  {x:{y:"abc"}}
+  {x:["abc"]}
+
+output: |
+  true
+  false
+  false
+
+---
+
+# LIKE and ~ test the string in an option.  (Static checking rejects an
+# option here, so this needs -dynamic.)
+spq: values [x LIKE 'ab%', x NOT LIKE 'ab%', x ~ 'ab']
+
+flags: -dynamic
+
+input: |
+  {x?:"abc"}
+  {x?:none::string}
+
+output: |
+  [true,false,true]
+  [false,true,false]

@@ -1,112 +1,66 @@
 package expr
 
 import (
-	"bytes"
 	"net/netip"
-	"regexp"
-	"slices"
-	"unicode"
-	"unicode/utf8"
-	"unsafe"
 
 	"github.com/superdb/super"
-	"github.com/superdb/super/pkg/stringsearch"
-	"github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/vector"
 )
 
+// search is true for values containing a string that m matches, looking into
+// records, arrays, sets, maps, errors, and options.  For a search term, term
+// tests the values that aren't strings.
 type search struct {
-	sctx       *super.Context
-	e          Evaluator
-	vectorPred func(vector.Any) vector.Any
-	stringPred func([]byte) bool
+	sctx *super.Context
+	m    StringMatcher
+	term *termValue
+	e    Evaluator
 }
 
-func NewSearch(sctx *super.Context, s string, val super.Value, e Evaluator) Evaluator {
-	stringPred := func(b []byte) bool {
-		return expr.StringContainsFold(string(b), s)
+// NewSearch returns an Evaluator for searching the values of e for strings
+// that m matches.
+func NewSearch(sctx *super.Context, m StringMatcher, e Evaluator) Evaluator {
+	return &search{sctx: sctx, m: m, e: e}
+}
+
+// NewTermSearch returns an Evaluator for searching the values of e for a
+// search term whose text is text and whose value is val, which isn't a string:
+// it matches strings containing text (ignoring case), IP addresses in val if
+// val is a network, and values equal to val.
+func NewTermSearch(sctx *super.Context, text string, val super.Value, e Evaluator) Evaluator {
+	term := &termValue{
+		sctx: sctx,
+		val:  val,
+		eq:   NewLenientCompare(super.NewContext() /* XXX */, "=="),
 	}
-	var net netip.Prefix
 	if val.Type().ID() == super.IDNet {
-		net = super.DecodeNet(val.Bytes())
+		term.net = super.DecodeNet(val.Bytes())
 	}
-	eq := NewLenientCompare(super.NewContext() /* XXX */, "==")
-	vectorPred := func(vec vector.Any) vector.Any {
-		if net.IsValid() && vec.Kind() == vector.KindIP {
-			out := vector.NewFalse(vec.Len())
-			for i := range vec.Len() {
-				if net.Contains(vector.IPValue(vec, i)) {
-					out.Set(i)
-				}
-			}
-			return out
-		}
-		if val.IsNull() {
-			return vector.NewNull(vec.Len())
-		}
-		return eq.eval(vec, vector.NewConstFromValue(sctx, val, vec.Len()))
-	}
-	return &search{sctx, e, vectorPred, stringPred}
+	return &search{sctx: sctx, m: NewContainsFoldMatcher(text), term: term, e: e}
 }
 
-func NewSearchRegexp(sctx *super.Context, re *regexp.Regexp, e Evaluator) Evaluator {
-	return &search{sctx, e, nil, regexpPred(re)}
+// termValue tests values that aren't strings for a search term.
+type termValue struct {
+	sctx *super.Context
+	val  super.Value
+	net  netip.Prefix
+	eq   *Compare
 }
 
-// regexpPred returns a function equivalent to re.Match that avoids the
-// regexp engine when re is a literal or a case-insensitive literal.
-func regexpPred(re *regexp.Regexp) func([]byte) bool {
-	literal, fold, ok := expr.ParseLiteral(re.String())
-	if !ok {
-		return re.Match
-	}
-	if !fold {
-		b := []byte(literal)
-		return func(s []byte) bool {
-			return bytes.Contains(s, b)
-		}
-	}
-	contains := foldContains(literal)
-	var odd [][]byte
-	for _, o := range expr.OddFoldVariants(literal) {
-		odd = append(odd, []byte(o))
-	}
-	return func(s []byte) bool {
-		if contains(s) {
-			return true
-		}
-		for _, o := range odd {
-			if bytes.Contains(s, o) {
-				return re.Match(s)
+func (t *termValue) match(vec vector.Any) vector.Any {
+	if t.net.IsValid() && vec.Kind() == vector.KindIP {
+		out := vector.NewFalse(vec.Len())
+		for i := range vec.Len() {
+			if t.net.Contains(vector.IPValue(vec, i)) {
+				out.Set(i)
 			}
 		}
-		return false
+		return out
 	}
-}
-
-// foldContains returns a function that reports whether its argument contains
-// literal, ignoring case as StringContainsFold does.
-func foldContains(literal string) func([]byte) bool {
-	for _, r := range literal {
-		if r >= utf8.RuneSelf && (unicode.SimpleFold(r) != r || unicode.ToLower(r) != r) {
-			return func(s []byte) bool {
-				return expr.StringContainsFold(string(s), literal)
-			}
-		}
+	if t.val.IsNull() {
+		return vector.NewNull(vec.Len())
 	}
-	// Ignoring ASCII case is enough when no other letter in literal has a
-	// case variant, as long as NewCaseFinder's lowering leaves it as is.
-	f := stringsearch.NewCaseFinder(literal)
-	return func(s []byte) bool {
-		return f.Next(unsafe.String(unsafe.SliceData(s), len(s))) >= 0
-	}
-}
-
-func NewSearchString(sctx *super.Context, s string, e Evaluator) Evaluator {
-	pred := func(b []byte) bool {
-		return expr.StringContainsFold(string(b), s)
-	}
-	return &search{sctx, e, nil, pred}
+	return t.eq.eval(vec, vector.NewConstFromValue(t.sctx, t.val, vec.Len()))
 }
 
 // Eval searches the result of s.e.  Errors, nulls, nones, and missings that
@@ -134,7 +88,13 @@ func (s *search) eval(vecs ...vector.Any) vector.Any {
 	}
 	typ := vec.Type()
 	if typ.Kind() == super.PrimitiveKind {
-		return s.match(vec)
+		switch {
+		case typ.ID() == super.IDString:
+			return matchStrings(s.m, vec)
+		case s.term != nil:
+			return s.term.match(vec)
+		}
+		return vector.NewFalse(vec.Len())
 	}
 	n := vec.Len()
 	vec, index := vector.UnwrapViewOrConst(vec)
@@ -160,6 +120,8 @@ func (s *search) eval(vecs ...vector.Any) vector.Any {
 			s.evalForList(vec.Values, vec.Offsets, index, n))
 	case *vector.Error:
 		return s.applyEval(vec.Vals)
+	case *vector.Enum:
+		return vector.NewFalse(n)
 	case *vector.Option:
 		if none, ok := vec.Any.(*vector.None); ok {
 			return vector.NewFalse(none.Len())
@@ -169,80 +131,22 @@ func (s *search) eval(vecs ...vector.Any) vector.Any {
 	panic(vector.Format(vec))
 }
 
+// evalForList searches the elements of a list vector (array, set, or map keys
+// or values) once and returns, for each list, whether any of its elements
+// matched.  index, if not nil, picks the lists from offsets.
 func (s *search) evalForList(vec vector.Any, offsets, index []uint32, length uint32) *vector.Bool {
+	inner := FlattenBool(s.applyEval(vec))
 	out := vector.NewFalse(length)
-	var index2 []uint32
 	for j := range length {
 		idx := j
 		if index != nil {
 			idx = index[j]
 		}
-		start, end := offsets[idx], offsets[idx+1]
-		if start == end {
-			continue
-		}
-		n := end - start
-		index2 = slices.Grow(index2[:0], int(n))[:n]
-		for k := range n {
-			index2[k] = k + start
-		}
-		vec := s.applyEval(vector.Pick(vec, index2))
-		if FlattenBool(vec).Bits.TrueCount() > 0 {
-			out.Set(j)
-		}
-	}
-	return out
-}
-
-func (s *search) match(vec vector.Any) vector.Any {
-	if vec.Type().ID() == super.IDString {
-		out := vector.NewFalse(vec.Len())
-		for i := range vec.Len() {
-			str := vector.StringValue(vec, i)
-			// Prevent compiler from copying str, which it thinks
-			// escapes to the heap because stringPred is a pointer.
-			bytes := unsafe.Slice(unsafe.StringData(str), len(str))
-			if s.stringPred(bytes) {
-				out.Set(i)
+		for k := offsets[idx]; k < offsets[idx+1]; k++ {
+			if inner.IsSet(k) {
+				out.Set(j)
+				break
 			}
-		}
-		return out
-	}
-	if s.vectorPred != nil {
-		return s.vectorPred(vec)
-	}
-	return vector.NewConstBool(false, vec.Len())
-}
-
-type regexpMatch struct {
-	sctx *super.Context
-	re   *regexp.Regexp
-	e    Evaluator
-}
-
-func NewRegexpMatch(sctx *super.Context, re *regexp.Regexp, e Evaluator) Evaluator {
-	return &regexpMatch{sctx, re, e}
-}
-
-func (r *regexpMatch) Eval(this vector.Any) vector.Any {
-	return vector.Apply(vector.ApplyRipUnions|vector.ApplyRipSupers, r.eval, r.e.Eval(this))
-}
-
-func (r *regexpMatch) eval(vecs ...vector.Any) vector.Any {
-	// Catch per type, after Apply has split up any dynamic vector, so a null
-	// or error in mixed-type input is caught like one in uniform input.
-	if out, ok := Catch(r.sctx, CatchAll & ^CatchOption, vecs[0], "regexp"); ok {
-		return out
-	}
-	vec := vector.Under(vecs[0])
-	if vec.Kind() != vector.KindString {
-		return vector.NewConstBool(false, vec.Len())
-	}
-	out := vector.NewFalse(vec.Len())
-	for i := range vec.Len() {
-		s := vector.StringValue(vec, i)
-		if r.re.MatchString(s) {
-			out.Set(i)
 		}
 	}
 	return out
