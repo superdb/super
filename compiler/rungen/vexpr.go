@@ -368,7 +368,7 @@ func (b *Builder) compileVamRegexpMatch(match *dag.RegexpMatchExpr) (expr.Evalua
 	if err != nil {
 		return nil, err
 	}
-	return expr.NewStringMatch(b.sctx(), "regexp", expr.NewRegexpMatcher(re), e), nil
+	return expr.NewStringMatch(b.sctx(), "~", expr.NewRegexpMatcher(re), e), nil
 }
 
 func (b *Builder) compileVamRegexpSearch(search *dag.RegexpSearchExpr) (expr.Evaluator, error) {

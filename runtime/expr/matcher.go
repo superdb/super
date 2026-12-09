@@ -9,6 +9,7 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/pkg/stringsearch"
 	"github.com/superdb/super/runtime/sam/expr"
+	"github.com/superdb/super/runtime/sam/expr/coerce"
 	"github.com/superdb/super/vector"
 )
 
@@ -17,8 +18,8 @@ type StringMatcher interface {
 	Match(vec *vector.String) *vector.Bool
 }
 
-// stringMatch is true for strings that m matches.  Unlike search, it doesn't
-// look into other values.
+// stringMatch is true for strings that m matches and an error for values that
+// aren't strings.  Unlike search, it doesn't look into other values.
 type stringMatch struct {
 	sctx *super.Context
 	name string
@@ -58,8 +59,12 @@ func (s *stringMatch) eval(vecs ...vector.Any) vector.Any {
 			return vector.NewFalse(vec.Len())
 		}
 		return s.apply(opt.Any)
+	case vector.KindNone:
+		return vector.NewFalse(vec.Len())
 	}
-	return vector.NewConstBool(false, vec.Len())
+	// Like a comparison, a match of a value that isn't a string is a type
+	// mismatch.
+	return vector.NewStringError(s.sctx, coerce.TypeMismatch("~", vecs[0].Type(), super.TypeString), vec.Len())
 }
 
 // matchStrings applies m to vec, which must be a vector of strings, testing
