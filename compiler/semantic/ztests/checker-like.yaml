@@ -1,19 +1,23 @@
-# LIKE and NOT LIKE require a string on the left-hand side.
-spq: values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%'
+# LIKE and NOT LIKE require a string on the left-hand side, as a comparison
+# with a string would.  So does a union with any other type.
+spq: values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%', 'abc'::(string|bytes) LIKE 'a%'
 
 error: |
-  expected type string at line 1, column 8:
-  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%'
-         ~~~~~~~~~~~~~~
-  expected type string at line 1, column 36:
-  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%'
-                                     ~
-  expected type string at line 1, column 52:
-  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%'
-                                                     ~~~~~~~~~~~~
-  expected type string at line 1, column 78:
-  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%'
-                                                                               ~~~~~~~~~~
+  type mismatch: bytes ~ string at line 1, column 8:
+  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%', 'abc'::(string|bytes) LIKE 'a%'
+         ~~~~~~~~~~~~~~~~~~~~~~~~~~
+  type mismatch: int64 ~ string at line 1, column 36:
+  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%', 'abc'::(string|bytes) LIKE 'a%'
+                                     ~~~~~~~~~~~~~~
+  type mismatch: {a:string} ~ string at line 1, column 52:
+  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%', 'abc'::(string|bytes) LIKE 'a%'
+                                                     ~~~~~~~~~~~~~~~~~~~~~~~~
+  type mismatch: [string] ~ string at line 1, column 78:
+  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%', 'abc'::(string|bytes) LIKE 'a%'
+                                                                               ~~~~~~~~~~~~~~~~~~~~~~
+  type mismatch: bytes|string ~ string at line 1, column 102:
+  values 0x676f6f676c65 LIKE '%oo%', 1 NOT LIKE '1', {a:'google'} LIKE '%oo%', ['google'] LIKE '%oo%', 'abc'::(string|bytes) LIKE 'a%'
+                                                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ---
 
@@ -30,22 +34,21 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      expected type string at line 1, column 38:
+      type mismatch: bytes ~ string at line 1, column 38:
       SELECT count() AS c FROM b.sup WHERE u LIKE '%oo%'
-                                           ~
+                                           ~~~~~~~~~~~~~
 
 ---
 
-# A named string type, null, and a union with a string member are accepted.
+# A named string type and null are accepted.
 spq: |
   type url=string
-  values 'abc' LIKE 'a%', null LIKE 'a%', 'abc'::url NOT LIKE 'a%', 'abc'::(string|bytes) LIKE 'a%'
+  values 'abc' LIKE 'a%', null LIKE 'a%', 'abc'::url NOT LIKE 'a%'
 
 output: |
   true
   null
   false
-  true
 
 ---
 

@@ -552,9 +552,7 @@ func (t *translator) regexp(b *ast.BinaryExpr, inType super.Type) (sem.Expr, sup
 		return badExpr, t.checker.unknown
 	}
 	lhs, lhsType := t.expr(b.LHS, inType)
-	if !hasString(lhsType) {
-		t.error(b.LHS, errors.New(`left-hand side of ~ expression must be string type`))
-	}
+	t.checker.stringMatch(b, lhsType)
 	return &sem.RegexpMatchExpr{
 		Node:    b,
 		Pattern: pattern,
@@ -585,7 +583,7 @@ func (t *translator) binaryExpr(e *ast.BinaryExpr, inType super.Type) (sem.Expr,
 			t.error(e.RHS, errors.New("non-constant pattern for LIKE not supported"))
 			return badExpr, t.checker.unknown
 		}
-		t.stringy(e.LHS, lhsType)
+		t.checker.stringMatch(e, lhsType)
 		pattern := likeexpr.ToRegexp(s, '\\', false)
 		// LIKE tests a string, so it's a match (like ~) and not a search,
 		// which would look into records, arrays, and other values.
