@@ -368,7 +368,7 @@ func (b *Builder) compileVamRegexpMatch(match *dag.RegexpMatchExpr) (expr.Evalua
 	if err != nil {
 		return nil, err
 	}
-	return expr.NewRegexpMatch(b.sctx(), re, e), nil
+	return expr.NewStringMatch(b.sctx(), "regexp", expr.NewRegexpMatcher(re), e), nil
 }
 
 func (b *Builder) compileVamRegexpSearch(search *dag.RegexpSearchExpr) (expr.Evaluator, error) {
@@ -380,7 +380,7 @@ func (b *Builder) compileVamRegexpSearch(search *dag.RegexpSearchExpr) (expr.Eva
 	if err != nil {
 		return nil, err
 	}
-	return expr.NewSearchRegexp(b.sctx(), re, e), nil
+	return expr.NewSearch(b.sctx(), expr.NewRegexpMatcher(re), e), nil
 }
 
 func (b *Builder) compileVamSearch(search *dag.SearchExpr) (expr.Evaluator, error) {
@@ -396,9 +396,9 @@ func (b *Builder) compileVamSearch(search *dag.SearchExpr) (expr.Evaluator, erro
 		// Do a grep-style substring search instead of an
 		// exact match on each value.
 		term := norm.NFC.Bytes(val.Bytes())
-		return expr.NewSearchString(b.sctx(), string(term), e), nil
+		return expr.NewSearch(b.sctx(), expr.NewContainsFoldMatcher(string(term)), e), nil
 	}
-	return expr.NewSearch(b.sctx(), search.Text, val, e), nil
+	return expr.NewTermSearch(b.sctx(), search.Text, val, e), nil
 }
 
 func (b *Builder) compileVamSliceExpr(slice *dag.SliceExpr) (expr.Evaluator, error) {

@@ -585,7 +585,9 @@ func (t *translator) binaryExpr(e *ast.BinaryExpr, inType super.Type) (sem.Expr,
 		}
 		t.stringy(e.LHS, lhsType)
 		pattern := likeexpr.ToRegexp(s, '\\', false)
-		expr := &sem.RegexpSearchExpr{
+		// LIKE tests a string, so it's a match (like ~) and not a search,
+		// which would look into records, arrays, and other values.
+		expr := &sem.RegexpMatchExpr{
 			Node:    e,
 			Pattern: "(?s)" + pattern,
 			Expr:    lhs,

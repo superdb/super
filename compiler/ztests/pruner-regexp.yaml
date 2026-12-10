@@ -1,9 +1,9 @@
 script: |
   super compile -C -O -dynamic 'from test.bsup | where x LIKE "cslab%"'
   echo // ===
-  super compile -C -O -dynamic 'from test.bsup | where grep("^csla[bB].*", x)'
+  super compile -C -O -dynamic "from test.bsup | where x ~ '^csla[bB].*'"
   echo // ===
-  super compile -C -O -dynamic 'from test.bsup | where grep("csla[bB].*", x)'
+  super compile -C -O -dynamic "from test.bsup | where x ~ 'csla[bB].*'"
   echo // ===
   echo '{x:"a"}' | super -o x.bsup -
   super -s -c "SELECT x FROM x.bsup WHERE x LIKE 'a%'"
@@ -11,10 +11,22 @@ script: |
   echo '{x:"a"}' | super -o x.parquet -
   super -s -c "SELECT x FROM x.parquet WHERE x LIKE 'a%'"
   echo // ===
-  super compile -C -O -dynamic 'from test.bsup | where grep("(?i)^cslab", x)'
+  super compile -C -O -dynamic "from test.bsup | where x ~ '(?i)^cslab'"
   echo // ===
   echo '{x:"cslab1"}' | super -o y.bsup -
-  super -s -c "from y.bsup | where grep('(?i)^cslab', x) | count()"
+  super -s -c "from y.bsup | where x ~ '(?i)^cslab' | count()"
+  echo // ===
+  # A search also matches nested strings, which the zone map doesn't bound,
+  # so it isn't pruned.
+  super compile -C -O -dynamic "from test.bsup | where grep('^csla[bB].*', x)"
+  echo // ===
+  echo '{x:"zzz",r:{y:"abc"}}' | super -o z.bsup -
+  super -s -c "from z.bsup | search abc*"
+  super -s -c "from z.bsup | search /^ab/"
+  super -s -c "from z.bsup | where grep('^ab', r)"
+  echo // ===
+  echo '{x:"abc"}' | super -o s.bsup -
+  super -s -c "from s.bsup | search abc*"
 
 outputs:
   - name: stdout
@@ -24,7 +36,7 @@ outputs:
           compare("cslab", max.x, true)<=0 and compare("cslac", min.x, true)>0
         )
         data-filter project [x] (
-          regexp_search(r"(?s)^cslab.*?$", x)
+          regexp_match(/(?s)^cslab.*?$/, x)
         )
       | output main
       // ===
@@ -33,13 +45,13 @@ outputs:
           compare("csla", max.x, true)<=0 and compare("cslb", min.x, true)>0
         )
         data-filter project [x] (
-          regexp_search(r"^csla[bB].*", x)
+          regexp_match(/^csla[bB].*/, x)
         )
       | output main
       // ===
       file test.bsup format bsup
         data-filter project [x] (
-          regexp_search(r"csla[bB].*", x)
+          regexp_match(/csla[bB].*/, x)
         )
       | output main
       // ===
@@ -49,8 +61,20 @@ outputs:
       // ===
       file test.bsup format bsup
         data-filter project [x] (
-          regexp_search(r"(?i)^cslab", x)
+          regexp_match(/(?i)^cslab/, x)
         )
       | output main
       // ===
       1
+      // ===
+      file test.bsup format bsup
+        data-filter project [x] (
+          regexp_search(r"^csla[bB].*", x)
+        )
+      | output main
+      // ===
+      {x:"zzz",r:{y:"abc"}}
+      {x:"zzz",r:{y:"abc"}}
+      {x:"zzz",r:{y:"abc"}}
+      // ===
+      {x:"abc"}

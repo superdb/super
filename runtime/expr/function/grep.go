@@ -74,6 +74,6 @@ func (g *Grep) compile(pattern string) error {
 		g.search, g.err = nil, err
 		return err
 	}
-	g.search, g.err = expr.NewSearchRegexp(g.sctx, re, &expr.This{}), nil
+	g.search, g.err = expr.NewSearch(g.sctx, expr.NewRegexpMatcher(re), &expr.This{}), nil
 	return nil
 }
