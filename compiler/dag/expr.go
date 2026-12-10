@@ -145,6 +145,16 @@ type (
 		Order order.Which `json:"order"`
 		Nulls order.Nulls `json:"nulls"`
 	}
+	// StringMatchExpr is true for strings that equal Literal or have it as
+	// a prefix, as a suffix, or anywhere, as Op ("equal", "prefix",
+	// "suffix", or "contains") says, and false for values that aren't
+	// strings.  The optimizer creates it from a simple RegexpMatchExpr.
+	StringMatchExpr struct {
+		Kind    string `json:"kind" unpack:""`
+		Op      string `json:"op"`
+		Literal string `json:"literal"`
+		Expr    Expr   `json:"expr"`
+	}
 	SubqueryExpr struct {
 		Kind         string `json:"kind" unpack:""`
 		Materialized bool   `json:"materialized"`
@@ -195,6 +205,7 @@ func (*RegexpSearchExpr) exprNode() {}
 func (*SearchExpr) exprNode()       {}
 func (*SetExpr) exprNode()          {}
 func (*SliceExpr) exprNode()        {}
+func (*StringMatchExpr) exprNode()  {}
 func (*SubqueryExpr) exprNode()     {}
 func (*ThisExpr) exprNode()         {}
 func (*TypeExpr) exprNode()         {}
