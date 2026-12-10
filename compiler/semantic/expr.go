@@ -225,7 +225,7 @@ func (t *translator) expr(e ast.Expr, inType super.Type) (sem.Expr, super.Type) 
 				t.checker.result(elem.Value, typ)
 				if elem.Opt {
 					e = &sem.CallExpr{Node: elem.Value, Tag: "some", Args: []sem.Expr{e}}
-					typ = t.checker.optionize(typ)
+					typ = t.checker.someType(typ)
 				}
 				out = append(out, &sem.FieldElem{
 					Node:  elem,
@@ -245,6 +245,7 @@ func (t *translator) expr(e ast.Expr, inType super.Type) (sem.Expr, super.Type) 
 				t.checker.result(elem.Expr, typ)
 				if elem.Opt {
 					e = &sem.CallExpr{Node: elem.Expr, Tag: "some", Args: []sem.Expr{e}}
+					typ = t.checker.someType(typ)
 				}
 				name := deriveNameFromExpr(elem.Expr)
 				if _, ok := fields[name]; ok {

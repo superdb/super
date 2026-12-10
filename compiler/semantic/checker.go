@@ -673,13 +673,6 @@ func (c *checker) coalesce(lhs, rhs super.Type) super.Type {
 	return c.fuse(append(types, rhs))
 }
 
-func (c *checker) optionize(typ super.Type) super.Type {
-	if hasUnknown(typ) {
-		return typ
-	}
-	return c.t.sctx.Optionize(typ)
-}
-
 // defuse returns the supertype of a super type, where the supertype of
 // super(all), the data model's type for a value of any type, is any.
 func defuse(typ super.Type) super.Type {

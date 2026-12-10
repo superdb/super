@@ -62,3 +62,31 @@ input: |
 
 output: |
   {}
+
+---
+
+# An optional field holding a plain none is the same error as some(none).
+spq: values {x?:none}, {x:some(none)}
+
+output: |
+  {x:error("none cannot be some")}
+  {x:error("none cannot be some")}
+
+---
+
+# An optional field named by its expression is an option, as with a?:a, so
+# its none must be handled.
+spq: values {a:1} | values {?a} | values a+1
+
+error: |
+  option(int64): none not handled (consider ?? or ?.) at line 1, column 37:
+  values {a:1} | values {?a} | values a+1
+                                      ~
+
+---
+
+spq: values {a:1} | values {?a}, {a?:a} | values a ?? 0
+
+output: |
+  1
+  1

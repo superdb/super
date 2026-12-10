@@ -6,3 +6,38 @@ input: '{x?:missing}'
 
 error: |
   stdio:stdin: missing value assigned to field x
+
+---
+
+# An optional field's type can't be none or missing, as with option(none).
+spq: pass
+
+flags: -i sup
+
+input: |
+  <{x?:none}>
+
+error: |
+  stdio:stdin: option some type cannot be type none
+
+---
+
+spq: pass
+
+flags: -i sup
+
+input: |
+  type foo=missing
+  <{x?:foo}>
+
+error: |
+  stdio:stdin: option some type cannot be type missing
+
+---
+
+spq: values <{x?:none}>
+
+error: |
+  option some type cannot be type none at line 1, column 9:
+  values <{x?:none}>
+          ~~~~~~~~~
