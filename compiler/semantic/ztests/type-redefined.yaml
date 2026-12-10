@@ -1,0 +1,35 @@
+# A type declared in a nested scope may redeclare an outer type only if
+# the two declarations name the same type.
+spq: type P={a:int64} (type P={b:string} values 1) | values cast({a:1}, P)
+
+error: |
+  type "P" redefined at line 1, column 26:
+  type P={a:int64} (type P={b:string} values 1) | values cast({a:1}, P)
+                           ~~~~~~~~~~
+
+---
+
+spq: type P={a:int64} values cast({a:1}, P) | (type P={b:string} values cast({b:"x"}, P))
+
+error: |
+  type "P" redefined at line 1, column 50:
+  type P={a:int64} values cast({a:1}, P) | (type P={b:string} values cast({b:"x"}, P))
+                                                   ~~~~~~~~~~
+
+---
+
+spq: type P={a:int64} values cast({a:1}, P) | (type P={a:int64} values cast({a:2}, P))
+
+output: |
+  type P={a:int64}
+  {a:2}::P
+
+---
+
+# A redeclaration may refer to a type declared alongside it.
+spq: type P={a:[int64]} values cast({a:[1]}, P) | (type Q=[int64] type P={a:Q} values cast({a:[2]}, P))
+
+error: |
+  type "P" redefined at line 1, column 69:
+  type P={a:[int64]} values cast({a:[1]}, P) | (type Q=[int64] type P={a:Q} values cast({a:[2]}, P))
+                                                                      ~~~~~
