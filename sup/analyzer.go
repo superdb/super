@@ -138,9 +138,11 @@ func (a *Analyzer) BindTypeScope(decls []*ast.TypeDecl) ([]int, []error) {
 		patches[k] = patch
 		nameds[k] = named
 	}
-	var ids []int
+	// Bind the names declared here before checking redeclarations of
+	// names that were already bound so the latter's types may refer to
+	// the former.
 	for k, d := range decls {
-		if errors[k] == nil {
+		if errors[k] == nil && patches[k] >= 0 {
 			inner, err := a.convertType(d.Type)
 			if err != nil {
 				errors[k] = err
@@ -152,11 +154,26 @@ func (a *Analyzer) BindTypeScope(decls []*ast.TypeDecl) ([]int, []error) {
 				errors[k] = err
 				haveErr = true
 			}
-			ids = append(ids, super.TypeID(nameds[k]))
+		}
+	}
+	for k, d := range decls {
+		if errors[k] == nil && patches[k] < 0 {
+			inner, err := a.convertType(d.Type)
+			if err != nil {
+				errors[k] = err
+				haveErr = true
+			} else if nameds[k].Type != inner {
+				errors[k] = fmt.Errorf("type %q redefined", d.Name.Name)
+				haveErr = true
+			}
 		}
 	}
 	if haveErr {
 		return nil, errors
+	}
+	ids := make([]int, len(decls))
+	for k, named := range nameds {
+		ids[k] = super.TypeID(named)
 	}
 	return ids, nil
 }
