@@ -1984,7 +1984,7 @@ func (t *translator) isBoolExpr(e sem.Expr, checking map[string]bool) (bool, boo
 		return t.isBoolExpr(e.Operand, checking)
 	case *sem.BinaryExpr:
 		switch e.Op {
-		case "and", "or", "in", "==", "!=", "<", "<=", ">", ">=":
+		case "and", "or", "in", "like", "==", "!=", "<", "<=", ">", ">=":
 			return true, true
 		default:
 			return false, true

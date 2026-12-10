@@ -33,8 +33,11 @@ outputs:
 
 ---
 
-# LIKE matches strings only: it doesn't look into records or arrays.
+# LIKE matches strings only: it doesn't look into records or arrays.  (Static
+# checking rejects them, so this needs -dynamic.)
 spq: values x LIKE '%b%'
+
+flags: -dynamic
 
 input: |
   {x:"abc"}
@@ -48,11 +51,8 @@ output: |
 
 ---
 
-# LIKE and ~ test the string in an option.  (Static checking rejects an
-# option here, so this needs -dynamic.)
+# LIKE and ~ test the string in an option.
 spq: values [x LIKE 'ab%', x NOT LIKE 'ab%', x ~ 'ab']
-
-flags: -dynamic
 
 input: |
   {x?:"abc"}

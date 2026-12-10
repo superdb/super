@@ -10,7 +10,6 @@ import (
 	"uuid"
 
 	"github.com/araddon/dateparse"
-	"github.com/shellyln/go-sql-like-expr/likeexpr"
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/ast"
 	"github.com/superdb/super/compiler/semantic/sem"
@@ -559,9 +558,7 @@ func (t *translator) regexp(b *ast.BinaryExpr, inType super.Type) (sem.Expr, sup
 		return badExpr, t.checker.unknown
 	}
 	lhs, lhsType := t.expr(b.LHS, inType)
-	if !hasString(lhsType) {
-		t.error(b.LHS, errors.New(`left-hand side of ~ expression must be string type`))
-	}
+	t.checker.stringMatch(b, lhsType)
 	return &sem.RegexpMatchExpr{
 		Node:    b,
 		Pattern: pattern,
@@ -592,23 +589,12 @@ func (t *translator) binaryExpr(e *ast.BinaryExpr, inType super.Type) (sem.Expr,
 			t.error(e.RHS, errors.New("non-constant pattern for LIKE not supported"))
 			return badExpr, t.checker.unknown
 		}
-		t.stringy(e.LHS, lhsType)
-		pattern := likeexpr.ToRegexp(s, '\\', false)
-		// LIKE tests a string, so it's a match (like ~) and not a search,
-		// which would look into records, arrays, and other values.
-		expr := &sem.RegexpMatchExpr{
-			Node:    e,
-			Pattern: "(?s)" + pattern,
-			Expr:    lhs,
-		}
+		like := sem.NewBinaryExpr(e, "like", lhs, sem.NewLiteral(e.RHS, super.NewString(s), t.defs))
+		typ := t.checker.binary("like", e, e.LHS, e.RHS, lhsType, super.TypeString)
 		if op == "not like" {
-			return &sem.UnaryExpr{
-				Node:    e,
-				Op:      "!",
-				Operand: expr,
-			}, super.TypeBool
+			return sem.NewUnaryExpr(e, "!", like), typ
 		}
-		return expr, super.TypeBool
+		return like, typ
 	}
 	if op == "in" || op == "not in" {
 		if q, ok := rhs.(*sem.SubqueryExpr); ok {
