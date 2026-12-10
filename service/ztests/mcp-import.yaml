@@ -1,0 +1,20 @@
+# MCP queries can't import packages, even those installed where the service
+# runs.
+script: |
+  DB_EXTRA_FLAGS=-mcp source service.sh
+  mkdir -p geo/src
+  echo '{name:"geo",version:"1.0.0"}' > geo/package.sup
+  echo 'const R = 6371' > geo/src/geo.spq
+  super get -q ./geo
+  curl -s -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"query":"import geo values geo.R","format":"sup"}}}' \
+    $DB_URL/mcp
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"cannot import \"geo\": packages are not available here at line 1, column 1:\nimport geo values geo.R\n~~~~~~~~~~"}],"isError":true}}

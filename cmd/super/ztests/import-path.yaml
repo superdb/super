@@ -1,0 +1,30 @@
+# A path import is relative to the importing file.
+script: |
+  mkdir -p lib/p/src lib/c1/src lib/c2/src
+  echo '{name:"p",version:"0.1.0"}' > lib/p/package.sup
+  printf 'const A = "p"\nfn bad(x): nosuchfunc(x)\n' > lib/p/src/p.spq
+  echo 'import "./p" as q' > lib/defs.spq
+  super -s -I lib/defs.spq -c 'values q.A'
+  super -s -c 'import "lib/p" values p.A'
+  ! super -s -c 'import "lib/p" values p.bad(1)' 2>&1 | sed "s|$PWD|PWD|"
+  ! super -s -c 'import "lib/nope" values 1' 2>&1 | sed "s|$PWD|PWD|"
+  echo '{name:"c1",version:"0.1.0"}' > lib/c1/package.sup
+  echo 'import "../../c2"' > lib/c1/src/c1.spq
+  echo '{name:"c2",version:"0.1.0"}' > lib/c2/package.sup
+  echo 'import "../../c1"' > lib/c2/src/c2.spq
+  ! super -s -c 'import "lib/c1" values 1'
+
+outputs:
+  - name: stdout
+    data: |
+      "p"
+      "p"
+      no such function in PWD/lib/p/src/p.spq at line 2, column 12:
+      fn bad(x): nosuchfunc(x)
+                 ~~~~~~~~~~~~~
+      PWD/lib/nope: no package.sup found (a package directory must contain one) at line 1, column 1:
+      import "lib/nope" values 1
+      ~~~~~~~~~~~~~~~~~
+  - name: stderr
+    data: |
+      import cycle: c1 -> c2 -> c1

@@ -17,6 +17,7 @@ import (
 	"github.com/superdb/super/compiler/parser"
 	"github.com/superdb/super/compiler/sfmt"
 	"github.com/superdb/super/pkg/charm"
+	"github.com/superdb/super/pkg/packages"
 	"github.com/superdb/super/pkg/storage"
 	"github.com/superdb/super/runtime"
 	"github.com/superdb/super/runtime/exec"
@@ -83,6 +84,9 @@ func (c *Command) Run(args []string) error {
 	if c.canon {
 		fmt.Println(sfmt.AST(ast.Parsed()))
 		return nil
+	}
+	if err := packages.Link(ast); err != nil {
+		return err
 	}
 	paths, constArgs, err := splitArgs(args)
 	if err != nil {

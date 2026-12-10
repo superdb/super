@@ -54,11 +54,7 @@ type Channel struct {
 	Sort            order.SortKeys `json:"sort"`
 }
 
-func Analyze(ctx context.Context, query string, src *exec.Environment) (*Info, error) {
-	ast, err := parser.ParseText(query)
-	if err != nil {
-		return nil, err
-	}
+func Analyze(ctx context.Context, ast *parser.AST, src *exec.Environment) (*Info, error) {
 	entry, err := semantic.Analyze(ctx, ast, src, false)
 	if err != nil {
 		return nil, err

@@ -45,6 +45,7 @@ var unpacker = unpack.New(
 	FStringExprElem{},
 	FStringTextElem{},
 	FuncDecl{},
+	ImportDecl{},
 	FuncNameExpr{},
 	FuseOp{},
 	Super{},

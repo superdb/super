@@ -1,0 +1,23 @@
+script: |
+  export SUPER_HOME=home
+  mkdir -p geo/src
+  echo '{name:"geo",version:"1.0.0"}' > geo/package.sup
+  echo 'const A = 1' > geo/src/geo.spq
+  super get -link ./geo | sed "s|$PWD|PWD|"
+  test ! -e home/packages/geo
+  echo '{name:"geo",version:"1.1.0"}' > geo/package.sup
+  super get -q -link ./geo
+  super pkg list | sed "s|$PWD|PWD|"
+  super pkg rm geo
+  test -f geo/src/geo.spq
+  ! super get -link github.com/o/r
+
+outputs:
+  - name: stdout
+    data: |
+      geo@1.0.0 linked to PWD/geo
+      geo  1.1.0  PWD/geo (linked)
+      geo@1.1.0 removed
+  - name: stderr
+    data: |
+      only a local package can be linked, not github.com/o/r

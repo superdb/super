@@ -6,6 +6,7 @@ import (
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/api"
+	"github.com/superdb/super/compiler/parser"
 	"github.com/superdb/super/compiler/srcfiles"
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/nano"
@@ -38,4 +39,11 @@ type Database interface {
 	Revert(ctx context.Context, tableID uuid.UUID, branch string, commitID uuid.UUID, message api.CommitMessage) (uuid.UUID, error)
 	Vacate(ctx context.Context, table string, time nano.Ts, dryrun bool) ([]uuid.UUID, error)
 	Vacuum(ctx context.Context, table, revision string, dryrun bool) ([]uuid.UUID, error)
+}
+
+// A Linker is a Database that links the packages imported by queries using a
+// resolver.  Without a resolver, a Database can't run a query that imports
+// packages.
+type Linker interface {
+	SetResolver(parser.Resolver)
 }

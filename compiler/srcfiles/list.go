@@ -3,7 +3,6 @@ package srcfiles
 import (
 	"os"
 	"sort"
-	"strings"
 	"unicode"
 )
 
@@ -56,38 +55,42 @@ func (l *List) FileOf(pos int) File {
 // Concat reads in the indicated files and concatenates their content with
 // newlines appending the final query text.
 func Concat(inputs []Input) (*List, error) {
-	var b strings.Builder
-	var files []File
-	var needSep bool
+	l := &List{}
 	for _, input := range inputs {
 		// Empty string is the unnamed query text while
 		// the included files all have names.
 		var name string
-		var bytes []byte
 		switch input := input.(type) {
 		case *PlainInput:
 			name = input.Name
-			bytes = []byte(input.Text)
 		case *FileInput:
 			name = input.Name
-			var err error
-			bytes, err = os.ReadFile(input.Name)
-			if err != nil {
-				return nil, err
-			}
+		default:
+			continue
 		}
-		// Skip over any empties.
-		if len(bytes) > 0 {
-			files = append(files, newFile(name, b.Len(), bytes))
-			// Separate file content with a newline but only when needed.
-			if needSep {
-				b.WriteByte('\n')
-			}
-			b.Write(bytes)
-			needSep = !unicode.IsSpace(rune(bytes[len(bytes)-1]))
+		text, err := input.Load()
+		if err != nil {
+			return nil, err
 		}
+		l.Append(name, text)
 	}
-	return &List{Text: b.String(), Files: files}, nil
+	return l, nil
+}
+
+// Append appends text, the source of the named file, to l, separating it
+// from the preceding text with a newline if needed, and returns the offset
+// of text in l.Text.  Empty text is skipped.
+func (l *List) Append(name, text string) int {
+	if text == "" {
+		return len(l.Text)
+	}
+	if l.Text != "" && !unicode.IsSpace(rune(l.Text[len(l.Text)-1])) {
+		l.Text += "\n"
+	}
+	start := len(l.Text)
+	l.Files = append(l.Files, newFile(name, start, []byte(text)))
+	l.Text += text
+	return start
 }
 
 func Plain(src string) []Input {

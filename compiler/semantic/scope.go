@@ -6,6 +6,7 @@ import (
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/ast"
+	"github.com/superdb/super/compiler/parser"
 	"github.com/superdb/super/compiler/semantic/sem"
 	"github.com/superdb/super/pkg/field"
 )
@@ -16,6 +17,8 @@ type Scope struct {
 	symbols map[string]*entry
 	ctes    map[string]*sqlCTE
 	sql     relScope
+	// module is the module of the declarations in a module's scope.
+	module *parser.Module
 }
 
 func NewScope(parent *Scope) *Scope {
@@ -100,6 +103,12 @@ func (s *Scope) lookupExpr(t *translator, loc ast.Node, name string, inType supe
 		case *constDecl:
 			e := entry.resolve(t)
 			return e, t.checker.expr(inType, e)
+		case *moduleRef:
+			if t.isSQLTable(loc, name) {
+				return nil, nil
+			}
+			t.error(loc, fmt.Errorf("module %q cannot be used as a value", name))
+			return badExpr, t.checker.unknown
 		case thunk:
 			return t.resolveThunk(entry, inType)
 		}

@@ -1,0 +1,41 @@
+script: |
+  export SUPER_HOME=home
+  mkdir -p p/src
+  ! super get ./p 2>&1 | sed "s|$PWD|PWD|"
+  echo '{name:"p",version:"1.0"}' > p/package.sup
+  ! super get ./p 2>&1 | sed "s|$PWD|PWD|"
+  echo '{name:"p",version:"1.0.0"}' > p/package.sup
+  ! super get ./p 2>&1
+  echo 'values 1' > p/src/a.spq
+  ! super get ./p 2>&1 | sed "s|$PWD|PWD|"
+  echo 'fn f(x): (x+' > p/src/a.spq
+  ! super get ./p 2>&1 | sed "s|$PWD|PWD|"
+  printf 'const A = 1\n' > p/src/a.spq
+  printf 'const A = 2\n' > p/src/b.spq
+  ! super get ./p 2>&1 | sed "s|$PWD|PWD|"
+  rm p/src/b.spq
+  echo '{x:1}' > secret.sup
+  echo 'type T = (from secret.sup | values typeof(this))' > p/src/a.spq
+  ! super get ./p 2>&1 | sed "s|$PWD|PWD|"
+  ! super get example.com/x 2>&1
+  test ! -e home/packages/index.sup
+
+outputs:
+  - name: stdout
+    data: |
+      PWD/p: no package.sup found (a package directory must contain one)
+      PWD/p/package.sup: package version "1.0" is not of the form MAJOR.MINOR.PATCH
+      package p has no scripts (expected src/*.spq or a scripts list in package.sup)
+      package scripts may contain only declarations in PWD/p/src/a.spq at line 1, column 1:
+      values 1
+      ^ ===
+      parse error in PWD/p/src/a.spq at line 1, column 14:
+      fn f(x): (x+
+               === ^ ===
+      symbol "A" redefined in PWD/p/src/b.spq at line 1, column 7:
+      const A = 2
+            ~
+      type queries are not allowed in packages in PWD/p/src/a.spq at line 1, column 1:
+      type T = (from secret.sup | values typeof(this))
+      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      unrecognized package source "example.com/x" (a local path must begin with /, ./, ../, or ~)

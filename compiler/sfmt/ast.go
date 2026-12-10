@@ -33,6 +33,9 @@ func ASTExpr(e ast.Expr) string {
 		shared: shared{formatter{tab: 2}},
 		head:   true,
 		first:  true,
+		// Names derived from expressions predate method syntax, so
+		// they keep the function-call form.
+		callForm: true,
 	}
 	d.expr(e, "")
 	d.flush()
@@ -43,6 +46,8 @@ type canon struct {
 	shared
 	head  bool
 	first bool
+	// callForm prints a method call, a.f(b), as a function call, f(a, b).
+	callForm bool
 }
 
 func (c *canon) assignments(assignments []ast.Assignment) {
@@ -75,6 +80,8 @@ func (c *canon) expr(e ast.Expr, parent string) {
 	switch e := e.(type) {
 	case nil:
 		c.write("null")
+	case *ast.FuncNameExpr:
+		c.write("&%s", qualifiedFuncName(e))
 	case *ast.AggFuncExpr:
 		var distinct string
 		if e.Distinct {
@@ -117,9 +124,16 @@ func (c *canon) expr(e ast.Expr, parent string) {
 		c.write(" : ")
 		c.expr(e.Else, "")
 	case *ast.CallExpr:
+		args := e.Args
+		// A method call on an identifier may call a module's function
+		// (e.g., geo.f(x)), which the function-call form would change.
+		if !c.callForm && mayCallModule(e) {
+			c.write("%s.", quotedID(args[0].(*ast.IDExpr).Name))
+			args = args[1:]
+		}
 		c.funcRefAsCall(e.Func)
 		c.write("(")
-		c.exprs(e.Args)
+		c.exprs(args)
 		c.write(")")
 	case *ast.CaseExpr:
 		c.write("case")
@@ -336,7 +350,7 @@ func (c *canon) expr(e ast.Expr, parent string) {
 func (c *canon) funcRefAsCall(f ast.Expr) {
 	switch f := f.(type) {
 	case *ast.FuncNameExpr:
-		c.write("%s", f.Name)
+		c.write("%s", qualifiedFuncName(f))
 	case *ast.LambdaExpr:
 		c.lambda(f)
 	default:
@@ -488,6 +502,18 @@ func (c *canon) decl(d ast.Decl) {
 	case *ast.TypeQueryDecl:
 		c.write("type %s = ", sup.QuotedName(d.Name.Name))
 		c.declBody(d.Body)
+	case *ast.ImportDecl:
+		if d.Path != "" {
+			c.write("import %s", sup.QuotedString(d.Path))
+		} else {
+			c.write("import %s", quotedID(d.Name))
+			if d.Version != "" {
+				c.write("@%s", d.Version)
+			}
+		}
+		if d.Alias != nil {
+			c.write(" as %s", quotedID(d.Alias.Name))
+		}
 	default:
 		c.open("unknown decl: %T", d)
 		c.close()
@@ -579,7 +605,11 @@ func (c *canon) op(o ast.Op) {
 		c.close()
 	case *ast.CallOp:
 		c.next()
-		c.write("call %s ", sup.QuotedName(o.Name.Name))
+		if o.Module != nil {
+			c.write("call %s.%s ", quotedID(o.Module.Name), quotedID(o.Name.Name))
+		} else {
+			c.write("call %s ", sup.QuotedName(o.Name.Name))
+		}
 		c.funcOrExprs(o.Args)
 	case *ast.CountOp:
 		c.next()
@@ -718,6 +748,9 @@ func (c *canon) op(o ast.Op) {
 		which := "put "
 		if isAggAssignments(o.Assignments) {
 			which = "aggregate "
+		} else if slices.ContainsFunc(o.Assignments, func(a ast.Assignment) bool { return mayCallModule(a.RHS) }) {
+			// Only the semantic pass can tell whether this aggregates.
+			which = ""
 		}
 		c.open(which)
 		c.assignments(o.Assignments)
@@ -856,8 +889,6 @@ func (c *canon) funcOrExprs(args []ast.Expr) {
 		switch a := a.(type) {
 		case *ast.LambdaExpr:
 			c.lambda(a)
-		case *ast.FuncNameExpr:
-			c.write("&%s", a.Name)
 		default:
 			c.expr(a, "")
 		}
@@ -1126,7 +1157,7 @@ func (c *canon) opArgs(args []ast.OpArg) {
 
 func isAggFunc(e ast.Expr) *ast.AggregateOp {
 	call, ok := e.(*ast.CallExpr)
-	if !ok {
+	if !ok || mayCallModule(call) {
 		return nil
 	}
 	name, ok := call.Func.(*ast.FuncNameExpr)
@@ -1142,6 +1173,18 @@ func isAggFunc(e ast.Expr) *ast.AggregateOp {
 			RHS: call,
 		}},
 	}
+}
+
+// mayCallModule reports whether e is a method call on an identifier, which
+// may call a module's function (e.g., geo.count(x)) rather than a built-in
+// function of the same name.
+func mayCallModule(e ast.Expr) bool {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || !call.Method || len(call.Args) == 0 {
+		return false
+	}
+	_, ok = call.Args[0].(*ast.IDExpr)
+	return ok
 }
 
 func IsBool(e ast.Expr) bool {
@@ -1161,7 +1204,7 @@ func IsBool(e ast.Expr) bool {
 		return IsBool(e.Then) && IsBool(e.Else)
 	case *ast.CallExpr:
 		name, ok := e.Func.(*ast.FuncNameExpr)
-		return ok && function.HasBoolResult(name.Name)
+		return ok && !mayCallModule(e) && function.HasBoolResult(name.Name)
 	case *ast.RegexpExpr, *ast.GlobExpr:
 		return true
 	default:
@@ -1191,4 +1234,20 @@ func IsSearch(e ast.Expr) bool {
 	default:
 		return false
 	}
+}
+
+func qualifiedFuncName(f *ast.FuncNameExpr) string {
+	if f.Module != "" {
+		return quotedID(f.Module) + "." + quotedID(f.Name)
+	}
+	return f.Name
+}
+
+// quotedID returns name as an identifier, in backticks if needed.
+func quotedID(name string) string {
+	if sup.IsIdentifier(name) {
+		return name
+	}
+	s := sup.QuotedString(name)
+	return "`" + strings.ReplaceAll(s[1:len(s)-1], "`", `\u0060`) + "`"
 }

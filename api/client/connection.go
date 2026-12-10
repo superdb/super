@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 	"uuid"
@@ -17,6 +18,7 @@ import (
 	"github.com/superdb/super/api"
 	"github.com/superdb/super/api/client/auth0"
 	"github.com/superdb/super/api/queryio"
+	"github.com/superdb/super/compiler/parser"
 	"github.com/superdb/super/compiler/srcfiles"
 	"github.com/superdb/super/db"
 	dbapi "github.com/superdb/super/db/api"
@@ -55,9 +57,17 @@ type Connection struct {
 	client        *http.Client
 	defaultHeader http.Header
 	hostURL       string
+	resolver      parser.Resolver
 }
 
 var _ runtime.Database = (*Connection)(nil)
+var _ runtime.Linker = (*Connection)(nil)
+
+// SetResolver sets the resolver for the packages imported by queries, which
+// are sent to the service with the queries.
+func (c *Connection) SetResolver(r parser.Resolver) {
+	c.resolver = r
+}
 
 // NewConnectionTo creates a new connection with the given useragent string
 // and a base URL derived from the hostURL argument.
@@ -343,11 +353,11 @@ func (c *Connection) Query(ctx context.Context, sctx *super.Context, inputs []sr
 // QueryWithArgs is Query where, if args is not nil, the query's args constant
 // is the array of strings in args.
 func (c *Connection) QueryWithArgs(ctx context.Context, sctx *super.Context, inputs []srcfiles.Input, args []string) (vio.ScanCloser, error) {
-	files, err := srcfiles.Concat(inputs)
+	queryText, files, pkgs, err := c.link(inputs)
 	if err != nil {
 		return nil, err
 	}
-	body := api.QueryRequest{Query: string(files.Text), Args: args}
+	body := api.QueryRequest{Query: queryText, Args: args, Packages: pkgs}
 	req := c.NewRequest(ctx, http.MethodPost, "/query?ctrl=T", body)
 	res, err := c.Do(req)
 	if ae := (*api.Error)(nil); errors.As(err, &ae) && len(ae.CompilationErrors) > 0 {
@@ -368,6 +378,35 @@ func (c *Connection) QueryWithArgs(ctx context.Context, sctx *super.Context, inp
 		Scanner: q,
 		Closer:  res.Body,
 	}, nil
+}
+
+var importRE = regexp.MustCompile(`(?i)\bimport\b`)
+
+// link returns the text of the query in inputs, the files to which the
+// service's compilation errors refer, and the packages the query imports.
+func (c *Connection) link(inputs []srcfiles.Input) (string, *srcfiles.List, []api.QueryPackage, error) {
+	files, err := srcfiles.Concat(inputs)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	text := files.Text
+	// Only a query containing the keyword import can import a package, so
+	// other queries needn't be parsed here.
+	if c.resolver == nil || !importRE.MatchString(text) {
+		return text, files, nil, nil
+	}
+	// If the query doesn't parse here (e.g., the service is newer), the
+	// service reports any error.
+	ast, err := parser.ParseList(files)
+	if err != nil {
+		return text, files, nil, nil
+	}
+	if err := parser.Link(ast, c.resolver); err != nil {
+		return "", nil, nil, err
+	}
+	// The service links the packages as Link did, so its errors refer to
+	// the linked files.
+	return text, ast.Files(), api.NewQueryPackages(ast), nil
 }
 
 func (c *Connection) Compact(ctx context.Context, tableID uuid.UUID, branchName string, objects []uuid.UUID, message api.CommitMessage) (uuid.UUID, error) {

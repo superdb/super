@@ -50,7 +50,10 @@ type (
 		Kind string `json:"kind" unpack:""`
 		Func Expr   `json:"func"`
 		Args []Expr `json:"args"`
-		Loc  `json:"loc"`
+		// Method is true for the method syntax, Args[0].Func(Args[1:]...),
+		// which also calls a module's function (i.e., module.Func(...)).
+		Method bool `json:"method"`
+		Loc    `json:"loc"`
 	}
 	CaseExpr struct {
 		Kind  string `json:"kind" unpack:""`
@@ -94,8 +97,10 @@ type (
 	}
 	FuncNameExpr struct {
 		Kind string `json:"kind" unpack:""`
-		Name string `json:"name"`
-		Loc  `json:"loc"`
+		// Module, if not empty, is the module of the function Name.
+		Module string `json:"module"`
+		Name   string `json:"name"`
+		Loc    `json:"loc"`
 	}
 	FStringExpr struct {
 		Kind  string        `json:"kind" unpack:""`

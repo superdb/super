@@ -997,7 +997,8 @@ func (t *translator) semOp(o ast.Op, seq sem.Seq, inType super.Type) (sem.Seq, s
 		}
 		drops := t.checker.lvalsToPaths(args)
 		if drops == nil {
-			panic(drops)
+			// t.fields reported the args that aren't paths.
+			return append(seq, badOp), t.checker.unknown
 		}
 		typ := t.checker.dropPaths(inType, drops)
 		return append(seq, &sem.DropOp{
@@ -1497,7 +1498,15 @@ func (t *translator) decls(decls []ast.Decl) {
 		case *ast.TypeDecl:
 			typeDecls = append(typeDecls, d)
 		case *ast.TypeQueryDecl:
+			if t.scope.enclosingModule() != nil {
+				// A type query runs when it's compiled, so it would
+				// read data whenever a query imports the package.
+				t.error(d, errors.New("type queries are not allowed in packages"))
+				continue
+			}
 			typeQueryDecls = append(typeQueryDecls, d)
+		case *ast.ImportDecl:
+			t.importDecl(d)
 		default:
 			panic(d)
 		}
@@ -1604,16 +1613,34 @@ func (t *translator) typeDecls(in []*ast.TypeDecl) {
 		names[name] = struct{}{}
 		decls = append(decls, d)
 	}
-	ids, errs := t.types.BindTypeScope(decls)
-	if errs != nil {
-		for k, err := range errs {
-			if err != nil {
-				t.error(decls[k].Type, err)
-			}
+	// Types declared in a module are named in the query as described in
+	// typeName.
+	local := make(map[string]string)
+	if t.scope.enclosingModule() != nil {
+		for _, d := range decls {
+			local[d.Name.Name] = t.typeName(d.Name.Name)
 		}
-		return
 	}
+	var kept, qualified []*ast.TypeDecl
+	for _, d := range decls {
+		typ, ok := t.qualifyType(d.Type, local)
+		if !ok {
+			continue
+		}
+		name := d.Name
+		if s, ok := local[name.Name]; ok {
+			name = &ast.ID{Name: s, Loc: name.Loc}
+		}
+		kept = append(kept, d)
+		qualified = append(qualified, &ast.TypeDecl{Kind: d.Kind, Name: name, Type: typ, Loc: d.Loc})
+	}
+	decls = kept
+	ids, errs := t.types.BindTypeScope(qualified)
 	for k, d := range decls {
+		if errs[k] != nil {
+			t.error(d.Type, errs[k])
+			continue
+		}
 		typeRef := &sem.TypeExpr{
 			Node: d.Type,
 			ID:   ids[k],
@@ -1940,6 +1967,23 @@ func (t *translator) exprOp(e ast.Expr, seq sem.Seq, inType super.Type) (sem.Seq
 	}
 	// For stand-alone identifiers with no arguments, see if it's a user op
 	// or a named query.
+	if mod, member := t.moduleOfDot(e); mod != nil {
+		entry := t.moduleMember(e, mod, member.Name)
+		if entry == nil {
+			return append(seq, badOp), badType
+		}
+		switch r := entry.ref.(type) {
+		case *opDecl:
+			if r.bad {
+				return append(seq, badOp), badType
+			}
+			op, typ := t.userOp(e.(*ast.BinaryExpr).Loc, r, nil, inType)
+			return append(seq, op...), typ
+		case *queryDecl:
+			querySeq, typ := r.resolve(t)
+			return append(seq, querySeq...), typ
+		}
+	}
 	if id, ok := e.(*ast.IDExpr); ok {
 		if decl, err := t.scope.lookupOp(id.Name); err == nil {
 			op, typ := t.userOp(id.Loc, decl, nil, inType)
@@ -2026,7 +2070,7 @@ func (t *translator) isBoolExpr(e sem.Expr, checking map[string]bool) (bool, boo
 
 func (t *translator) maybeCallShortcut(call *ast.CallExpr, seq sem.Seq, inType super.Type) (sem.Seq, super.Type) {
 	f, ok := call.Func.(*ast.FuncNameExpr)
-	if !ok {
+	if !ok || t.moduleOfCall(call) != nil {
 		return nil, nil
 	}
 	name := f.Name
@@ -2071,6 +2115,14 @@ func (t *translator) aggFuncShortcut(agg *ast.AggFuncExpr, seq sem.Seq, inType s
 }
 
 func (t *translator) callOp(call *ast.CallOp, seq sem.Seq, inType super.Type) (sem.Seq, super.Type) {
+	if call.Module != nil {
+		decl := t.moduleOp(call)
+		if decl == nil {
+			return sem.Seq{badOp}, badType
+		}
+		ops, typ := t.userOp(call.Loc, decl, call.Args, inType)
+		return append(seq, ops...), typ
+	}
 	decl, err := t.scope.lookupOp(call.Name.Name)
 	if err != nil {
 		t.error(call, err)

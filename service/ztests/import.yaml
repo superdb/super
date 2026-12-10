@@ -1,0 +1,44 @@
+# The client sends the packages a query imports with the query.
+script: |
+  source service.sh
+  mkdir -p geo/src
+  echo '{name:"geo",version:"1.0.0"}' > geo/package.sup
+  printf 'const R = 6371\ntype Point = {x:float64,y:float64}\nfn bad(x): nosuchfunc(x)\n' > geo/src/geo.spq
+  super get -q ./geo
+  super db -s -c 'import geo values geo.R, {x:1.,y:2.}::geo.Point'
+  ! super db -s -c 'import geo values geo.bad(1)' 2>&1 | sed "s|$HOME|HOME|"
+  echo === query from stdin
+  ! echo 'values (' | super db -s -I /dev/stdin 2>&1
+  echo === without packages
+  curl -s -d '{"query":"import geo values geo.R"}' $DB_URL/query
+  echo === with packages
+  curl -s -H 'Accept: application/x-sup' \
+    -d '{"query":"import geo values geo.R","packages":[{"name":"geo","version":"1.0.0","imports":[0],"files":[{"name":"a.spq","text":"const R = 1"}]}]}' \
+    $DB_URL/query
+  echo === describe with packages
+  curl -s -H 'Accept: application/json' \
+    -d '{"query":"import geo values geo.R","packages":[{"name":"geo","version":"1.0.0","imports":[0],"files":[{"name":"a.spq","text":"const R = 1"}]}]}' \
+    $DB_URL/query/describe
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      6371
+      type "geo.Point"={x:float64,y:float64}
+      {x:1.,y:2.}::geo.Point
+      no such function in HOME/.super/packages/geo/1.0.0/src/geo.spq at line 3, column 12:
+      fn bad(x): nosuchfunc(x)
+                 ~~~~~~~~~~~~~
+      === query from stdin
+      parse error in /dev/stdin at line 1, column 10:
+      values (
+           === ^ ===
+      === without packages
+      {"type":"Error","kind":"invalid operation","error":"cannot import \"geo\": packages are not available here at line 1, column 1:\nimport geo values geo.R\n~~~~~~~~~~","compilation_errors":[{"Msg":"cannot import \"geo\": packages are not available here","Pos":0,"End":9}]}
+      === with packages
+      1
+      === describe with packages
+      {"sources":[{"kind":"Null"}],"channels":[{"name":"main","aggregation_keys":[],"sort":[]}]}

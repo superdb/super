@@ -123,16 +123,15 @@ func (a *Analyzer) ConvertValue(val ast.Value) (Value, error) {
 // types defined by the query as a DAG.  At query runtime, the DAG typedefs
 // are translated to query context types and the runtime references by typeID
 // are resolved to actual super.Types relative to query context.
-// The decls arguments must have unique names.
+// The decls arguments must have unique names.  The kth error is that of
+// decls[k], whose ID is valid only if the error is nil.
 func (a *Analyzer) BindTypeScope(decls []*ast.TypeDecl) ([]int, []error) {
 	patches := make([]int, len(decls))
 	nameds := make([]*super.TypeNamed, len(decls))
 	errors := make([]error, len(decls))
-	var haveErr bool
 	for k, d := range decls {
 		named, patch, err := a.sctx.DeclareTypeNamed(d.Name.Name)
 		if err != nil {
-			haveErr = true
 			errors[k] = err
 		}
 		patches[k] = patch
@@ -146,13 +145,11 @@ func (a *Analyzer) BindTypeScope(decls []*ast.TypeDecl) ([]int, []error) {
 			inner, err := a.convertType(d.Type)
 			if err != nil {
 				errors[k] = err
-				haveErr = true
 				// Avoid deadlock waiting for declared-but-not-resolved type
 				inner = super.TypeMissing
 			}
 			if err := a.sctx.BindTypeNamed(patches[k], nameds[k], inner); err != nil {
 				errors[k] = err
-				haveErr = true
 			}
 		}
 	}
@@ -161,21 +158,18 @@ func (a *Analyzer) BindTypeScope(decls []*ast.TypeDecl) ([]int, []error) {
 			inner, err := a.convertType(d.Type)
 			if err != nil {
 				errors[k] = err
-				haveErr = true
 			} else if nameds[k].Type != inner {
 				errors[k] = fmt.Errorf("type %q redefined", d.Name.Name)
-				haveErr = true
 			}
 		}
 	}
-	if haveErr {
-		return nil, errors
-	}
 	ids := make([]int, len(decls))
 	for k, named := range nameds {
-		ids[k] = super.TypeID(named)
+		if errors[k] == nil {
+			ids[k] = super.TypeID(named)
+		}
 	}
-	return ids, nil
+	return ids, errors
 }
 
 func (a *Analyzer) LookupType(t ast.Type) (int, error) {

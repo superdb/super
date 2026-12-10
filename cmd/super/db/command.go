@@ -12,7 +12,9 @@ import (
 	"github.com/superdb/super/cli/runtimeflags"
 	"github.com/superdb/super/cmd/super/root"
 	"github.com/superdb/super/pkg/charm"
+	"github.com/superdb/super/pkg/packages"
 	"github.com/superdb/super/pkg/storage"
+	"github.com/superdb/super/runtime"
 	"github.com/superdb/super/sio"
 	"github.com/superdb/super/sio/supio"
 	"github.com/superdb/super/vector/vio"
@@ -77,6 +79,9 @@ func (c *Command) Run(args []string) error {
 	db, err := c.DBFlags.Open(ctx)
 	if err != nil {
 		return err
+	}
+	if l, ok := db.(runtime.Linker); ok {
+		l.SetResolver(&packages.Resolver{})
 	}
 	sctx := super.NewContext()
 	w, err := c.outputFlags.Open(ctx, sctx, storage.NewLocalEngine())
