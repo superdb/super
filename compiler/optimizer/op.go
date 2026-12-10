@@ -335,6 +335,8 @@ func FieldsOf(e dag.Expr) (field.List, bool) {
 		return nil, false
 	case *dag.RegexpMatchExpr:
 		return FieldsOf(e.Expr)
+	case *dag.StringMatchExpr:
+		return FieldsOf(e.Expr)
 	case *dag.RecordExpr:
 		// finish with issue #2756
 		return nil, false

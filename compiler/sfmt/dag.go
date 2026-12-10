@@ -193,6 +193,10 @@ func (c *canonDAG) expr(e dag.Expr, parent string) {
 		c.write(")")
 	case *dag.SearchExpr:
 		c.write("search(%s)", e.Value)
+	case *dag.StringMatchExpr:
+		c.write("%s(", e.Op)
+		c.expr(e.Expr, "")
+		c.write(", %s)", sup.QuotedString(e.Literal))
 	case *dag.SetExpr:
 		c.write("set[")
 		c.vectorElems(e.Elems)

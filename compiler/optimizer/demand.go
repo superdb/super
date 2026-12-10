@@ -292,6 +292,8 @@ func (a *demandAnalyzer) demandForExpr(expr dag.Expr) demand.Demand {
 		return d
 	case *dag.RegexpMatchExpr:
 		return a.demandForExpr(expr.Expr)
+	case *dag.StringMatchExpr:
+		return a.demandForExpr(expr.Expr)
 	case *dag.RegexpSearchExpr:
 		return a.demandForExpr(expr.Expr)
 	case *dag.SearchExpr:

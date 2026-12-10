@@ -36,7 +36,7 @@ outputs:
           compare("cslab", max.x, true)<=0 and compare("cslac", min.x, true)>0
         )
         data-filter project [x] (
-          regexp_match(/(?s)^cslab.*?$/, x)
+          prefix(x, "cslab")
         )
       | output main
       // ===

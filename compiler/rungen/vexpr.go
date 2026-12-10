@@ -66,6 +66,8 @@ func (b *Builder) compileVamExpr(e dag.Expr) (expr.Evaluator, error) {
 		return b.compileVamRegexpMatch(e)
 	case *dag.RegexpSearchExpr:
 		return b.compileVamRegexpSearch(e)
+	case *dag.StringMatchExpr:
+		return b.compileVamStringMatch(e)
 	case *dag.SearchExpr:
 		return b.compileVamSearch(e)
 	case *dag.SetExpr:
@@ -369,6 +371,27 @@ func (b *Builder) compileVamRegexpMatch(match *dag.RegexpMatchExpr) (expr.Evalua
 		return nil, err
 	}
 	return expr.NewStringMatch(b.sctx(), "~", expr.NewRegexpMatcher(re), e), nil
+}
+
+func (b *Builder) compileVamStringMatch(match *dag.StringMatchExpr) (expr.Evaluator, error) {
+	e, err := b.compileVamExpr(match.Expr)
+	if err != nil {
+		return nil, err
+	}
+	var m expr.StringMatcher
+	switch match.Op {
+	case "prefix":
+		m = expr.NewPrefixMatcher(match.Literal)
+	case "suffix":
+		m = expr.NewSuffixMatcher(match.Literal)
+	case "contains":
+		m = expr.NewContainsMatcher(match.Literal)
+	default:
+		return nil, fmt.Errorf("unknown string match operation %q", match.Op)
+	}
+	// StringMatchExpr comes from a RegexpMatchExpr, so it reports errors
+	// the same way.
+	return expr.NewStringMatch(b.sctx(), "~", m, e), nil
 }
 
 func (b *Builder) compileVamRegexpSearch(search *dag.RegexpSearchExpr) (expr.Evaluator, error) {

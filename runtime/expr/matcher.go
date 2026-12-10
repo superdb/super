@@ -93,8 +93,8 @@ func matchStrings(m StringMatcher, vec vector.Any) *vector.Bool {
 	panic(vector.Format(vec))
 }
 
-// newContainsMatcher returns a StringMatcher for strings containing lit.
-func newContainsMatcher(lit string) StringMatcher {
+// NewContainsMatcher returns a StringMatcher for strings containing lit.
+func NewContainsMatcher(lit string) StringMatcher {
 	return &containsMatcher{[]byte(lit)}
 }
 
@@ -107,6 +107,46 @@ func (c *containsMatcher) Match(vec *vector.String) *vector.Bool {
 	table := vec.Table()
 	for i := range vec.Len() {
 		if bytes.Contains(table.Bytes(i), c.lit) {
+			out.Set(i)
+		}
+	}
+	return out
+}
+
+// NewPrefixMatcher returns a StringMatcher for strings starting with lit.
+func NewPrefixMatcher(lit string) StringMatcher {
+	return &prefixMatcher{[]byte(lit)}
+}
+
+type prefixMatcher struct {
+	lit []byte
+}
+
+func (p *prefixMatcher) Match(vec *vector.String) *vector.Bool {
+	out := vector.NewFalse(vec.Len())
+	table := vec.Table()
+	for i := range vec.Len() {
+		if bytes.HasPrefix(table.Bytes(i), p.lit) {
+			out.Set(i)
+		}
+	}
+	return out
+}
+
+// NewSuffixMatcher returns a StringMatcher for strings ending with lit.
+func NewSuffixMatcher(lit string) StringMatcher {
+	return &suffixMatcher{[]byte(lit)}
+}
+
+type suffixMatcher struct {
+	lit []byte
+}
+
+func (s *suffixMatcher) Match(vec *vector.String) *vector.Bool {
+	out := vector.NewFalse(vec.Len())
+	table := vec.Table()
+	for i := range vec.Len() {
+		if bytes.HasSuffix(table.Bytes(i), s.lit) {
 			out.Set(i)
 		}
 	}
@@ -174,7 +214,7 @@ func NewRegexpMatcher(re *regexp.Regexp) StringMatcher {
 	case !ok:
 		return &regexpMatcher{re}
 	case !fold:
-		return newContainsMatcher(literal)
+		return NewContainsMatcher(literal)
 	}
 	var m StringMatcher
 	if asciiFoldOnly(literal) {
