@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"regexp/syntax"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/superdb/super/compiler/dag"
@@ -166,7 +167,10 @@ func newMetadataPruner(pred dag.Expr) dag.Expr {
 	switch e := pred.(type) {
 	case *dag.BinaryExpr:
 		return metaPrunerBinaryExpr(e)
-	case *dag.RegexpSearchExpr:
+	case *dag.RegexpMatchExpr:
+		// Only a match can use the zone map.  A RegexpSearchExpr also
+		// matches strings nested in a value, which its min and max
+		// don't bound.
 		this, ok := e.Expr.(*dag.ThisExpr)
 		if !ok {
 			return nil
@@ -198,7 +202,10 @@ func regexpPrefix(s string) string {
 		len(re.Sub) >= 2 &&
 		re.Sub[0].Op == syntax.OpBeginText &&
 		re.Sub[1].Op == syntax.OpLiteral &&
-		re.Sub[1].Flags&syntax.FoldCase == 0 {
+		re.Sub[1].Flags&syntax.FoldCase == 0 &&
+		// The regexp matches U+FFFD against any invalid UTF-8 byte, so a
+		// prefix containing it doesn't bound the matching strings.
+		!slices.Contains(re.Sub[1].Rune, utf8.RuneError) {
 		return string(re.Sub[1].Rune)
 	}
 	return ""
