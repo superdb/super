@@ -407,7 +407,12 @@ super -s -c '
 And with `into`, a query runs on the elements of each array as a unit,
 just like a lateral subquery but without the join:
 ```mdtest-command
-super -s -c 'from shapes.bsup | unnest elem:=dimensions.([int64]) with id into (aggregate total:=sum(elem), peak:=max(elem) by id)'
+super -s -c '
+  from shapes.bsup
+  | unnest elem:=dimensions.([int64]) with id into (
+      aggregate total:=sum(elem), peak:=max(elem) by id
+    )
+'
 ```
 ```mdtest-output
 {id:5,total:9,peak:3}
