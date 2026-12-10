@@ -837,15 +837,18 @@ func (t *translator) semOp(o ast.Op, seq sem.Seq, inType super.Type) (sem.Seq, s
 				return seq, typ
 			}
 		}
-		aggs, aggPaths := t.assignments(o.Aggs, inType)
+		// An output may refer to the keys by their output names, so it's
+		// checked against the input with the keys put into it, while the
+		// arguments of its aggregate functions are checked against the
+		// input (see aggFunc).
+		saveArgType := t.aggArgType
+		t.aggArgType = inType
+		aggs, aggPaths := t.assignments(o.Aggs, t.checker.putPaths(inType, keyPaths))
+		t.aggArgType = saveArgType
 		t.checkStaticAssignment(o.Aggs, aggs)
 		t.checkDuplicateFields("aggregate", append(slices.Clip(o.Keys), o.Aggs...), append(slices.Clip(keys), aggs...))
-		return append(seq, &sem.AggregateOp{
-			Node:  o,
-			Limit: o.Limit,
-			Keys:  keys,
-			Aggs:  aggs,
-		}), t.checker.pathsToType(append(keyPaths, aggPaths...))
+		ops := t.aggregateOps(o, o.Limit, keys, o.Aggs, aggs)
+		return append(seq, ops...), t.checker.pathsToType(append(keyPaths, aggPaths...))
 	case *ast.ForkOp:
 		seq, types := t.forkOp(o, seq, inType)
 		return seq, t.checker.fuse(types)
@@ -1113,8 +1116,8 @@ func (t *translator) semOp(o ast.Op, seq sem.Seq, inType super.Type) (sem.Seq, s
 			Args: assignments,
 		}), t.checker.putPaths(inType, paths)
 	case *ast.AssignmentOp:
-		op, typ := t.assignmentOp(o, inType)
-		return append(seq, op), typ
+		ops, typ := t.assignmentOp(o, inType)
+		return append(seq, ops...), typ
 	case *ast.RenameOp:
 		var assignments []sem.Assignment
 		var paths []pathType
@@ -1439,13 +1442,8 @@ func (t *translator) singletonAgg(assignment *ast.Assignment, seq sem.Seq, inTyp
 	// The return type is simply pulled out of the path since the
 	// single column of the record is emitted, e.g., a singleton
 	// count() yields an int64 not a {count:int64}.
-	return append(seq,
-		&sem.AggregateOp{
-			Node: assignment,
-			Aggs: []sem.Assignment{out},
-		},
-		sem.NewValues(assignment, this),
-	), path.typ
+	seq = append(seq, t.aggregateOps(assignment, 0, nil, []ast.Assignment{*assignment}, []sem.Assignment{out})...)
+	return append(seq, sem.NewValues(assignment, this)), path.typ
 }
 
 func (t *translator) singletonKey(agg ast.Assignment, seq sem.Seq, inType super.Type) (sem.Seq, super.Type) {
@@ -1729,13 +1727,14 @@ func (t *translator) pragmaDecl(d *ast.PragmaDecl) {
 	}
 }
 
-func (t *translator) assignmentOp(p *ast.AssignmentOp, inType super.Type) (sem.Op, super.Type) {
+func (t *translator) assignmentOp(p *ast.AssignmentOp, inType super.Type) (sem.Seq, super.Type) {
 	var aggs, puts []sem.Assignment
 	var paths []pathType
 	for _, astAssign := range p.Assignments {
-		// Parition assignments into agg vs. puts.
+		// Partition assignments into aggs, including expressions over
+		// aggregate functions like sum(x)*2, vs. puts.
 		assign, path := t.assignment(&astAssign, inType)
-		if _, ok := assign.RHS.(*sem.AggFunc); ok {
+		if containsAgg(assign.RHS) {
 			if _, ok := assign.LHS.(*sem.ThisExpr); !ok {
 				t.error(astAssign.LHS, errors.New("aggregate output field must be static"))
 			}
@@ -1748,21 +1747,143 @@ func (t *translator) assignmentOp(p *ast.AssignmentOp, inType super.Type) (sem.O
 	}
 	if len(puts) > 0 && len(aggs) > 0 {
 		t.error(p, errors.New("mix of aggregations and non-aggregations in assignment list"))
-		return badOp, badType
-	}
-	if len(aggs) > 0 {
-		t.checkDuplicateFields("aggregate", p.Assignments, aggs)
+		return sem.Seq{badOp}, badType
 	}
 	if len(puts) > 0 {
-		return &sem.PutOp{
+		return sem.Seq{&sem.PutOp{
 			Node: p,
 			Args: puts,
-		}, t.checker.putPaths(inType, paths)
+		}}, t.checker.putPaths(inType, paths)
 	}
-	return &sem.AggregateOp{
-		Node: p,
-		Aggs: aggs,
-	}, t.checker.pathsToType(paths)
+	t.checkDuplicateFields("aggregate", p.Assignments, aggs)
+	return t.aggregateOps(p, 0, nil, p.Assignments, aggs), t.checker.pathsToType(paths)
+}
+
+// containsAgg reports whether e calls an aggregate function.
+func containsAgg(e sem.Expr) bool {
+	var found bool
+	exprWalk(e, func(e sem.Expr) (sem.Expr, bool) {
+		if _, ok := e.(*sem.AggFunc); ok {
+			found = true
+			return e, true
+		}
+		return e, found
+	})
+	return found
+}
+
+// aggregateOps returns the ops for an aggregation with keys and with the
+// outputs aggs, whose ASTs are aggAsts.  When an output is an expression over
+// aggregate functions, e.g., r:=sum(x)/count(), the aggregate operator
+// computes each distinct aggregate function into a temporary field, then a
+// put computes the outputs from the temporaries and the keys, and a drop
+// removes the temporaries.
+func (t *translator) aggregateOps(n ast.Node, limit int, keys []sem.Assignment, aggAsts []ast.Assignment, aggs []sem.Assignment) sem.Seq {
+	plain := !slices.ContainsFunc(aggs, func(a sem.Assignment) bool {
+		switch a.RHS.(type) {
+		case *sem.AggFunc, *sem.BadExpr:
+			return false
+		}
+		return true
+	})
+	if plain {
+		return sem.Seq{&sem.AggregateOp{Node: n, Limit: limit, Keys: keys, Aggs: aggs}}
+	}
+	// Temporary names must not collide with the output fields.
+	used := make(map[string]bool)
+	for _, a := range append(slices.Clip(keys), aggs...) {
+		if this, ok := a.LHS.(*sem.ThisExpr); ok && len(this.Chain) > 0 {
+			used[this.Chain[0].ID] = true
+		}
+	}
+	var tmps []sem.Assignment
+	newTmp := func(agg *sem.AggFunc) sem.Expr {
+		for _, tmp := range tmps {
+			if eqExpr(agg, tmp.RHS) {
+				return sem.NewThis(agg.Node, tmp.LHS.(*sem.ThisExpr).Chain)
+			}
+		}
+		name := aggTmp(len(tmps))
+		for k := len(tmps) + 1; used[name]; k++ {
+			name = fmt.Sprintf("t%d_%d", len(tmps), k)
+		}
+		used[name] = true
+		tmps = append(tmps, sem.Assignment{Node: agg.Node, LHS: sem.NewThis(agg.Node, field.NewChain(name)), RHS: agg})
+		return sem.NewThis(agg.Node, field.NewChain(name))
+	}
+	var puts []sem.Assignment
+	for k, a := range aggs {
+		if _, ok := a.RHS.(*sem.BadExpr); ok {
+			continue
+		}
+		if !containsAgg(a.RHS) {
+			t.error(aggAsts[k].RHS, errors.New("aggregate: output must call an aggregate function"))
+			continue
+		}
+		rhs := exprWalk(a.RHS, func(e sem.Expr) (sem.Expr, bool) {
+			if agg, ok := e.(*sem.AggFunc); ok {
+				return newTmp(agg), true
+			}
+			return e, false
+		})
+		puts = append(puts, sem.Assignment{Node: a.Node, LHS: a.LHS, RHS: rhs})
+	}
+	isTmp := func(name string) bool {
+		return slices.ContainsFunc(tmps, func(tmp sem.Assignment) bool {
+			return tmp.LHS.(*sem.ThisExpr).Chain[0].ID == name
+		})
+	}
+	for _, put := range puts {
+		t.checkAggOutputRefs(put.RHS, keys, isTmp)
+	}
+	var drops []sem.Expr
+	for _, tmp := range tmps {
+		drops = append(drops, tmp.LHS)
+	}
+	return sem.Seq{
+		&sem.AggregateOp{Node: n, Limit: limit, Keys: keys, Aggs: tmps},
+		&sem.PutOp{Node: n, Args: puts},
+		&sem.DropOp{Node: n, Args: drops},
+	}
+}
+
+// checkAggOutputRefs reports an error for each field reference in e, an
+// aggregate output whose aggregate functions have been replaced by
+// references to temporaries, that isn't to a temporary or a key since the
+// output is computed from the aggregate's result.
+func (t *translator) checkAggOutputRefs(e sem.Expr, keys []sem.Assignment, isTmp func(string) bool) {
+	exprWalk(e, func(e sem.Expr) (sem.Expr, bool) {
+		this, ok := e.(*sem.ThisExpr)
+		if !ok {
+			return e, false
+		}
+		if len(this.Chain) > 0 && isTmp(this.Chain[0].ID) {
+			return e, true
+		}
+		for _, key := range keys {
+			if k, ok := key.LHS.(*sem.ThisExpr); ok && hasChainPrefix(this.Chain, k.Chain) {
+				return e, true
+			}
+		}
+		name := "this"
+		if len(this.Chain) > 0 {
+			name = this.Chain.Path().String()
+		}
+		t.error(this, fmt.Errorf("aggregate: %s must be a grouping key or inside an aggregate function", name))
+		return e, true
+	})
+}
+
+func hasChainPrefix(chain, prefix field.Chain) bool {
+	if len(prefix) > len(chain) {
+		return false
+	}
+	for k := range prefix {
+		if chain[k].ID != prefix[k].ID {
+			return false
+		}
+	}
+	return true
 }
 
 // checkResults checks that the assigned values of a put or cut aren't missing.
