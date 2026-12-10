@@ -57,8 +57,11 @@ func exprWalk(e sem.Expr, visit exprVisitor) sem.Expr {
 	switch e := e.(type) {
 	case nil:
 	case *sem.AggFunc:
-		e.Expr = exprWalk(e, visit)
-		e.Filter = exprWalk(e, visit)
+		e.Expr = exprWalk(e.Expr, visit)
+		for k, p := range e.Params {
+			e.Params[k] = exprWalk(p, visit)
+		}
+		e.Filter = exprWalk(e.Filter, visit)
 	case *sem.ArrayExpr:
 		e.Elems = exprWalkArrayElems(e.Elems, visit)
 	case *sem.BadExpr:
@@ -94,8 +97,12 @@ func exprWalk(e sem.Expr, visit exprVisitor) sem.Expr {
 		}
 		e.ElseInput = exprWalk(e.ElseInput, visit)
 		e.Else = exprWalk(e.Else, visit)
+	case *sem.FuncRef:
+	case *sem.MapCallExpr:
+		e.Expr = exprWalk(e.Expr, visit)
 	case *sem.MapExpr:
-		for _, ent := range e.Entries {
+		for k := range e.Entries {
+			ent := &e.Entries[k]
 			ent.Key = exprWalk(ent.Key, visit)
 			ent.Value = exprWalk(ent.Value, visit)
 		}

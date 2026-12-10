@@ -342,6 +342,9 @@ RegexpBody
 
 /// === Aggregations ===
 
+// With the aggregate keyword, an output may be any expression over aggregate
+// functions, e.g., aggregate r:=sum(x)/count() by k.  The first two choices
+// keep the AST of an aggregate of plain aggregate functions as before.
 Aggregation
   = Aggregate? keys:AggregateKeys limit:LimitArg {
       return &ast.AggregateOp{
@@ -351,7 +354,19 @@ Aggregation
         Loc: loc(c),
       }, nil
     }
-  / Aggregate? aggs:AggAssignments keys:(_ AggregateKeys)? limit:LimitArg {
+  / Aggregate? aggs:AggAssignments keys:(_ AggregateKeys)? limit:LimitArg &EndOfOp {
+      s := &ast.AggregateOp {
+        Kind: "AggregateOp",
+        Aggs: sliceOf[ast.Assignment](aggs),
+        Limit: limit.(int),
+        Loc: loc(c),
+      }
+      if keys != nil {
+        s.Keys = sliceOf[ast.Assignment](keys.([]any)[1])
+      }
+      return s, nil
+    }
+  / Aggregate aggs:Assignments keys:(_ AggregateKeys)? limit:LimitArg {
       s := &ast.AggregateOp {
         Kind: "AggregateOp",
         Aggs: sliceOf[ast.Assignment](aggs),
