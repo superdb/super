@@ -12,7 +12,7 @@ a relational schema is a product type, JSON is one particular sum type,
 and the ADM has both.
 
 SuperDB's query language [SuperSQL<span class="tm">®</span>](super-sql/intro.md)
-is (aspirationally) backward compatible with SQL while providing a better approach for type-safe
+is backward compatible with SQL while providing a better approach for type-safe
 querying of both clean data like relational tables as well as messy data like collections
 of ad hoc JSON.
 
