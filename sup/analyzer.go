@@ -891,6 +891,9 @@ func (a Analyzer) convertTypeRecord(typ *ast.TypeRecord) (*super.TypeRecord, err
 			return nil, err
 		}
 		if f.Opt {
+			if under := super.TypeUnder(typ); under == super.TypeMissing || under == super.TypeNone {
+				return nil, fmt.Errorf("option some type cannot be type %s", FormatType(under))
+			}
 			typ = a.sctx.Optionize(typ)
 		}
 		fields = append(fields, super.NewField(f.Name, typ))
