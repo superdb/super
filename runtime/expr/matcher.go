@@ -12,9 +12,27 @@ import (
 	"github.com/superdb/super/vector"
 )
 
-// A StringMatcher tests each string of a flat string vector.
+// A StringMatcher tests strings of a flat string vector: all of them if index
+// is nil, and otherwise only the strings at the slots in index, in that order.
+// The result has one value for each string tested.
 type StringMatcher interface {
-	Match(vec *vector.String) *vector.Bool
+	Match(vec *vector.String, index []uint32) *vector.Bool
+}
+
+// matchLen returns the number of strings a StringMatcher tests in vec.
+func matchLen(vec *vector.String, index []uint32) uint32 {
+	if index != nil {
+		return uint32(len(index))
+	}
+	return vec.Len()
+}
+
+// matchSlot returns the slot in vec of the kth string a StringMatcher tests.
+func matchSlot(index []uint32, k uint32) uint32 {
+	if index != nil {
+		return index[k]
+	}
+	return k
 }
 
 // stringMatch is true for strings that m matches.  Unlike search, it doesn't
@@ -63,13 +81,15 @@ func (s *stringMatch) eval(vecs ...vector.Any) vector.Any {
 }
 
 // matchStrings applies m to vec, which must be a vector of strings, testing
-// each value of a Dict or Const only once.
+// only the strings a View selects and each value of a Dict or Const only
+// once.  (A View is never of another View, a Dict, or a Const, since
+// vector.Pick doesn't make one.)
 func matchStrings(m StringMatcher, vec vector.Any) *vector.Bool {
 	switch vec := vec.(type) {
 	case *vector.String:
-		return m.Match(vec)
+		return m.Match(vec, nil)
 	case *vector.View:
-		return vector.NewBool(matchStrings(m, vec.Any).Bits.Pick(vec.Index))
+		return m.Match(vec.Any.(*vector.String), vec.Index)
 	case *vector.Const:
 		if matchStrings(m, vec.Any).IsSet(0) {
 			return vector.NewTrue(vec.Len())
@@ -97,12 +117,12 @@ type containsMatcher struct {
 	lit []byte
 }
 
-func (c *containsMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (c *containsMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if bytes.Contains(table.Bytes(i), c.lit) {
-			out.Set(i)
+	for k := range out.Len() {
+		if bytes.Contains(table.Bytes(matchSlot(index, k)), c.lit) {
+			out.Set(k)
 		}
 	}
 	return out
@@ -117,12 +137,20 @@ type equalMatcher struct {
 	lit []byte
 }
 
-func (e *equalMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (e *equalMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if bytes.Equal(table.Bytes(i), e.lit) {
-			out.Set(i)
+	if index != nil {
+		for k := range out.Len() {
+			if bytes.Equal(table.Bytes(index[k]), e.lit) {
+				out.Set(k)
+			}
+		}
+	} else {
+		for k := range out.Len() {
+			if bytes.Equal(table.Bytes(k), e.lit) {
+				out.Set(k)
+			}
 		}
 	}
 	return out
@@ -137,12 +165,20 @@ type prefixMatcher struct {
 	lit []byte
 }
 
-func (p *prefixMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (p *prefixMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if bytes.HasPrefix(table.Bytes(i), p.lit) {
-			out.Set(i)
+	if index != nil {
+		for k := range out.Len() {
+			if bytes.HasPrefix(table.Bytes(index[k]), p.lit) {
+				out.Set(k)
+			}
+		}
+	} else {
+		for k := range out.Len() {
+			if bytes.HasPrefix(table.Bytes(k), p.lit) {
+				out.Set(k)
+			}
 		}
 	}
 	return out
@@ -157,12 +193,20 @@ type suffixMatcher struct {
 	lit []byte
 }
 
-func (s *suffixMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (s *suffixMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if bytes.HasSuffix(table.Bytes(i), s.lit) {
-			out.Set(i)
+	if index != nil {
+		for k := range out.Len() {
+			if bytes.HasSuffix(table.Bytes(index[k]), s.lit) {
+				out.Set(k)
+			}
+		}
+	} else {
+		for k := range out.Len() {
+			if bytes.HasSuffix(table.Bytes(k), s.lit) {
+				out.Set(k)
+			}
 		}
 	}
 	return out
@@ -178,12 +222,12 @@ type containsFoldMatcher struct {
 	lit string
 }
 
-func (c *containsFoldMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (c *containsFoldMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if expr.StringContainsFold(table.UnsafeString(i), c.lit) {
-			out.Set(i)
+	for k := range out.Len() {
+		if expr.StringContainsFold(table.UnsafeString(matchSlot(index, k)), c.lit) {
+			out.Set(k)
 		}
 	}
 	return out
@@ -195,12 +239,12 @@ type asciiContainsFoldMatcher struct {
 	finder *stringsearch.CaseFinder
 }
 
-func (a *asciiContainsFoldMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (a *asciiContainsFoldMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if a.finder.Next(table.UnsafeString(i)) >= 0 {
-			out.Set(i)
+	for k := range out.Len() {
+		if a.finder.Next(table.UnsafeString(matchSlot(index, k))) >= 0 {
+			out.Set(k)
 		}
 	}
 	return out
@@ -210,12 +254,12 @@ type regexpMatcher struct {
 	re *regexp.Regexp
 }
 
-func (r *regexpMatcher) Match(vec *vector.String) *vector.Bool {
-	out := vector.NewFalse(vec.Len())
+func (r *regexpMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
-	for i := range vec.Len() {
-		if r.re.Match(table.Bytes(i)) {
-			out.Set(i)
+	for k := range out.Len() {
+		if r.re.Match(table.Bytes(matchSlot(index, k))) {
+			out.Set(k)
 		}
 	}
 	return out
@@ -270,18 +314,18 @@ type foldFallbackMatcher struct {
 	variants [][]byte
 }
 
-func (f *foldFallbackMatcher) Match(vec *vector.String) *vector.Bool {
-	out := f.StringMatcher.Match(vec)
+func (f *foldFallbackMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
+	out := f.StringMatcher.Match(vec, index)
 	table := vec.Table()
-	for i := range vec.Len() {
-		if out.IsSet(i) {
+	for k := range out.Len() {
+		if out.IsSet(k) {
 			continue
 		}
-		s := table.Bytes(i)
+		s := table.Bytes(matchSlot(index, k))
 		for _, v := range f.variants {
 			if bytes.Contains(s, v) {
 				if f.re.Match(s) {
-					out.Set(i)
+					out.Set(k)
 				}
 				break
 			}
