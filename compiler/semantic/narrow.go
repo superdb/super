@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/superdb/super"
@@ -22,6 +23,10 @@ import (
 //   - A or B, which fuses the types narrowed by A and by B,
 //   - is_ok(p), which removes the error, missing, none, and null types of p,
 //   - is_error(p), which narrows the type of p to its error and missing types,
+//   - has(p, "k"), which removes the missing type of field k of p and, when p
+//     is a union, the records without field k and the types that aren't a
+//     record, map, or type (but not the error and null types of p.k since a
+//     field with an error or null value is present),
 //   - not is_error(p), which removes the error and missing types of p,
 //   - is(p, <T>) and typeof(p) == <T>, which narrow the type of p to T
 //     (including when T is one of the types fused in the type of p, e.g.,
@@ -48,8 +53,9 @@ import (
 // is its union type in kind() and is() but the type checker can't tell a
 // union type from the union of the types of fused values (e.g., the union
 // in a fused record type), whose kind() and is() are their actual types.
-// is_error(), however, applies to the value inside a union, so its negation
-// is safe.
+// is_error() and has(), however, apply to the value inside a union, so their
+// negations are safe: not has(p, "k") narrows the type of field k of p to
+// missing (e.g., removing the records with field k from a union of records).
 func (c *checker) narrow(typ super.Type, e sem.Expr) super.Type {
 	return c.narrowBy(typ, e, false)
 }
@@ -124,6 +130,10 @@ func (c *checker) narrowBy(typ super.Type, e sem.Expr, orNull bool) super.Type {
 			if ref, ok := plainPath(e.Args[0]); ok {
 				return c.narrowPath(typ, ref, isErrorLike)
 			}
+		case e.Tag == "has" && len(e.Args) == 2:
+			if ref, key, ok := hasTest(e); ok {
+				return c.refinePath(typ, ref, c.withField(key))
+			}
 		}
 	case *sem.UnaryExpr:
 		if e.Op != "!" {
@@ -141,6 +151,11 @@ func (c *checker) narrowBy(typ super.Type, e sem.Expr, orNull bool) super.Type {
 			if operand.Tag == "is_error" && len(operand.Args) == 1 {
 				if ref, ok := plainPath(operand.Args[0]); ok {
 					return c.narrowPath(typ, ref, notErrorLike)
+				}
+			}
+			if operand.Tag == "has" && len(operand.Args) == 2 {
+				if ref, key, ok := hasTest(operand); ok {
+					return c.refinePath(typ, ref, c.withoutField(key))
 				}
 			}
 		}
@@ -409,6 +424,89 @@ func plainPath(e sem.Expr) (field.Chain, bool) {
 		}
 	}
 	return this.Chain, true
+}
+
+// hasTest returns the path p and the key k if call is has(p, "k"), where p is
+// a plain path and "k" is a string literal.
+func hasTest(call *sem.CallExpr) (field.Chain, string, bool) {
+	ref, ok := plainPath(call.Args[0])
+	if !ok {
+		return nil, "", false
+	}
+	prim, ok := call.Args[1].(*sem.PrimitiveExpr)
+	if !ok {
+		return nil, "", false
+	}
+	val, err := sup.ParseValue(super.NewContext(), prim.Value)
+	if err != nil || !val.IsString() {
+		return nil, "", false
+	}
+	return ref, val.AsString(), true
+}
+
+// withField returns a refiner for has(p, key): a record type with field key
+// is narrowed to the values where the field isn't missing, and a record type
+// without the field is removed, as is any type has() can't be true for, i.e.,
+// any but a record, a map, or a type value (whose record type has() tests).
+func (c *checker) withField(key string) refiner {
+	return func(t super.Type) (super.Type, bool) {
+		switch under := coerce.Under(t).(type) {
+		case *super.TypeRecord:
+			k, ok := under.IndexOfField(key)
+			if !ok {
+				return nil, false
+			}
+			ftype, ok := c.withoutTypes(defuse(under.Fields[k].Type), isMissingType)
+			if !ok {
+				return nil, false
+			}
+			if _, ok := t.(*super.TypeNamed); ok || ftype == under.Fields[k].Type {
+				// A value of a named type keeps its type.
+				return t, true
+			}
+			fields := slices.Clone(under.Fields)
+			fields[k] = super.NewField(fields[k].Name, ftype)
+			out, err := c.t.sctx.LookupTypeRecord(fields)
+			if err != nil {
+				return t, true
+			}
+			return out, true
+		case *super.TypeMap, *super.TypeOfType:
+			return t, true
+		}
+		return nil, false
+	}
+}
+
+// withoutField returns a refiner for not has(p, key): a record type whose
+// field key may be missing is replaced by the record type without the field,
+// and one whose field key can't be missing is removed since has() is true for
+// all of its values.  has() is false for any other type (e.g., a map without
+// the key or a value that isn't a record), which is kept.
+func (c *checker) withoutField(key string) refiner {
+	return func(t super.Type) (super.Type, bool) {
+		rec, ok := coerce.Under(t).(*super.TypeRecord)
+		if !ok {
+			return t, true
+		}
+		k, ok := rec.IndexOfField(key)
+		if !ok {
+			return t, true
+		}
+		if !hasMissing(rec.Fields[k].Type) {
+			return nil, false
+		}
+		if _, ok := t.(*super.TypeNamed); ok {
+			// A value of a named type keeps its type.
+			return t, true
+		}
+		fields := slices.Delete(slices.Clone(rec.Fields), k, k+1)
+		out, err := c.t.sctx.LookupTypeRecord(fields)
+		if err != nil {
+			return t, true
+		}
+		return out, true
+	}
 }
 
 // isOkTest returns the path p if e is the translation of is_ok(p), i.e.,
