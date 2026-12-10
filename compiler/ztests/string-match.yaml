@@ -1,0 +1,47 @@
+# A regexp match or LIKE whose pattern is a literal, maybe anchored, becomes
+# equal, prefix, suffix, or contains.  Other patterns stay regexps.
+script: |
+  for e in \
+    "x LIKE '%ab%'" \
+    "x LIKE 'ab%'" \
+    "x LIKE '%ab'" \
+    "x LIKE 'ab'" \
+    "x ~ 'ab'" \
+    "x ~ '^ab'" \
+    "x ~ 'ab$'" \
+    "x ~ '^ab$'" \
+    "x ~ '^ab.*'" \
+    "x ~ r'a\.b'" \
+    "x NOT LIKE '%ab%'" \
+    "x LIKE 'a%b'" \
+    "x LIKE 'a_b'" \
+    "x ~ '(?i)ab'" \
+    "x ~ '(?m)^ab'" \
+    "x ~ '^.*ab'" \
+    "x ~ r'\x{FFFD}ab'" \
+    "x LIKE '%'"
+  do
+    super compile -C -O -dynamic "from test.bsup | values $e" | sed -n 2p
+  done
+
+outputs:
+  - name: stdout
+    data: |
+      | values contains(x, "ab")
+      | values prefix(x, "ab")
+      | values suffix(x, "ab")
+      | values equal(x, "ab")
+      | values contains(x, "ab")
+      | values prefix(x, "ab")
+      | values suffix(x, "ab")
+      | values equal(x, "ab")
+      | values prefix(x, "ab")
+      | values contains(x, "a.b")
+      | values !contains(x, "ab")
+      | values regexp_match(/(?s)^a.*?b$/, x)
+      | values regexp_match(/(?s)^a.b$/, x)
+      | values regexp_match(/(?i)ab/, x)
+      | values regexp_match(/(?m)^ab/, x)
+      | values regexp_match(/^.*ab/, x)
+      | values regexp_match(/\x{FFFD}ab/, x)
+      | values regexp_match(/(?s)^.*?$/, x)
