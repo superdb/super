@@ -80,6 +80,10 @@ type translator struct {
 	types            *sup.Analyzer
 	defs             *super.Context
 	materializedDefs []*materializedDef // indexed by sem.MaterializedScan.Tag
+	// aggArgType, when not nil, is the type of the input to the arguments
+	// of aggregate functions, which differs from the type an aggregate
+	// output is otherwise checked against (see the aggregate operator).
+	aggArgType super.Type
 }
 
 type materializedDef struct {

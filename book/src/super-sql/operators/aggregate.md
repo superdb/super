@@ -72,6 +72,11 @@ and there is no field name specified, then
 the output is that single value rather than a single-field record
 containing that value.
 
+With the `aggregate` keyword, an output may also be any expression over
+aggregate functions, e.g., `r:=sum(x)/count()`.  Such an expression is
+computed from the results of its aggregate functions and may otherwise
+refer only to the grouping keys by their output field names.
+
 If the cardinality of grouping expressions causes the memory footprint to exceed
 a limit, then each aggregate's partial results are spilled to temporary storage
 and the results merged into final results using an external merge sort.
@@ -260,4 +265,20 @@ count() by k | sort this
 # expected output
 {count:1}
 {k:"foo",count:2}
+```
+
+---
+
+_Expressions over aggregate functions_
+```mdtest-spq
+# spq
+aggregate total:=sum(v), mean:=sum(v)/count(), spread:=max(v)-min(v) by k
+| sort k
+# input
+{k:"foo",v:1}
+{k:"bar",v:2}
+{k:"foo",v:5}
+# expected output
+{k:"bar",total:2,mean:2,spread:0}
+{k:"foo",total:6,mean:3,spread:4}
 ```

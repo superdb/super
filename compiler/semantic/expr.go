@@ -1200,6 +1200,14 @@ func (t *translator) maybeConvertAgg(call *ast.CallExpr, inType super.Type) (sem
 }
 
 func (t *translator) aggFunc(n ast.Node, name string, arg ast.Expr, params []ast.Expr, filter ast.Expr, distinct bool, inType super.Type) (sem.Expr, super.Type) {
+	if t.aggArgType != nil {
+		inType = t.aggArgType
+		save := t.aggArgType
+		t.aggArgType = nil
+		defer func() {
+			t.aggArgType = save
+		}()
+	}
 	// If we are in the context of a having clause, re-expose the select schema
 	// since the agg func's arguments and where clause operate on the input relation
 	// not the output.
