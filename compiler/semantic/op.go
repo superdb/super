@@ -839,6 +839,7 @@ func (t *translator) semOp(o ast.Op, seq sem.Seq, inType super.Type) (sem.Seq, s
 		}
 		aggs, aggPaths := t.assignments(o.Aggs, inType)
 		t.checkStaticAssignment(o.Aggs, aggs)
+		t.checkDuplicateFields("aggregate", append(slices.Clip(o.Keys), o.Aggs...), append(slices.Clip(keys), aggs...))
 		return append(seq, &sem.AggregateOp{
 			Node:  o,
 			Limit: o.Limit,
@@ -1749,6 +1750,9 @@ func (t *translator) assignmentOp(p *ast.AssignmentOp, inType super.Type) (sem.O
 		t.error(p, errors.New("mix of aggregations and non-aggregations in assignment list"))
 		return badOp, badType
 	}
+	if len(aggs) > 0 {
+		t.checkDuplicateFields("aggregate", p.Assignments, aggs)
+	}
 	if len(puts) > 0 {
 		return &sem.PutOp{
 			Node: p,
@@ -1779,6 +1783,30 @@ func (t *translator) checkStaticAssignment(asts []ast.Assignment, assignments []
 		}
 	}
 	return false
+}
+
+// checkDuplicateFields reports an error for each of assignments, whose
+// corresponding ASTs are asts, that assigns the same static field as an
+// earlier one, e.g., in "aggregate count(), count()", where both names are
+// derived as "count".
+func (t *translator) checkDuplicateFields(op string, asts []ast.Assignment, assignments []sem.Assignment) {
+	seen := make(map[string]bool)
+	for k, assign := range assignments {
+		this, ok := assign.LHS.(*sem.ThisExpr)
+		if !ok {
+			continue
+		}
+		name := this.Chain.Path().String()
+		if seen[name] {
+			var loc ast.Node = asts[k].RHS
+			if asts[k].LHS != nil {
+				loc = asts[k].LHS
+			}
+			t.error(loc, fmt.Errorf("%s: duplicate field: %q", op, name))
+			continue
+		}
+		seen[name] = true
+	}
 }
 
 func (t *translator) exprOp(e ast.Expr, seq sem.Seq, inType super.Type) (sem.Seq, super.Type) {
@@ -1906,7 +1934,7 @@ func (t *translator) maybeCallShortcut(call *ast.CallExpr, seq sem.Seq, inType s
 
 func (t *translator) aggFuncShortcut(agg *ast.AggFuncExpr, seq sem.Seq, inType super.Type) (sem.Seq, super.Type) {
 	name := agg.Name
-	aggFunc, typ := t.aggFunc(agg, name, agg.Expr, agg.Filter, agg.Distinct, inType)
+	aggFunc, typ := t.aggFunc(agg, name, agg.Expr, agg.Params, agg.Filter, agg.Distinct, inType)
 	aggregate := &sem.AggregateOp{
 		Node: agg,
 		Aggs: []sem.Assignment{

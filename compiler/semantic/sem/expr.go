@@ -21,6 +21,7 @@ type (
 		Name     string // convert to lower case
 		Distinct bool
 		Expr     Expr
+		Params   []Expr // constant parameters, e.g., q in quantile(x, q)
 		Filter   Expr
 	}
 	AggRef struct {
@@ -309,6 +310,7 @@ func CopyExpr(e Expr) Expr {
 			Name:     e.Name,
 			Distinct: e.Distinct,
 			Expr:     CopyExpr(e.Expr),
+			Params:   copyExprs(e.Params),
 			Filter:   CopyExpr(e.Filter),
 		}
 	case *AggRef:

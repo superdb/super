@@ -88,6 +88,10 @@ func (c *canonDAG) expr(e dag.Expr, parent string) {
 		if e.Expr != nil {
 			c.expr(e.Expr, "")
 		}
+		for _, p := range e.Params {
+			c.write(", ")
+			c.expr(p, "")
+		}
 		c.write(")")
 		if e.Filter != nil {
 			c.write(" filter ")

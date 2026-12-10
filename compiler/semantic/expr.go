@@ -3,7 +3,9 @@ package semantic
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/araddon/dateparse"
@@ -30,7 +32,7 @@ func (t *translator) expr(e ast.Expr, inType super.Type) (sem.Expr, super.Type) 
 			t.error(e, fmt.Errorf("aggregator '%s' requires argument", e.Name))
 			return badExpr, badType
 		}
-		return t.aggFunc(e, nameLower, e.Expr, e.Filter, e.Distinct, inType)
+		return t.aggFunc(e, nameLower, e.Expr, e.Params, e.Filter, e.Distinct, inType)
 	case *ast.ArrayExpr:
 		elems, elemsType := t.arrayElems(e.Elems, inType)
 		if subquery := t.arraySubquery(elems); subquery != nil {
@@ -1040,12 +1042,20 @@ func isLval(e sem.Expr) ([]string, bool) {
 func deriveNameFromExpr(e ast.Expr) string {
 	switch e := e.(type) {
 	case *ast.AggFuncExpr:
+		if name, ok := quantileName(e.Name, e.Params); ok {
+			return name
+		}
 		return e.Name
 	case *ast.CallExpr:
 		if f, ok := e.Func.(*ast.FuncNameExpr); ok {
 			name := f.Name
 			if s := strings.ToLower(name); (s == "ok" || s == "is_ok") && len(e.Args) > 0 {
 				return deriveNameFromExpr(e.Args[0])
+			}
+			if len(e.Args) > 1 {
+				if name, ok := quantileName(name, e.Args[1:]); ok {
+					return name
+				}
 			}
 			return name
 		}
@@ -1064,6 +1074,27 @@ func deriveNameFromExpr(e ast.Expr) string {
 		return e.Name
 	}
 	return sfmt.ASTExpr(e)
+}
+
+// quantileName returns the percentile name for a call to the quantile
+// aggregate function with a literal quantile, e.g., p95 for 0.95 and p99_9
+// for 0.999, so that different quantiles of one aggregation get different
+// names.
+func quantileName(name string, params []ast.Expr) (string, bool) {
+	if strings.ToLower(name) != "quantile" || len(params) != 1 {
+		return "", false
+	}
+	lit, ok := params[0].(*ast.Primitive)
+	if !ok || (lit.Type != "float64" && lit.Type != "int64") {
+		return "", false
+	}
+	q, err := strconv.ParseFloat(lit.Text, 64)
+	if err != nil || q < 0 || q > 1 {
+		return "", false
+	}
+	// Round away float error, e.g., 0.95*100 is 95.00000000000001.
+	pct := math.Round(q*100*1e6) / 1e6
+	return "p" + strings.ReplaceAll(strconv.FormatFloat(pct, 'f', -1, 64), ".", "_"), true
 }
 
 func dottedName(e *ast.BinaryExpr) (string, bool) {
@@ -1143,10 +1174,11 @@ func (t *translator) maybeConvertAgg(call *ast.CallExpr, inType super.Type) (sem
 		return nil, t.checker.unknown
 	}
 	nameLower := strings.ToLower(name.Name)
-	if _, err := agg.NewPattern(t.sctx, nameLower, false, true); err != nil {
+	if !agg.IsAggFunc(nameLower) {
 		return nil, t.checker.unknown
 	}
-	if err := function.CheckArgCount(len(call.Args), 0, 1); err != nil {
+	nparams := agg.NumParams(nameLower)
+	if err := function.CheckArgCount(len(call.Args), 0, 1+nparams); err != nil {
 		if nameLower == "min" || nameLower == "max" {
 			// min and max are special cases as they are also functions. If the
 			// number of args is greater than 1 they're probably a function so do not
@@ -1157,13 +1189,17 @@ func (t *translator) maybeConvertAgg(call *ast.CallExpr, inType super.Type) (sem
 		return badExpr, t.checker.unknown
 	}
 	var e ast.Expr
-	if len(call.Args) == 1 {
+	if len(call.Args) > 0 {
 		e = call.Args[0]
 	}
-	return t.aggFunc(call, nameLower, e, nil, false, inType)
+	var params []ast.Expr
+	if len(call.Args) > 1 {
+		params = call.Args[1:]
+	}
+	return t.aggFunc(call, nameLower, e, params, nil, false, inType)
 }
 
-func (t *translator) aggFunc(n ast.Node, name string, arg ast.Expr, filter ast.Expr, distinct bool, inType super.Type) (sem.Expr, super.Type) {
+func (t *translator) aggFunc(n ast.Node, name string, arg ast.Expr, params []ast.Expr, filter ast.Expr, distinct bool, inType super.Type) (sem.Expr, super.Type) {
 	// If we are in the context of a having clause, re-expose the select schema
 	// since the agg func's arguments and where clause operate on the input relation
 	// not the output.
@@ -1197,6 +1233,7 @@ func (t *translator) aggFunc(n ast.Node, name string, arg ast.Expr, filter ast.E
 		Node:     n,
 		Name:     name,
 		Expr:     argExpr,
+		Params:   t.aggParams(n, name, params),
 		Filter:   filterExpr,
 		Distinct: distinct,
 	}
@@ -1205,7 +1242,7 @@ func (t *translator) aggFunc(n ast.Node, name string, arg ast.Expr, filter ast.E
 		return f, typ
 	}
 	for k, previous := range scope.aggs {
-		if f.Name == previous.Name && f.Distinct == previous.Distinct && eqExpr(f.Expr, previous.Expr) && eqExpr(f.Filter, previous.Filter) {
+		if f.Name == previous.Name && f.Distinct == previous.Distinct && eqExpr(f.Expr, previous.Expr) && eqExprs(f.Params, previous.Params) && eqExpr(f.Filter, previous.Filter) {
 			return &sem.AggRef{Node: n, Index: k}, scope.aggTypes[k]
 		}
 	}
@@ -1214,6 +1251,36 @@ func (t *translator) aggFunc(n ast.Node, name string, arg ast.Expr, filter ast.E
 	scope.aggs = append(scope.aggs, f)
 	scope.aggTypes = append(scope.aggTypes, typ)
 	return ref, typ
+}
+
+// aggParams evaluates the constant parameters of aggregate function name,
+// e.g., q in quantile(x, q), and checks them.
+func (t *translator) aggParams(n ast.Node, name string, params []ast.Expr) []sem.Expr {
+	var exprs []sem.Expr
+	var vals []super.Value
+	for _, p := range params {
+		e, _ := t.expr(p, super.TypeNull)
+		val, ok := t.mustEval(e)
+		if !ok {
+			return []sem.Expr{badExpr}
+		}
+		exprs = append(exprs, sem.NewLiteral(p, val, t.defs))
+		vals = append(vals, val)
+	}
+	name = strings.ToLower(name)
+	if !agg.IsAggFunc(name) {
+		// rungen reports the unknown function.
+		return exprs
+	}
+	if err := agg.CheckParams(name, vals); err != nil {
+		loc := n
+		if len(params) > 0 {
+			loc = params[0]
+		}
+		t.error(loc, err)
+		return []sem.Expr{badExpr}
+	}
+	return exprs
 }
 
 func DotExprToFieldPath(e ast.Expr) *sem.ThisExpr {

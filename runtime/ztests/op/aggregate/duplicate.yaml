@@ -5,4 +5,30 @@ input: |
   {x:2::int32}
 
 error: |
-  duplicate field: "count"
+  aggregate: duplicate field: "count" at line 1, column 10:
+  count(), count()
+           ~~~~~~~
+
+---
+
+spq: c:=count(), c:=sum(x)
+
+input: |
+  {x:1::int32}
+
+error: |
+  aggregate: duplicate field: "c" at line 1, column 13:
+  c:=count(), c:=sum(x)
+              ~
+
+---
+
+spq: count() by count
+
+input: |
+  {count:1}
+
+error: |
+  aggregate: duplicate field: "count" at line 1, column 1:
+  count() by count
+  ~~~~~~~

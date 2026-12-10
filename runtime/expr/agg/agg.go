@@ -7,7 +7,44 @@ import (
 	"github.com/superdb/super/runtime/expr"
 )
 
-func NewPattern(sctx *super.Context, op string, distinct, hasarg bool) (expr.AggPattern, error) {
+// IsAggFunc reports whether name is an aggregate function.
+func IsAggFunc(name string) bool {
+	if NumParams(name) > 0 {
+		return true
+	}
+	_, err := NewPattern(nil, name, false, true)
+	return err == nil
+}
+
+// NumParams returns the number of constant parameters that follow the
+// argument of aggregate function op, as q does in quantile(x, q).
+func NumParams(op string) int {
+	if op == "quantile" {
+		return 1
+	}
+	return 0
+}
+
+// CheckParams returns an error if params aren't valid constant parameters
+// for aggregate function op.
+func CheckParams(op string, params []super.Value) error {
+	n := NumParams(op)
+	if len(params) < n {
+		return fmt.Errorf("%s: requires %d arguments", op, n+1)
+	}
+	if len(params) > n {
+		return fmt.Errorf("%s: too many arguments", op)
+	}
+	if op == "quantile" {
+		_, err := quantileParam(params[0])
+		return err
+	}
+	return nil
+}
+
+// NewPattern returns a pattern for aggregate function op.  params holds
+// the values of its constant parameters (see NumParams).
+func NewPattern(sctx *super.Context, op string, distinct, hasarg bool, params ...super.Value) (expr.AggPattern, error) {
 	needarg := true
 	var pattern expr.AggPattern
 	switch op {
@@ -23,6 +60,18 @@ func NewPattern(sctx *super.Context, op string, distinct, hasarg bool) (expr.Agg
 	case "avg":
 		pattern = func() expr.AggFunc {
 			return &avg{}
+		}
+	case "median":
+		pattern = func() expr.AggFunc {
+			return newQuantile(0.5)
+		}
+	case "quantile":
+		if err := CheckParams(op, params); err != nil {
+			return nil, err
+		}
+		q, _ := quantileParam(params[0])
+		pattern = func() expr.AggFunc {
+			return newQuantile(q)
 		}
 	case "array_agg":
 		pattern = func() expr.AggFunc {
@@ -74,6 +123,9 @@ func NewPattern(sctx *super.Context, op string, distinct, hasarg bool) (expr.Agg
 		}
 	default:
 		return nil, fmt.Errorf("unknown aggregation function: %s", op)
+	}
+	if err := CheckParams(op, params); err != nil {
+		return nil, err
 	}
 	if needarg && !hasarg {
 		return nil, fmt.Errorf("%s: argument required", op)

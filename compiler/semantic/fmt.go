@@ -150,6 +150,7 @@ func clrExpr(expr sem.Expr) {
 	case *sem.AggFunc:
 		expr.Node = nil
 		clrExpr(expr.Expr)
+		clrExprs(expr.Params)
 		clrExpr(expr.Filter)
 	case *sem.ArrayExpr:
 		expr.Node = nil

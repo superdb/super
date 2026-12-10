@@ -12,6 +12,9 @@ where
 with the particular function, and
 * `<pred>` is an optional Boolean expression that filters inputs to the function.
 
+A few functions also take constant parameters following `<expr>`,
+e.g., the quantile in [`quantile(x, 0.95)`](quantile.md).
+
 Aggregate functions may appear in
 * the [aggregate](../operators/aggregate.md) operator,
 * an aggregate [shortcut](../operators/intro.md#shortcuts), or
