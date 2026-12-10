@@ -372,34 +372,42 @@ simply doesn't require every value in a table to have the same type.
 
 ### Unnest Instead of Lateral Joins
 
-To work with the elements of the vector in SQL, say with the wide-table
-version of the shapes, you would unnest the array with a lateral join, which
-joins each row with a table computed from that row:
+To work with the elements of the Vector shape's dimensions using SQL, you
+would unnest the array with a lateral join, which joins each row with a table
+computed from that row, after checking that the JSON value is an array at all.
+In DuckDB, which reads `shapes.json` with a `JSON` column for `dimensions`:
 ```sql
-SELECT s.id, v.d
-FROM shapes s CROSS JOIN LATERAL unnest(s.vector) AS v(d)
+SELECT s.id, v.elem
+FROM 'shapes.json' s CROSS JOIN LATERAL unnest(s.dimensions::BIGINT[]) AS v(elem)
+WHERE json_type(s.dimensions) = 'ARRAY'
 ```
+The cast to `BIGINT[]` is needed because, to SQL, `dimensions` is an opaque
+`JSON` value that `unnest` can't take apart, so you have to restate the type
+of what's inside, and nothing checks that you got it right until the query
+runs.  Without the `WHERE` clause, the cast fails on the first shape whose
+dimensions are an object, and even with it, an array element like `2.7`
+would be silently rounded to `3`.
 In SuperSQL, [unnest](super-sql/operators/unnest.md) is an operator of its own.
 A [type assertion](super-sql/expressions/type-assertions.md) picks out the
-dimensions that are arrays, the other shapes produce nothing, and
-`with` carries along the shape's `id`:
+dimensions that are arrays, so only shape 5 produces values, and
+`with` carries along the shape's `id`, which is 5 for every element:
 ```mdtest-command
 super -s -c '
   from shapes.bsup
-  | unnest d:=dimensions.([int64]) with id
+  | unnest elem:=dimensions.([int64]) with id
 '
 ```
 ```mdtest-output
-{d:1,id:5}
-{d:2,id:5}
-{d:3,id:5}
-{d:2,id:5}
-{d:1,id:5}
+{elem:1,id:5}
+{elem:2,id:5}
+{elem:3,id:5}
+{elem:2,id:5}
+{elem:1,id:5}
 ```
 And with `into`, a query runs on the elements of each array as a unit,
 just like a lateral subquery but without the join:
 ```mdtest-command
-super -s -c 'from shapes.bsup | unnest d:=dimensions.([int64]) with id into (aggregate total:=sum(d), peak:=max(d) by id)'
+super -s -c 'from shapes.bsup | unnest elem:=dimensions.([int64]) with id into (aggregate total:=sum(elem), peak:=max(elem) by id)'
 ```
 ```mdtest-output
 {id:5,total:9,peak:3}
@@ -408,7 +416,7 @@ super -s -c 'from shapes.bsup | unnest d:=dimensions.([int64]) with id into (agg
 ### No NULL Surprises
 
 In SQL, comparing `NULL` to anything yields `NULL`, which `WHERE` treats as
-false.  So with the wide table above, the rows returned by
+false.  So with the JSON-column table above, the rows returned by
 `WHERE dimensions.radius > 5` and by `WHERE NOT (dimensions.radius > 5)` don't add up to the
 whole table: every shape that isn't a circle silently disappears from both.
 And a misspelled JSON path just returns `NULL`, so the query still runs
