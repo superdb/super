@@ -2,6 +2,7 @@ package expr
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -65,7 +66,13 @@ func TestRegexpMatcher(t *testing.T) {
 }
 
 func TestContainsMatcher(t *testing.T) {
-	checkMatcher(t, newContainsMatcher("bc"), func(s string) bool {
+	checkMatcher(t, NewContainsMatcher("bc"), func(s string) bool {
 		return regexp.MustCompile("bc").MatchString(s)
 	})
+}
+
+func TestLiteralMatchers(t *testing.T) {
+	checkMatcher(t, NewEqualMatcher("abc"), func(s string) bool { return s == "abc" })
+	checkMatcher(t, NewPrefixMatcher("ab"), func(s string) bool { return strings.HasPrefix(s, "ab") })
+	checkMatcher(t, NewSuffixMatcher("bc"), func(s string) bool { return strings.HasSuffix(s, "bc") })
 }

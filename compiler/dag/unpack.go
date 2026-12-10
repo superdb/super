@@ -66,6 +66,7 @@ var unpacker = unpack.New(
 	SlicerOp{},
 	SortOp{},
 	Spread{},
+	StringMatchExpr{},
 	SubqueryExpr{},
 	SwitchOp{},
 	TableMetaScan{},

@@ -122,6 +122,7 @@ func walkEntries(seq dag.Seq, post func(dag.Seq) (dag.Seq, error)) (dag.Seq, err
 // source's pushdown predicate.  This should be called before ParallelizeScan().
 // TBD: we need to do pushdown for search/cut to optimize columnar extraction.
 func (o *Optimizer) Optimize(main *dag.Main) error {
+	rewriteStringMatches(main)
 	for _, m := range main.MaterializedDefs {
 		seq, err := o.optimizeSeq(m.Body)
 		if err != nil {

@@ -171,23 +171,39 @@ func newMetadataPruner(pred dag.Expr) dag.Expr {
 		// Only a match can use the zone map.  A RegexpSearchExpr also
 		// matches strings nested in a value, which its min and max
 		// don't bound.
-		this, ok := e.Expr.(*dag.ThisExpr)
-		if !ok {
-			return nil
+		return metaPrunerPrefix(e.Expr, regexpPrefix(e.Pattern))
+	case *dag.StringMatchExpr:
+		switch e.Op {
+		case "equal":
+			if this, ok := e.Expr.(*dag.ThisExpr); ok {
+				lit := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(e.Literal)}
+				return metadataPrunerPred("==", this, lit)
+			}
+		case "prefix":
+			return metaPrunerPrefix(e.Expr, e.Literal)
 		}
-		prefix := regexpPrefix(e.Pattern)
-		maxPrefix := regexpMaxPrefix(prefix)
-		if prefix == "" || maxPrefix == "" {
-			return nil
-		}
-		min := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(prefix)}
-		max := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(maxPrefix)}
-		return dag.NewBinaryExpr("and",
-			compare("<=", min, zoneMapThis("max", this)),
-			compare(">", max, zoneMapThis("min", this)))
+		return nil
 	default:
 		return nil
 	}
+}
+
+// metaPrunerPrefix returns a pruner for strings at e starting with prefix,
+// or nil if e isn't a field or prefix doesn't bound the strings.
+func metaPrunerPrefix(e dag.Expr, prefix string) dag.Expr {
+	this, ok := e.(*dag.ThisExpr)
+	if !ok {
+		return nil
+	}
+	maxPrefix := regexpMaxPrefix(prefix)
+	if prefix == "" || maxPrefix == "" {
+		return nil
+	}
+	min := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(prefix)}
+	max := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(maxPrefix)}
+	return dag.NewBinaryExpr("and",
+		compare("<=", min, zoneMapThis("max", this)),
+		compare(">", max, zoneMapThis("min", this)))
 }
 
 // regexpPrefix returns the prefix of the provided regular expression (if one
