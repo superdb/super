@@ -15,6 +15,7 @@ import (
 	"github.com/superdb/super/runtime/op/aggregate"
 	samexpr "github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/sbuf"
+	"github.com/superdb/super/sup"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vio"
 )
@@ -540,7 +541,19 @@ func (b *Builder) compileVamAgg(ag *dag.AggExpr) (*expr.Aggregator, error) {
 			return nil, err
 		}
 	}
-	pattern, err := agg.NewPattern(b.sctx(), name, ag.Distinct, ag.Expr != nil)
+	var params []super.Value
+	for _, p := range ag.Params {
+		lit, ok := p.(*dag.PrimitiveExpr)
+		if !ok {
+			return nil, fmt.Errorf("%s: parameter must be a constant", name)
+		}
+		val, err := sup.ParseValue(b.sctx(), lit.Value)
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, val)
+	}
+	pattern, err := agg.NewPattern(b.sctx(), name, ag.Distinct, ag.Expr != nil, params...)
 	if err != nil {
 		return nil, err
 	}

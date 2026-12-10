@@ -84,6 +84,10 @@ func (c *canon) expr(e ast.Expr, parent string) {
 		if e.Expr != nil {
 			c.expr(e.Expr, "")
 		}
+		for _, p := range e.Params {
+			c.write(", ")
+			c.expr(p, "")
+		}
 		c.write(")")
 		if e.Filter != nil {
 			c.write(" filter ")
@@ -1129,7 +1133,7 @@ func isAggFunc(e ast.Expr) *ast.AggregateOp {
 	if !ok {
 		return nil
 	}
-	if _, err := agg.NewPattern(nil, name.Name, false, true); err != nil {
+	if !agg.IsAggFunc(name.Name) {
 		return nil
 	}
 	return &ast.AggregateOp{

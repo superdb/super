@@ -7,6 +7,8 @@ where x==1
 _path=='conn'
 _path=='conn' and id.resp_p==80
 count(), sum(foo)
+aggregate p:=quantile(x, 0.9) filter (x>0) by k
+quantile(x, 0.5) by k
 fork ( count() by _path ) ( count() by addr )
 switch case grep("foo") ( count() by _path ) case field==1 ( count() by addr )
 count() by _path | count() by addr

@@ -1,0 +1,28 @@
+# This exercises the partials path of quantile with a single-row limit and
+# SQL aggregates that differ only in their quantile.
+script: |
+  super -s -c "median(n.ok()) by key with -limit 1 | sort key" in.sup > median.sup
+  super -s -c "select quantile(n, 0.25) as lo, quantile(n, 0.75) as hi from in.sup where n is not null" > sql.sup
+  super -s -c "select quantile(n, 0.25), quantile(n, 0.75) from in.sup where n is not null" > sql-names.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {key:"a",n:1}
+      {key:"a",n:2}
+      {key:"b",n:10}
+      {key:"a",n:4}
+      {key:"a",n:3}
+      {key:"a",n:null}
+
+outputs:
+  - name: median.sup
+    data: |
+      {key:"a",median:2.5}
+      {key:"b",median:10.}
+  - name: sql.sup
+    data: |
+      {lo:2.,hi:4.}
+  - name: sql-names.sup
+    data: |
+      {p25:2.,p75:4.}

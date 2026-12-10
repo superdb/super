@@ -205,7 +205,7 @@ func eqExpr(aexpr, bexpr sem.Expr) bool {
 		return bexpr == nil
 	case *sem.AggFunc:
 		b, ok := bexpr.(*sem.AggFunc)
-		return ok && a.Name == b.Name && a.Distinct == b.Distinct && eqExpr(a.Expr, b.Expr) && eqExpr(a.Filter, b.Filter)
+		return ok && a.Name == b.Name && a.Distinct == b.Distinct && eqExpr(a.Expr, b.Expr) && eqExprs(a.Params, b.Params) && eqExpr(a.Filter, b.Filter)
 	case *sem.AggRef:
 		b, ok := bexpr.(*sem.AggRef)
 		return ok && a.Index == b.Index

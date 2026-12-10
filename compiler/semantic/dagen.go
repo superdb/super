@@ -388,6 +388,7 @@ func (d *dagen) aggExpr(e sem.Expr) dag.Expr {
 		Name:     agg.Name,
 		Distinct: agg.Distinct,
 		Expr:     d.expr(agg.Expr),
+		Params:   d.exprs(agg.Params),
 		Filter:   d.expr(agg.Filter),
 	}
 }

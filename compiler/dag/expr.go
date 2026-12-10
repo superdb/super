@@ -36,6 +36,7 @@ type (
 		Name     string `json:"name"`
 		Distinct bool   `json:"distinct"`
 		Expr     Expr   `json:"expr"`
+		Params   []Expr `json:"params,omitempty"` // constant parameters, e.g., q in quantile(x, q)
 		Filter   Expr   `json:"filter"`
 	}
 	ArrayExpr struct {
