@@ -396,14 +396,26 @@ AggFunc
       }
       return agg, nil
     }
-  / name:AggName __ "(" __ expr:Expr? __ ")" filter:FilterClause? {
+  / name:AggName __ "(" __ expr:Expr params:AggParam* __ ")" filter:FilterClause? {
+      agg := &ast.AggFuncExpr{
+          Kind: "AggFuncExpr",
+          Name: name.(string),
+          Expr: expr.(ast.Expr),
+          Loc: loc(c),
+      }
+      if p := sliceOf[ast.Expr](params); len(p) > 0 {
+        agg.Params = p
+      }
+      if filter != nil {
+        agg.Filter = filter.(ast.Expr)
+      }
+      return agg, nil
+    }
+  / name:AggName __ "(" __ ")" filter:FilterClause? {
       agg := &ast.AggFuncExpr{
           Kind: "AggFuncExpr",
           Name: name.(string),
           Loc: loc(c),
-      }
-      if expr != nil {
-        agg.Expr = expr.(ast.Expr)
       }
       if filter != nil {
         agg.Filter = filter.(ast.Expr)
@@ -421,6 +433,8 @@ AggFunc
       }
       return agg, nil
     }
+
+AggParam = __ "," __ expr:Expr { return expr, nil }
 
 AggName
   = IdentifierName
