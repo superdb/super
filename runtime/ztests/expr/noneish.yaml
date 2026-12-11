@@ -17,3 +17,31 @@ input: |
 
 output: |
   1
+
+---
+
+# A value of a named union type that ?? passes through keeps its named type,
+# while a null or an option member of the union is replaced or unwrapped as
+# for an anonymous union.
+spq: |
+  values this ?? "d"
+  | values {v:this, t:typeof(this)}
+
+input: |
+  type u=int64|string|null
+  type o=int64|option(string)
+  1::u
+  null::u
+  "s"::u
+  some("x")::o
+  none::option(string)::o
+  1::(int64|string)
+
+output: |
+  type u=int64|string|null
+  {v:1::u,t:<u>}
+  {v:"d",t:<string>}
+  {v:"s"::u,t:<u>}
+  {v:"x",t:<string>}
+  {v:"d",t:<string>}
+  {v:1,t:<int64>}
