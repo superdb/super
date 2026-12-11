@@ -89,3 +89,31 @@ func TestContextUnionOfOptionsAndSupers(t *testing.T) {
 		assert.Equal(t, types, u1.Types)
 	}
 }
+
+func TestContextLookupByValueConcurrentNamedRecord(t *testing.T) {
+	src := super.NewContext()
+	named, err := src.LookupTypeNamed("pt", src.MustLookupTypeRecord([]super.Field{
+		super.NewField("a", super.TypeInt64),
+		super.NewField("b", super.TypeString),
+	}))
+	require.NoError(t, err)
+	tv := super.EncodeTypeValue(named)
+	for range 20000 {
+		sctx := super.NewContext()
+		var wg sync.WaitGroup
+		errs := make(chan error, 2)
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := sctx.LookupByValue(tv)
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			require.NoError(t, err)
+		}
+	}
+}
