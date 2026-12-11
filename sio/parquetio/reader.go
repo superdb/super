@@ -317,10 +317,8 @@ func (v *vectorBuilder) build(a arrow.Array, nullable bool) (vector.Any, error) 
 	case arrow.DECIMAL128:
 		typ, ok := v.types[dt]
 		if !ok {
-			d := dt.(arrow.DecimalType)
-			name := fmt.Sprintf("deciaml_%d_%d", d.GetScale(), d.GetPrecision())
 			var err error
-			typ, err = v.sctx.LookupTypeNamed(name, super.TypeFloat64)
+			typ, err = arrowio.DecimalFloat64Type(v.sctx, dt.(arrow.DecimalType))
 			if err != nil {
 				return nil, err
 			}
@@ -331,14 +329,12 @@ func (v *vectorBuilder) build(a arrow.Array, nullable bool) (vector.Any, error) 
 		for i, v := range a.(*array.Decimal128).Values() {
 			values[i] = v.ToFloat64(scale)
 		}
-		out = vector.NewFloat(typ, values)
+		out = vector.NewNamed(typ.(*super.TypeNamed), vector.NewFloat(super.TypeFloat64, values))
 	case arrow.DECIMAL256:
 		typ, ok := v.types[dt]
 		if !ok {
-			d := dt.(arrow.DecimalType)
-			name := fmt.Sprintf("deciaml_%d_%d", d.GetScale(), d.GetPrecision())
 			var err error
-			typ, err = v.sctx.LookupTypeNamed(name, super.TypeFloat64)
+			typ, err = arrowio.DecimalFloat64Type(v.sctx, dt.(arrow.DecimalType))
 			if err != nil {
 				return nil, err
 			}
@@ -349,7 +345,7 @@ func (v *vectorBuilder) build(a arrow.Array, nullable bool) (vector.Any, error) 
 		for i, v := range a.(*array.Decimal256).Values() {
 			values[i] = v.ToFloat64(scale)
 		}
-		out = vector.NewFloat(typ, values)
+		out = vector.NewNamed(typ.(*super.TypeNamed), vector.NewFloat(super.TypeFloat64, values))
 	case arrow.LIST:
 		arr := a.(*array.List)
 		nullable := dt.(*arrow.ListType).ElemField().Nullable
