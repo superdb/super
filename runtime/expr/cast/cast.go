@@ -4,6 +4,7 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/sup"
 	"github.com/superdb/super/vector"
+	"slices"
 )
 
 func To(sctx *super.Context, vec vector.Any, typ super.Type) vector.Any {
@@ -12,6 +13,9 @@ func To(sctx *super.Context, vec vector.Any, typ super.Type) vector.Any {
 	}
 	switch vec.Kind() {
 	case vector.KindNull:
+		if typ == super.TypeNull {
+			return vec
+		}
 		return vector.NewUnionOfOne(sctx.Nullable(typ), vector.NewNull(vec.Len()))
 	case vector.KindMissing:
 		if typ == super.TypeMissing {
@@ -117,11 +121,33 @@ func castNamed(sctx *super.Context, vec vector.Any, named *super.TypeNamed) vect
 	}
 	return vector.Apply(vector.ApplyNone, func(vecs ...vector.Any) vector.Any {
 		vec := vecs[0]
-		if vec.Kind() == vector.KindError {
-			return vec
+		if vec.Kind() == vector.KindNull && !admitsNull(named.Type) {
+			// As for a type that isn't named, a null cast to named
+			// type T is a null of T|null.  (Wrapping the cast of null
+			// to T's underlying type, which is a union with null,
+			// would mistype it as T.)
+			return vector.NewUnionOfOne(sctx.Nullable(named), vec)
 		}
-		return vector.NewNamed(named, vec)
-	}, To(sctx, vec, named.Type))
+		return vector.Apply(vector.ApplyNone, func(vecs ...vector.Any) vector.Any {
+			vec := vecs[0]
+			if vec.Kind() == vector.KindError {
+				return vec
+			}
+			return vector.NewNamed(named, vec)
+		}, To(sctx, vec, named.Type))
+	}, vec)
+}
+
+// admitsNull returns true if a null is a value of typ, i.e., typ's underlying
+// type is null or a union with null.
+func admitsNull(typ super.Type) bool {
+	switch t := super.TypeUnder(typ).(type) {
+	case *super.TypeOfNull:
+		return true
+	case *super.TypeUnion:
+		return slices.Contains(t.Types, super.Type(super.TypeNull))
+	}
+	return false
 }
 
 func errCastFailed(sctx *super.Context, vec vector.Any, typ super.Type, msgSuffix string) vector.Any {
