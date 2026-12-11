@@ -23,7 +23,7 @@ outputs:
       | fork
         (
           values {id:1,team:"badgers"}
-          | where this!.team=="badgers"
+          | where "badgers"==this!.team
         )
         (
           values {id:1,team_id:1,player:"blake",position:"P"}
@@ -43,7 +43,7 @@ outputs:
             )
             (
               values {a2:1}
-              | where this!.a2==1 or this!.a2==2
+              | where 1==this!.a2 or this!.a2==2
             )
           | cross join as {left,right}
         )
