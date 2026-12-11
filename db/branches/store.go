@@ -62,7 +62,7 @@ func (s *Store) LookupByName(ctx context.Context, name string) (*Config, error) 
 }
 
 func (s *Store) Add(ctx context.Context, config *Config) error {
-	return s.store.Insert(ctx, config)
+	return s.store.Insert(ctx, config, nil)
 }
 
 func (s *Store) Update(ctx context.Context, config *Config, c journal.Constraint) error {

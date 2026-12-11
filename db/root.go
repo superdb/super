@@ -324,15 +324,21 @@ func (r *Root) openTable(ctx context.Context, config *tables.Config) (*Table, er
 }
 
 func (r *Root) RenameTable(ctx context.Context, id uuid.UUID, newName string) error {
+	if err := tables.ValidateName(newName); err != nil {
+		return err
+	}
 	return r.tables.Rename(ctx, id, newName)
 }
 
+// CreateTable checks for an existing table before validating name so that a
+// table whose name predates tables.ValidateName still exists for "if not
+// exists" callers.
 func (r *Root) CreateTable(ctx context.Context, name string, sortKeys order.SortKeys, objectCap, frameCap uint64, typ super.Type, sql bool) (*Table, error) {
-	if name == "HEAD" {
-		return nil, fmt.Errorf("table cannot be named %q", name)
-	}
 	if r.tables.LookupByName(ctx, name) != nil {
 		return nil, fmt.Errorf("%s: %w", name, tables.ErrExists)
+	}
+	if err := tables.ValidateName(name); err != nil {
+		return nil, err
 	}
 	if objectCap == 0 {
 		objectCap = data.DefaultObjectCap

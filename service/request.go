@@ -325,6 +325,10 @@ func errorResponse(e error) (status int, ae *api.Error) {
 	switch {
 	case errors.Is(e, branches.ErrExists) || errors.Is(e, tables.ErrExists):
 		ze.Kind = srverr.Conflict
+	// A folder conflict is not a Conflict because the client turns a 409 on
+	// table creation into client.ErrTableExists.
+	case errors.Is(e, tables.ErrInvalidName) || errors.Is(e, tables.ErrFolderConflict):
+		ze.Kind = srverr.Invalid
 	case errors.Is(e, branches.ErrNotFound) || errors.Is(e, commits.ErrNotFound) ||
 		errors.Is(e, tables.ErrNotFound) || errors.Is(e, fs.ErrNotExist):
 		ze.Kind = srverr.NotFound

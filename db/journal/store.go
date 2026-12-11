@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -312,22 +314,37 @@ func (s *Store) Lookup(ctx context.Context, key string) (Entry, error) {
 	return val, nil
 }
 
-func (s *Store) Insert(ctx context.Context, e Entry) error {
+// A Check examines all entries in the store before a change is committed.
+// If it returns an error, the change is not committed.  A Check runs against
+// the same state the change is committed against, so it is atomic with the
+// change.
+type Check func(iter.Seq[Entry]) error
+
+// Insert runs check, if not nil, after checking for ErrKeyExists.
+func (s *Store) Insert(ctx context.Context, e Entry, check Check) error {
 	return s.commit(ctx, func() error {
 		if _, ok := s.table[e.Key()]; ok {
 			return ErrKeyExists
+		}
+		if check != nil {
+			return check(maps.Values(s.table))
 		}
 		return nil
 	}, &Add{e})
 }
 
-func (s *Store) Move(ctx context.Context, oldKey string, newEntry Entry) error {
+// Move runs check, if not nil, after checking for ErrNoSuchKey and
+// ErrKeyExists.
+func (s *Store) Move(ctx context.Context, oldKey string, newEntry Entry, check Check) error {
 	return s.commit(ctx, func() error {
 		if _, ok := s.table[oldKey]; !ok {
 			return ErrNoSuchKey
 		}
 		if _, ok := s.table[newEntry.Key()]; ok {
 			return ErrKeyExists
+		}
+		if check != nil {
+			return check(maps.Values(s.table))
 		}
 		return nil
 	}, &Delete{oldKey}, &Add{newEntry})

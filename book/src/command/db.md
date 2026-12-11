@@ -54,6 +54,36 @@ commit point provides a completely
 consistent view of an arbitrary amount of committed data
 at a specific point in time.
 
+### Folders
+
+Tables may be organized into _folders_ by giving them hierarchical,
+`/`-separated names, e.g., `netflow/events` is the table `events` in the
+folder `netflow`, and `demos/sales/q1` is the table `q1` in the folder
+`sales`, which is in the folder `demos`.
+
+A folder is not created or deleted on its own.  It exists only while a table
+is in it: creating `netflow/events` creates the folder `netflow`, and dropping
+the last table in `netflow` removes it.
+
+A table name, whether given on [create](#super-db-create) or
+[rename](#super-db-rename), must follow these rules:
+* it is not empty and is not `HEAD`,
+* it does not begin or end with `/`,
+* it does not contain an empty segment (i.e., `//`), and
+* it does not contain a `.` or `..` segment.
+
+A table and a folder may not share a name, so, for example, the tables
+`netflow` and `netflow/events` cannot both exist.  A table may be renamed into a
+folder named after itself, e.g., `netflow` may be renamed to `netflow/events`.
+
+Tables created before these rules existed keep their names and keep working.
+The rules apply only when a table is created or renamed.
+
+[ls](#super-db-ls) lists the tables in a folder, [drop](#super-db-drop) `-r`
+drops them, and the [from](../super-sql/operators/from.md) operator queries
+them, e.g., `from netflow/events` or, with a glob, `from netflow/*` for every
+table in `netflow` and in the folders beneath it.
+
 ### Database Connection
 
 `super db` may run queries directly on the storage layer or via a service endpoint.
@@ -347,7 +377,9 @@ super db create [-orderby key[:asc|:desc][,key[:asc|:desc]...]] [-type type] <na
 * [Output](options.md#output)
 
 The `create` command creates a new data table with the given name,
-which may be any valid UTF-8 string.
+which may be any valid UTF-8 string that follows the
+[name rules](#folders).  A name with `/` creates the table in a
+[folder](#folders), e.g., `super db create netflow/events`.
 
 The `-orderby` option indicates the [sort key](#sort-key) that is used to sort
 the data in the table, which may be in ascending or descending order.
@@ -423,8 +455,11 @@ It also clears HEAD.
 
 ```
 super db drop [options] <name>|<id>
+super db drop [options] -r <folder>
+super db drop [options] <folder>/
 ```
 * `-f` do not prompt for confirmation
+* `-r` delete all tables in a folder
 * [Global](options.md#global)
 * [Database](options.md#database)
 * [Output](options.md#output)
@@ -432,9 +467,16 @@ super db drop [options] <name>|<id>
 The `drop` command deletes a table and all of its constituent data,
 as does the [DROP TABLE](../super-sql/statements/drop-table.md) statement.
 
+With `-r` or a name ending in `/`, `drop` deletes every table in the
+[folder](#folders) and in the folders beneath it, printing
+`table deleted: <name>` for each one unless `-q` is given.
+Tables are deleted one at a time, so if an error stops `drop` partway, the
+tables already deleted stay deleted.  Dropping a folder without `-r` or a
+trailing `/` is an error.
+
 **DANGER ZONE.**  You must confirm that you want to delete
-the table to proceed.  The `-f` option can be used to force the deletion
-without confirmation.
+the table or the folder's tables to proceed.  The `-f` option can be used to
+force the deletion without confirmation.
 
 ### super db init
 
@@ -604,19 +646,28 @@ and are also available in the SuperDB API for automation.
 ### super db ls
 
 ```
-super db ls [options] [table]
+super db ls [options] [table|folder]
 ```
 * [Global](options.md#global)
 * [Database](options.md#database)
 * [Output](options.md#output)
 
-The `ls` command lists tables in a database or branches in a table.
+The `ls` command lists tables in a database or a folder or branches in a table.
 
 By default, all tables in the database are listed along with each table's unique ID
 and [sort key](#sort-key)
 
 If a table name or table ID is given, then the table's branches are listed along
 with the ID of their commit object, which points at the tip of each branch.
+
+If a [folder](#folders) is given, i.e., a name that ends with `/` or that is
+not a table but has tables beneath it, then the tables in the folder and in
+the folders beneath it are listed, sorted by name, in the same format as all
+tables, e.g.,
+```
+super db ls netflow
+```
+lists `netflow/events` and `netflow/sub/flows` but not `netflow2/events`.
 
 ### super db manage
 
@@ -833,6 +884,9 @@ super db rename <existing> <new-name>
 
 The `rename` command assigns a new name `<new-name>` to an existing
 table `<existing>`, which may be referenced by its ID or its previous name.
+The new name must follow the [name rules](#folders), and renaming a table
+may move it into or out of a [folder](#folders), e.g.,
+`super db rename events netflow/events`.
 
 ### super db revert
 

@@ -26,5 +26,5 @@ outputs:
     data: |
       ===
       ===
-      "p3": table not found
+      p3: table not found
       Post "http://127.0.0.1:1/query?ctrl=T": dial tcp 127.0.0.1:1: connect: connection refused
