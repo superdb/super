@@ -28,3 +28,16 @@ output: |
   []
   [1,2]
   []
+
+---
+
+# An array or set literal with no elements, e.g., when every spread is of a
+# non-list, has type [none] or set[none] as [] and set[] do.
+spq: values typeof([...a,...b]), typeof(set[...a,...b])
+
+input: |
+  {a:"foo",b:"bar"}
+
+output: |
+  <[none]>
+  <set[none]>

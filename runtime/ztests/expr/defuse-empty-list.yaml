@@ -1,0 +1,45 @@
+# An empty list of fused values has no element types to defuse to, so it
+# defuses to an empty list of type none, as an empty array literal is, and
+# spreading it adds no elements or element types to an array.  Defusing a
+# batch of lists, some empty, must also give consistent lists, which BSUP
+# writes and reads back intact.  Spreading any empty list of type none
+# likewise adds no element type.
+script: |
+  super -s -c 'values typeof(a[:0]), typeof([...a[:0]])' in.json
+  echo ===
+  super -s -c 'values [{r:0}, ...b[:i]]' in.json
+  echo ===
+  super -f bsup -c 'values {x:[{z:0}, ...a[:i]]}' in.json > out.bsup
+  super -s -c 'values {x, t:typeof(x)}' out.bsup
+  super -s -c 'unnest x | count()' out.bsup
+  echo ===
+  super -s -c 'values typeof([1, ...[]]), typeof(set[1, ...set[]])'
+
+inputs:
+  - name: in.json
+    data: |
+      {"a":[1,"s"],"b":[{"r":1},{"r":2,"t":1}],"i":0}
+      {"a":[1,"s"],"b":[{"r":1},{"r":2,"t":1}],"i":1}
+      {"a":[1,"s"],"b":[{"r":1},{"r":2,"t":1}],"i":2}
+
+outputs:
+  - name: stdout
+    data: |
+      <[none]>
+      <[none]>
+      <[none]>
+      <[none]>
+      <[none]>
+      <[none]>
+      ===
+      [{r:0}]
+      [{r:0},{r:1}]
+      [{r:0},{r:1},{r:2,t:1}]
+      ===
+      {x:[{z:0}],t:<[{z:int64}]>}
+      {x:[{z:0},1],t:<[int64|{z:int64}]>}
+      {x:[{z:0},1,"s"],t:<[int64|string|{z:int64}]>}
+      6
+      ===
+      <[int64]>
+      <set[int64]>
