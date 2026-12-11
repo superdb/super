@@ -396,6 +396,17 @@ func (t *Table) NewReader(ctx context.Context, sctx *super.Context, object *data
 	}, nil
 }
 
+// OpenObject returns a reader of the BSUP data of object, which the caller
+// must close.
+func (t *Table) OpenObject(ctx context.Context, object *data.Object) (storage.Reader, error) {
+	uri := object.URI(t.DataPath)
+	r, err := t.engine.Get(ctx, uri)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", uri, err)
+	}
+	return r, nil
+}
+
 func DataPath(tablePath *storage.URI) *storage.URI {
 	return tablePath.JoinPath(DataTag)
 }

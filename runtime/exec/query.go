@@ -28,5 +28,10 @@ func (q *Query) Pull(done bool) (vector.Any, error) {
 	if done {
 		q.rctx.Cancel()
 	}
-	return q.Puller.Pull(done)
+	vec, err := q.Puller.Pull(done)
+	if vec == nil && err == nil && !done {
+		// The query is done so write any changes it hasn't written.
+		err = q.rctx.Flush()
+	}
+	return vec, err
 }

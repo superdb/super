@@ -1,6 +1,8 @@
 package optimizer
 
 import (
+	"reflect"
+
 	"github.com/superdb/super/compiler/dag"
 	"github.com/superdb/super/compiler/optimizer/demand"
 )
@@ -40,7 +42,7 @@ func removeDeadFieldsFromExpr(e dag.Expr, downstream demand.Demand) (dag.Expr, b
 	for _, elem := range rec.Elems {
 		if f, ok := elem.(*dag.Field); ok {
 			d := demand.GetKey(downstream, f.Name)
-			if demand.IsNone(d) {
+			if demand.IsNone(d) && !hasPut(f.Value) {
 				changed = true
 				continue
 			}
@@ -55,4 +57,17 @@ func removeDeadFieldsFromExpr(e dag.Expr, downstream demand.Demand) (dag.Expr, b
 		return e, false
 	}
 	return &dag.RecordExpr{Kind: "RecordExpr", Elems: elems}, true
+}
+
+// hasPut returns true if e calls put, whose side effect (changing a table)
+// must happen whether or not its value is needed.
+func hasPut(e dag.Expr) bool {
+	var found bool
+	dag.WalkT(reflect.ValueOf(&e), func(call *dag.CallExpr) *dag.CallExpr {
+		if call.Tag == "put" {
+			found = true
+		}
+		return call
+	})
+	return found
 }

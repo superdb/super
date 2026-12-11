@@ -24,6 +24,8 @@ func newKey(typ super.Type) key {
 	switch typ := typ.(type) {
 	case *super.TypeNamed:
 		return newNamedKey(typ)
+	case *super.TypeRef:
+		return newRefKey(typ)
 	case *super.TypeOfInt8, *super.TypeOfInt16, *super.TypeOfInt32, *super.TypeOfInt64,
 		*super.TypeOfDuration, *super.TypeOfTimestamp:
 		return newIntKey(typ)

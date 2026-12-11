@@ -8,6 +8,8 @@ func TypeLength(typ super.Type) int {
 	switch typ := typ.(type) {
 	case *super.TypeNamed:
 		return TypeLength(typ.Type)
+	case *super.TypeRef:
+		return TypeLength(typ.Type)
 	case *super.TypeRecord:
 		return len(typ.Fields)
 	case *super.TypeUnion:

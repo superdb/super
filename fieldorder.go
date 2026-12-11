@@ -93,11 +93,11 @@ func (o *fieldOrderer) vote(super, sub Type) {
 		}
 		// A union of the supertype has at most one unnamed type of each
 		// complex kind, into which sub was fused.
-		if sub.Kind() == PrimitiveKind || IsTypeNamed(sub) {
+		if sub.Kind() == PrimitiveKind || IsTypeNamed(sub) || IsTypeRef(sub) {
 			return
 		}
 		for _, t := range super.Types {
-			if t.Kind() == sub.Kind() && !IsTypeNamed(t) {
+			if t.Kind() == sub.Kind() && !IsTypeNamed(t) && !IsTypeRef(t) {
 				o.vote(t, sub)
 				return
 			}

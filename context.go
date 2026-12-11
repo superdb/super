@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
+	"uuid"
 
 	"github.com/superdb/super/scode"
 )
@@ -621,6 +622,8 @@ func (c *Context) AnyToSuper(typ Type) Type {
 		return c.LookupTypeError(c.AnyToSuper(typ.Type))
 	case *TypeOption:
 		return c.LookupTypeOption(c.AnyToSuper(typ.Type))
+	case *TypeRef:
+		return c.LookupTypeRef(typ.Table, c.AnyToSuper(typ.Type))
 	case *TypeSuper:
 		inner := c.AnyToSuper(typ.Type)
 		if IsSuperAll(inner) {
@@ -652,6 +655,8 @@ func HasAny(typ Type) bool {
 		return HasAny(typ.Type)
 	case *TypeOption:
 		return HasAny(typ.Type)
+	case *TypeRef:
+		return HasAny(typ.Type)
 	case *TypeSuper:
 		return HasAny(typ.Type)
 	}
@@ -674,6 +679,25 @@ func (c *Context) LookupTypeOption(inner Type) *TypeOption {
 		return typ.(*TypeOption)
 	}
 	typ := NewTypeOption(int(id), inner)
+	c.byID[id] = typ
+	return typ
+}
+
+// LookupTypeRef returns the type of refs to the rows of the table with ID
+// table, whose primary key has type key.
+func (c *Context) LookupTypeRef(table uuid.UUID, key Type) *TypeRef {
+	c.mu.Lock()
+	keyID, ok := c.localID(key)
+	if !ok {
+		c.mu.Unlock()
+		return c.LookupTypeRef(table, c.mustTranslate(key))
+	}
+	defer c.mu.Unlock()
+	id := c.typedefs.BindTypeRef(table, keyID)
+	if typ, ok := c.byID[id]; ok {
+		return typ.(*TypeRef)
+	}
+	typ := NewTypeRef(int(id), table, key)
 	c.byID[id] = typ
 	return typ
 }
@@ -935,6 +959,16 @@ func (c *Context) DecodeTypeValue(tv []byte) (Type, []byte) {
 			return nil, nil
 		}
 		return typ, tv
+	case TypeValueRef:
+		if len(tv) < len(uuid.UUID{}) {
+			return nil, nil
+		}
+		table := uuid.UUID(tv[:len(uuid.UUID{})])
+		key, tv := c.DecodeTypeValue(tv[len(uuid.UUID{}):])
+		if tv == nil {
+			return nil, nil
+		}
+		return c.LookupTypeRef(table, key), tv
 	default:
 		typ, err := LookupPrimitiveByID(int(id))
 		if err != nil {
@@ -1116,6 +1150,7 @@ const (
 	TypeDefSuper   = 8
 	TypeDefOption  = 9
 	TypeDefDecimal = 10
+	TypeDefRef     = 11
 )
 
 // Different modes for named types:
@@ -1330,6 +1365,15 @@ func (t *TypeDefsBuilder) BindTypeWrapped(typedef int, inner uint32) uint32 {
 	return t.Lookup(at)
 }
 
+// BindTypeRef returns the ID of the ref type for the table with ID table
+// whose key type has ID key.
+func (t *TypeDefsBuilder) BindTypeRef(table uuid.UUID, key uint32) uint32 {
+	at := t.begin(TypeDefRef)
+	t.bytes = append(t.bytes, table[:]...)
+	t.appendUvarint(uint64(key))
+	return t.Lookup(at)
+}
+
 func (t *TypeDefsBuilder) BindTypeMap(keyID, valID uint32) uint32 {
 	at := t.begin(TypeDefMap)
 	t.appendUvarint(uint64(keyID))
@@ -1487,6 +1531,8 @@ func (t *TypeDefsEncoder) LookupType(typ Type) uint32 {
 		id = t.BindTypeWrapped(TypeDefSuper, t.LookupType(typ.Type))
 	case *TypeOption:
 		id = t.BindTypeWrapped(TypeDefOption, t.LookupType(typ.Type))
+	case *TypeRef:
+		id = t.BindTypeRef(typ.Table, t.LookupType(typ.Type))
 	default:
 		panic(typ)
 	}
@@ -1607,6 +1653,12 @@ func (t *TypeDefs) loops(id uint32, scoreboard map[string]comp) bool {
 		}
 	case TypeDefArray, TypeDefSet, TypeDefError, TypeDefSuper, TypeDefOption:
 		_, ok = child(b)
+		return ok
+	case TypeDefRef:
+		if len(b) < len(uuid.UUID{}) {
+			return false
+		}
+		_, ok = child(b[len(uuid.UUID{}):])
 		return ok
 	case TypeDefMap:
 		if b, ok = child(b); !ok {
@@ -2024,6 +2076,20 @@ func (t *TypeDefsMapper) lookupType(id uint32) Type {
 			return nil
 		}
 		return t.sctx.LookupTypeOption(inner)
+	case TypeDefRef:
+		if len(b) < len(uuid.UUID{}) {
+			return nil
+		}
+		table := uuid.UUID(b[:len(uuid.UUID{})])
+		cid, b := DecodeID(b[len(uuid.UUID{}):])
+		if b == nil {
+			return nil
+		}
+		key := child(cid)
+		if key == nil {
+			return nil
+		}
+		return t.sctx.LookupTypeRef(table, key)
 	default:
 		// Malformed typedef.
 		return nil
@@ -2173,6 +2239,17 @@ func (t *TypeDefsMerger) LookupID(extID uint32) uint32 {
 		id = t.lookupChild(id, extID)
 		at = len(t.bytes)
 		t.bytes = append(t.bytes, TypeDefOption)
+		t.bytes = binary.AppendUvarint(t.bytes, uint64(id))
+	case TypeDefRef:
+		if len(bytes) < len(uuid.UUID{}) {
+			panic(extID)
+		}
+		table := bytes[:len(uuid.UUID{})]
+		id, bytes = MustDecodeID(bytes[len(uuid.UUID{}):])
+		id = t.lookupChild(id, extID)
+		at = len(t.bytes)
+		t.bytes = append(t.bytes, TypeDefRef)
+		t.bytes = append(t.bytes, table...)
 		t.bytes = binary.AppendUvarint(t.bytes, uint64(id))
 	case TypeDefDecimal:
 		var precision, scale int

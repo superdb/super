@@ -14,6 +14,7 @@ import (
 	"github.com/superdb/super/db"
 	"github.com/superdb/super/dbid"
 	"github.com/superdb/super/order"
+	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/pkg/storage"
 	"github.com/superdb/super/sio/anyio"
 	"github.com/superdb/super/vector"
@@ -101,6 +102,24 @@ func (e *Environment) TableType(ctx context.Context, sctx *super.Context, tableI
 		return nil, nil
 	}
 	return e.db.TableType(ctx, sctx, tableID, commit)
+}
+
+// TableKey returns the path of the primary key (i.e., the primary sort key) of
+// the table with ID id and false if the table has none or no database is
+// attached.
+func (e *Environment) TableKey(ctx context.Context, id uuid.UUID) (field.Path, bool) {
+	if e.db == nil {
+		return nil, false
+	}
+	table, err := e.db.OpenTable(ctx, id)
+	if err != nil {
+		return nil, false
+	}
+	sortKey, ok := table.SortKeys.Primary()
+	if !ok {
+		return nil, false
+	}
+	return sortKey.Path, true
 }
 
 func (e *Environment) SortKeys(ctx context.Context, src dag.Op) order.SortKeys {

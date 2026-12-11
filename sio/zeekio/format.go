@@ -26,6 +26,8 @@ func formatAny(val super.Value, inContainer bool) string {
 		return formatArray(t, val.Bytes())
 	case *super.TypeNamed:
 		return formatAny(super.NewValue(t.Type, val.Bytes()), inContainer)
+	case *super.TypeRef:
+		return formatAny(super.NewValue(t.Type, val.Bytes()), inContainer)
 	case *super.TypeOfBool:
 		if val.Bool() {
 			return "T"

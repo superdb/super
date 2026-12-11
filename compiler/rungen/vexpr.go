@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"uuid"
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/dag"
+	"github.com/superdb/super/db"
+	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/runtime/expr"
 	"github.com/superdb/super/runtime/expr/function"
 	"github.com/superdb/super/runtime/op"
@@ -216,6 +220,17 @@ func (b *Builder) compileVamExprs(in []dag.Expr) ([]expr.Evaluator, error) {
 }
 
 func (b *Builder) compileVamCall(call *dag.CallExpr) (expr.Evaluator, error) {
+	if call.Tag == "get" || call.Tag == "put" || call.Tag == "deref" {
+		if _, ok := b.funcs[call.Tag]; !ok {
+			switch call.Tag {
+			case "get":
+				return b.compileVamGet(call)
+			case "put":
+				return b.compileVamPut(call)
+			}
+			return b.compileVamDeref(call)
+		}
+	}
 	var fn expr.Function
 	if f, ok := b.funcs[call.Tag]; ok {
 		var err error
@@ -247,6 +262,165 @@ func (b *Builder) compileVamCall(call *dag.CallExpr) (expr.Evaluator, error) {
 		exprs = slices.Insert(exprs, 0, expr.NewDottedExpr(b.sctx(), nil))
 	}
 	return expr.NewCall(b.rctx.Sctx, fn, exprs), nil
+}
+
+// compileVamGet compiles get(<table ID>, <ref>, <commit ID>, key), which the
+// semantic pass produces for get(table, key), where ref is the branch or
+// commit the table argument names and commit is the commit it reads.
+func (b *Builder) compileVamGet(call *dag.CallExpr) (expr.Evaluator, error) {
+	tbl, err := b.compileTableArgs("get", call)
+	if err != nil {
+		return nil, err
+	}
+	key, err := b.compileVamExpr(call.Args[3])
+	if err != nil {
+		return nil, err
+	}
+	b.tablesMu.Lock()
+	defer b.tablesMu.Unlock()
+	return op.NewGet(b.sctx(), b.lookup(tbl), key), nil
+}
+
+// compileVamPut compiles put(<table ID>, <branch>, <commit ID>, row), which
+// the semantic pass produces for put(table, row), where commit is the head of
+// branch at compile time.
+func (b *Builder) compileVamPut(call *dag.CallExpr) (expr.Evaluator, error) {
+	tbl, err := b.compileTableArgs("put", call)
+	if err != nil {
+		return nil, err
+	}
+	row, err := b.compileVamExpr(call.Args[3])
+	if err != nil {
+		return nil, err
+	}
+	b.tablesMu.Lock()
+	defer b.tablesMu.Unlock()
+	if b.putters == nil {
+		b.putters = make(map[string]*op.Putter)
+	}
+	id := tbl.table.ID.String() + "@" + tbl.ref
+	putter, ok := b.putters[id]
+	if !ok {
+		// The putter checks for keys with the lookup of its branch,
+		// which it puts its rows into, as it does any other lookup of
+		// the branch (see lookup).
+		putter = op.NewPutter(b.rctx, tbl.table, tbl.ref, tbl.keyPath)
+		b.putters[id] = putter
+		for lid, lookup := range b.lookups {
+			if strings.HasPrefix(lid, id+"@") {
+				putter.AddLookup(lookup)
+			}
+		}
+		putter.SetCheck(b.lookup(tbl))
+	}
+	return op.NewPut(b.sctx(), putter, row), nil
+}
+
+// compileVamDeref compiles deref(ref), which resolves refs to a table with
+// the query's lookup of the table's main branch (see derefLookup).
+func (b *Builder) compileVamDeref(call *dag.CallExpr) (expr.Evaluator, error) {
+	if len(call.Args) != 1 {
+		return nil, errors.New("internal error: deref requires one argument")
+	}
+	arg, err := b.compileVamExpr(call.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	return op.NewDeref(b.sctx(), b.derefLookup, arg), nil
+}
+
+// derefLookup returns the lookup deref uses for the table with ID id: the
+// query's lookup of the table's main branch, which is created with the head
+// of main when it's first needed if the query has none.  Since a putter puts
+// its rows into the lookups of its branch, a ref returned by put resolves to
+// its row in the same query.
+func (b *Builder) derefLookup(id uuid.UUID) (*op.Lookup, error) {
+	if b.env == nil || b.env.DB() == nil {
+		return nil, errors.New("no database attached")
+	}
+	b.tablesMu.Lock()
+	defer b.tablesMu.Unlock()
+	prefix := id.String() + "@main@"
+	for lid, lookup := range b.lookups {
+		if strings.HasPrefix(lid, prefix) {
+			return lookup, nil
+		}
+	}
+	table, err := b.lookupTable(id)
+	if err != nil {
+		return nil, err
+	}
+	sortKey, ok := table.SortKeys.Primary()
+	if !ok {
+		return nil, fmt.Errorf("table %q has no primary key", table.Name)
+	}
+	commit, err := b.env.DB().CommitObject(b.rctx.Context, id, "main")
+	if err != nil {
+		return nil, err
+	}
+	return b.lookup(&tableArgs{table: table, ref: "main", commit: commit, keyPath: sortKey.Path}), nil
+}
+
+// tableArgs is the table, ref, and commit of a call of get or put.
+type tableArgs struct {
+	table   *db.Table
+	ref     string
+	commit  uuid.UUID
+	keyPath field.Path
+}
+
+func (b *Builder) compileTableArgs(fn string, call *dag.CallExpr) (*tableArgs, error) {
+	if len(call.Args) != 4 {
+		return nil, fmt.Errorf("internal error: %s requires table, ref, commit, and value arguments", fn)
+	}
+	var vals [3]string
+	for k := range vals {
+		val, err := b.evalAtCompileTime(call.Args[k])
+		if err != nil {
+			return nil, err
+		}
+		if !val.IsString() {
+			return nil, fmt.Errorf("internal error: %s table arguments must be strings", fn)
+		}
+		vals[k] = val.AsString()
+	}
+	tableID, err := uuid.Parse(vals[0])
+	if err != nil {
+		return nil, err
+	}
+	commit, err := uuid.Parse(vals[2])
+	if err != nil {
+		return nil, err
+	}
+	table, err := b.lookupTable(tableID)
+	if err != nil {
+		return nil, err
+	}
+	sortKey, ok := table.SortKeys.Primary()
+	if !ok {
+		return nil, fmt.Errorf("%s: table %q has no primary key (create it with a sort key)", fn, table.Name)
+	}
+	return &tableArgs{table: table, ref: vals[1], commit: commit, keyPath: sortKey.Path}, nil
+}
+
+// lookup returns the query's lookup of tbl, creating it if needed.  A
+// lookup is shared by all of a query's calls of get and put on the same
+// table, ref, and commit so they share its cache, and a putter puts its rows
+// into the lookups of its table and branch.  b.tablesMu must be held.
+func (b *Builder) lookup(tbl *tableArgs) *op.Lookup {
+	if b.lookups == nil {
+		b.lookups = make(map[string]*op.Lookup)
+	}
+	id := tbl.table.ID.String() + "@" + tbl.ref + "@" + tbl.commit.String()
+	lookup, ok := b.lookups[id]
+	if !ok {
+		lookup = op.NewLookup(b.rctx.Context, b.sctx(), tbl.table, tbl.commit, tbl.keyPath)
+		b.lookups[id] = lookup
+		if putter, ok := b.putters[tbl.table.ID.String()+"@"+tbl.ref]; ok {
+			putter.AddLookup(lookup)
+		}
+	}
+	return lookup
 }
 
 func (b *Builder) compileVamUDFCall(tag string, f *dag.FuncDef) (expr.Function, error) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"unicode"
+	"uuid"
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/ast"
@@ -84,6 +85,11 @@ func (p *Parser) matchTypeName() (ast.Type, error) {
 	}
 	if name == "option" {
 		return p.matchTypeOptionBody()
+	}
+	if name == "ref" {
+		if typ, err := p.matchTypeTableRefBody(); typ != nil || err != nil {
+			return typ, err
+		}
 	}
 	if name == "enum" {
 		return p.matchTypeEnumBody()
@@ -496,6 +502,57 @@ func (p *Parser) matchTypeSuperBody() (*ast.TypeSuper, error) {
 		Type: typ,
 	}
 	return v, nil
+}
+
+// matchTypeTableRefBody matches the body of a ref type, i.e.,
+// (<table-id>,<key-type>), after the name "ref".  If the body doesn't start
+// with a table ID, it returns nil so "ref" is parsed as a type name.
+func (p *Parser) matchTypeTableRefBody() (ast.Type, error) {
+	l := p.lexer
+	if err := l.skipSpace(); err != nil {
+		return nil, err
+	}
+	// A UUID is 36 characters.
+	const uuidLen = 36
+	s, err := l.peek(1 + uuidLen)
+	if err != nil && len(s) < 1+uuidLen {
+		return nil, nil
+	}
+	if s[0] != '(' {
+		return nil, nil
+	}
+	if _, err := uuid.Parse(s[1:]); err != nil {
+		return nil, nil
+	}
+	if err := l.skip(1 + uuidLen); err != nil {
+		return nil, err
+	}
+	ok, err := l.match(',')
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, p.errorf("no comma after table ID in ref type")
+	}
+	typ, err := p.matchType()
+	if err != nil {
+		return nil, err
+	}
+	if typ == nil {
+		return nil, p.errorf("no key type in ref type")
+	}
+	ok, err = l.match(')')
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, p.errorf("mismatched parentheses while parsing ref type")
+	}
+	return &ast.TypeTableRef{
+		Kind:  "TypeTableRef",
+		Table: s[1:],
+		Type:  typ,
+	}, nil
 }
 
 func (p *Parser) matchTypeOptionBody() (*ast.TypeOption, error) {

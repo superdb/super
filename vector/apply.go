@@ -125,6 +125,8 @@ func zippable(vec Any, d *Dynamic) bool {
 		return zippable(vec.Vals, d)
 	case *Named:
 		return zippable(vec.Any, d)
+	case *Ref:
+		return zippable(vec.Any, d)
 	case *Option:
 		if _, ok := vec.Any.(*Dynamic); ok {
 			return false
@@ -158,6 +160,8 @@ func zip(vec Any, d *Dynamic, i int) Any {
 		return &Error{vec.Typ, zip(vec.Vals, d, i)}
 	case *Named:
 		return &Named{vec.Typ, zip(vec.Any, d, i)}
+	case *Ref:
+		return &Ref{vec.Typ, zip(vec.Any, d, i)}
 	case *Option:
 		return &Option{Typ: vec.Typ, Any: zip(vec.Any, d, i)}
 	default:

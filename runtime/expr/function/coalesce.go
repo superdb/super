@@ -73,6 +73,8 @@ func containsNullOrError(vec vector.Any) bool {
 		return true
 	case *vector.Named:
 		return containsNullOrError(vec.Any)
+	case *vector.Ref:
+		return containsNullOrError(vec.Any)
 	case *vector.Super:
 		return containsNullOrError(vec.Values)
 	case *vector.Const:
@@ -96,6 +98,8 @@ func slotIsNullOrError(vec vector.Any, slot uint32) bool {
 	case *vector.Error:
 		return true
 	case *vector.Named:
+		return slotIsNullOrError(vec.Any, slot)
+	case *vector.Ref:
 		return slotIsNullOrError(vec.Any, slot)
 	case *vector.Const:
 		return slotIsNullOrError(vec.Any, 0)

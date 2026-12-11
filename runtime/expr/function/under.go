@@ -33,6 +33,8 @@ func (u *Under) Call(args ...vector.Any) vector.Any {
 	switch vec := vec.(type) {
 	case *vector.Named:
 		out = vec.Any
+	case *vector.Ref:
+		out = vec.Any
 	case *vector.Error:
 		out = vec.Vals
 	case *vector.Option:
@@ -69,7 +71,7 @@ func (u *Under) Call(args ...vector.Any) vector.Any {
 // {key:<K>,value:<V>} of the key and value types; and otherwise, typ.
 func (u *Under) underType(typ super.Type) super.Value {
 	switch t := typ.(type) {
-	case *super.TypeNamed:
+	case *super.TypeNamed, *super.TypeRef:
 		return u.sctx.LookupTypeValue(super.TypeUnder(t))
 	case *super.TypeArray:
 		return u.sctx.LookupTypeValue(t.Type)

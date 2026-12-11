@@ -11,6 +11,9 @@ func To(sctx *super.Context, vec vector.Any, typ super.Type) vector.Any {
 	if named, ok := typ.(*super.TypeNamed); ok {
 		return castNamed(sctx, vec, named)
 	}
+	if ref, ok := typ.(*super.TypeRef); ok {
+		return castRef(sctx, vec, ref)
+	}
 	switch vec.Kind() {
 	case vector.KindNull:
 		if typ == super.TypeNull {
@@ -148,6 +151,27 @@ func admitsNull(typ super.Type) bool {
 		return slices.Contains(t.Types, super.Type(super.TypeNull))
 	}
 	return false
+}
+
+// castRef casts vec to the key type of ref and makes the results refs.
+func castRef(sctx *super.Context, vec vector.Any, ref *super.TypeRef) vector.Any {
+	switch vec.Kind() {
+	case vector.KindNone:
+		// As for other types, casting none to ref type T is shorthand
+		// for casting it to option(T).
+		return vector.NewOptionNone(sctx.LookupTypeOption(ref), vec.Len())
+	case vector.KindNull:
+		// As for other types, a null cast to ref type T is a null of
+		// T|null.
+		return vector.NewUnionOfOne(sctx.Nullable(ref), vector.NewNull(vec.Len()))
+	}
+	return vector.Apply(vector.ApplyNone, func(vecs ...vector.Any) vector.Any {
+		vec := vecs[0]
+		if vec.Kind() == vector.KindError {
+			return vec
+		}
+		return vector.NewRef(ref, vec)
+	}, To(sctx, vec, ref.Type))
 }
 
 func errCastFailed(sctx *super.Context, vec vector.Any, typ super.Type, msgSuffix string) vector.Any {

@@ -110,6 +110,8 @@ func New(typ super.Type) Builder {
 		return &errorBuilder{typ: typ, vals: New(typ.Type)}
 	case *super.TypeNamed:
 		return newNamedBuilder(typ)
+	case *super.TypeRef:
+		return newRefBuilder(typ)
 	case *super.TypeSuper:
 		if super.IsSuperAll(typ) {
 			return newAnyBuilder(typ)

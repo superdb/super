@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"uuid"
 
 	"github.com/superdb/super"
 )
@@ -285,6 +286,16 @@ func (t *TypeDefReader) Child() uint32 {
 	}
 	t.bytes = b
 	return id
+}
+
+// Table decodes the table ID of a ref type.
+func (t *TypeDefReader) Table() uuid.UUID {
+	if len(t.bytes) < len(uuid.UUID{}) {
+		t.bad()
+	}
+	table := uuid.UUID(t.bytes[:len(uuid.UUID{})])
+	t.bytes = t.bytes[len(uuid.UUID{}):]
+	return table
 }
 
 // NamedInner decodes the ID of the inner type of a named type.

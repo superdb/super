@@ -49,6 +49,8 @@ func Pick(val Any, index []uint32) Any {
 	case *Named:
 		// Wrapped View under Named so vector.Under still works.
 		return &Named{val.Typ, Pick(val.Any, index)}
+	case *Ref:
+		return &Ref{val.Typ, Pick(val.Any, index)}
 	case *Option:
 		switch vec := val.Any.(type) {
 		case *None:

@@ -47,6 +47,13 @@ func OpenBranch(ctx context.Context, config *branches.Config, engine storage.Eng
 }
 
 func (b *Branch) Load(ctx context.Context, sctx *super.Context, r vio.Puller, author, message, meta string) (uuid.UUID, error) {
+	return b.LoadWithPreCommit(ctx, sctx, r, author, message, meta, nil)
+}
+
+// LoadWithPreCommit is like Load but calls preCommit, if it isn't nil, after
+// reading r and writing its data objects and before committing them.  If
+// preCommit returns an error, nothing is committed.
+func (b *Branch) LoadWithPreCommit(ctx context.Context, sctx *super.Context, r vio.Puller, author, message, meta string, preCommit func() error) (uuid.UUID, error) {
 	constraint, err := b.table.TypeConstraint(sctx)
 	if err != nil {
 		return uuid.Nil(), err
@@ -76,6 +83,11 @@ func (b *Branch) Load(ctx context.Context, sctx *super.Context, r vio.Puller, au
 	appMeta, err := loadMeta(sctx, meta)
 	if err != nil {
 		return uuid.Nil(), err
+	}
+	if preCommit != nil {
+		if err := preCommit(); err != nil {
+			return uuid.Nil(), err
+		}
 	}
 	// The load operation has only added new objects so we know its
 	// safe to merge at the tip and there can be no conflicts

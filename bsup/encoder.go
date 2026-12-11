@@ -47,6 +47,8 @@ func NewEncoder(typedefs *TypeDefs, vec vector.Any) Encoder {
 		return &ErrorEncoder{NewEncoder(typedefs, vec.Vals)}
 	case *vector.Named:
 		return NewNamedEncoder(typedefs, vec)
+	case *vector.Ref:
+		return NewRefEncoder(typedefs, vec)
 	case *vector.Super:
 		if super.IsSuperAll(vec.Type()) {
 			return NewAnyEncoder(typedefs, vec)

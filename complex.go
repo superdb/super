@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"uuid"
 
 	"github.com/superdb/super/scode"
 )
@@ -202,9 +203,32 @@ func (t *TypeNamed) NamedID() int {
 	return t.id
 }
 
+// TypeRef is the type of a reference to a row of the table with ID Table,
+// i.e., the value of the row's primary key, whose type is the embedded Type.
+// Like a named type, a ref type acts as its key type except where a ref is
+// dereferenced (see the deref function), so ID and Kind are those of the key
+// type while TypeID returns the ID of the ref type.
+type TypeRef struct {
+	id    int
+	Table uuid.UUID
+	Type
+}
+
+func NewTypeRef(id int, table uuid.UUID, typ Type) *TypeRef {
+	return &TypeRef{id: id, Table: table, Type: typ}
+}
+
+func (t *TypeRef) RefID() int {
+	return t.id
+}
+
+// TypeUnder returns typ with any named or ref types around it removed.
 func TypeUnder(typ Type) Type {
-	if named, ok := typ.(*TypeNamed); ok {
-		return TypeUnder(named.Type)
+	switch t := typ.(type) {
+	case *TypeNamed:
+		return TypeUnder(t.Type)
+	case *TypeRef:
+		return TypeUnder(t.Type)
 	}
 	return typ
 }

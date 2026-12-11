@@ -232,6 +232,12 @@ func (e *evaluator) expr(expr sem.Expr) bool {
 	case *sem.BinaryExpr:
 		return e.expr(expr.LHS) && e.expr(expr.RHS)
 	case *sem.CallExpr:
+		if expr.Tag == "put" {
+			// put changes a table so it's never evaluated at
+			// compile time.
+			e.errs.error(expr, errors.New("put cannot be used in a constant expression"))
+			return false
+		}
 		isConst := e.exprs(expr.Args)
 		if f, ok := e.in[expr.Tag]; ok && !e.seen[expr.Tag] {
 			e.seen[expr.Tag] = true

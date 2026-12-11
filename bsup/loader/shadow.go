@@ -349,6 +349,10 @@ func (d *decoder) complex(id uint32) Shadow {
 		name := string(td.Name())
 		values := d.vector(td.NamedInner(), inVector)
 		return &Named{Node: Node{id, values.Len()}, Name: name, Values: values}
+	case super.TypeDefRef:
+		table := td.Table()
+		values := d.vector(td.Child(), inVector)
+		return &Ref{Node: Node{id, values.Len()}, Table: table, Values: values}
 	case super.TypeDefSuper:
 		inner := td.Child()
 		values := d.vector(inner, inVector)

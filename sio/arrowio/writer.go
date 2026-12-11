@@ -130,6 +130,10 @@ func (w *Writer) newArrowDataType(typ super.Type) (arrow.DataType, error) {
 		name = n.Name
 		typ = super.TypeUnder(n.Type)
 	}
+	if r, ok := typ.(*super.TypeRef); ok {
+		// A ref is written as its key.
+		typ = super.TypeUnder(r.Type)
+	}
 	// Order here follows that of the super.ID* and super.TypeValue* constants.
 	switch typ := typ.(type) {
 	case *super.TypeOfUint8:
@@ -346,6 +350,9 @@ func (w *Writer) buildArrowValue(b array.Builder, typ super.Type, bytes scode.By
 	if n, ok := typ.(*super.TypeNamed); ok {
 		name = n.Name
 		typ = super.TypeUnder(n.Type)
+	}
+	if r, ok := typ.(*super.TypeRef); ok {
+		typ = super.TypeUnder(r.Type)
 	}
 	// Order here follows that of the arrow.Type constants.
 	switch b := b.(type) {

@@ -194,6 +194,9 @@ func (f *Fuser) fuse1(a, b Type) Type {
 		// We don't fuse the body of named types as they are unique and
 		// a barrier to type fusion.  Instead we fall through here and ,
 		// fuse the named type with the other type.
+	case *TypeRef:
+		// As for a named type, a ref type is a barrier to type fusion,
+		// so distinct ref types are members of a union.
 	}
 	switch b.(type) {
 	case *TypeUnion, *TypeOption:
@@ -462,6 +465,9 @@ func (f *Fuser) merge1(super, sub Type) Type {
 		// We don't fuse the body of named types as they are unique and
 		// a barrier to type fusion.
 		return super
+	case *TypeRef:
+		// Ref types are likewise a barrier to type fusion.
+		return super
 	default:
 		panic(super)
 	}
@@ -492,6 +498,11 @@ func (f *Fuser) extendUnionTypes(types []Type, typ Type, combine func(a, b Type)
 	switch typ := typ.(type) {
 	case *TypeNamed:
 		return f.addNamed(types, typ)
+	case *TypeRef:
+		if !slices.Contains(types, Type(typ)) {
+			types = append(types, typ)
+		}
+		return types
 	case *TypeUnion:
 		for _, t := range typ.Types {
 			types = f.extendUnionTypes(types, t, combine)
@@ -505,7 +516,7 @@ func (f *Fuser) extendUnionTypes(types []Type, typ Type, combine func(a, b Type)
 		switch {
 		case t == typ:
 			return types
-		case kind != PrimitiveKind && kind == t.Kind() && !IsTypeNamed(t):
+		case kind != PrimitiveKind && kind == t.Kind() && !IsTypeNamed(t) && !IsTypeRef(t):
 			types[i] = noSuper(combine(t, typ))
 			return types
 		}

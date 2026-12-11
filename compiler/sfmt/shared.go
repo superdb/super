@@ -95,6 +95,10 @@ func (s *shared) typ(t ast.Type) {
 		s.write("option(")
 		s.typ(t.Type)
 		s.write(")")
+	case *ast.TypeTableRef:
+		s.write("ref(%s,", t.Table)
+		s.typ(t.Type)
+		s.write(")")
 	case *ast.TypeSuper:
 		s.write("super(")
 		s.typ(t.Type)

@@ -75,6 +75,12 @@ func matchType(in, out Type) (int, bool) {
 	if named, ok := in.(*TypeNamed); ok {
 		return matchType(named.Type, out)
 	}
+	if ref, ok := out.(*TypeRef); ok {
+		return matchType(in, ref.Type)
+	}
+	if ref, ok := in.(*TypeRef); ok {
+		return matchType(ref.Type, out)
+	}
 	switch in := in.(type) {
 	case *TypeOption:
 		return matchType(in.Type, out)
@@ -178,6 +184,8 @@ func matchInner(in, out Type) (int, bool) {
 func countLeaves(typ Type) int {
 	switch typ := typ.(type) {
 	case *TypeNamed:
+		return countLeaves(typ.Type)
+	case *TypeRef:
 		return countLeaves(typ.Type)
 	case *TypeOption:
 		return countLeaves(typ.Type)

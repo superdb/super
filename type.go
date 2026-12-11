@@ -1,6 +1,7 @@
 package super
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/binary"
 	"errors"
@@ -223,7 +224,8 @@ const (
 	TypeValueSuper   = 57
 	TypeValueOption  = 58
 	TypeValueDecimal = 59
-	TypeValueMax     = TypeValueDecimal
+	TypeValueRef     = 60
+	TypeValueMax     = TypeValueRef
 )
 
 // True iff the type id is a signed or unsigened integer.
@@ -482,6 +484,8 @@ func IsContainerType(typ Type) bool {
 	switch typ := typ.(type) {
 	case *TypeNamed:
 		return IsContainerType(typ.Type)
+	case *TypeRef:
+		return IsContainerType(typ.Type)
 	case *TypeSet, *TypeArray, *TypeRecord, *TypeUnion, *TypeMap:
 		return true
 	default:
@@ -494,10 +498,18 @@ func IsPrimitiveType(typ Type) bool {
 }
 
 func TypeID(typ Type) int {
-	if named, ok := typ.(*TypeNamed); ok {
-		return named.id
+	switch t := typ.(type) {
+	case *TypeNamed:
+		return t.id
+	case *TypeRef:
+		return t.id
 	}
 	return typ.ID()
+}
+
+func IsTypeRef(typ Type) bool {
+	_, ok := typ.(*TypeRef)
+	return ok
 }
 
 // UniqueTypes returns the set of unique Types in types in sorted
@@ -537,6 +549,19 @@ func CompareTypes(a, b Type) int {
 		return -1
 	}
 	if IsTypeNamed(b) {
+		return 1
+	}
+	// Ref types come next, ordered by table and then key type.
+	if a, ok := a.(*TypeRef); ok {
+		if b, ok := b.(*TypeRef); ok {
+			if cmp := bytes.Compare(a.Table[:], b.Table[:]); cmp != 0 {
+				return cmp
+			}
+			return CompareTypes(a.Type, b.Type)
+		}
+		return -1
+	}
+	if IsTypeRef(b) {
 		return 1
 	}
 	if cmp := cmp.Compare(a.Kind(), b.Kind()); cmp != 0 {
@@ -655,6 +680,10 @@ func appendTypeValue(b []byte, t Type, typedefs *map[string]Type) []byte {
 		if id == TypeValueNameRef {
 			return b
 		}
+		return appendTypeValue(b, t.Type, typedefs)
+	case *TypeRef:
+		b = append(b, TypeValueRef)
+		b = append(b, t.Table[:]...)
 		return appendTypeValue(b, t.Type, typedefs)
 	case *TypeRecord:
 		b = append(b, TypeValueRecord)

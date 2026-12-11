@@ -125,6 +125,7 @@ Each typedef is a 1-byte typedef code followed by its type-specific encoding:
 |   8  |  super       |
 |   9  |  option      |
 |  10  |  decimal     |
+|  11  |  ref         |
 
 Within a typedef, a reference to another type is that type's ID encoded as a
 `uvarint`, except for the inner type of a named type (see below).
@@ -232,6 +233,14 @@ underlying type may not be an option, `missing`, or `none`.
 where `<precision>` and `<scale>` are `uvarint`s.  Decimal values are
 reserved and not yet defined.
 
+### 4.12 Ref Typedef
+
+```
+|0x0b|<table-id>|<type-id>|
+```
+where `<table-id>` is the 16 bytes of the table's UUID and `<type-id>` is
+the ref type's key type.
+
 ## 5. Primitive Types
 
 The primitive types have the following type IDs.  The table also describes the
@@ -320,6 +329,7 @@ encoded recursively as a 1-byte code followed by:
 |  57  | super        | fused type type value                                                |
 |  58  | option       | value type value                                                     |
 |  59  | decimal      | `uvarint` precision, `uvarint` scale                                 |
+|  60  | ref          | 16-byte table ID, key type value                                     |
 
 where names and symbols are counted strings.
 
@@ -399,6 +409,7 @@ The body of a value of a complex type is:
 | enum     | the position of its symbol as an unsigned integer                 |
 | error    | the body of its value                                             |
 | named    | the body of its value as its underlying type                      |
+| ref      | the body of its key                                               |
 | option   | container of 0 and its value if it has one, else container of 1  |
 | super    | container of its value and the [type value](#6-type-values) of its subtype |
 
@@ -547,6 +558,7 @@ A _plain_ vector is encoded according to its type:
 | enum | `<count><values>`: a segment of 64-bit unsigned integers, each the position of a symbol |
 | error | `<values>` |
 | named | `<values>` |
+| ref | `<values>`: the vector of the keys |
 | super | `<values><subtypes>` |
 | option | `<count><tags><values>` |
 
@@ -687,7 +699,7 @@ A column's zone map summarizes the values of all the vectors at its path,
 including the values of const and dict vectors.  Only values of integer,
 float, `duration`, `timestamp`, `bytes`, `string`, `uuid`, `ip`, and `net`
 types are summarized, along with enum values as the `uint64` positions of
-their symbols.  The values of named, error, option, union, and super vectors
+their symbols.  The values of named, ref, error, option, union, and super vectors
 (other than `super(all)`) are summarized at the path of the vector, and the
 values of other complex types (e.g., the elements of arrays) are not
 summarized.  Since the values at a path may have different types (e.g., the

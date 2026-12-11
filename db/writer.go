@@ -243,6 +243,8 @@ func (w *Writer) fastSortWithKey(vec, key vector.Any, o order.Which) (vector.Any
 	switch key := key.(type) {
 	case *vector.Named:
 		return w.fastSortWithKey(vec, key.Any, o)
+	case *vector.Ref:
+		return w.fastSortWithKey(vec, key.Any, o)
 	case *vector.Int:
 		idx := make([]uint32, len(key.Values))
 		for k := range idx {

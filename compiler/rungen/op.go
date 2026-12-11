@@ -39,7 +39,18 @@ type Builder struct {
 	compiledVamUDFs  map[string]*expr.UDF
 	materialized     []*op.Materialized     // indexed by dag.MaterializedScan.Tag
 	materializedDefs []*dag.MaterializedDef // indexed by dag.MaterializedScan.Tag
-	mu               sync.Mutex
+	// lookups holds the table lookups of the get function, which are
+	// shared by all of a query's calls of get on the same table and
+	// commit so they share its cache, and putters holds the putters of
+	// the put function, one per table, which put rows into the table's
+	// lookups too.
+	lookups map[string]*op.Lookup
+	putters map[string]*op.Putter
+	// tablesMu guards lookups and putters.  It's separate from mu since
+	// get and put may be compiled while mu is held (e.g., in a filter
+	// pushed down into a scan, which is compiled at run time).
+	tablesMu sync.Mutex
+	mu       sync.Mutex
 }
 
 func NewBuilder(rctx *runtime.Context, env *exec.Environment) *Builder {

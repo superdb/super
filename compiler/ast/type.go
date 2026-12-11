@@ -68,6 +68,14 @@ type (
 		Name string `json:"name"`
 		Loc  `json:"loc"`
 	}
+	// TypeTableRef is the type of refs to the rows of a table, i.e.,
+	// ref(<table-id>,<key-type>).
+	TypeTableRef struct {
+		Kind  string `json:"kind" unpack:""`
+		Table string `json:"table"`
+		Type  Type   `json:"type"`
+		Loc   `json:"loc"`
+	}
 	TypeDecimal struct {
 		Kind      string `json:"kind" unpack:""`
 		Precision int    `json:"precision"`
@@ -87,6 +95,7 @@ func (*TypeError) typeNode()     {}
 func (*TypeSuper) typeNode()     {}
 func (*TypeOption) typeNode()    {}
 func (*TypeRef) typeNode()       {}
+func (*TypeTableRef) typeNode()  {}
 func (*TypeDecimal) typeNode()   {}
 
 // This is a hack that allows us to express a "date" type until we

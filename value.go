@@ -465,7 +465,7 @@ func (v Value) IsNone() bool {
 // guaranteed not to have a super type, named type or union type.
 func (v Value) Under() Value {
 	switch v.Type().(type) {
-	case *TypeUnion, *TypeNamed, *TypeSuper:
+	case *TypeUnion, *TypeNamed, *TypeRef, *TypeSuper:
 		return v.under()
 	}
 	// This is the common case; make sure the compiler can inline it.

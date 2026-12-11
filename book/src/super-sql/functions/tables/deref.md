@@ -1,0 +1,78 @@
+# deref
+
+return the table row that a ref refers to
+
+## Synopsis
+
+```
+deref(ref: any) -> any
+```
+
+## Description
+
+The `deref` function returns the row of a table that `ref`, a
+[ref](../../types/ref.md), refers to, i.e., the row whose primary key is
+`ref`'s key, or `none` if the table has no such row.  The table is the one
+whose ID is in `ref`'s type, and `deref` reads its `main` branch as of its
+commit when the query first reads the table, which is the commit the query's
+[put](put.md) calls check when they put rows into `main`.  Rows that the
+query puts into `main` are seen right away, so `deref` of a ref returned by
+`put` returns its row.
+
+`ref` may be a ref to any table, so `deref` works on refs whose tables
+aren't known when the query is compiled (e.g., refs loaded from data).
+Like [get](get.md), `deref` loads table data lazily and caches what it reads
+until the query ends.
+
+An option is dereferenced by its value (and a none is none), a value of a
+named type by its underlying value, and a null or an error is returned as is.
+A value that's not a ref is an error (reported when the query is compiled if
+its type is known), as is a ref to a table that doesn't exist (e.g., one that
+has been dropped).
+
+Since `deref` may return `none`, access a field of its result with `?.` or
+supply a default with `??`.
+
+`deref` requires a database (e.g., [`super db`](../../../command/db.md)).
+
+## Examples
+
+```mdtest-command
+super db -q init example
+super db -attach example -q create -orderby k msgs
+super db -attach example -q create -orderby id traces
+super db -attach example -c '
+  values {id:1, msgs:["hi","there","hi"]}
+  | values {id, msgs:[unnest msgs | values put(msgs, {k:this, content:this})]}
+  | load traces
+' > /dev/null
+super db -attach example -f line -c 'from traces | values typeof(msgs[0]) == typeof(put(msgs, {k:"hi",content:"hi"}))'
+```
+=>
+```mdtest-output
+true
+```
+
+The `msgs` field of the loaded trace holds refs to the rows of `msgs`, which
+have the same type as the refs that `put` returns.
+
+_Dereference refs_
+```mdtest-command
+super db -attach example -s -c '
+  from traces
+  | values [unnest msgs | values deref(this)?.content]
+'
+```
+=>
+```mdtest-output
+["hi","there","hi"]
+```
+
+_Dereference a ref returned by put in the same query_
+```mdtest-command
+super db -attach example -s -c 'values deref(put(msgs, {k:"new",content:"new"}))'
+```
+=>
+```mdtest-output
+{k:"new",content:"new"}
+```
