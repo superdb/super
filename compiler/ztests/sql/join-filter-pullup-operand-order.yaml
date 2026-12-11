@@ -1,0 +1,10 @@
+spq: |
+  select l.x, r.y
+  from (values (1,[1]),(2,[1,2]),(3,[2,1]),(4,[3])) as l(x,a)
+  join (values (1),(2),(3),(4)) as r(y) on l.x = r.y
+  where 1 < l.x and 3 >= l.x and 4 > r.y and 2 <= r.y and 1 in l.a
+  order by l.x
+
+output: |
+  {x:2,y:2}
+  {x:3,y:3}

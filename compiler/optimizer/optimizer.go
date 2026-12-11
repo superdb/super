@@ -668,16 +668,20 @@ func pullupExpr(alias string, expr dag.Expr) (dag.Expr, bool) {
 	}
 	var c dag.Expr
 	var this *dag.ThisExpr
+	constFirst := false
 	if t, ok := e.LHS.(*dag.ThisExpr); ok && dag.IsConst(e.RHS) {
 		this, c = t, e.RHS
 	} else if t, ok := e.RHS.(*dag.ThisExpr); ok && dag.IsConst(e.LHS) {
-		this, c = t, e.LHS
+		this, c, constFirst = t, e.LHS, true
 	}
 	if c == nil || this == nil || len(this.Chain) < 1 || this.Chain[0].ID != alias {
 		return nil, false
 	}
-	path := slices.Clone(this.Chain[1:])
-	return dag.NewBinaryExpr(e.Op, dag.NewThis(path), c), true
+	path := dag.NewThis(slices.Clone(this.Chain[1:]))
+	if constFirst {
+		return dag.NewBinaryExpr(e.Op, c, path), true
+	}
+	return dag.NewBinaryExpr(e.Op, path, c), true
 }
 
 func liftFilterOps(seq dag.Seq) dag.Seq {
