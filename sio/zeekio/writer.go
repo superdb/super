@@ -38,6 +38,7 @@ func (w *Writer) Close() error {
 }
 
 func (w *Writer) Write(r super.Value) error {
+	r = r.Under()
 	if super.TypeRecordOf(r.Type()) == nil {
 		return fmt.Errorf("zeekio: not a record: %s", sup.FormatValue(r))
 	}

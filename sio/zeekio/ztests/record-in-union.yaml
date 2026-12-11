@@ -1,0 +1,17 @@
+# A record inside a union is written like any other record, and a value
+# of the same union that isn't a record is still an error.
+spq: values {a:1}::({a:int64}|string), "x"::({a:int64}|string)
+
+flags: -f zeek
+
+output: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #fields	a
+  #types	int
+  1
+
+error: |
+  zeekio: not a record: "x"
