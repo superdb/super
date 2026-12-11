@@ -421,7 +421,7 @@ func (t *translator) fileFormat(name string) string {
 	if f := anyio.ReadFormatFromPath(name); f != "" {
 		return f
 	}
-	return ""
+	return t.env.DefaultFormat
 }
 
 func (t *translator) fileType(path, format, delim string) (super.Type, error) {

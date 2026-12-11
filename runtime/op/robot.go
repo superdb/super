@@ -184,6 +184,9 @@ func (o *Robot) open(path string, slot uint32) (vio.Puller, error) {
 	if format == "" {
 		format = anyio.ReadFormatFromPath(path)
 	}
+	if format == "" {
+		format = o.env.DefaultFormat
+	}
 	if o.delim != "" && format != "" && format != "csv" {
 		return o.errOnVal("from: delim requires format csv", vector.Pick(o.vec, []uint32{slot})), nil
 	}
