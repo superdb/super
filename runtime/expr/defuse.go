@@ -96,15 +96,19 @@ func SplitListByTypes(sctx *super.Context, offsets []uint32, elements vector.Any
 	}
 	slotTypes := SlotTypesInList(sctx, dynamic, offsets)
 	// Accumulate unique array types.
-	m := make(map[super.Type][]uint32)
+	m := make(map[slotKey][]uint32)
 	for i, typ := range slotTypes {
-		m[typ] = append(m[typ], uint32(i))
+		key := newSlotKey(typ, offsets, i)
+		m[key] = append(m[key], uint32(i))
 	}
 	dtags := make([]uint32, len(offsets)-1)
 	var inners []vector.Any
 	var offs [][]uint32
-	for typ, index := range m {
-		inner, off := SubsetOfList(sctx, dynamic, offsets, index, typ)
+	for key, index := range m {
+		inner, off := emptyLists(index)
+		if !key.empty {
+			inner, off = SubsetOfList(sctx, dynamic, offsets, index, key.typ)
+		}
 		for _, idx := range index {
 			dtags[idx] = uint32(len(inners))
 		}
@@ -125,21 +129,16 @@ func defuseMap(sctx *super.Context, vmap *vector.Map) vector.Any {
 	}
 	keySlotTypes := SlotTypesInList(sctx, keys, vmap.Offsets)
 	valSlotTypes := SlotTypesInList(sctx, vals, vmap.Offsets)
-	type mapType struct {
-		key super.Type
-		val super.Type
-	}
 	// Accumulate unique map types.
-	m := make(map[mapType][]uint32)
+	m := make(map[mapSlotKey][]uint32)
 	for i := range vmap.Len() {
-		mtyp := mapType{keySlotTypes[i], valSlotTypes[i]}
+		mtyp := newMapSlotKey(keySlotTypes, valSlotTypes, vmap.Offsets, i)
 		m[mtyp] = append(m[mtyp], uint32(i))
 	}
 	dtags := make([]uint32, len(vmap.Offsets)-1)
 	var vecs []vector.Any
 	for mtyp, index := range m {
-		keys, offsets := SubsetOfList(sctx, keys, vmap.Offsets, index, mtyp.key)
-		vals, _ := SubsetOfList(sctx, vals, vmap.Offsets, index, mtyp.val)
+		keys, vals, offsets := subsetOfMap(sctx, keys, vals, vmap.Offsets, index, mtyp)
 		for _, idx := range index {
 			dtags[idx] = uint32(len(vecs))
 		}
@@ -153,11 +152,6 @@ func defuseMap(sctx *super.Context, vmap *vector.Map) vector.Any {
 }
 
 func SubsetOfList(sctx *super.Context, elements vector.Any, parentOffsets, index []uint32, typ super.Type) (vector.Any, []uint32) {
-	if typ == super.TypeMissing {
-		nones := vector.NewMissing(uint32(len(index)))
-		offsets := make([]uint32, len(index)+1)
-		return nones, offsets
-	}
 	var allVals []vector.Any
 	dynamic, ok := elements.(*vector.Dynamic)
 	if ok {
@@ -221,6 +215,9 @@ func SubsetOfList(sctx *super.Context, elements vector.Any, parentOffsets, index
 	return inner, suboffsets
 }
 
+// SlotTypesInList returns the element type of each list in inner (given by
+// offsets): the type of its elements or, if they have more than one type,
+// their union.  The type for an empty list is none.
 func SlotTypesInList(sctx *super.Context, inner vector.Any, offsets []uint32) []super.Type {
 	dynamic, _ := vector.Deunion(inner).(*vector.Dynamic)
 	var alltypes []super.Type
@@ -236,7 +233,10 @@ func SlotTypesInList(sctx *super.Context, inner vector.Any, offsets []uint32) []
 	for i := range n {
 		start, end := offsets[i], offsets[i+1]
 		if start == end {
-			slotTypes[i] = super.TypeMissing
+			// An empty list has no elements, whose type is none as for
+			// an empty array literal.  Callers tell empty lists from
+			// lists of none values by their offsets (see slotKey).
+			slotTypes[i] = super.TypeNone
 		} else if dynamic != nil {
 			slotTypes[i] = typeOfRange(sctx, dynamic, alltypes, start, end)
 		} else {
@@ -261,4 +261,44 @@ func typeOfRange(sctx *super.Context, dynamic *vector.Dynamic, alltypes []super.
 		types = append(types, alltypes[tag])
 	}
 	return sctx.MustLookupTypeUnion(types)
+}
+
+// slotKey groups lists by element type, keeping empty lists apart from
+// lists with elements of the same type (none for an empty list).
+type slotKey struct {
+	typ   super.Type
+	empty bool
+}
+
+func newSlotKey(typ super.Type, offsets []uint32, slot int) slotKey {
+	return slotKey{typ, offsets[slot] == offsets[slot+1]}
+}
+
+// mapSlotKey groups maps by key and value types as slotKey does lists.
+type mapSlotKey struct {
+	key, val super.Type
+	empty    bool
+}
+
+func newMapSlotKey(keyTypes, valTypes []super.Type, offsets []uint32, slot uint32) mapSlotKey {
+	return mapSlotKey{keyTypes[slot], valTypes[slot], offsets[slot] == offsets[slot+1]}
+}
+
+// subsetOfMap returns the keys, values, and offsets of the maps at index in
+// a map vector, all of which have the key and value types of mtyp.
+func subsetOfMap(sctx *super.Context, keys, vals vector.Any, offsets, index []uint32, mtyp mapSlotKey) (vector.Any, vector.Any, []uint32) {
+	if mtyp.empty {
+		keys, offs := emptyLists(index)
+		vals, _ := emptyLists(index)
+		return keys, vals, offs
+	}
+	keys, offs := SubsetOfList(sctx, keys, offsets, index, mtyp.key)
+	vals, _ = SubsetOfList(sctx, vals, offsets, index, mtyp.val)
+	return keys, vals, offs
+}
+
+// emptyLists returns the elements and offsets of len(index) empty lists.
+// They have no elements, whose type is none as for an empty array literal.
+func emptyLists(index []uint32) (vector.Any, []uint32) {
+	return vector.NewEmpty(super.TypeNone), make([]uint32, len(index)+1)
 }

@@ -39,3 +39,17 @@ spq: |
 output: |
   [1,"x"]
   error({message:"values: not a record or map",on:["x"]})
+
+---
+
+# The values of a record without values are an empty array, of type [none]
+# as for [].
+spq: values typeof(values(this))
+
+input: |
+  {}
+  {a?:none::int64}
+
+output: |
+  <[none]>
+  <[none]>
