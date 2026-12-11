@@ -1,0 +1,44 @@
+# is(p, <T>) narrows the type of p by the rules of the type assertion p.(T),
+# so a value whose type is a member of the union type T (x and z) or an option
+# value whose some value has type T (y) passes the filter and keeps its type,
+# and a fused record type narrows to the members of the union type T that it
+# may have (f and r).
+script: |
+  ! super -s -c 'type addr=uint16|string from in.sup | where is(x, <addr>) | values x+1'
+  ! super -s -c 'from in.sup | where is(z, <int64|string>) | values z+1'
+  ! super -s -c 'from in.sup | where is(y, <int64>) | values y+1'
+  ! super -s -c 'from fused.sup | where is(f, <{a:int64}|string>) | values f.a'
+  super -s -c 'from fused.sup | where is(r, <{x:int64}|{x:string}>) | values r.x'
+
+inputs:
+  - name: in.sup
+    data: |
+      type addr=uint16|string
+      {x:"a",y:2::option(int64),z:1}
+      {x:80::uint16::addr,y:3,z:"a"}
+      {x:1.5,y:"b",z:1.5}
+  - name: fused.sup
+    data: |
+      {f:{a:1},r:{x:1}}
+      {f:{a:2,b:3},r:{x:"a"}}
+      {f:"s",r:{y:1}}
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      "a"
+  - name: stderr
+    data: |
+      type mismatch: addr|string + int64 at line 1, column 68:
+      type addr=uint16|string from in.sup | where is(x, <addr>) | values x+1
+                                                                         ~~~
+      type mismatch: int64|string + int64 at line 1, column 52:
+      from in.sup | where is(z, <int64|string>) | values z+1
+                                                         ~~~
+      int64|option(int64): none not handled (consider ?? or ?.) at line 1, column 45:
+      from in.sup | where is(y, <int64>) | values y+1
+                                                  ~
+      no such field "a": . applied to string in string|{a:int64} at line 1, column 61:
+      from fused.sup | where is(f, <{a:int64}|string>) | values f.a
+                                                                  ~

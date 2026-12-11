@@ -1,0 +1,63 @@
+# is(val, <t>) is true when the type assertion val.(t) succeeds.
+
+spq: values {value:this, int64:is(this, <int64>), option:is(this, <option(int64)>)}
+
+input: |
+  1
+  1::(int64|string)
+  "a"::(int64|string)
+  some(2)
+  none::int64
+  error("x")
+
+output: |
+  {value:1,int64:true,option:false}
+  {value:1::(int64|string),int64:true,option:false}
+  {value:"a"::(int64|string),int64:false,option:false}
+  {value?:2,int64:true,option:true}
+  {value?:none::int64,int64:false,option:true}
+  {value:error("x"),int64:false,option:false}
+
+---
+
+spq: |
+  type port=uint16
+  type addr=port|string
+  values {value:this, port:is(this, <port>), addr:is(this, <addr>)}
+
+input: |
+  type port=uint16
+  80::port
+  "a"
+  80::uint16
+
+output: |
+  type port=uint16
+  {value:80::port,port:true,addr:true}
+  {value:"a",port:false,addr:true}
+  {value:80::uint16,port:false,addr:false}
+
+---
+
+spq: values is(x, t)
+
+input: |
+  {x:1::(int64|string),t:<int64>}
+  {x:"a"::(int64|string),t:<int64>}
+  {x:"a"::(int64|string),t:<string>}
+
+output: |
+  true
+  false
+  true
+
+---
+
+spq: where is(x, <int64>) | values x+1
+
+input: |
+  {x:1::(int64|string)}
+  {x:"a"::(int64|string)}
+
+output: |
+  2
