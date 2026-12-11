@@ -39,6 +39,10 @@ Unlike a [cast](cast.md), a type assertion never converts a value, so
 than becoming `none` (unless it has the asserted type) so that, e.g., a
 misspelled field name isn't hidden by a default value.
 
+The [is](../functions/types/is.md) function tests a value's type by the same
+rules, e.g., `where is(x, <int64>)` keeps the values for which `x.(int64)` is
+an `int64`.
+
 >[!NOTE]
 > A number literal must be parenthesized, e.g., `(1).(int64)`, since `1.` is
 > a floating-point literal.

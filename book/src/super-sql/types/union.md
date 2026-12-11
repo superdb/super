@@ -109,7 +109,13 @@ union type itself rather than the type of the underlying value, e.g.,
 ```
 values typeof(1::(int64|string))
 ```
-is `<int64|string>`.
+is `<int64|string>`.  To test the type of the underlying value, use the
+[is](../functions/types/is.md) function, which follows the same rules as a
+type assertion, e.g.,
+```
+values is(1::(int64|string), <int64>)
+```
+is `true`.
 
 When desired, the [`under`](../functions/generics/under.md) function may be
 used to express the underlying value explicitly.  For example,

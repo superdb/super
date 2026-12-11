@@ -28,9 +28,12 @@ import (
 //     record, map, or type (but not the error and null types of p.k since a
 //     field with an error or null value is present),
 //   - not is_error(p), which removes the error and missing types of p,
-//   - is(p, <T>) and typeof(p) == <T>, which narrow the type of p to T
-//     (including when T is one of the types fused in the type of p, e.g.,
-//     <{x:int64}> for a record type {x:int64|missing,y:int64|missing}),
+//   - typeof(p) == <T>, which narrows the type of p to T (including when T
+//     is one of the types fused in the type of p, e.g., <{x:int64}> for a
+//     record type {x:int64|missing,y:int64|missing}),
+//   - is(p, <T>), which narrows like typeof(p) == <T> but also keeps the
+//     types of p for which the type assertion p.(T) succeeds (e.g., a union
+//     type with member T),
 //   - kind(p) == "<kind>", which removes the types of p whose kind
 //     (see the kind function) isn't <kind>,
 //   - p IS NOT NULL, which removes the error, missing, and null types of p,
@@ -50,9 +53,9 @@ import (
 // removed from the union.  Other forms of predicates don't narrow typ.
 //
 // Negations of predicates generally don't narrow since a union value's type
-// is its union type in kind() and is() but the type checker can't tell a
+// is its union type in kind() and typeof() but the type checker can't tell a
 // union type from the union of the types of fused values (e.g., the union
-// in a fused record type), whose kind() and is() are their actual types.
+// in a fused record type), whose kind() and typeof() are their actual types.
 // is_error() and has(), however, apply to the value inside a union, so their
 // negations are safe: not has(p, "k") narrows the type of field k of p to
 // missing (e.g., removing the records with field k from a union of records).
@@ -100,7 +103,7 @@ func (c *checker) narrowBy(typ super.Type, e sem.Expr, orNull bool) super.Type {
 			}
 		case "==":
 			if ref, target, ok := c.typeofTest(e); ok {
-				return c.narrowIs(typ, ref, target)
+				return c.narrowIs(typ, ref, target, false)
 			}
 			if kind, ref, ok := kindTest(e); ok {
 				return c.narrowPath(typ, ref, func(t super.Type) bool {
@@ -124,7 +127,7 @@ func (c *checker) narrowBy(typ super.Type, e sem.Expr, orNull bool) super.Type {
 			ref, ok := plainPath(e.Args[0])
 			target := c.typeOfTypeLiteral(e.Args[1])
 			if ok && target != nil {
-				return c.narrowIs(typ, ref, target)
+				return c.narrowIs(typ, ref, target, true)
 			}
 		case e.Tag == "is_error" && len(e.Args) == 1:
 			if ref, ok := plainPath(e.Args[0]); ok {
@@ -297,14 +300,16 @@ func (c *checker) narrowAt(typ super.Type, path field.Chain, keep refiner) (supe
 }
 
 // narrowIs returns typ with the type of the value at path narrowed by
-// is(path, <target>), which is true only for a value whose type is target.
-func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type) super.Type {
+// typeof(path) == <target>, which is true only for a value whose type is
+// target, or, if assert is true, by is(path, <target>), which is true for a
+// value for which the type assertion path.(target) succeeds.
+func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type, assert bool) super.Type {
 	// If the type at path is target itself (e.g., a union type), the
 	// value's type is target, so narrowAt must not split it into members.
 	if out, ok := c.narrowWhole(defuse(typ), path, target); ok {
 		return out
 	}
-	if _, ok := target.(*super.TypeUnion); ok {
+	if _, ok := target.(*super.TypeUnion); ok && !assert {
 		// narrowAt splits unions into their members, none of which is
 		// target, so we can't narrow.
 		return typ
@@ -315,13 +320,51 @@ func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type) 
 		switch {
 		case t == target || isMissingType(t) && target == errMissing:
 			return t, true
+		case assert && assertsType(t, target):
+			// A type assertion doesn't change the value's type.
+			return t, true
 		case fits(target, t):
 			// t is a fused type (e.g., a record with fields that
 			// may be missing) of which target may be a member.
 			return target, true
 		}
+		if u, ok := coerce.Under(target).(*super.TypeUnion); ok && assert {
+			// t may be a fused type of which members of the union
+			// target are members, and is() is true for them.
+			var members []super.Type
+			for _, m := range u.Types {
+				if fits(m, t) {
+					members = append(members, m)
+				}
+			}
+			if len(members) > 0 {
+				return c.fuse(members), true
+			}
+		}
 		return nil, false
 	})
+}
+
+// assertsType returns true if the type assertion of a value of type typ to
+// target succeeds (see expr.TypeAssert), i.e., if typ is target or a member
+// of the union type target, or if typ is a union or option type and the
+// assertion of its member or some value does.
+func assertsType(typ, target super.Type) bool {
+	if typ == target {
+		return true
+	}
+	if u, ok := coerce.Under(target).(*super.TypeUnion); ok && slices.Contains(u.Types, typ) {
+		return true
+	}
+	switch typ := coerce.Under(typ).(type) {
+	case *super.TypeUnion:
+		return slices.ContainsFunc(typ.Types, func(t super.Type) bool {
+			return assertsType(t, target)
+		})
+	case *super.TypeOption:
+		return assertsType(typ.Type, target)
+	}
+	return false
 }
 
 // fits returns true if a value of type typ, which may be a fused type (whose
@@ -532,7 +575,7 @@ func isNoneLiteral(e sem.Expr) bool {
 }
 
 // typeofTest returns path p and type T if e is typeof(p) == <T> or
-// <T> == typeof(p), which is is(p, <T>).
+// <T> == typeof(p).
 func (c *checker) typeofTest(e *sem.BinaryExpr) (field.Chain, super.Type, bool) {
 	call, lit := e.LHS, e.RHS
 	if _, ok := lit.(*sem.CallExpr); ok {

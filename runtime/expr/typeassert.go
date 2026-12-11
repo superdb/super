@@ -128,3 +128,20 @@ func hasType(typ, target super.Type) bool {
 	}
 	return false
 }
+
+// IsType returns a Boolean vector that's true where a type assertion of vec
+// to target succeeds and false elsewhere.  vec must be defused.
+func IsType(vec vector.Any, target super.Type) vector.Any {
+	out := typeSwitch(vec, nil, func(levels []vector.Any, _ vector.Any) vector.Any {
+		for _, level := range levels {
+			if hasType(level.Type(), target) {
+				return vector.NewConstBool(true, level.Len())
+			}
+		}
+		return vector.NewConstBool(false, levels[0].Len())
+	})
+	if c, ok := out.(*vector.Const); ok {
+		return c
+	}
+	return FlattenBool(out)
+}

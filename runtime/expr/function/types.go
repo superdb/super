@@ -94,26 +94,25 @@ type Is struct {
 func (*Is) ApplyOpt() vector.ApplyOpt { return vector.ApplyNone }
 
 func (i *Is) Call(args ...vector.Any) vector.Any {
-	vec := args[0]
-	typeVec := args[1]
-	if len(args) == 3 {
-		vec = args[1]
-		typeVec = args[2]
-	}
+	vec, typeVec := args[0], args[1]
 	if typeVec.Type().ID() != super.IDType {
 		return vector.NewWrappedError(i.sctx, "is: type value argument expected", typeVec)
 	}
 	if _, ok := typeVec.(*vector.Const); ok {
-		typ := vector.TypeValueValue(typeVec, 0)
-		v := typ == vec.Type()
-		return vector.NewConstBool(v, vec.Len())
+		return expr.IsType(vec, vector.TypeValueValue(typeVec, 0))
 	}
-	inTyp := vec.Type()
-	out := vector.NewFalse(vec.Len())
+	slotsByType := map[super.Type][]uint32{}
 	for k := range vec.Len() {
 		typ := vector.TypeValueValue(typeVec, k)
-		if typ == inTyp {
-			out.Set(k)
+		slotsByType[typ] = append(slotsByType[typ], k)
+	}
+	out := vector.NewFalse(vec.Len())
+	for typ, slots := range slotsByType {
+		is := expr.FlattenBool(expr.IsType(vector.Pick(vec, slots), typ))
+		for k, slot := range slots {
+			if is.IsSet(uint32(k)) {
+				out.Set(slot)
+			}
 		}
 	}
 	return out
