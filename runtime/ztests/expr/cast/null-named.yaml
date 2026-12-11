@@ -1,0 +1,18 @@
+# A null cast to a named type T is a null of T|null, as it is for a type that
+# isn't named, unless null is a value of T (e.g., T's underlying type is
+# null), and a null cast to null is null.
+spq: |
+  type foo=string
+  type bar=null
+  values {v:this::foo, n:this::null, b:this::bar}
+  | values {v, tv:typeof(v), n, tn:typeof(n), b, tb:typeof(b)}
+
+input: |
+  null
+  "a"
+
+output: |
+  type foo=string
+  type bar=null
+  {v:null::(foo|null),tv:<foo|null>,n:null,tn:<null>,b:null::bar,tb:<bar>}
+  {v:"a"::foo,tv:<foo>,n:error({message:"cannot cast to null",on:"a"}),tn:<error({message:string,on:string})>,b:error({message:"cannot cast to null",on:"a"}),tb:<error({message:string,on:string})>}
