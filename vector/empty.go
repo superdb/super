@@ -77,6 +77,8 @@ func kindOf(typ super.Type) Kind {
 			return KindBytes
 		case *super.TypeNamed:
 			typ = t.Type
+		case *super.TypeRef:
+			typ = t.Type
 		default:
 			panic(sup.String(typ))
 		}

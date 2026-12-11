@@ -3,6 +3,7 @@ package loader
 import (
 	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/vector"
+	"uuid"
 )
 
 // Named is a vector of a named type, whose locators are its kind and the
@@ -28,6 +29,23 @@ func (n *Named) project(loader *FrameLoader, projection field.Projection) vector
 		return vec
 	}
 	return vector.NewNamed(named, vec)
+}
+
+// Ref is a vector of a ref type, whose locators are its kind and the
+// locators of the vector of its keys.
+type Ref struct {
+	Node
+	Table  uuid.UUID
+	Values Shadow
+}
+
+func (r *Ref) project(loader *FrameLoader, projection field.Projection) vector.Any {
+	vec := project(loader, r.Values, projection)
+	if len(projection) != 0 && !projection.HasTypes() && !projection.HasAsserts() {
+		// As for a named type, the projection may change the key type.
+		return vec
+	}
+	return vector.NewRef(loader.sctx.LookupTypeRef(r.Table, vec.Type()), vec)
 }
 
 // Error is an error vector, whose locators are its kind and the locators of

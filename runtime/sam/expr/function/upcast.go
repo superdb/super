@@ -220,12 +220,17 @@ func UpcastUnionTag(types []super.Type, out super.Type) int {
 			return ok && named.Name == typ.Name
 		})
 	}
+	if ref, ok := out.(*super.TypeRef); ok {
+		// A ref type matches only itself.
+		return slices.Index(types, super.Type(ref))
+	}
+	plain := func(t super.Type) bool { return !super.IsTypeNamed(t) && !super.IsTypeRef(t) }
 	k := out.Kind()
 	if k == super.PrimitiveKind {
 		id := out.ID()
-		return slices.IndexFunc(types, func(t super.Type) bool { return !super.IsTypeNamed(t) && t.ID() == id })
+		return slices.IndexFunc(types, func(t super.Type) bool { return plain(t) && t.ID() == id })
 	}
-	return slices.IndexFunc(types, func(t super.Type) bool { return !super.IsTypeNamed(t) && t.Kind() == k })
+	return slices.IndexFunc(types, func(t super.Type) bool { return plain(t) && t.Kind() == k })
 }
 
 func (u *Upcast) toError(b *scode.Builder, typ super.Type, bytes scode.Bytes, to *super.TypeError) bool {

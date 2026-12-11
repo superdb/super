@@ -109,6 +109,8 @@ func NewValueBuilder(typ super.Type) ValueBuilder {
 		return &errorValueBuilder{typ: typ, ValueBuilder: NewValueBuilder(typ.Type)}
 	case *super.TypeNamed:
 		return &namedValueBuilder{typ: typ}
+	case *super.TypeRef:
+		return &refValueBuilder{typ: typ}
 	case *super.TypeOfUnimplemented, *super.TypeDecimal:
 		return &unimplementedValueBuilder{typ: typ}
 	}
@@ -160,6 +162,25 @@ func (n *namedValueBuilder) Build(sctx *super.Context) Any {
 		return &Empty{n.typ}
 	}
 	return NewNamed(n.typ, n.builder.Build(sctx))
+}
+
+type refValueBuilder struct {
+	builder ValueBuilder
+	typ     *super.TypeRef
+}
+
+func (r *refValueBuilder) Write(bytes scode.Bytes) {
+	if r.builder == nil {
+		r.builder = NewValueBuilder(r.typ.Type)
+	}
+	r.builder.Write(bytes)
+}
+
+func (r *refValueBuilder) Build(sctx *super.Context) Any {
+	if r.builder == nil {
+		return &Empty{r.typ}
+	}
+	return NewRef(r.typ, r.builder.Build(sctx))
 }
 
 type recordValueBuilder struct {

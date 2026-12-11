@@ -33,3 +33,32 @@ func (n *namedBuilder) Build() vector.Any {
 	}
 	return vector.NewNamed(n.typ, vec)
 }
+
+type refBuilder struct {
+	typ  *super.TypeRef
+	vals Builder
+}
+
+func newRefBuilder(typ *super.TypeRef) Builder {
+	return &refBuilder{typ: typ}
+}
+
+func (r *refBuilder) Write(vec vector.Any) {
+	if vec.Len() == 0 {
+		return
+	}
+	if r.vals == nil {
+		r.vals = New(r.typ.Type)
+	}
+	r.vals.Write(vec.(*vector.Ref).Any)
+}
+
+func (r *refBuilder) Build() vector.Any {
+	var vec vector.Any
+	if r.vals != nil {
+		vec = r.vals.Build()
+	} else {
+		vec = vector.NewEmpty(r.typ.Type)
+	}
+	return vector.NewRef(r.typ, vec)
+}

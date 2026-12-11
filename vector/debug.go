@@ -125,6 +125,9 @@ func write(w io.Writer, vec Any, indent, prefix string) {
 	case *Named:
 		fmt.Fprintln(w)
 		write(w, vec.Any, indent, " any=")
+	case *Ref:
+		fmt.Fprintln(w)
+		write(w, vec.Any, indent, " any=")
 
 	case *Const:
 		fmt.Fprintln(w)

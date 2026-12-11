@@ -1,0 +1,69 @@
+# get(table, key) looks up the row of a table whose primary key (its primary
+# sort key) is key, or none if there's no such row.  The table is named by its
+# name or its ID and, in a string, optionally a branch or commit as
+# "table@branch" or "table@commit".
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k msgs
+  echo '{k:"a",content:"hello"} {k:"b",content:"world"}' | super db load -q -use msgs -
+  echo '{k:"c",content:"again"}' | super db load -q -use msgs -
+  super db create -q nokey
+  echo === get
+  super db -s -c 'values get(msgs, "b")'
+  super db -s -c 'values get("msgs", "c")?.content'
+  super db -s -c 'values {k:"a"},{k:"x"},{k:"c"} | values {k, msg:get(msgs, k)?.content}'
+  super db -s -c 'values {k:"a"},{k:"x"} | values get(msgs, k) ?? "absent"'
+  id=$(super db -f line -c 'from :tables | where name=="msgs" | values id')
+  super db -s -c "values get($id, 'a')?.content, get('$id', 'b')?.content"
+  super db branch -q -use msgs exp1
+  echo '{k:"a",content:"on exp1"}' | super db load -q -use msgs@exp1 -
+  super db -s -c "values get('msgs@exp1', 'a')?.content, get('$id@exp1', 'c')?.content, get(msgs, 'a')?.content"
+  c=$(super db log -use msgs | awk '/^commit/ {print $2; exit}')
+  echo '{k:"d",content:"later"}' | super db load -q -use msgs -
+  super db -s -c "values get('msgs@$c', 'd') ?? 'not at commit', get(msgs, 'd')?.content"
+  echo === get in a filter pushed down into a scan
+  super db -s -c 'from msgs | where get(msgs, k)?.content == content | count()'
+  echo === errors
+  ! super db -s -c 'values get(msgs, "a").content'
+  ! super db -s -c 'values {a:1},{b:2} | values get(msgs, a)'
+  ! super db -s -c 'values get(nosuch, "a")'
+  ! super db -s -c 'values get(nokey, "a")'
+  ! super db -s -c 'values get(msgs)'
+
+outputs:
+  - name: stdout
+    data: |
+      === get
+      {k:"b",content:"world"}
+      "again"
+      {k:"a",msg:"hello"}
+      {k:"x"}
+      {k:"c",msg:"again"}
+      {k:"a",content:"hello"}
+      "absent"
+      "hello"
+      "world"
+      "on exp1"
+      "again"
+      "hello"
+      "not at commit"
+      "later"
+      === get in a filter pushed down into a scan
+      4
+      === errors
+  - name: stderr
+    regexp: |
+      none|\{k:string,content:string\}: none not handled \(consider \?\? or \?\.\) at line 1, column 25:
+      .*
+      .*
+      field may be missing \(consider ok\(\) or \?\.\) at line 1, column 39:
+      .*
+      .*
+      nosuch: table not found at line 1, column 12:
+      .*
+      .*
+      get: table "nokey" has no primary key \(create it with a sort key\)
+      too few arguments at line 1, column 8:
+      .*
+      .*

@@ -27,6 +27,8 @@ func Walk(typ Type, body scode.Bytes, visit Visitor) error {
 	switch typ := typ.(type) {
 	case *TypeNamed:
 		return Walk(typ.Type, body, visit)
+	case *TypeRef:
+		return Walk(typ.Type, body, visit)
 	case *TypeRecord:
 		return walkRecord(typ, body, visit)
 	case *TypeArray:

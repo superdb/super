@@ -242,8 +242,11 @@ func putMap(sctx *super.Context, m *vector.Map, names []string, vecs []vector.An
 // or a named string type, with keys, values, and offsets.
 func newMapLike(sctx *super.Context, m *vector.Map, offsets []uint32, keys *vector.String, values vector.Any) vector.Any {
 	var keyVec vector.Any = keys
-	if named, ok := m.Typ.KeyType.(*super.TypeNamed); ok {
-		keyVec = vector.NewNamed(named, keys)
+	switch t := m.Typ.KeyType.(type) {
+	case *super.TypeNamed:
+		keyVec = vector.NewNamed(t, keys)
+	case *super.TypeRef:
+		keyVec = vector.NewRef(t, keys)
 	}
 	typ := sctx.LookupTypeMap(m.Typ.KeyType, values.Type())
 	return vector.NewMap(typ, offsets, keyVec, values)

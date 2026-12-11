@@ -71,6 +71,8 @@ func (s *StreamFormatter) formatTypeDecls(typ super.Type) bool {
 		return s.formatTypeDecls(typ.Type)
 	case *super.TypeOption:
 		return s.formatTypeDecls(typ.Type)
+	case *super.TypeRef:
+		return s.formatTypeDecls(typ.Type)
 	}
 	return hasTypeVal
 }
@@ -156,8 +158,14 @@ func (f *formatter) nameOf(typ super.Type) string {
 	return name
 }
 
+// isKnown returns true if a value of type typ is decorated with a type that
+// determines the types of the values inside it, i.e., a named or ref type.
+func (f *formatter) isKnown(typ super.Type) bool {
+	return f.hasName(typ) || super.IsTypeRef(typ)
+}
+
 func (f *formatter) formatValueAndDecorate(typ super.Type, bytes scode.Bytes) {
-	known := f.hasName(typ)
+	known := f.isKnown(typ)
 	if known && isOptionNone(super.TypeUnder(typ), bytes) {
 		// A none of a named option type is decorated by the type name.
 		f.build("none")
@@ -176,13 +184,16 @@ func isOptionNone(typ super.Type, bytes scode.Bytes) bool {
 }
 
 func (f *formatter) formatValue(indent int, typ super.Type, bytes scode.Bytes, parentKnown, decorate, isOptField bool) {
-	known := parentKnown || f.hasName(typ)
+	known := parentKnown || f.isKnown(typ)
 	var empty, isNone bool
 	switch t := typ.(type) {
 	default:
 		f.startColorPrimitive(typ)
 		formatPrimitive(&f.builder, typ, bytes)
 		f.endColor()
+	case *super.TypeRef:
+		// A ref is formatted as its key and decorated with its ref type.
+		f.formatValue(indent, t.Type, bytes, known, false, isOptField)
 	case *super.TypeNamed:
 		if !parentKnown && isOptionNone(super.TypeUnder(t), bytes) {
 			// A none of a named option type is decorated by the type name.
@@ -472,7 +483,10 @@ func (e *elemHelper) add(b scode.Bytes) (super.Type, scode.Bytes) {
 }
 
 func (e *elemHelper) needsDecoration() bool {
-	return e.union != nil && (super.IsTypeNamed(e.typ) || len(e.seen) < len(e.union.Types))
+	// The elements of a named type or a ref type whose underlying type is a
+	// union are formatted as the union's members, so the container's
+	// decorator is needed to give their type.
+	return e.union != nil && (super.IsTypeNamed(e.typ) || super.IsTypeRef(e.typ) || len(e.seen) < len(e.union.Types))
 }
 
 func (f *formatter) formatUnion(indent int, union *super.TypeUnion, bytes scode.Bytes) {
@@ -661,6 +675,12 @@ func (f *formatterT) formatType(indent int, typ super.Type, parens bool) {
 		f.build(")")
 	case *super.TypeOption:
 		f.build("option(")
+		f.formatType(indent, typ.Type, false)
+		f.build(")")
+	case *super.TypeRef:
+		f.build("ref(")
+		f.build(typ.Table.String())
+		f.build(",")
 		f.formatType(indent, typ.Type, false)
 		f.build(")")
 	case *super.TypeDecimal:

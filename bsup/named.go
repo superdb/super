@@ -9,15 +9,25 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// NamedEncoder encodes a vector of a named or ref type, whose locators are
+// those of the vector of the underlying type.
 type NamedEncoder struct {
 	encoder Encoder
-	typ     *super.TypeNamed
+	typ     super.Type
 }
 
 func NewNamedEncoder(typedefs *TypeDefs, named *vector.Named) Encoder {
-	e := &NamedEncoder{typ: named.Typ}
-	if _, ok := named.Any.(*vector.Empty); !ok {
-		e.encoder = NewEncoder(typedefs, named.Any)
+	return newWrappedEncoder(typedefs, named.Typ, named.Any)
+}
+
+func NewRefEncoder(typedefs *TypeDefs, ref *vector.Ref) Encoder {
+	return newWrappedEncoder(typedefs, ref.Typ, ref.Any)
+}
+
+func newWrappedEncoder(typedefs *TypeDefs, typ super.Type, inner vector.Any) Encoder {
+	e := &NamedEncoder{typ: typ}
+	if _, ok := inner.(*vector.Empty); !ok {
+		e.encoder = NewEncoder(typedefs, inner)
 	}
 	return e
 }
@@ -30,7 +40,7 @@ func (n *NamedEncoder) Encode(group *errgroup.Group) {
 
 func (n *NamedEncoder) Locate(w *LocatorWriter) {
 	if n.encoder == nil {
-		// An empty named vector is an empty const.
+		// An empty named or ref vector is an empty const.
 		w.WriteKind(KindConst)
 		w.WriteCount(0)
 		w.Value(nil)

@@ -453,7 +453,20 @@ option( <type> )
 ```
 where `<type>` is the type of the option's value.
 
-#### 2.5.11 Decimal Type
+#### 2.5.11 Ref Type
+
+A [_ref type_](model.md#4-ref-type) has the form:
+```
+ref( <table-id>, <type> )
+```
+where `<table-id>` is the UUID of a table and `<type>` is the type of the
+table's keys, e.g., `ref(01a2655e-0000-7000-8000-000000000000,bytes)`.
+A ref is written as its key decorated with its ref type, e.g.,
+```
+0x0102::ref(01a2655e-0000-7000-8000-000000000000,bytes)
+```
+
+#### 2.5.12 Decimal Type
 
 A _decimal type_ has the form:
 ```
@@ -643,8 +656,8 @@ that defines their type.
 
 <type> = <primitive-type> | <record-type> | <array-type> | <set-type> |
          <map-type> | <union-type> | <enum-type> | <error-type> |
-         <super-type> | <option-type> | <decimal-type> | <name> |
-         "(" <type> ")"
+         <super-type> | <option-type> | <ref-type> | <decimal-type> |
+         <name> | "(" <type> ")"
 
 <primitive-type> = uint8 | uint16 | etc. as defined above
 
@@ -673,6 +686,8 @@ that defines their type.
 <super-type> = "super(" <type> ")"
 
 <option-type> = "option(" <type> ")"
+
+<ref-type> = "ref(" <uuid> "," <type> ")"
 
 <decimal-type> = "decimal(" <integer> ")" | "decimal(" <integer> "," <integer> ")"
 ```

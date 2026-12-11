@@ -44,6 +44,8 @@ func superTypeToZeek(typ super.Type) (string, error) {
 				return superTypeToZeek(typ.Types[0])
 			}
 		}
+	case *super.TypeRef:
+		return superTypeToZeek(typ.Type)
 	case *super.TypeNamed:
 		if typ.Name == "zenum" {
 			return "enum", nil

@@ -60,7 +60,10 @@ func (l *Load) Pull(done bool) (vector.Any, error) {
 	if err != nil {
 		return nil, err
 	}
-	commitID, err := branch.Load(l.rctx.Context, l.rctx.Sctx, l.parent, l.author, l.message, l.meta)
+	// Changes the query made to other tables (e.g., with put) are
+	// committed first so the loaded data never refers to them before
+	// they're committed.
+	commitID, err := branch.LoadWithPreCommit(l.rctx.Context, l.rctx.Sctx, l.parent, l.author, l.message, l.meta, l.rctx.Flush)
 	if err != nil {
 		return nil, err
 	}

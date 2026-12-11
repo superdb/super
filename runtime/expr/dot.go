@@ -240,6 +240,8 @@ func derefType(sctx *super.Context, typ super.Type, key string) super.Type {
 	switch typ := typ.(type) {
 	case *super.TypeNamed:
 		return derefType(sctx, typ.Type, key)
+	case *super.TypeRef:
+		return derefType(sctx, typ.Type, key)
 	case *super.TypeRecord:
 		if t, ok := typ.TypeOfField(key); ok {
 			return t

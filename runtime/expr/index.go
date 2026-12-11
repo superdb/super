@@ -249,6 +249,8 @@ func indexType(sctx *super.Context, typ super.Type, k int64, base1 bool) super.T
 	switch typ := typ.(type) {
 	case *super.TypeNamed:
 		return indexType(sctx, typ.Type, k, base1)
+	case *super.TypeRef:
+		return indexType(sctx, typ.Type, k, base1)
 	case *super.TypeRecord:
 		n := int64(len(typ.Fields))
 		if k < 0 {
