@@ -72,9 +72,10 @@ func buildList(sctx *super.Context, elems []ListElem, in []vector.Any) ([]uint32
 		vecs = append(vecs, vec)
 		spreadOffsets = append(spreadOffsets, offsets)
 	}
+	vecs, spreadOffsets = dropEmptyNones(vecs, spreadOffsets)
 	if len(vecs) == 0 {
 		offsets := make([]uint32, in[0].Len()+1)
-		return offsets, vector.NewEmpty(super.TypeNull)
+		return offsets, vector.NewEmpty(super.TypeNone)
 	}
 	if len(vecs) == 1 {
 		offsets := spreadOffsets[0]
@@ -146,4 +147,26 @@ func unwrapSpread(vec vector.Any) (vector.Any, []uint32) {
 	default:
 		panic(vec)
 	}
+}
+
+// dropEmptyNones drops the empty vectors of type none from vecs (and their
+// offsets from spreadOffsets) if other vectors remain.  These come from
+// spreading empty lists of fused values, which defuse to type none (see
+// SuperDefuse), and add neither elements nor element types to a list.
+func dropEmptyNones(vecs []vector.Any, spreadOffsets [][]uint32) ([]vector.Any, [][]uint32) {
+	isEmptyNone := func(vec vector.Any) bool {
+		return vec.Len() == 0 && vec.Type() == super.TypeNone
+	}
+	if len(vecs) < 2 || !slices.ContainsFunc(vecs, isEmptyNone) || !slices.ContainsFunc(vecs, func(vec vector.Any) bool { return !isEmptyNone(vec) }) {
+		return vecs, spreadOffsets
+	}
+	var outVecs []vector.Any
+	var outOffsets [][]uint32
+	for k, vec := range vecs {
+		if !isEmptyNone(vec) {
+			outVecs = append(outVecs, vec)
+			outOffsets = append(outOffsets, spreadOffsets[k])
+		}
+	}
+	return outVecs, outOffsets
 }

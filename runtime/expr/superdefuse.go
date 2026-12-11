@@ -34,6 +34,12 @@ func (d *SuperDefuse) eval(in vector.Any) vector.Any {
 	if !d.hasSuper.Check(in.Type()) {
 		return in
 	}
+	if in.Len() == 0 {
+		// With no values, there are no types to defuse to.  As for an
+		// empty array in the sequential runtime, the result is empty
+		// with type none (e.g., an empty array defuses to [none]).
+		return vector.NewEmpty(super.TypeNone)
+	}
 	switch in.Kind() {
 	case vector.KindRecord:
 		return d.defuseRecord(in)
@@ -51,9 +57,6 @@ func (d *SuperDefuse) eval(in vector.Any) vector.Any {
 	case vector.KindOption:
 		return d.defuseOption(in)
 	case vector.KindSuper:
-		if in.Len() == 0 {
-			return vector.NewMissing(0)
-		}
 		sup := vector.PushViewOrConst(in).(*vector.Super)
 		if super.IsSuperAll(sup.Type()) {
 			return vector.DefuseAny(sup)
@@ -261,20 +264,15 @@ func (d *SuperDefuse) defuseMap(in vector.Any) vector.Any {
 	}
 	keySlotTypes := SlotTypesInList(d.sctx, keys, vmap.Offsets)
 	valSlotTypes := SlotTypesInList(d.sctx, vals, vmap.Offsets)
-	type mapType struct {
-		key super.Type
-		val super.Type
-	}
-	m := make(map[mapType][]uint32)
+	m := make(map[mapSlotKey][]uint32)
 	for i := range vmap.Len() {
-		mtyp := mapType{keySlotTypes[i], valSlotTypes[i]}
+		mtyp := newMapSlotKey(keySlotTypes, valSlotTypes, vmap.Offsets, i)
 		m[mtyp] = append(m[mtyp], uint32(i))
 	}
 	tags := make([]uint32, len(vmap.Offsets)-1)
 	var vecs []vector.Any
 	for mtyp, index := range m {
-		keys, offsets := SubsetOfList(d.sctx, keys, vmap.Offsets, index, mtyp.key)
-		vals, _ := SubsetOfList(d.sctx, vals, vmap.Offsets, index, mtyp.val)
+		keys, vals, offsets := subsetOfMap(d.sctx, keys, vals, vmap.Offsets, index, mtyp)
 		for _, idx := range index {
 			tags[idx] = uint32(len(vecs))
 		}

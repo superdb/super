@@ -180,7 +180,7 @@ func (v *values) Call(args ...vector.Any) vector.Any {
 				vals = append(vals, untag(fval).Copy())
 			}
 			if len(vals) == 0 {
-				out.Write(super.NewValue(v.sctx.LookupTypeArray(super.TypeNull), scode.Bytes{}))
+				out.Write(super.NewValue(v.sctx.LookupTypeArray(super.TypeNone), scode.Bytes{}))
 				continue
 			}
 			out.Write(buildArray(v.sctx, vals))
