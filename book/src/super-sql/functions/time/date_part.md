@@ -14,7 +14,7 @@ EXTRACT(part FROM ts: timestamp) -> int64
 The `date_part` function accepts a [`string`](../../types/string.md) argument `part` and a [`timestamp`](../../types/time.md) value `ts` and
 returns an [`int64`](../../types/numbers.md) representing the part of the date requested.
 
-Valid values for `part` are:
+Valid values for `part`, which aren't case-sensitive, are:
 
 |`part` Value            |Returned by `date_part`                                                                                    |
 |:-----------------------|:----------------------------------------------------------------------------------------------------------|
@@ -29,8 +29,8 @@ Valid values for `part` are:
 |`"year"`                |The year field                                                                                             |
 
 The SQL syntax `EXTRACT(part FROM ts)` is also supported, where `part` may be
-an identifier (e.g., `YEAR`) or a single-quoted string (e.g., `'year'`) and
-isn't case-sensitive.
+written bare or in single or double quotes (e.g., `YEAR`, `'year'` or
+`"year"`).
 
 ## Examples
 
