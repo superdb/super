@@ -14,6 +14,22 @@ output: |
 
 ---
 
+# Likewise for a field of a named option type.
+spq: |
+  type o=option(int64)
+  values cast(this, <{a:o}>)
+
+input: |
+  {a:1}
+  {b:2}
+
+output: |
+  type o=option(int64)
+  {a?:1::o}
+  {a?:none::o}
+
+---
+
 # Casting missing to an option type yields none and to any other type is an
 # error.  A function argument that may be missing is a type error (see
 # compiler/semantic/ztests/func-arg-missing.yaml) so this is checked

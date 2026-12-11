@@ -25,9 +25,13 @@ func To(sctx *super.Context, vec vector.Any, typ super.Type) vector.Any {
 	case vector.KindNone:
 		// Casting none to an option type yields that option's none
 		// and casting none to a non-option type T is shorthand for
-		// casting it to option(T).
+		// casting it to option(T).  Since option(missing) isn't a type,
+		// casting none to missing is an error.
 		if typ == super.TypeNone {
 			return vector.NewNone(vec.Len())
+		}
+		if typ == super.TypeMissing {
+			return errCastFailed(sctx, vec, typ, "")
 		}
 		optionType, ok := typ.(*super.TypeOption)
 		if !ok {
@@ -114,7 +118,7 @@ func assemble(sctx *super.Context, vec vector.Any, typ super.Type, fn caster) ve
 }
 
 func castNamed(sctx *super.Context, vec vector.Any, named *super.TypeNamed) vector.Any {
-	if vec.Kind() == vector.KindNone && super.TypeUnder(named) != super.TypeNone {
+	if under := super.TypeUnder(named); vec.Kind() == vector.KindNone && under != super.TypeNone && under != super.TypeMissing {
 		// As for a type that isn't named, casting none to named type T
 		// is shorthand for casting it to option(T).
 		return vector.NewOptionNone(sctx.LookupTypeOption(named), vec.Len())

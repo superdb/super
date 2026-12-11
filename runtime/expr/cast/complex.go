@@ -82,9 +82,13 @@ func (c *complexCaster) castOne(vec vector.Any, to super.Type) vector.Any {
 		// Casting none to a non-option type T is shorthand for casting
 		// it to option(T) except for a union with a none member, which
 		// is handled by toUnion below, and a named option type, which
-		// is handled by toOption below.
+		// is handled by toOption below.  Since option(missing) isn't a
+		// type, casting none to missing is an error.
 		if super.TypeUnder(to) == super.TypeNone {
 			return vector.NewNone(n)
+		}
+		if super.TypeUnder(to) == super.TypeMissing {
+			return c.error(vec, super.TypeMissing)
 		}
 		if _, ok := super.TypeUnder(to).(*super.TypeOption); !ok && !unionHas(to, super.TypeNone) {
 			return vector.NewOptionNone(c.sctx.LookupTypeOption(to), n)
@@ -333,6 +337,10 @@ func (c *complexCaster) buildRecord(to *super.TypeRecord, fields []vector.Any) v
 func (c *complexCaster) absentField(f super.Field, n uint32) vector.Any {
 	if optionType, ok := f.Type.(*super.TypeOption); ok {
 		return vector.NewOptionNone(optionType, n)
+	}
+	if super.IsOptionType(f.Type) {
+		// A named option type.
+		return c.cast(vector.NewNone(n), f.Type)
 	}
 	if c.opts.MissingToNull {
 		if f.Type == super.TypeNull {

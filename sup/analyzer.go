@@ -875,7 +875,7 @@ func (a Analyzer) convertType(typ ast.Type) (super.Type, error) {
 		if err != nil {
 			return nil, err
 		}
-		if under := super.TypeUnder(typ); under == super.TypeMissing || under == super.TypeNone {
+		if under := super.TypeUnder(typ); under == super.TypeMissing || under == super.TypeNone || super.IsOptionType(under) {
 			return nil, fmt.Errorf("option some type cannot be type %s", FormatType(under))
 		}
 		return a.sctx.LookupTypeOption(typ), nil

@@ -1,0 +1,59 @@
+# Casting none to missing is an error, as it is for any other value, since
+# no option holds missing.
+spq: values none::missing, cast(none, <missing>), {x?:none::missing}
+
+output: |
+  error({message:"cannot cast to missing",on:none})
+  error({message:"cannot cast to missing",on:none})
+  {x:error({message:"cannot cast to missing",on:none})}
+
+---
+
+# Likewise for a none computed from the input.
+spq: values this?.a::missing
+
+input: |
+  {a:1}
+  {b:2}
+
+output: |
+  error({message:"cannot cast to missing",on:1})
+  error({message:"cannot cast to missing",on:none})
+
+---
+
+# Likewise for a named type whose underlying type is missing.
+spq: |
+  type m=missing
+  values none::m, 1::m
+
+output: |
+  error({message:"cannot cast to missing",on:none})
+  error({message:"cannot cast to missing",on:1})
+
+---
+
+# Likewise for a none in a record cast to a record type.
+spq: values a::{x:missing}
+
+input: |
+  {a:{x:none}}
+  {a:{x:1}}
+
+output: |
+  {x:error({message:"cannot cast to missing",on:none})}
+  {x:error({message:"cannot cast to missing",on:1})}
+
+---
+
+# The type checker handles a cast to missing of a value that may be none or
+# missing.
+spq: values (case when a==1 then none else missing end)::missing
+
+input: |
+  {a:1}
+  {a:2}
+
+output: |
+  error({message:"cannot cast to missing",on:none})
+  missing
