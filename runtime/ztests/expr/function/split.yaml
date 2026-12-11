@@ -8,7 +8,7 @@ input: |
   {s:null,sep:","}
   {s:"a,b,c",sep:null}
   {s:1.,sep:""}
-  {sep:""}
+  {s:error("no such field s"),sep:""}
 
 output: |
   ["a","b","c"]

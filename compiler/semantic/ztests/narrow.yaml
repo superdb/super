@@ -22,6 +22,16 @@ script: |
   echo === is_error
   super -s -c 'values {a:1},{b:2} | where is_error(a) | values a'
   super -s -c 'values {a:1},{b:2} | where not is_error(a) | values a+1'
+  echo === has
+  super -s -c 'values {a:1},{b:2} | where has(this,"a") | values a+1'
+  super -s -c 'values {a:null},{a:error("x")},{b:2} | where has(this,"a") | values a'
+  super -s -c 'values {r:{a:1}},{r:{b:2}} | where has(r,"a") | values r.a+1'
+  super -s -c 'values {a:1},1 | where has(this,"a") | values a'
+  super -s -c 'values {r:{a:1}},{x:1} | where has(r,"a") | values r.a'
+  super -s -c 'values {a:1,c:1},{a:2},{b:3} | where has(this,"a") and !has(this,"c") | values a'
+  super -s -c 'values {a:1},{b:2} | where not has(this,"a") | values this'
+  ! super -s -c 'values {a:1},{b:2} | where not has(this,"a") | values a' 2> /dev/null
+  ! super -s -c 'values {a:1},{b:2} | where has(this,"a") or has(this,"b") | values a' 2> /dev/null
   echo === null
   super -s -c 'values {a:{x:1}},{a:null} | where a is not null | values a.x'
   super -s -c 'values {a:{x:1}},{a:null} | where a == {x:1} | values a.x'
@@ -66,6 +76,15 @@ outputs:
       === is_error
       error("no such field a")
       2
+      === has
+      2
+      null
+      error("x")
+      2
+      1
+      1
+      2
+      {b:2}
       === null
       1
       1

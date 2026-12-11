@@ -1104,6 +1104,7 @@ func (c *checker) array(typ super.Type) super.Type {
 }
 
 func (c *checker) callBuiltin(call *sem.CallExpr, args []super.Type) super.Type {
+	args = c.funcArgs(call.Tag, call.Args, args)
 	if call.Tag == "cast" && len(call.Args) == 2 {
 		return c.castType(args[0], call.Args[1])
 	}
@@ -2304,6 +2305,64 @@ func (c *checker) withoutPlainNone(typ super.Type) (super.Type, bool) {
 		}
 	}
 	return out, true
+}
+
+// handlesMissing is the set of built-in functions whose purpose is to test or
+// handle missing and error values, so their arguments may be missing.  ok()
+// has its own check (see checker.ok), as does is_ok(), which the translator
+// turns into a call of ok().
+var handlesMissing = map[string]bool{
+	// coalesce returns its first argument that isn't null, missing,
+	// none, or an error.
+	"coalesce": true,
+	// has, has_error, is, and is_error test for a field or key, an
+	// error, or a type, and grep and cidr_match search a value.  They
+	// are predicates that are false for a missing value (except
+	// is_error, which is true), like a comparison, whose operands may
+	// also be missing.
+	"cidr_match": true,
+	"grep":       true,
+	"has":        true,
+	"has_error":  true,
+	"is":         true,
+	"is_error":   true,
+	// kind and typeof describe any value, including a missing one.
+	"kind":   true,
+	"typeof": true,
+}
+
+// funcArgs reports an error for each argument of a call to the built-in
+// function tag whose type, in types, may be missing, as for the operand of
+// an operator, unless the function handles missing values.  (The arguments
+// of a user-defined function aren't checked here since its body is checked
+// with their types.)  It returns types with missing removed from the types
+// of the arguments it reported.
+func (c *checker) funcArgs(tag string, args []sem.Expr, types []super.Type) []super.Type {
+	if handlesMissing[tag] {
+		return types
+	}
+	var out []super.Type
+	for k, arg := range args {
+		if k >= len(types) {
+			break
+		}
+		if _, ok := arg.(*sem.FuncRef); ok {
+			continue
+		}
+		if c.notMissing(arg, types[k]) {
+			continue
+		}
+		if typ, ok := c.withoutTypes(defuse(types[k]), isMissingType); ok {
+			if out == nil {
+				out = slices.Clone(types)
+			}
+			out[k] = typ
+		}
+	}
+	if out == nil {
+		return types
+	}
+	return out
 }
 
 // notMissing reports an error at loc if typ may be missing.
