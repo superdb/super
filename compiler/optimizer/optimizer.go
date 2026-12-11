@@ -909,12 +909,26 @@ func recordElemsFieldsAndSpread(elems []dag.RecordElem) (map[string]dag.Expr, da
 	return fields, spread, true
 }
 
+// maxTopLimit is the largest limit of a top that replaces a sort.
+const maxTopLimit = 1048576
+
 func replaceSortAndHeadOrTailWithTop(seq dag.Seq) dag.Seq {
 	walkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
 		for i := 0; i+1 < len(seq); i++ {
 			sort, ok := seq[i].(*dag.SortOp)
 			if !ok {
 				continue
+			}
+			if skip, ok := seq[i+1].(*dag.SkipOp); ok && i+2 < len(seq) {
+				// Turn "sort | skip m | head n" into the equivalent
+				// "sort | head m+n | skip m" so the sort and head
+				// become a top below.  Leave head 0 alone since it
+				// reads no input, and compare n with maxTopLimit-m
+				// since m+n might overflow.
+				if head, ok := seq[i+2].(*dag.HeadOp); ok && head.Count > 0 && head.Count <= maxTopLimit-skip.Count {
+					seq[i+1] = &dag.HeadOp{Kind: "HeadOp", Count: skip.Count + head.Count}
+					seq[i+2] = skip
+				}
 			}
 			var limit int
 			exprs := sort.Exprs
@@ -931,7 +945,7 @@ func replaceSortAndHeadOrTailWithTop(seq dag.Seq) dag.Seq {
 			default:
 				continue
 			}
-			if limit > 1048576 {
+			if limit > maxTopLimit {
 				// Limit memory consumption since top doesn't
 				// spill to disk.
 				continue
