@@ -186,6 +186,7 @@
             - [deref](super-sql/functions/tables/deref.md)
             - [get](super-sql/functions/tables/get.md)
             - [put](super-sql/functions/tables/put.md)
+            - [resolve](super-sql/functions/tables/resolve.md)
         - [Time](super-sql/functions/time/intro.md)
             - [bucket](super-sql/functions/time/bucket.md)
             - [date_part](super-sql/functions/time/date_part.md)
