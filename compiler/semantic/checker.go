@@ -1160,6 +1160,10 @@ func (c *checker) castType(in super.Type, e sem.Expr) super.Type {
 	}
 	out := typ
 	if hasNone(in) {
+		if super.TypeUnder(typ) == super.TypeMissing {
+			// A cast of none to missing is an error.
+			return c.unknown
+		}
 		none := castNoneType(c.t.sctx, typ)
 		if isNoneType(in) {
 			return none

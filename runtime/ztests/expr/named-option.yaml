@@ -30,3 +30,26 @@ output: |
   {a?:2::foo}
   type bar=option(int32)
   none::bar
+
+---
+
+# An optional field of a named option type has that type, as an optional
+# field of an unnamed option type does, not an option of it.
+spq: |
+  type o=option(int64)
+  values <{x?:o}> == <{x:o}>
+
+output: |
+  true
+
+---
+
+# So a value cast to such a field is the option's value, which ?? and unwrap
+# can see.
+spq: |
+  type o=option(int64)
+  values {x:1}::{x?:o} | values x ?? 0, unwrap(x)
+
+output: |
+  1
+  1

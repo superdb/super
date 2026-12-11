@@ -1062,10 +1062,10 @@ func NullableUnion(typ Type) (*TypeUnion, int) {
 	return nil, 0
 }
 
-// Optionize returns typ if typ is already an option type;
-// otherwise, it returns a new option type for typ.
+// Optionize returns typ if typ is already an option type (including a named
+// option type); otherwise, it returns a new option type for typ.
 func (c *Context) Optionize(typ Type) Type {
-	if _, ok := typ.(*TypeOption); ok {
+	if IsOptionType(typ) {
 		return typ
 	}
 	return c.LookupTypeOption(typ)
