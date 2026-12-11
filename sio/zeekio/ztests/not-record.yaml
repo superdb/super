@@ -1,3 +1,13 @@
+# A value that isn't a record is an error.
+spq: values "hello"
+
+flags: -f zeek
+
+error: |
+  zeekio: not a record: "hello"
+
+---
+
 # A record inside a union is written like any other record, and a value
 # of the same union that isn't a record is still an error.
 spq: values {a:1}::({a:int64}|string), "x"::({a:int64}|string)
