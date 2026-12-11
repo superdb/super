@@ -31,6 +31,10 @@ script: |
   super -s -c "values 'a'::ref($M,string) | values deref(this)"
   echo === get takes a ref as its key
   super db -s -c 'from posts | values get(msgs, body)?.text'
+  echo === a ref field that some rows lack
+  super db create -q -orderby id some
+  echo '{id:1,author:7::ref('$U',int64)} {id:2}' | super db load -q -use some -
+  super db -s -c 'from some | values {id, name:deref(this?.author)?.name ?? "none"}'
   echo === refs to a dropped table are errors
   super db drop -q -f users
   super db -s -c 'from posts | values [deref(author), deref(body)?.text]' | ids
@@ -56,6 +60,9 @@ outputs:
       error("deref: no database attached")
       === get takes a ref as its key
       "hi"
+      === a ref field that some rows lack
+      {id:1,name:"ann"}
+      {id:2,name:"none"}
       === refs to a dropped table are errors
       [error("deref: <users>: table not found"),"hi"]
   - name: stderr

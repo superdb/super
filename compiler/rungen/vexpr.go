@@ -220,13 +220,15 @@ func (b *Builder) compileVamExprs(in []dag.Expr) ([]expr.Evaluator, error) {
 }
 
 func (b *Builder) compileVamCall(call *dag.CallExpr) (expr.Evaluator, error) {
-	if call.Tag == "get" || call.Tag == "put" || call.Tag == "deref" {
+	if call.Tag == "get" || call.Tag == "put" || call.Tag == "deref" || call.Tag == "resolve" {
 		if _, ok := b.funcs[call.Tag]; !ok {
 			switch call.Tag {
 			case "get":
 				return b.compileVamGet(call)
 			case "put":
 				return b.compileVamPut(call)
+			case "resolve":
+				return b.compileVamResolve(call)
 			}
 			return b.compileVamDeref(call)
 		}
@@ -327,6 +329,19 @@ func (b *Builder) compileVamDeref(call *dag.CallExpr) (expr.Evaluator, error) {
 		return nil, err
 	}
 	return op.NewDeref(b.sctx(), b.derefLookup, arg), nil
+}
+
+// compileVamResolve compiles resolve(val), which resolves the refs in val as
+// deref does (see derefLookup).
+func (b *Builder) compileVamResolve(call *dag.CallExpr) (expr.Evaluator, error) {
+	if len(call.Args) != 1 {
+		return nil, errors.New("internal error: resolve requires one argument")
+	}
+	arg, err := b.compileVamExpr(call.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	return op.NewResolve(b.sctx(), b.derefLookup, arg), nil
 }
 
 // derefLookup returns the lookup deref uses for the table with ID id: the

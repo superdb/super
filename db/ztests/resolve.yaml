@@ -1,0 +1,64 @@
+# resolve(val) replaces each ref in val with the row of the main branch of the
+# table it refers to, or an error if the table has no row with the ref's key.
+# Refs in the rows aren't resolved, so resolve(resolve(val)) resolves two
+# levels.  A value without refs is returned as is, and a named type with refs
+# is replaced by its resolved underlying type.  The type of resolve(val) is
+# val's type with refs replaced by the types of their tables' rows.  Table
+# IDs are replaced by <msgs> and <users>.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k msgs
+  super db create -q -orderby id users
+  super db create -q -orderby id posts
+  super db create -q -orderby id nest
+  M=$(super db -f line -c "from :tables | where name=='msgs' | values id")
+  U=$(super db -f line -c "from :tables | where name=='users' | values id")
+  ids() { sed -E "s/$M/<msgs>/g; s/$U/<users>/g"; }
+  super db -c '
+    values {
+      id:1,
+      author:put(users, {id:7,name:"ann"}),
+      tags:[put(msgs, {k:"a",text:"hi"}), put(msgs, {k:"b",text:"yo"})],
+      m:map{"x":put(msgs, {k:"a",text:"hi"})},
+      o?:put(msgs, {k:"b",text:"yo"})
+    }
+    | load posts' > /dev/null
+  echo === resolve refs in a record, array, map, and option
+  super db -s -c 'from posts | values resolve(this)'
+  echo === the type of resolve has the tables row types
+  super db -s -c 'from posts | values resolve(this).author.name'
+  ! super db -s -c 'from posts | values resolve(this).author.nosuch'
+  echo === refs to two tables, a missing key, and a value without refs
+  super db -s -c "values resolve(['a'::ref($M,string), 7::ref($U,int64), 'zz'::ref($M,string)]), resolve({a:1})" | ids
+  echo === one level at a time
+  super db -s -c "values put(nest, {id:1, inner:put(msgs, {k:'c',text:'c'})}) | values resolve(this), resolve(resolve(this))" | ids
+  echo === a ref field that some rows lack
+  super db create -q -orderby id some
+  echo '{id:1,author:7::ref('$U',int64)} {id:2}' | super db load -q -use some -
+  super db -s -c 'from some | values resolve(this)?.author?.name'
+  echo === a named ref
+  super db -s -c "type msgref=ref($M,string) values {r:'a'::msgref} | values resolve(this)"
+
+outputs:
+  - name: stdout
+    data: |
+      === resolve refs in a record, array, map, and option
+      {id:1,author:{id:7,name:"ann"},tags:[{k:"a",text:"hi"},{k:"b",text:"yo"}],m:map{"x":{k:"a",text:"hi"}},o?:{k:"b",text:"yo"}}
+      === the type of resolve has the tables row types
+      "ann"
+      === refs to two tables, a missing key, and a value without refs
+      [{k:"a",text:"hi"},{id:7,name:"ann"},error({message:"resolve: no such key",on:"zz"::ref(<msgs>,string)})]
+      {a:1}
+      === one level at a time
+      {id:1,inner:"c"::ref(<msgs>,string)}
+      {id:1,inner:{k:"c",text:"c"}}
+      === a ref field that some rows lack
+      "ann"
+      === a named ref
+      {r:{k:"a",text:"hi"}}
+  - name: stderr
+    data: |
+      no such field "nosuch" at line 1, column 42:
+      from posts | values resolve(this).author.nosuch
+                                               ~~~~~~
