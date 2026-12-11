@@ -1,0 +1,29 @@
+# Tables in folders can be queried by name with or without quotes, with a
+# branch, in SQL (where the default alias is the last name segment), and by
+# glob, which matches nested folders.
+script: |
+  super db init -q test
+  super db attach -q test
+  for t in netflow/events netflow/sub/x netflow2; do
+    super db create -q $t
+    echo "{t:\"$t\"}" | super db load -q -use $t -
+  done
+  super db -s -c 'from netflow/events'
+  super db -s -c 'from "netflow/events"'
+  super db -s -c "from 'netflow/events'"
+  super db -s -c 'from netflow/events@main'
+  super db -s -c 'select events.t from netflow/events'
+  echo ===
+  super db -s -c 'from netflow/* | sort t'
+
+outputs:
+  - name: stdout
+    data: |
+      {t:"netflow/events"}
+      {t:"netflow/events"}
+      {t:"netflow/events"}
+      {t:"netflow/events"}
+      {t:"netflow/events"}
+      ===
+      {t:"netflow/events"}
+      {t:"netflow/sub/x"}

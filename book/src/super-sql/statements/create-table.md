@@ -13,6 +13,14 @@ with a `main` branch and no data.  `<name>` is an identifier or a
 quoted string.  It is an error if the table already exists unless
 `IF NOT EXISTS` is given, in which case the statement does nothing.
 
+A `<name>` with `/` creates the table in a
+[folder](../../command/db.md#folders), e.g., `CREATE TABLE netflow/events`.
+Such a name need not be quoted if each segment is an identifier.
+The name must follow the [name rules](../../command/db.md#folders), and it is
+an error, even with `IF NOT EXISTS`, if a folder has the name (e.g.,
+`netflow` when `netflow/events` exists) or if the name is in a folder that
+is a table (e.g., `netflow/events/x`).
+
 When columns are given, the table has a _table type_, which is a
 [record type](../types/record.md) with a field for each column, in order.
 A `<type>` may be any [SuperSQL type](../types/intro.md), including

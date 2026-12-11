@@ -25,8 +25,8 @@ func IsRemote(u string) bool {
 
 func LookupTableByName(ctx context.Context, db runtime.Database, name string) (*tables.Config, error) {
 	b := newBuffer(tables.Config{})
-	query := fmt.Sprintf("from :tables | name == '%s'", name)
-	q, err := db.Query(ctx, super.NewContext(), srcfiles.Plain(query))
+	query := "from :tables | name == args[0]"
+	q, err := db.QueryWithArgs(ctx, super.NewContext(), srcfiles.Plain(query), []string{name})
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func LookupTableByName(ctx context.Context, db runtime.Database, name string) (*
 	}
 	switch len(b.results) {
 	case 0:
-		return nil, fmt.Errorf("%q: table not found", name)
+		return nil, fmt.Errorf("%q: %w", name, tables.ErrNotFound)
 	case 1:
 		table, ok := b.results[0].(*tables.Config)
 		if !ok {
@@ -65,6 +65,64 @@ func GetTables(ctx context.Context, db runtime.Database) ([]*tables.Config, erro
 		pls = append(pls, r.(*tables.Config))
 	}
 	return pls, nil
+}
+
+// GetFolder returns the tables in folder and in any folder beneath it,
+// sorted by name.  A trailing "/" on folder is optional.
+func GetFolder(ctx context.Context, db runtime.Database, folder string) ([]tables.Config, error) {
+	pls, err := GetTables(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	configs := make([]tables.Config, 0, len(pls))
+	for _, p := range pls {
+		configs = append(configs, *p)
+	}
+	return tables.InFolder(configs, folder), nil
+}
+
+// TableOrFolder is what LookupTableOrFolder found: a table if Folder is
+// empty or otherwise a folder and the tables in it.
+type TableOrFolder struct {
+	TableID uuid.UUID
+	Folder  string
+	Tables  []tables.Config
+}
+
+// LookupTableOrFolder resolves name, which is a table name, table ID, or
+// folder name.  A name ending in "/" is a folder.  Another name is a table if
+// one has that name or ID and is otherwise a folder.  A name ending in "/"
+// with no tables in its folder may be a table whose name predates the rules
+// in tables.ValidateName.
+func LookupTableOrFolder(ctx context.Context, db runtime.Database, name string) (*TableOrFolder, error) {
+	folder, isFolder := strings.CutSuffix(name, "/")
+	var tableErr error
+	if !isFolder {
+		id, err := db.TableID(ctx, name)
+		if err == nil {
+			return &TableOrFolder{TableID: id}, nil
+		}
+		tableErr = err
+	}
+	configs, err := GetFolder(ctx, db, folder)
+	if err != nil {
+		return nil, err
+	}
+	if len(configs) > 0 {
+		return &TableOrFolder{Folder: folder + "/", Tables: configs}, nil
+	}
+	if tableErr != nil {
+		return nil, tableErr
+	}
+	if id, err := db.TableID(ctx, name); err == nil {
+		return &TableOrFolder{TableID: id}, nil
+	}
+	if folder != "" {
+		if _, err := db.TableID(ctx, folder); err == nil {
+			return nil, fmt.Errorf("%s: folder not found (%s is a table)", name, folder)
+		}
+	}
+	return nil, fmt.Errorf("%s: folder not found", name)
 }
 
 func LookupTableByID(ctx context.Context, db runtime.Database, id uuid.UUID) (*tables.Config, error) {

@@ -324,15 +324,31 @@ func (r *Root) openTable(ctx context.Context, config *tables.Config) (*Table, er
 }
 
 func (r *Root) RenameTable(ctx context.Context, id uuid.UUID, newName string) error {
+	if err := tables.ValidateName(newName); err != nil {
+		return err
+	}
 	return r.tables.Rename(ctx, id, newName)
 }
 
+// CreateTable checks for an existing table before validating name so that a
+// table whose name predates the rules in tables.ValidateName still exists for
+// "if not exists" callers.  The checks for existing names here avoid creating
+// table storage needlessly; tables.Store.Add repeats them atomically.
 func (r *Root) CreateTable(ctx context.Context, name string, sortKeys order.SortKeys, objectCap, frameCap uint64, typ super.Type, sql bool) (*Table, error) {
-	if name == "HEAD" {
-		return nil, fmt.Errorf("table cannot be named %q", name)
+	configs, err := r.tables.All(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if r.tables.LookupByName(ctx, name) != nil {
-		return nil, fmt.Errorf("%s: %w", name, tables.ErrExists)
+	for _, c := range configs {
+		if c.Name == name {
+			return nil, fmt.Errorf("%s: %w", name, tables.ErrExists)
+		}
+	}
+	if err := tables.ValidateName(name); err != nil {
+		return nil, err
+	}
+	if err := tables.CheckFolderConflict(configs, name, uuid.Nil()); err != nil {
+		return nil, err
 	}
 	if objectCap == 0 {
 		objectCap = data.DefaultObjectCap

@@ -313,15 +313,33 @@ func (s *Store) Lookup(ctx context.Context, key string) (Entry, error) {
 }
 
 func (s *Store) Insert(ctx context.Context, e Entry) error {
+	return s.InsertChecked(ctx, e, nil)
+}
+
+// A Check examines all entries in the store before a change is committed.
+// If it returns an error, the change is not committed.  A Check runs against
+// the same state the change is committed against, so it is atomic with the
+// change.
+type Check func([]Entry) error
+
+// InsertChecked is like Insert but also runs check, if not nil, after
+// checking for ErrKeyExists.
+func (s *Store) InsertChecked(ctx context.Context, e Entry, check Check) error {
 	return s.commit(ctx, func() error {
 		if _, ok := s.table[e.Key()]; ok {
 			return ErrKeyExists
 		}
-		return nil
+		return s.runCheck(check)
 	}, &Add{e})
 }
 
 func (s *Store) Move(ctx context.Context, oldKey string, newEntry Entry) error {
+	return s.MoveChecked(ctx, oldKey, newEntry, nil)
+}
+
+// MoveChecked is like Move but also runs check, if not nil, after checking
+// for ErrNoSuchKey and ErrKeyExists.
+func (s *Store) MoveChecked(ctx context.Context, oldKey string, newEntry Entry, check Check) error {
 	return s.commit(ctx, func() error {
 		if _, ok := s.table[oldKey]; !ok {
 			return ErrNoSuchKey
@@ -329,8 +347,20 @@ func (s *Store) Move(ctx context.Context, oldKey string, newEntry Entry) error {
 		if _, ok := s.table[newEntry.Key()]; ok {
 			return ErrKeyExists
 		}
-		return nil
+		return s.runCheck(check)
 	}, &Delete{oldKey}, &Add{newEntry})
+}
+
+// runCheck must be called with s.mu held.
+func (s *Store) runCheck(check Check) error {
+	if check == nil {
+		return nil
+	}
+	entries := make([]Entry, 0, len(s.table))
+	for _, e := range s.table {
+		entries = append(entries, e)
+	}
+	return check(entries)
 }
 
 type Constraint func(Entry) bool

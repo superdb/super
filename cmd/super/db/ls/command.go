@@ -1,25 +1,27 @@
 package ls
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"strings"
 	"uuid"
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/cli/outputflags"
 	"github.com/superdb/super/cmd/super/db"
 	"github.com/superdb/super/compiler/srcfiles"
+	dbapi "github.com/superdb/super/db/api"
 	"github.com/superdb/super/pkg/charm"
 	"github.com/superdb/super/pkg/storage"
+	"github.com/superdb/super/runtime"
 	"github.com/superdb/super/vector/vio"
 )
 
 var spec = &charm.Spec{
 	Name:  "ls",
-	Usage: "ls [options] [table]",
-	Short: "list tables in a database or branches in a table",
+	Usage: "ls [options] [table|folder]",
+	Short: "list tables in a database or folder or branches in a table",
 	Long: `
 See https://superdb.org/command/db.html#super-db-ls
 `,
@@ -44,11 +46,11 @@ func New(parent charm.Command, f *flag.FlagSet) (charm.Command, error) {
 }
 
 func (c *Command) Run(args []string) error {
-	var tableName string
+	var name string
 	switch len(args) {
 	case 0:
 	case 1:
-		tableName = args[0]
+		name = args[0]
 	default:
 		return errors.New("too many arguments")
 	}
@@ -62,14 +64,13 @@ func (c *Command) Run(args []string) error {
 	if err != nil {
 		return err
 	}
-	var query string
-	if tableName == "" {
-		query = "from :tables"
-	} else {
-		if strings.IndexByte(tableName, '\'') >= 0 {
-			return errors.New("table name may not contain quote characters")
+	query := "from :tables"
+	var queryArgs []string
+	if name != "" {
+		query, queryArgs, err = tableOrFolderQuery(ctx, db, name)
+		if err != nil {
+			return err
 		}
-		query = fmt.Sprintf("from '%s':branches", tableName)
 	}
 	//XXX at should be a date/time
 	var at uuid.UUID
@@ -85,7 +86,7 @@ func (c *Command) Run(args []string) error {
 	if err != nil {
 		return err
 	}
-	q, err := db.Query(ctx, sctx, srcfiles.Plain(query))
+	q, err := db.QueryWithArgs(ctx, sctx, srcfiles.Plain(query), queryArgs)
 	if err != nil {
 		w.Close()
 		return err
@@ -97,4 +98,21 @@ func (c *Command) Run(args []string) error {
 		err = closeErr
 	}
 	return err
+}
+
+// tableOrFolderQuery returns a query and its args that list the branches of
+// the table name or the tables in the folder name.
+func tableOrFolderQuery(ctx context.Context, db runtime.Database, name string) (string, []string, error) {
+	t, err := dbapi.LookupTableOrFolder(ctx, db, name)
+	if err != nil {
+		return "", nil, err
+	}
+	if t.Folder == "" {
+		return fmt.Sprintf("from '%s':branches", t.TableID), nil, nil
+	}
+	names := make([]string, 0, len(t.Tables))
+	for _, c := range t.Tables {
+		names = append(names, c.Name)
+	}
+	return "from :tables | where name in args | sort name", names, nil
 }

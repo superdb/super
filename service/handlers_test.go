@@ -79,19 +79,34 @@ func TestTablePostDuplicateName(t *testing.T) {
 }
 
 func TestTableInvalidName(t *testing.T) {
-	t.Skip("verify invalid characters for a table name")
 	_, conn := newCore(t)
 	t.Run("Post", func(t *testing.T) {
 		_, err := conn.CreateTable(t.Context(), "𝚭𝚴𝚪 is.good", nil, 0, 0, nil, false)
 		require.NoError(t, err)
-		_, err = conn.CreateTable(t.Context(), "𝚭𝚴𝚪/bad", nil, 0, 0, nil, false)
-		require.EqualError(t, err, "status code 400: name may not contain '/' or non-printable characters")
+		_, err = conn.CreateTable(t.Context(), "𝚭𝚴𝚪//bad", nil, 0, 0, nil, false)
+		require.EqualError(t, err, `status code 400: invalid table name "𝚭𝚴𝚪//bad": name contains an empty segment (//)`)
+		_, err = conn.CreateTable(t.Context(), "", nil, 0, 0, nil, false)
+		require.EqualError(t, err, `status code 400: invalid table name: name is empty`)
 	})
 	t.Run("Put", func(t *testing.T) {
 		tableID := conn.TestTablePost(api.TablePostRequest{Name: "𝚭𝚴𝚪1"})
-		err := conn.RenameTable(t.Context(), tableID, "𝚭𝚴𝚪/2")
-		require.EqualError(t, err, "status code 400: name may not contain '/' or non-printable characters")
+		err := conn.RenameTable(t.Context(), tableID, "𝚭𝚴𝚪/../2")
+		require.EqualError(t, err, `status code 400: invalid table name "𝚭𝚴𝚪/../2": name contains a ".." segment`)
 	})
+}
+
+func TestTableFolderConflict(t *testing.T) {
+	_, conn := newCore(t)
+	tableID := conn.TestTablePost(api.TablePostRequest{Name: "a/b"})
+	_, err := conn.CreateTable(t.Context(), "a", nil, 0, 0, nil, false)
+	require.EqualError(t, err, `status code 400: a: table and folder names conflict: "a/" is a folder (it contains table "a/b")`)
+	require.False(t, errors.Is(err, client.ErrTableExists))
+	_, err = conn.CreateTable(t.Context(), "a/b/c", nil, 0, 0, nil, false)
+	require.EqualError(t, err, `status code 400: a/b/c: table and folder names conflict: "a/b" is a table so it cannot also be a folder`)
+	require.NoError(t, conn.RenameTable(t.Context(), tableID, "a/b/c"))
+	_, err = conn.CreateTable(t.Context(), "a/b/c", nil, 0, 0, nil, false)
+	require.EqualError(t, err, "table exists")
+	require.True(t, errors.Is(err, client.ErrTableExists))
 }
 
 func TestTablePutDuplicateName(t *testing.T) {

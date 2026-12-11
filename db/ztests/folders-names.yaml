@@ -1,0 +1,45 @@
+# Table names must be valid "/"-separated paths, and a table and a folder
+# can't share a name, whether a table is created or renamed.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q netflow/events
+  super db create -q foo
+  for name in HEAD /a a/ a//b a/./b a/.. .. netflow foo/bar netflow/events; do
+    ! super db create -q $name
+  done
+  ! super db create -q ''
+  echo === rename
+  ! super db rename foo netflow
+  ! super db rename foo netflow/events/x
+  ! super db rename foo a//b
+  ! super db rename foo HEAD
+  super db rename -q foo foo/bar
+  super db rename -q foo/bar foo
+  super db rename -q netflow/events netflow
+  super db rename -q netflow netflow/events
+  super db ls -f bsup | super -s -c 'values name | sort' -
+
+outputs:
+  - name: stdout
+    data: |
+      === rename
+      "foo"
+      "netflow/events"
+  - name: stderr
+    data: |
+      invalid table name "HEAD": name is reserved
+      invalid table name "/a": name begins with /
+      invalid table name "a/": name ends with /
+      invalid table name "a//b": name contains an empty segment (//)
+      invalid table name "a/./b": name contains a "." segment
+      invalid table name "a/..": name contains a ".." segment
+      invalid table name "..": name contains a ".." segment
+      netflow: table and folder names conflict: "netflow/" is a folder (it contains table "netflow/events")
+      foo/bar: table and folder names conflict: "foo" is a table so it cannot also be a folder
+      netflow/events: table already exists
+      no table name provided
+      netflow: table and folder names conflict: "netflow/" is a folder (it contains table "netflow/events")
+      netflow/events/x: table and folder names conflict: "netflow/events" is a table so it cannot also be a folder
+      invalid table name "a//b": name contains an empty segment (//)
+      invalid table name "HEAD": name is reserved

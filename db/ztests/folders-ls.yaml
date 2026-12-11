@@ -1,0 +1,50 @@
+# super db ls lists the tables in a folder when its argument ends with "/" or
+# is not a table, and it still lists the branches of a table given by name or
+# ID.
+script: |
+  super db init -q test
+  super db attach -q test
+  for t in netflow/events netflow/sub/x netflow2 "it's"; do
+    super db create -q "$t"
+  done
+  super db ls -f bsup netflow | super -s -c 'values name' -
+  echo ===
+  super db ls -f bsup netflow/ | super -s -c 'values name' -
+  echo ===
+  super db ls -f bsup netflow/sub | super -s -c 'values name' -
+  echo ===
+  super db ls netflow/sub/
+  echo ===
+  super db ls netflow/events
+  super db ls "it's"
+  id=$(super db ls -f bsup | super -f line -c 'where name=="netflow2" | values id' -)
+  super db ls $id
+  echo ===
+  ! super db ls nosuch
+  ! super db ls nosuch/
+  ! super db ls netflow2/
+  ! super db ls netflow/events/
+
+outputs:
+  - name: stdout
+    regexp: |
+      "netflow/events"
+      "netflow/sub/x"
+      ===
+      "netflow/events"
+      "netflow/sub/x"
+      ===
+      "netflow/sub/x"
+      ===
+      netflow/sub/x [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000
+      ===
+      netflow/events@main commit [0-9a-f-]{36}.*
+      it's@main commit [0-9a-f-]{36}.*
+      netflow2@main commit [0-9a-f-]{36}.*
+      ===
+  - name: stderr
+    data: |
+      nosuch: table not found
+      nosuch/: folder not found
+      netflow2/: folder not found (netflow2 is a table)
+      netflow/events/: folder not found (netflow/events is a table)

@@ -1,0 +1,25 @@
+# The MCP create_table tool follows the table name rules, and if_not_exists
+# succeeds only when a table, not a folder, has the name.
+script: |
+  super db init -q test
+  super db -attach test create -q netflow/events
+  super db mcp test < tables.jsonl |
+    sed -E -e 's/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/ID/g'
+
+inputs:
+  - name: tables.jsonl
+    data: |
+      {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_table","arguments":{"table":"netflow","if_not_exists":true}}}
+      {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_table","arguments":{"table":"netflow/events/x","if_not_exists":true}}}
+      {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_table","arguments":{"table":"a//b"}}}
+      {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_table","arguments":{"table":"netflow/events","if_not_exists":true}}}
+      {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_table","arguments":{"table":"netflow/flows"}}}
+
+outputs:
+  - name: stdout
+    data: |
+      {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"netflow: table and folder names conflict: \"netflow/\" is a folder (it contains table \"netflow/events\")"}],"isError":true}}
+      {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"netflow/events/x: table and folder names conflict: \"netflow/events\" is a table so it cannot also be a folder"}],"isError":true}}
+      {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"invalid table name \"a//b\": name contains an empty segment (//)"}],"isError":true}}
+      {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\n  \"table\": \"netflow/events\",\n  \"id\": \"ID\"\n}"}]}}
+      {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\n  \"table\": \"netflow/flows\",\n  \"id\": \"ID\",\n  \"created\": true\n}"}]}}

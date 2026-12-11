@@ -1,0 +1,24 @@
+# SQL CREATE TABLE follows the table name rules, and IF NOT EXISTS succeeds
+# only when a table, not a folder, has the name.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db -c 'create table netflow/events (a int)'
+  super db -c 'create table if not exists netflow/events (a int)'
+  ! super db -c 'create table if not exists netflow (a int)' > /dev/null
+  ! super db -c 'create table if not exists netflow/events/x (a int)' > /dev/null
+  ! super db -c 'create table if not exists "a//b" (a int)' > /dev/null
+  super db -s -c 'insert into netflow/events values {a:1}' > /dev/null
+  super db -s -c 'select * from netflow/events'
+  super db ls -f bsup | super -s -c 'values name' -
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1::int32}
+      "netflow/events"
+  - name: stderr
+    data: |
+      netflow: table and folder names conflict: "netflow/" is a folder (it contains table "netflow/events")
+      netflow/events/x: table and folder names conflict: "netflow/events" is a table so it cannot also be a folder
+      invalid table name "a//b": name contains an empty segment (//)

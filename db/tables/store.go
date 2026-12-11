@@ -77,10 +77,18 @@ func (s *Store) LookupByName(ctx context.Context, name string) *Config {
 	return nil
 }
 
+// Add returns ErrExists or an error wrapping ErrFolderConflict, checked
+// atomically with the addition.
 func (s *Store) Add(ctx context.Context, config *Config) error {
-	return s.store.Insert(ctx, config)
+	err := s.store.InsertChecked(ctx, config, folderCheck(config.Name, uuid.Nil()))
+	if err == journal.ErrKeyExists {
+		return fmt.Errorf("%s: %w", config.Name, ErrExists)
+	}
+	return err
 }
 
+// Rename checks for ErrExists and ErrFolderConflict like Add but does not
+// call ValidateName.
 func (s *Store) Rename(ctx context.Context, id uuid.UUID, newName string) error {
 	config, err := s.LookupByID(ctx, id)
 	if err != nil {
@@ -88,7 +96,7 @@ func (s *Store) Rename(ctx context.Context, id uuid.UUID, newName string) error 
 	}
 	oldName := config.Name
 	config.Name = newName
-	err = s.store.Move(ctx, oldName, config)
+	err = s.store.MoveChecked(ctx, oldName, config, folderCheck(newName, id))
 	switch err {
 	case journal.ErrKeyExists:
 		return fmt.Errorf("%s: %w", newName, ErrExists)
@@ -96,6 +104,18 @@ func (s *Store) Rename(ctx context.Context, id uuid.UUID, newName string) error 
 		return fmt.Errorf("%s: %w", config.ID, ErrNotFound)
 	}
 	return err
+}
+
+func folderCheck(name string, self uuid.UUID) journal.Check {
+	return func(entries []journal.Entry) error {
+		configs := make([]Config, 0, len(entries))
+		for _, e := range entries {
+			if c, ok := e.(*Config); ok {
+				configs = append(configs, *c)
+			}
+		}
+		return CheckFolderConflict(configs, name, self)
+	}
 }
 
 // Remove deletes a table from the configuration journal.

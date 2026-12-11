@@ -19,6 +19,12 @@ super db serve mydb
 
 ### Tables
 
+A table name in a `{table}` path parameter must be URL-encoded, so table
+`netflow/events` is `/table/netflow%2Fevents`.  Creating or renaming a table
+with a name that breaks the [name rules](../command/db.md#folders), including
+a name that a folder has, returns HTTP 400, while a name that a table has
+returns HTTP 409.
+
 #### Create Table
 
 Create a new table.
@@ -31,7 +37,7 @@ POST /table
 
 | Name | Type | In | Description |
 | ---- | ---- | -- | ----------- |
-| name | string | body | **Required.** Name of the table. Must be unique. |
+| name | string | body | **Required.** Name of the table. Must be unique and follow the [name rules](../command/db.md#folders). |
 | sort_keys | [{order:string,path:[string]}] | body | Sort key of the table, where `order` is `asc` or `desc` and `path` is a field path, e.g., `["ts"]` or `["product","serial_number"]`.  Default: unsorted. |
 | type | string | body | A [type value](../super-sql/types/type.md) in [SUP](../formats/sup.md) format, e.g., `"<{a:int64}>"`, to which all values loaded into the table are cast as with [CREATE SUPER TABLE](../super-sql/statements/create-super-table.md). Default: no type. |
 | object_cap | number | body | Target number of values in each data object. Default: 1048576. |
@@ -101,7 +107,7 @@ PUT /table/{table}
 | Name | Type | In | Description |
 | ---- | ---- | -- | ----------- |
 | table | string | path | **Required.** ID or name of the table. |
-| name | string | body | **Required.** The new name of the table. Must be unique. |
+| name | string | body | **Required.** The new name of the table. Must be unique and follow the [name rules](../command/db.md#folders). |
 | Content-Type | string | header | [MIME type](#mime-types) of the request payload. |
 
 **Example Request**
