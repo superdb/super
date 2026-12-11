@@ -948,6 +948,13 @@ func (t *translator) semExtractExpr(e, partExpr, argExpr ast.Expr, inType super.
 	switch p := partExpr.(type) {
 	case *ast.IDExpr:
 		partstr = p.Name
+	case *ast.DoubleQuoteExpr:
+		s, ok := quoteString(p)
+		if !ok {
+			t.error(partExpr, fmt.Errorf("part must be an identifier or string"))
+			return badExpr, t.checker.unknown
+		}
+		partstr = s
 	case *ast.Primitive:
 		if p.Type != "string" {
 			t.error(partExpr, fmt.Errorf("part must be an identifier or string"))

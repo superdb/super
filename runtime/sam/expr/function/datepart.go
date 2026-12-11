@@ -1,6 +1,8 @@
 package function
 
 import (
+	"strings"
+
 	"github.com/superdb/super"
 	"github.com/superdb/super/pkg/nano"
 )
@@ -25,9 +27,9 @@ func (d *DatePart) Call(args []super.Value) super.Value {
 	if time.Type().ID() != super.IDTimestamp {
 		return d.sctx.WrapError("date_part: timestamp value required for time argument", args[1])
 	}
-	fn := lookupDatePartEval(part.AsString())
+	fn := lookupDatePartEval(strings.ToLower(part.AsString()))
 	if fn == nil {
-		return d.sctx.WrapError("date_part: unsupported part name", part)
+		return d.sctx.WrapError("date_part: unknown part name", part)
 	}
 	return super.NewInt64(fn(time.AsTime()))
 }

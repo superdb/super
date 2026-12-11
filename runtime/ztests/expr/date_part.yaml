@@ -41,3 +41,76 @@ output: |
   null
   null
   error({message:"date_part: timestamp value required for time argument",on:{x:1}})
+
+---
+
+# An error, an option or none in an argument gets the same error as in
+# other functions.
+spq: |
+  values date_part("year", error("boom")),
+    date_part(error("boom"), 2001-09-09T01:46:40Z),
+    date_part("year", some(2001-09-09T01:46:40Z))
+
+output: |
+  error({message:"date_part: error value encountered",on:error("boom")})
+  error({message:"date_part: error value encountered",on:error("boom")})
+  error("date_part: option value not handled (consider ??)")
+
+---
+
+spq: |
+  values date_part("year", this?.t)
+
+input: |
+  {t:2001-09-09T01:46:40Z}
+  {t:error("boom")}
+  {}
+
+output: |
+  2001
+  error({message:"date_part: error value encountered",on:error("boom")})
+  error("date_part: none value not handled (consider ??)")
+
+---
+
+# Part names aren't case-sensitive, whether the part is a constant or
+# varies by value.
+spq: |
+  values date_part("Year", t), date_part(p, t)
+
+input: |
+  {p:"MONTH",t:2001-09-09T01:46:40Z}
+  {p:"DoW",t:2001-09-09T01:46:40Z}
+  {p:"bogus",t:2001-09-09T01:46:40Z}
+
+output: |
+  2001
+  9
+  2001
+  0
+  2001
+  error({message:"date_part: unknown part name",on:"bogus"})
+
+---
+
+spq: |
+  values EXTRACT(Month FROM this), EXTRACT('Month' FROM this), EXTRACT("Month" FROM this)
+
+input: |
+  2001-09-09T01:46:40Z
+
+output: |
+  9
+  9
+  9
+
+---
+
+spq: |
+  SELECT EXTRACT("Month" FROM ts) AS m
+
+input: |
+  {ts:2001-09-09T01:46:40Z}
+
+output: |
+  {m:9}
