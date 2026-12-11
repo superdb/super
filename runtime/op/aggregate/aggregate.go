@@ -21,8 +21,6 @@ type Aggregate struct {
 	builder     *vector.RecordBuilder
 	partialsIn  bool
 	partialsOut bool
-	// noFastPath disables specialized tables (for benchmarking).
-	noFastPath bool
 
 	types   []super.Type
 	tables  map[int]aggTable
@@ -122,24 +120,10 @@ func (a *Aggregate) consume(keys []vector.Any, vals []vector.Any) {
 	tableID := a.typeTable.Lookup(keyTypes)
 	table, ok := a.tables[tableID]
 	if !ok {
-		table = a.newAggTable(keyTypes)
+		table = newSuperTable(a, keyTypes)
 		a.tables[tableID] = table
 	}
 	table.update(keys, vals)
-}
-
-func (a *Aggregate) newAggTable(keyTypes []super.Type) aggTable {
-	// Check if we can us an optimized table, else go slow path.
-	if !a.noFastPath && a.isCountByString(keyTypes) && len(a.aggs) == 1 && a.aggs[0].Where == nil {
-		// countByString.update does not handle nulls in its vals param.
-		return newCountByString(keyTypes[0], a.builder, a.partialsIn)
-	}
-	return newSuperTable(a, keyTypes)
-}
-
-func (a *Aggregate) isCountByString(keyTypes []super.Type) bool {
-	return len(a.aggs) == 1 && a.aggs[0].Name == "count" && !a.aggs[0].Distinct &&
-		len(keyTypes) == 1 && keyTypes[0].ID() == super.IDString
 }
 
 func (a *Aggregate) next() vector.Any {
