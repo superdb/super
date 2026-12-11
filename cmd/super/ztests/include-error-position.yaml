@@ -1,0 +1,13 @@
+# Error positions are correct in a file that follows a file without a
+# trailing newline.
+script: |
+  printf 'const A = 1' > a.spq
+  printf 'const B = 2 const B = 3' > b.spq
+  ! super -I a.spq -I b.spq -c 'values A'
+
+outputs:
+  - name: stderr
+    data: |
+      symbol "B" redefined in b.spq at line 1, column 19:
+      const B = 2 const B = 3
+                        ~

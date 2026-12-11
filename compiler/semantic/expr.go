@@ -129,6 +129,9 @@ func (t *translator) expr(e ast.Expr, inType super.Type) (sem.Expr, super.Type) 
 		// We get here for &refs that are in a call expression. e.g.,
 		// an arg to another function.  It could be a built-in (as in &upper),
 		// or a user function (as in fn foo():... &foo)...
+		if e.Module != "" {
+			return t.moduleFuncRef(e)
+		}
 		id := e.Name
 		if boundID, _ := t.scope.lookupFuncDeclOrParam(id); boundID != "" {
 			id = boundID
@@ -434,6 +437,9 @@ func (t *translator) dot(e *ast.BinaryExpr, nullish bool, inType super.Type) (se
 			this, typ := t.scope.resolveThis(t, lhs, inType)
 			return t.deref(e, this, id, nullish, typ)
 		}
+		if mod := t.lookupValueModule(lhs, lhs.Name); mod != nil {
+			return t.moduleExpr(e, mod, id.Name, inType)
+		}
 		return t.dottedBaseCase(e, lhs, id, nullish, inType)
 	}
 	// Handle SQL double-quoted IDs without checking for this.
@@ -733,6 +739,9 @@ func isOk(call *ast.CallExpr, okCall sem.Expr, defs *super.Context) sem.Expr {
 }
 
 func (t *translator) semCall(call *ast.CallExpr, inType super.Type) (sem.Expr, super.Type) {
+	if mod := t.moduleOfCall(call); mod != nil {
+		return t.semModuleCall(call, mod, inType)
+	}
 	if e, typ := t.maybeConvertAgg(call, inType); e != nil {
 		return e, typ
 	}
@@ -833,7 +842,7 @@ func (t *translator) semCallByName(call *ast.CallExpr, name string, args []sem.E
 			return t.resolver.mustResolveCall(ref, ref.ID, args, argTypes)
 		case *funcDecl:
 			return t.resolver.mustResolveCall(call, ref.id, args, argTypes)
-		case *constDecl, *queryDecl:
+		case *constDecl, *queryDecl, *moduleRef:
 			t.error(call, fmt.Errorf("%q is not a function", name))
 			return badExpr, t.checker.unknown
 		case thunk:
@@ -913,6 +922,9 @@ func (t *translator) maybeSubqueryCall(call *ast.CallExpr, name string, inType s
 func (t *translator) semMapCall(call *ast.CallExpr, args []sem.Expr, argTypes []super.Type) (sem.Expr, super.Type) {
 	if len(args) != 2 {
 		t.error(call, errors.New("map requires two arguments"))
+		return badExpr, t.checker.unknown
+	}
+	if _, ok := args[1].(*sem.BadExpr); ok {
 		return badExpr, t.checker.unknown
 	}
 	ref, ok := args[1].(*sem.FuncRef)
@@ -1328,6 +1340,10 @@ func DotExprToFieldPath(e ast.Expr) *sem.ThisExpr {
 }
 
 func (t *translator) semType(typ ast.Type) (sem.Expr, super.Type) {
+	typ, ok := t.qualifyType(typ, nil)
+	if !ok {
+		return badExpr, t.checker.unknown
+	}
 	id, err := t.types.LookupType(typ)
 	if err != nil {
 		// Try looking in the input for named types which did not resolve,

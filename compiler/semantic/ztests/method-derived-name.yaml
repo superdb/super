@@ -1,0 +1,10 @@
+# A name derived from an expression with a method call uses the
+# function-call form.
+spq: |
+  select s.upper() || 'y', (-n).abs() + 1
+
+input: |
+  {s:"x",n:-2}
+
+output: |
+  {"upper(s)||\"y\"":"Xy","abs(-n)+1":3}

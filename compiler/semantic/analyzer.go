@@ -25,6 +25,7 @@ func Analyze(ctx context.Context, p *parser.AST, env *exec.Environment, extInput
 		p.PrependFileScan([]string{"stdio:stdin"})
 	}
 	t := newTranslator(ctx, reporter{p.Files()}, env)
+	t.ast = p
 	t.checker.pushErrs()
 	seq, _ := t.seq(p.Parsed(), super.TypeNull)
 	errs := t.checker.popErrs()
@@ -69,6 +70,8 @@ func fuseInput(seq dag.Seq) dag.Seq {
 type translator struct {
 	reporter
 	ctx              context.Context
+	ast              *parser.AST
+	modules          map[*parser.Module]*Scope
 	resolver         *resolver
 	checker          *checker
 	opCnt            map[*ast.OpDecl]int
@@ -107,6 +110,7 @@ func newTranslator(ctx context.Context, r reporter, env *exec.Environment) *tran
 		reporter: r,
 		ctx:      ctx,
 		opCnt:    make(map[*ast.OpDecl]int),
+		modules:  make(map[*parser.Module]*Scope),
 		env:      env,
 		scope:    NewScope(nil),
 		sctx:     super.NewContext(),

@@ -1,0 +1,87 @@
+script: |
+  mkdir -p geo/src
+  echo '{name:"geo",version:"1.0.0"}' > geo/package.sup
+  printf 'const R = 6371\nfn f(x): x\nop o: (pass)\nfn mk(): {x:1}::Point\n' > geo/src/geo.spq
+  super get -q ./geo
+  mkdir -p last/src
+  echo '{name:"last",version:"1.0.0"}' > last/package.sup
+  printf 'const A = geo.R\nimport geo' > last/src/last.spq
+  super get -q ./last
+  mkdir -p pt/src usept/src
+  echo '{name:"pt",version:"1.0.0"}' > pt/package.sup
+  echo 'type Point = {x:int64}' > pt/src/pt.spq
+  super get -q ./pt
+  echo '{name:"usept",version:"1.0.0"}' > usept/package.sup
+  echo 'const T = <pt.Point>' > usept/src/usept.spq
+  super get -q ./usept
+  mkdir -p nest/src
+  echo '{name:"nest",version:"1.0.0"}' > nest/package.sup
+  printf 'type T = int64\nop o: ( type T = string type U = int64 values <U> )\n' > nest/src/nest.spq
+  super get -q ./nest
+  ! super -s -c 'import nope values 1'
+  ! super -s -c 'import geo values geo'
+  ! super -s -c 'import geo values geo.nope'
+  ! super -s -c 'import geo
+    geo.nope'
+  ! super -s -c 'type Point = {x:int64} import geo values geo.mk()' 2>&1 | sed "s|$HOME|HOME|" >&2
+  ! super -s -c 'import pt import usept values usept.T' 2>&1 | sed "s|$HOME|HOME|" >&2
+  ! super -s -c 'import nest values 1 | nest.o' 2>&1 | sed "s|$HOME|HOME|" >&2
+  ! super -s -c 'import geo values geo.f'
+  ! super -s -c 'import geo values geo.o'
+  ! super -s -c 'import geo values <geo.R>'
+  ! super -s -c 'import geo type A = {x:int64} type B = geo.R values <A>'
+  ! super -s -c 'import geo call geo.f'
+  ! super -s -c 'import geo import geo values 1'
+  ! super -s -c 'values 1 | x.y 1'
+  ! super -s -c 'import geo as this values this'
+  ! super get -q -as this ./geo
+
+outputs:
+  - name: stderr
+    data: |
+      package "nope" is not installed (see super get) at line 1, column 1:
+      import nope values 1
+      ~~~~~~~~~~~
+      module "geo" cannot be used as a value at line 1, column 19:
+      import geo values geo
+                        ~~~
+      module "geo" has no member "nope" at line 1, column 19:
+      import geo values geo.nope
+                        ~~~~~~~~
+      module "geo" has no member "nope" at line 2, column 3:
+        geo.nope
+        ~~~~~~~~
+      no such type name: "Point" in HOME/.super/packages/geo/1.0.0/src/geo.spq at line 4, column 17:
+      fn mk(): {x:1}::Point
+                      ~~~~~
+      no such type name: "pt.Point" in HOME/.super/packages/usept/1.0.0/src/usept.spq at line 1, column 12:
+      const T = <pt.Point>
+                 ~~~~~~~~
+      type "nest.T" redefined in HOME/.super/packages/nest/1.0.0/src/nest.spq at line 2, column 18:
+      op o: ( type T = string type U = int64 values <U> )
+                       ~~~~~~
+      function geo.f referenced but not called (consider &geo.f to create a function value) at line 1, column 19:
+      import geo values geo.f
+                        ~~~~~
+      operator geo.o used as a value at line 1, column 19:
+      import geo values geo.o
+                        ~~~~~
+      geo.R is not a type at line 1, column 20:
+      import geo values <geo.R>
+                         ~~~~~
+      geo.R is not a type at line 1, column 40:
+      import geo type A = {x:int64} type B = geo.R values <A>
+                                             ~~~~~
+      geo.f is not an operator at line 1, column 12:
+      import geo call geo.f
+                 ~~~~~~~~~~
+      symbol "geo" redefined at line 1, column 12:
+      import geo import geo values 1
+                 ~~~~~~~~~~
+      no such module: "x" at line 1, column 12:
+      values 1 | x.y 1
+                 ~
+      cannot import a package as "this" at line 1, column 1:
+      import geo as this values this
+      ~~~~~~~~~~~~~~~~~~
+      package name "this" is reserved

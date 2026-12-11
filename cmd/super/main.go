@@ -30,6 +30,9 @@ import (
 	_ "github.com/superdb/super/cmd/super/dev/bsup"
 	_ "github.com/superdb/super/cmd/super/dev/vector/copy"
 	_ "github.com/superdb/super/cmd/super/dev/vector/project"
+	_ "github.com/superdb/super/cmd/super/get"
+	_ "github.com/superdb/super/cmd/super/pkg/list"
+	_ "github.com/superdb/super/cmd/super/pkg/rm"
 	"github.com/superdb/super/cmd/super/root"
 )
 

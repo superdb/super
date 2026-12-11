@@ -1,0 +1,31 @@
+# A query uses one version of each package: the highest installed version
+# that satisfies every import of it.
+script: |
+  mkdir -p a/src b/src
+  echo 'const V = 1' > a/src/a.spq
+  echo '{name:"a",version:"1.0.0"}' > a/package.sup
+  super get -q ./a
+  echo 'const V = 2' > a/src/a.spq
+  echo '{name:"a",version:"2.0.0"}' > a/package.sup
+  super get -q ./a
+  echo 'import a@1 const W = a.V' > b/src/b.spq
+  echo '{name:"b",version:"1.0.0"}' > b/package.sup
+  super get -q ./b
+  super -s -c 'import a values a.V'
+  super -s -c 'import a import b values [a.V, b.W]'
+  ! super -s -c 'import a@2 import b values 1' 2>&1 | sed "s|$HOME|HOME|"
+  ! super -s -c 'import a@3 values 1'
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      [1,1]
+      no installed version of package "a" (1.0.0, 2.0.0) satisfies imports of a@2 and a@1 in HOME/.super/packages/b/1.0.0/src/b.spq at line 1, column 1:
+      import a@1 const W = a.V
+      ~~~~~~~~~~
+  - name: stderr
+    data: |
+      no installed version of package "a" (1.0.0, 2.0.0) satisfies imports of a@3 at line 1, column 1:
+      import a@3 values 1
+      ~~~~~~~~~~

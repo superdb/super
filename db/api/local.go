@@ -23,6 +23,13 @@ import (
 type local struct {
 	db       *db.Root
 	compiler runtime.Compiler
+	resolver parser.Resolver
+}
+
+var _ runtime.Linker = (*local)(nil)
+
+func (l *local) SetResolver(r parser.Resolver) {
+	l.resolver = r
 }
 
 var _ runtime.Database = (*local)(nil)
@@ -121,6 +128,11 @@ func (l *local) QueryWithArgs(ctx context.Context, sctx *super.Context, inputs [
 	ast, err := parser.ParseFiles(inputs)
 	if err != nil {
 		return nil, err
+	}
+	if l.resolver != nil {
+		if err := parser.Link(ast, l.resolver); err != nil {
+			return nil, err
+		}
 	}
 	if args != nil {
 		ast.BindArgs(args)

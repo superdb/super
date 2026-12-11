@@ -15,7 +15,15 @@ start
 
 // A declaration at the top of a script may be followed by a semicolon.
 ScriptDecl
-  = v:(ConstDecl / FuncDecl / OpDecl / PragmaDecl / QueryDecl / TypeDecl) (__ ";" __ / _) { return v, nil }
+  = v:AnyDecl (__ ";" __ / _) { return v, nil }
+
+// Module is the alternate entry point for a script of a package, which may
+// contain only declarations.
+Module
+  = __ decls:ModuleDecl* __ EOF { return decls, nil }
+
+ModuleDecl
+  = v:AnyDecl (__ ";" __ / _ / &EOF) { return v, nil }
 
 StmtTail = __ ";" __ s:Stmt { return s, nil }
 
@@ -137,7 +145,40 @@ Seq
 SeqTail = __ Pipe __ o:PipeOp { return o, nil }
 
 Decl
-  = v:(ConstDecl / FuncDecl / OpDecl / PragmaDecl / QueryDecl / TypeDecl ) _ { return v, nil }
+  = v:AnyDecl _ { return v, nil }
+
+AnyDecl = ImportDecl / ConstDecl / FuncDecl / OpDecl / PragmaDecl / QueryDecl / TypeDecl
+
+ImportDecl
+  = IMPORT _ path:(SingleQuotedString / DoubleQuotedString) alias:ImportAlias? {
+      d := &ast.ImportDecl{
+        Kind: "ImportDecl",
+        Path: path.(string),
+        Loc: loc(c),
+      }
+      if alias != nil {
+        d.Alias = alias.(*ast.ID)
+      }
+      return d, nil
+    }
+  / IMPORT _ name:IdentifierName version:("@" v:ImportVersion { return v, nil })? alias:ImportAlias? {
+      d := &ast.ImportDecl{
+        Kind: "ImportDecl",
+        Name: name.(string),
+        Loc: loc(c),
+      }
+      if version != nil {
+        d.Version = version.(string)
+      }
+      if alias != nil {
+        d.Alias = alias.(*ast.ID)
+      }
+      return d, nil
+    }
+
+ImportVersion = [0-9]+ ("." [0-9]+)* { return string(c.text), nil }
+
+ImportAlias = _ AS _ id:Identifier { return id, nil }
 
 ConstDecl
   = CONST _ name:Identifier __ "=" __ expr:Expr {
@@ -250,6 +291,9 @@ PipeOp
   / !(Function EndOfOp) a:Aggregation &EndOfOp { return a, nil }
   / !CallIDGuard name:Identifier _ !CallExprGuard args:FuncOrExprs {
       return &ast.CallOp{Kind:"CallOp", Name: name.(*ast.ID), Args:sliceOf[ast.Expr](args), Loc:loc(c)}, nil
+    }
+  / !CallIDGuard module:Identifier "." name:Identifier _ !CallExprGuard !("-" / "+") args:FuncOrExprs &EndOfOp {
+      return &ast.CallOp{Kind:"CallOp", Module: module.(*ast.ID), Name: name.(*ast.ID), Args:sliceOf[ast.Expr](args), Loc:loc(c)}, nil
     }
   / !CallIDGuard name:Identifier &EndOfOp {
       return &ast.CallOp{Kind:"CallOp", Name: name.(*ast.ID), Loc:loc(c)}, nil
@@ -614,7 +658,16 @@ TopOp
     }
 
 CallOp
-  = CALL _ name:Identifier args:((_ args:FuncOrExprs) { return args, nil })? {
+  = CALL _ module:Identifier "." name:Identifier args:((_ args:FuncOrExprs) { return args, nil })? {
+      return &ast.CallOp{
+        Kind: "CallOp",
+        Module: module.(*ast.ID),
+        Name: name.(*ast.ID),
+        Args: sliceOf[ast.Expr](args),
+        Loc: loc(c),
+      }, nil
+    }
+  / CALL _ name:Identifier args:((_ args:FuncOrExprs) { return args, nil })? {
       return &ast.CallOp{
         Kind: "CallOp",
         Name: name.(*ast.ID),
@@ -1254,6 +1307,7 @@ DerefExpr
 		Kind: "CallExpr",
 		Func: name.(ast.Expr),
 		Args: append([]ast.Expr{expr.(ast.Expr)}, sliceOf[ast.Expr](args)...),
+		Method: true,
 		Loc:  loc(c),
 	  }, nil
     }
@@ -1339,7 +1393,15 @@ FuncNameExpr
 FuncIdentifier = IdentifierName / BacktickString
 
 FuncValue
-  = "&" id:IdentifierName {
+  = "&" module:IdentifierName "." id:IdentifierName {
+      return &ast.FuncNameExpr{
+        Kind: "FuncNameExpr",
+        Module: module.(string),
+        Name: id.(string),
+        Loc: loc(c),
+      }, nil
+    }
+  / "&" id:IdentifierName {
       return &ast.FuncNameExpr{
         Kind: "FuncNameExpr",
         Name: id.(string),
@@ -1658,8 +1720,13 @@ Type
   = TypeUnion
   / ComponentType
 
+// module.name comes before EasyType so that a module named like a primitive
+// type (e.g., time) can qualify its type names.
 ComponentType
-  = EasyType
+  = module:IdentifierName "." name:IdentifierName {
+      return &ast.TypeRef{Kind: "TypeRef", Name: module.(string) + "." + name.(string), Loc: loc(c)}, nil
+    }
+  / EasyType
   / name:Name {
       return &ast.TypeRef{Kind: "TypeRef", Name: name.(*ast.Text).Text, Loc: loc(c)}, nil
     }
@@ -2719,6 +2786,7 @@ AT         = "AT"i              !IdentifierRest
 BETWEEN    = "BETWEEN"i         !IdentifierRest
 BY         = "BY"i              !IdentifierRest
 CALL       = "CALL"i            !IdentifierRest
+IMPORT     = "IMPORT"i          !IdentifierRest
 CASE       = "CASE"i            !IdentifierRest
 MATCH      = "MATCH"i           !IdentifierRest
 CAST       = "CAST"i            !IdentifierRest

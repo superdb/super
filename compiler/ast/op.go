@@ -56,9 +56,11 @@ type (
 	}
 	CallOp struct {
 		Kind string `json:"kind" unpack:""`
-		Name *ID    `json:"name"`
-		Args []Expr `json:"args"`
-		Loc  `json:"loc"`
+		// Module, if not nil, is the module of the operator Name.
+		Module *ID    `json:"module"`
+		Name   *ID    `json:"name"`
+		Args   []Expr `json:"args"`
+		Loc    `json:"loc"`
 	}
 	CountOp struct {
 		Kind string      `json:"kind" unpack:""`

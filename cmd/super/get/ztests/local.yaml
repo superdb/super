@@ -1,0 +1,25 @@
+# Packages install by default in ~/.super/packages, and ztests set HOME to
+# the test directory.
+script: |
+  mkdir -p geo/src
+  echo '{name:"geo",version:"1.0.0"}' > geo/package.sup
+  echo 'const A = 1' > geo/src/geo.spq
+  super get ./geo | sed "s|$PWD|PWD|"
+  ! super get ./geo 2>&1 | sed "s|$PWD|PWD|"
+  echo 'const A = 2' > geo/src/geo.spq
+  super get -q -u ./geo
+  cat .super/packages/geo/1.0.0/src/geo.spq
+  echo '{name:"geo",version:"1.1.0"}' > geo/package.sup
+  super get -q ./geo
+  super get -q -as g ./geo
+  super pkg list | sed "s|$PWD|PWD|"
+
+outputs:
+  - name: stdout
+    data: |
+      geo@1.0.0 installed from PWD/geo
+      geo@1.0.0 is already installed from PWD/geo (use -u to replace it)
+      const A = 2
+      g    1.1.0  PWD/geo
+      geo  1.0.0  PWD/geo
+      geo  1.1.0  PWD/geo

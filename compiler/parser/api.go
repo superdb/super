@@ -11,6 +11,9 @@ import (
 type AST struct {
 	seq   ast.Seq
 	files *srcfiles.List
+	// modules and imports are set by Link.
+	modules []*Module
+	imports map[int]*Module // keyed by ImportDecl position
 }
 
 func (a *AST) Parsed() ast.Seq {
@@ -35,7 +38,7 @@ func (a *AST) Script() *ast.Script {
 // errors in seq (e.g., a statement of a's script) are reported in terms of
 // a's source text.
 func (a *AST) WithSeq(seq ast.Seq) *AST {
-	return &AST{seq: seq, files: a.files}
+	return &AST{seq: seq, files: a.files, modules: a.modules, imports: a.imports}
 }
 
 func (a *AST) Files() *srcfiles.List {
@@ -121,20 +124,27 @@ func ParseFiles(inputs []srcfiles.Input) (*AST, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseList(files)
+}
+
+// ParseList parses the query text in files, to which it adds any errors.
+func ParseList(files *srcfiles.List) (*AST, error) {
 	if files.Text == "" {
 		return &AST{files: files}, nil
 	}
 	p, err := Parse("", []byte(files.Text), Recover(false))
 	if err != nil {
-		if err := convertParseErrs(err, files); err != nil {
+		if err := convertParseErrs(err, "parse error", 0, files); err != nil {
 			return nil, err
 		}
 		return nil, files.Error()
 	}
-	return &AST{sliceOf[ast.Op](p), files}, nil
+	return &AST{seq: sliceOf[ast.Op](p), files: files}, nil
 }
 
-func convertParseErrs(err error, files *srcfiles.List) error {
+// convertParseErrs adds the parse errors in err, which are at offsets from
+// base in files.Text, to files with the message msg.
+func convertParseErrs(err error, msg string, base int, files *srcfiles.List) error {
 	errs, ok := err.(errList)
 	if !ok {
 		return err
@@ -144,7 +154,7 @@ func convertParseErrs(err error, files *srcfiles.List) error {
 		if !ok {
 			return err
 		}
-		files.AddError("parse error", pe.pos.offset, -1)
+		files.AddError(msg, base+pe.pos.offset, -1)
 	}
 	return nil
 }

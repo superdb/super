@@ -1,0 +1,21 @@
+script: |
+  export SUPER_HOME=home
+  mkdir -p geo/src
+  echo '{name:"geo",version:"1.0.0"}' > geo/package.sup
+  echo 'const A = 1' > geo/src/geo.spq
+  super get -q ./geo
+  echo 'const A = 2' > geo/src/geo.spq
+  super get -u geo | sed "s|$PWD|PWD|"
+  cat home/packages/geo/1.0.0/src/geo.spq
+  ! super get geo
+  ! super get -u nosuch
+
+outputs:
+  - name: stdout
+    data: |
+      geo@1.0.0 installed from PWD/geo
+      const A = 2
+  - name: stderr
+    data: |
+      "geo" is not a package source (a local path must begin with /, ./, ../, or ~, and -u reinstalls an installed package)
+      no installed package matches nosuch

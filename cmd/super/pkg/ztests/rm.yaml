@@ -1,0 +1,30 @@
+script: |
+  export SUPER_HOME=home
+  mkdir -p geo/src
+  echo 'const A = 1' > geo/src/geo.spq
+  for v in 1.0.0 1.1.0 2.0.0; do
+    echo "{name:\"geo\",version:\"$v\"}" > geo/package.sup
+    super get -q ./geo
+  done
+  super pkg list geo@1 | sed "s|$PWD|PWD|"
+  super pkg rm geo@1.0
+  super pkg list | sed "s|$PWD|PWD|"
+  super pkg rm geo
+  ls home/packages
+  ! super pkg rm geo
+
+outputs:
+  - name: stdout
+    data: |
+      geo  1.0.0  PWD/geo
+      geo  1.1.0  PWD/geo
+      geo@1.0.0 removed
+      geo  1.1.0  PWD/geo
+      geo  2.0.0  PWD/geo
+      geo@1.1.0 removed
+      geo@2.0.0 removed
+      index.lock
+      index.sup
+  - name: stderr
+    data: |
+      no installed package matches geo

@@ -9,8 +9,9 @@ Declarations may be created for
 * [types](types.md),
 * [queries](queries.md),
 * [functions](functions.md),
-* [operators](operators.md), or
-* [pragmas](pragmas.md).
+* [operators](operators.md),
+* [pragmas](pragmas.md), or
+* [imports](imports.md) of packages.
 
 With the exception of types that reference other types, all of the names defined in a given scope are available to other declarations defined
 in the same scope (as well as containing scopes) independent of the order of declaration,

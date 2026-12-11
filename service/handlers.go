@@ -55,7 +55,7 @@ func handleQuery(c *Core, w *ResponseWriter, r *Request) {
 	// The client must look at the return code and interpret the result
 	// accordingly and when it sees a BSUP error after underway,
 	// the error should be relay that to the caller/user.
-	ast, err := parser.ParseText(req.Query)
+	ast, err := parseQuery(&req)
 	if err != nil {
 		w.Error(srverr.ErrInvalid(err))
 		return
@@ -168,6 +168,22 @@ func handleQueryStatus(c *Core, w *ResponseWriter, r *Request) {
 	w.Respond(http.StatusOK, api.QueryError{Error: q.error})
 }
 
+// parseQuery parses the query of req and links the packages it imports.
+func parseQuery(req *api.QueryRequest) (*parser.AST, error) {
+	ast, err := parser.ParseText(req.Query)
+	if err != nil {
+		return nil, err
+	}
+	// Without packages from the client, imports are reported as
+	// unavailable when the query is compiled.
+	if req.Packages != nil {
+		if err := parser.Link(ast, req.Bundle()); err != nil {
+			return nil, err
+		}
+	}
+	return ast, nil
+}
+
 func handleCompile(c *Core, w *ResponseWriter, r *Request) {
 	var req api.QueryRequest
 	if !r.Unmarshal(w, &req) {
@@ -195,8 +211,13 @@ func handleQueryDescribe(c *Core, w *ResponseWriter, r *Request) {
 	if !r.Unmarshal(w, &req) {
 		return
 	}
+	ast, err := parseQuery(&req)
+	if err != nil {
+		w.Error(srverr.ErrInvalid(err))
+		return
+	}
 	env := exec.NewEnvironment(storage.NewRemoteEngine(), c.root)
-	info, err := describe.Analyze(r.Context(), req.Query, env)
+	info, err := describe.Analyze(r.Context(), ast, env)
 	if err != nil {
 		w.Error(srverr.ErrInvalid(err))
 		return

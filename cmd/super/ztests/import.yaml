@@ -1,0 +1,113 @@
+# ztests set HOME to the test directory, so packages install in
+# .super/packages there.
+script: |
+  mkdir -p util/src geo/src
+  mv util.sup util/package.sup
+  mv util.spq util/src
+  mv geo.sup geo/package.sup
+  mv geo.spq queries.spq geo/src
+  super get -q ./util
+  super get -q ./geo
+  super -s -c 'import geo
+    values geo.R, geo.dist({x:0.,y:0.}, {x:3.,y:4.}), <geo.Point>'
+  echo === op shortcut, call, and named query
+  echo '{x:1.,y:2.}' | super -s -c 'import geo as g
+    g.scale 3 | call g.scale 2 | values this, (g.cities)' -
+  echo === bare op
+  super -s -c 'import geo
+    geo.origin'
+  echo === function value and method syntax
+  super -s -c 'import geo
+    values map([{x:3.,y:4.}], &geo.norm), geo.norm({x:6.,y:8.})'
+  echo === this.geo is a field
+  echo '{geo:{R:1}}' | super -s -c 'import geo
+    values this.geo.R, geo.R' -
+  echo === a SQL table alias hides a module
+  super -s -c 'import geo
+    select geo.R, geo.s.upper() as u from (values {R:1,s:"a"}) as geo'
+  super -s -c 'import geo
+    select geo.R as m from (values {R:1}) as t'
+  echo === module scope is isolated
+  echo '{Q:"field"}' | super -s -c 'const Q = "const"
+    import geo
+    geo.q | values [this, Q]' -
+  echo === types
+  super -s -c 'import geo
+    type Point = {lat:float64,lon:float64}
+    values {a:{x:1.,y:2.},b:{x:3.,y:4.}}::geo.Line, {lat:1.,lon:2.}::Point'
+  echo === a module named like a primitive type
+  super -s -c 'import geo as time
+    values <time.Point>, {x:1.,y:2.}::time.Point, time.R, <time>'
+  super -s -c 'import geo as int
+    select CAST({x:1.,y:2.} AS int.Point) as p, CAST(1 AS int) as i'
+
+inputs:
+  - name: util.sup
+    data: |
+      {name:"util",version:"1.0.0"}
+  - name: util.spq
+    data: |
+      fn hypot(a, b): sqrt(a*a + b*b)
+  - name: geo.sup
+    data: |
+      {name:"geo",version:"1.0.0"}
+  - name: geo.spq
+    data: |
+      import util
+      const R = 6371
+      type Point = {x:float64,y:float64}
+      type Line = {a:Point,b:Point}
+      fn dist(p, q): util.hypot(p.x-q.x, p.y-q.y)
+      fn norm(p): dist(p, {x:0.,y:0.})
+      op q: (
+        values Q
+      )
+      op scale k: (
+        values {x:x*k, y:y*k}::Point
+      )
+      op origin: (
+        values {x:0.,y:0.}::Point
+      )
+  - name: queries.spq
+    data: |
+      let cities = (values "paris", "tokyo" | collect(this))
+
+outputs:
+  - name: stdout
+    data: |
+      6371
+      5.
+      type "geo.Point"={x:float64,y:float64}
+      <"geo.Point">
+      === op shortcut, call, and named query
+      type "geo.Point"={x:float64,y:float64}
+      {x:6.,y:12.}::geo.Point
+      ["paris","tokyo"]
+      === bare op
+      type "geo.Point"={x:float64,y:float64}
+      {x:0.,y:0.}::geo.Point
+      === function value and method syntax
+      [5.]
+      10.
+      === this.geo is a field
+      1
+      6371
+      === a SQL table alias hides a module
+      {R:1,u:"A"}
+      {m:6371}
+      === module scope is isolated
+      ["field","const"]
+      === types
+      type "geo.Point"={x:float64,y:float64}
+      type "geo.Line"={a:"geo.Point",b:"geo.Point"}
+      {a:{x:1.,y:2.},b:{x:3.,y:4.}}::geo.Line
+      type Point={lat:float64,lon:float64}
+      {lat:1.,lon:2.}::Point
+      === a module named like a primitive type
+      type "geo.Point"={x:float64,y:float64}
+      <"geo.Point">
+      {x:1.,y:2.}::geo.Point
+      6371
+      <time>
+      type "geo.Point"={x:float64,y:float64}
+      {p:{x:1.,y:2.}::geo.Point,i:1::int32}

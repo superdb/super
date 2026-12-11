@@ -17,6 +17,7 @@ import (
 	"github.com/superdb/super/compiler/sfmt"
 	"github.com/superdb/super/compiler/srcfiles"
 	"github.com/superdb/super/db"
+	"github.com/superdb/super/pkg/packages"
 	"github.com/superdb/super/pkg/storage"
 	"github.com/superdb/super/runtime"
 	"github.com/superdb/super/runtime/exec"
@@ -88,6 +89,9 @@ func (s *Shared) Run(ctx context.Context, args []string, dbFlags *dbflags.Flags,
 			return nil
 		}
 		return s.writeValue(ctx, ast.Parsed())
+	}
+	if err := packages.Link(ast); err != nil {
+		return err
 	}
 	if len(inputs) > 0 {
 		ast.PrependFileScan(inputs)

@@ -1,0 +1,6 @@
+spq: const c = {x:1} values {c:{x:2}} | drop c.x
+
+error: |
+  invalid expression used as a field at line 1, column 41:
+  const c = {x:1} values {c:{x:2}} | drop c.x
+                                          ~~~

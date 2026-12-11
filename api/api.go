@@ -2,8 +2,12 @@ package api
 
 import (
 	"context"
+	"path"
+	"path/filepath"
+	"slices"
 	"uuid"
 
+	"github.com/superdb/super/compiler/parser"
 	"github.com/superdb/super/compiler/srcfiles"
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/nano"
@@ -97,6 +101,67 @@ type QueryRequest struct {
 	// Args, if not nil, are the strings of the query's args constant.
 	// It's not omitempty since an empty Args declares args as [].
 	Args []string `json:"args"`
+	// Packages, if not nil, are the packages the query imports, which a
+	// client locates and sends with the query.
+	Packages []QueryPackage `json:"packages,omitempty"`
+}
+
+// QueryPackage is a package imported by a query.
+type QueryPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Imports are the positions of the import declarations of the
+	// package in the text of the query as linked (see parser.Link).
+	Imports []int              `json:"imports"`
+	Files   []QueryPackageFile `json:"files"`
+}
+
+type QueryPackageFile struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// NewQueryPackages returns the packages linked into a.
+func NewQueryPackages(a *parser.AST) []QueryPackage {
+	var out []QueryPackage
+	for _, m := range a.Modules() {
+		p := QueryPackage{
+			Name:    m.Package.Name,
+			Version: m.Package.Version,
+			Imports: slices.Sorted(slices.Values(m.Imports)),
+			Files:   []QueryPackageFile{},
+		}
+		for _, f := range m.Package.Files {
+			// Only the text matters to the server, so the file is named
+			// without revealing the client's directories.
+			name := path.Base(filepath.ToSlash(f.Name))
+			if rel, err := filepath.Rel(m.Package.Dir, f.Name); m.Package.Dir != "" && err == nil && filepath.IsLocal(rel) {
+				name = filepath.ToSlash(rel)
+			}
+			p.Files = append(p.Files, QueryPackageFile{Name: name, Text: f.Text})
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// Bundle returns a resolver for the packages in r.
+func (r *QueryRequest) Bundle() *parser.Bundle {
+	b := &parser.Bundle{
+		Packages: make(map[string]*parser.Package),
+		Paths:    make(map[int]*parser.Package),
+	}
+	for _, p := range r.Packages {
+		pkg := &parser.Package{ID: p.Name, Name: p.Name, Version: p.Version}
+		for _, f := range p.Files {
+			pkg.Files = append(pkg.Files, parser.PackageFile{Name: path.Join(p.Name, f.Name), Text: f.Text})
+		}
+		b.Packages[p.Name] = pkg
+		for _, pos := range p.Imports {
+			b.Paths[pos] = pkg
+		}
+	}
+	return b
 }
 
 type QueryChannelSet struct {

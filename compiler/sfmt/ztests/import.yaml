@@ -1,0 +1,33 @@
+script: |
+  super -C -c 'import geo
+    import geo@1.2 as g
+    import "./lib/x" as x
+    import geo as `my geo`
+    values geo.f(1), `my geo`.f(1), (a+b).f(2), (1).abs(), map([1], &geo.f), map([1], &upper)
+    | values map([1], &`my geo`.`f x`)
+    | call `my geo`.`f x` 2
+    | call geo.scale 2
+    | geo.scale 3, x
+    | geo.origin
+    | geo.count(a)
+    | geo.has(a)
+    | x:=geo.count(a)
+    | values <geo.Point>, 1::geo.Point'
+
+outputs:
+  - name: stdout
+    data: |
+      import geo
+      import geo@1.2 as g
+      import "./lib/x" as x
+      import geo as `my geo`
+      values geo.f(1), `my geo`.f(1), f(a+b, 2), abs(1), map([1], &geo.f), map([1], &upper)
+      | values map([1], &`my geo`.`f x`)
+      | call `my geo`.`f x` 2
+      | call geo.scale 2
+      | call geo.scale 3, x
+      | values geo.origin
+      | geo.count(a)
+      | geo.has(a)
+      | x:=geo.count(a)
+      | values <geo.Point>, 1::<geo.Point>
