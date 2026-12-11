@@ -25,6 +25,11 @@ type Environment struct {
 	sources *anyio.Sources
 	db      *db.Root
 
+	// DefaultFormat is the format of a file whose format isn't given by
+	// ReaderOpts.Format, a from operator's format option, or its extension.
+	// (Standard input and remote objects without an extension are
+	// auto-detected instead.)
+	DefaultFormat    string
 	Dynamic          bool
 	FuseInput        bool
 	IgnoreOpenErrors bool
