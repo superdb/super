@@ -820,6 +820,7 @@ func (t *translator) semCallByName(call *ast.CallExpr, name string, args []sem.E
 					t.error(call, fmt.Errorf("function %q called via parameter %q: %w", ref.id, ref.param, err))
 					return badExpr, t.checker.unknown
 				}
+				t.checker.funcArgs(ref.id, args, argTypes)
 				return sem.NewCall(call, ref.id, args), t.checker.unknown //XXX type check call
 			}
 			return t.resolver.mustResolveCall(call, ref.id, args, argTypes)
