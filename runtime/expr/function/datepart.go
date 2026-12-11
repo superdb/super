@@ -1,7 +1,10 @@
 package function
 
 import (
+	"strings"
+
 	"github.com/superdb/super"
+	"github.com/superdb/super/runtime/expr"
 	samfunc "github.com/superdb/super/runtime/sam/expr/function"
 	"github.com/superdb/super/scode"
 	"github.com/superdb/super/vector"
@@ -14,8 +17,8 @@ type DatePart struct {
 }
 
 func (d *DatePart) Call(args ...vector.Any) vector.Any {
-	if args[0].Kind() == vector.KindNull || args[1].Kind() == vector.KindNull {
-		return vector.NewNull(args[0].Len())
+	if vec, ok := expr.CatchFirst(d.sctx, expr.CatchAll, args, "date_part"); ok {
+		return vec
 	}
 	if args[0].Type().ID() != super.IDString {
 		return vector.NewWrappedError(d.sctx, "date_part: string value required for part argument", args[0])
@@ -27,7 +30,7 @@ func (d *DatePart) Call(args ...vector.Any) vector.Any {
 	if _, ok := partArg.(*vector.Const); !ok {
 		return d.slow(partArg, timeArg)
 	}
-	fn := datePartFuncs[vector.StringValue(partArg, 0)]
+	fn := datePartFuncs[strings.ToLower(vector.StringValue(partArg, 0))]
 	if fn == nil {
 		return vector.NewWrappedError(d.sctx, "date_part: unknown part name", args[0])
 	}
