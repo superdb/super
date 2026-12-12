@@ -65,7 +65,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
 
     println!("=== The super type of the Rust type Shape\n");
-    println!("{:?}\n", superdb::type_of::<Shape>()?);
+    println!(
+        "{:?}\n",
+        superdb::type_of::<Shape>(&superdb::Context::new())?
+    );
 
     println!("=== The shapes as SUP\n");
     let mut f = superdb::sup::Formatter::new();

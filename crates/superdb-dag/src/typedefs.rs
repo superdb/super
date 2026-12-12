@@ -128,11 +128,11 @@ impl<'de> Deserialize<'de> for TypeDefs {
 
 /// Go's `[]byte`, which marshals as `bytes`.
 impl Marshal for TypeDefs {
-    fn static_type() -> Type {
-        Type::BYTES
+    fn lookup_type(_: &superdb::Marshaler) -> superdb::Result<Type> {
+        Ok(Type::BYTES)
     }
-    fn marshal(&self) -> Value {
-        Value::Bytes(self.0.clone())
+    fn encode_any(&self, _: &superdb::Marshaler) -> superdb::Result<Value> {
+        Ok(Value::Bytes(self.0.clone()))
     }
 }
 

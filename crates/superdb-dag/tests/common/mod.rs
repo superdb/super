@@ -32,7 +32,7 @@ pub fn round_trip(go: &[u8]) -> Result<Vec<u8>, String> {
         return Err("more than one value".into());
     }
     let dag = Main::from_value(&go_val).map_err(|e| format!("read: {e}"))?;
-    let rust_val = dag.to_value();
+    let rust_val = dag.to_value().map_err(|e| format!("marshal: {e}"))?;
     if rust_val != go_val {
         return Err(format!(
             "marshaled value differs from Go's: {}",

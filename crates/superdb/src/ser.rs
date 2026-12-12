@@ -15,6 +15,7 @@ use std::fmt::Display;
 
 use serde::ser::{self, Serialize};
 
+use crate::context::Context;
 use crate::error::Error;
 use crate::types::{flatten, Type};
 use crate::value::Value;
@@ -86,19 +87,30 @@ macro_rules! newtype_deserialize {
 newtype_deserialize!(Timestamp, TIMESTAMP_NAME, "a timestamp");
 newtype_deserialize!(Duration, DURATION_NAME, "a duration");
 
-/// A serde serializer whose output is a [`Value`].
-pub struct Serializer;
+/// A serde serializer whose output is a [`Value`], whose types are created
+/// in a [`Context`].
+#[derive(Clone, Copy)]
+pub struct Serializer<'a> {
+    sctx: &'a Context,
+}
+
+impl<'a> Serializer<'a> {
+    /// Returns a serializer whose values' types are types of `sctx`.
+    pub fn new(sctx: &'a Context) -> Serializer<'a> {
+        Serializer { sctx }
+    }
+}
 
 /// Returns the union type of the elements of a container and the elements,
 /// wrapped as union values if their types differ.  The element type of an
 /// empty container is `none`, as is the element type of an empty container
 /// among non-empty ones, which absorbs it.
-pub(crate) fn unify(vals: Vec<Value>) -> (Type, Vec<Value>) {
+pub(crate) fn unify(sctx: &Context, vals: Vec<Value>) -> (Type, Vec<Value>) {
     if vals.is_empty() {
         return (Type::NONE, vals);
     }
     let vals = type_nones(vals);
-    let types: Vec<Type> = vals.iter().map(Value::typ).collect();
+    let types: Vec<Type> = vals.iter().map(|v| v.typ(sctx)).collect();
     let mut uniq = flatten(types.iter().cloned());
     if uniq.len() == 1 {
         return (uniq.pop().unwrap(), vals);
@@ -115,7 +127,7 @@ pub(crate) fn unify(vals: Vec<Value>) -> (Type, Vec<Value>) {
     let vals: Vec<Value> = vals
         .into_iter()
         .map(|v| {
-            let t = v.typ();
+            let t = v.typ(sctx);
             if absorbed.contains(&t) {
                 v
             } else {
@@ -126,7 +138,7 @@ pub(crate) fn unify(vals: Vec<Value>) -> (Type, Vec<Value>) {
     if absorbed.len() == 1 {
         return (absorbed[0].clone(), vals);
     }
-    let union = Type::Union(absorbed.into());
+    let union = sctx.must_lookup_type_union(&absorbed);
     let vals = vals
         .into_iter()
         .map(|v| Value::Union(union.clone(), Box::new(v)))
@@ -218,16 +230,16 @@ fn ip_from_octets(v: &Value) -> Option<std::net::IpAddr> {
     }
 }
 
-impl ser::Serializer for Serializer {
+impl<'a> ser::Serializer for Serializer<'a> {
     type Ok = Value;
     type Error = Error;
-    type SerializeSeq = SeqSerializer;
-    type SerializeTuple = TupleSerializer;
-    type SerializeTupleStruct = TupleSerializer;
-    type SerializeTupleVariant = TupleSerializer;
-    type SerializeMap = MapSerializer;
-    type SerializeStruct = StructSerializer;
-    type SerializeStructVariant = StructSerializer;
+    type SerializeSeq = SeqSerializer<'a>;
+    type SerializeTuple = TupleSerializer<'a>;
+    type SerializeTupleStruct = TupleSerializer<'a>;
+    type SerializeTupleVariant = TupleSerializer<'a>;
+    type SerializeMap = MapSerializer<'a>;
+    type SerializeStruct = StructSerializer<'a>;
+    type SerializeStructVariant = StructSerializer<'a>;
 
     fn serialize_bool(self, v: bool) -> Result<Value, Error> {
         Ok(Value::Bool(v))
@@ -290,7 +302,7 @@ impl ser::Serializer for Serializer {
         Ok(match value.serialize(self)? {
             // There's no option of an option.
             v @ (Value::None | Value::Option(..)) => v,
-            v => Value::Option(v.typ(), Some(Box::new(v))),
+            v => Value::Option(v.try_typ(self.sctx)?, Some(Box::new(v))),
         })
     }
     fn serialize_unit(self) -> Result<Value, Error> {
@@ -312,7 +324,7 @@ impl ser::Serializer for Serializer {
         name: &'static str,
         value: &T,
     ) -> Result<Value, Error> {
-        let v = value.serialize(Serializer)?;
+        let v = value.serialize(self)?;
         match (name, v) {
             (TIMESTAMP_NAME, Value::Int64(n)) => Ok(Value::Timestamp(n)),
             (DURATION_NAME, Value::Int64(n)) => Ok(Value::Duration(n)),
@@ -326,7 +338,7 @@ impl ser::Serializer for Serializer {
         variant: &'static str,
         value: &T,
     ) -> Result<Value, Error> {
-        let v = value.serialize(Serializer)?;
+        let v = value.serialize(self)?;
         // std::net::IpAddr serializes as an enum of its octets in formats
         // that aren't human readable.
         if name == "IpAddr" && (variant == "V4" || variant == "V6") {
@@ -336,13 +348,15 @@ impl ser::Serializer for Serializer {
         }
         Ok(Value::record([(variant, v)]))
     }
-    fn serialize_seq(self, len: Option<usize>) -> Result<SeqSerializer, Error> {
+    fn serialize_seq(self, len: Option<usize>) -> Result<SeqSerializer<'a>, Error> {
         Ok(SeqSerializer {
+            ser: self,
             vals: Vec::with_capacity(len.unwrap_or(0)),
         })
     }
-    fn serialize_tuple(self, len: usize) -> Result<TupleSerializer, Error> {
+    fn serialize_tuple(self, len: usize) -> Result<TupleSerializer<'a>, Error> {
         Ok(TupleSerializer {
+            ser: self,
             vals: Vec::with_capacity(len),
             variant: None,
         })
@@ -351,7 +365,7 @@ impl ser::Serializer for Serializer {
         self,
         _name: &'static str,
         len: usize,
-    ) -> Result<TupleSerializer, Error> {
+    ) -> Result<TupleSerializer<'a>, Error> {
         self.serialize_tuple(len)
     }
     fn serialize_tuple_variant(
@@ -360,20 +374,27 @@ impl ser::Serializer for Serializer {
         _index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<TupleSerializer, Error> {
+    ) -> Result<TupleSerializer<'a>, Error> {
         Ok(TupleSerializer {
+            ser: self,
             vals: Vec::with_capacity(len),
             variant: Some(variant),
         })
     }
-    fn serialize_map(self, len: Option<usize>) -> Result<MapSerializer, Error> {
+    fn serialize_map(self, len: Option<usize>) -> Result<MapSerializer<'a>, Error> {
         Ok(MapSerializer {
+            ser: self,
             entries: Vec::with_capacity(len.unwrap_or(0)),
             key: None,
         })
     }
-    fn serialize_struct(self, _name: &'static str, len: usize) -> Result<StructSerializer, Error> {
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        len: usize,
+    ) -> Result<StructSerializer<'a>, Error> {
         Ok(StructSerializer {
+            ser: self,
             fields: Vec::with_capacity(len),
             variant: None,
         })
@@ -384,8 +405,9 @@ impl ser::Serializer for Serializer {
         _index: u32,
         variant: &'static str,
         len: usize,
-    ) -> Result<StructSerializer, Error> {
+    ) -> Result<StructSerializer<'a>, Error> {
         Ok(StructSerializer {
+            ser: self,
             fields: Vec::with_capacity(len),
             variant: Some(variant),
         })
@@ -396,32 +418,34 @@ impl ser::Serializer for Serializer {
 }
 
 #[doc(hidden)]
-pub struct SeqSerializer {
+pub struct SeqSerializer<'a> {
+    ser: Serializer<'a>,
     vals: Vec<Value>,
 }
 
-impl ser::SerializeSeq for SeqSerializer {
+impl ser::SerializeSeq for SeqSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
-        self.vals.push(value.serialize(Serializer)?);
+        self.vals.push(value.serialize(self.ser)?);
         Ok(())
     }
     fn end(self) -> Result<Value, Error> {
-        let (elem, vals) = unify(self.vals);
+        let (elem, vals) = unify(self.ser.sctx, self.vals);
         Ok(Value::Array(elem, vals))
     }
 }
 
 #[doc(hidden)]
-pub struct TupleSerializer {
+pub struct TupleSerializer<'a> {
+    ser: Serializer<'a>,
     vals: Vec<Value>,
     variant: Option<&'static str>,
 }
 
-impl TupleSerializer {
+impl TupleSerializer<'_> {
     fn push<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
-        self.vals.push(value.serialize(Serializer)?);
+        self.vals.push(value.serialize(self.ser)?);
         Ok(())
     }
 
@@ -434,7 +458,7 @@ impl TupleSerializer {
     }
 }
 
-impl ser::SerializeTuple for TupleSerializer {
+impl ser::SerializeTuple for TupleSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
@@ -445,7 +469,7 @@ impl ser::SerializeTuple for TupleSerializer {
     }
 }
 
-impl ser::SerializeTupleStruct for TupleSerializer {
+impl ser::SerializeTupleStruct for TupleSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
@@ -456,7 +480,7 @@ impl ser::SerializeTupleStruct for TupleSerializer {
     }
 }
 
-impl ser::SerializeTupleVariant for TupleSerializer {
+impl ser::SerializeTupleVariant for TupleSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
@@ -468,16 +492,17 @@ impl ser::SerializeTupleVariant for TupleSerializer {
 }
 
 #[doc(hidden)]
-pub struct MapSerializer {
+pub struct MapSerializer<'a> {
+    ser: Serializer<'a>,
     entries: Vec<(Value, Value)>,
     key: Option<Value>,
 }
 
-impl ser::SerializeMap for MapSerializer {
+impl ser::SerializeMap for MapSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Error> {
-        self.key = Some(key.serialize(Serializer)?);
+        self.key = Some(key.serialize(self.ser)?);
         Ok(())
     }
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Error> {
@@ -485,27 +510,28 @@ impl ser::SerializeMap for MapSerializer {
             .key
             .take()
             .ok_or_else(|| Error::msg("map value without a key"))?;
-        self.entries.push((key, value.serialize(Serializer)?));
+        self.entries.push((key, value.serialize(self.ser)?));
         Ok(())
     }
     fn end(self) -> Result<Value, Error> {
         let (keys, vals): (Vec<Value>, Vec<Value>) = self.entries.into_iter().unzip();
-        let (kt, keys) = unify(keys);
-        let (vt, vals) = unify(vals);
+        let (kt, keys) = unify(self.ser.sctx, keys);
+        let (vt, vals) = unify(self.ser.sctx, vals);
         Ok(Value::Map(kt, vt, keys.into_iter().zip(vals).collect()))
     }
 }
 
 #[doc(hidden)]
-pub struct StructSerializer {
+pub struct StructSerializer<'a> {
+    ser: Serializer<'a>,
     fields: Vec<(String, Value)>,
     variant: Option<&'static str>,
 }
 
-impl StructSerializer {
+impl StructSerializer<'_> {
     fn push<T: ?Sized + Serialize>(&mut self, key: &'static str, value: &T) -> Result<(), Error> {
         self.fields
-            .push((key.to_string(), value.serialize(Serializer)?));
+            .push((key.to_string(), value.serialize(self.ser)?));
         Ok(())
     }
 
@@ -518,7 +544,7 @@ impl StructSerializer {
     }
 }
 
-impl ser::SerializeStruct for StructSerializer {
+impl ser::SerializeStruct for StructSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_field<T: ?Sized + Serialize>(
@@ -533,7 +559,7 @@ impl ser::SerializeStruct for StructSerializer {
     }
 }
 
-impl ser::SerializeStructVariant for StructSerializer {
+impl ser::SerializeStructVariant for StructSerializer<'_> {
     type Ok = Value;
     type Error = Error;
     fn serialize_field<T: ?Sized + Serialize>(

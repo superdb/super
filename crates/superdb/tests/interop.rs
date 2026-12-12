@@ -138,3 +138,54 @@ fn types() {
 fn mixed() {
     check("mixed");
 }
+
+#[test]
+fn recursive() {
+    check("rec");
+    // The copies of the recursive type that a reader decodes, from one
+    // file and from two, are equal.
+    let (rows, _) = read("rec.rows.bsup");
+    let (cols, _) = read("rec.cols.bsup");
+    assert_eq!(rows[0], rows[1]);
+    assert_eq!(rows, cols);
+    assert_eq!(rows[2].to_string(), "{next:null}::list");
+}
+
+/// Writing the values of each file in tests/data, as SuperDB decodes
+/// them, reproduces the file byte for byte, in row frames and in column
+/// frames.  (Not yet rec.cols.bsup: SuperDB writes a vector of type values
+/// as a dictionary or constant when it can, and collects the zone map of a
+/// constant one, which the writer doesn't do yet.)
+#[test]
+fn same_bytes() {
+    let mut identical = 0;
+    for stem in ["types", "mixed", "zones", "bools", "rec"] {
+        for (kind, column_frames) in [("rows", false), ("cols", true)] {
+            let name = format!("{stem}.{kind}.bsup");
+            if name == "rec.cols.bsup" {
+                continue;
+            }
+            let Ok(go) = fs::read(data(&name)) else {
+                continue;
+            };
+            let (vals, _) = read(&name);
+            let opts = WriterOptions {
+                column_frames,
+                ..WriterOptions::default()
+            };
+            let mut w = Writer::with_options(Vec::new(), opts);
+            for v in &vals {
+                w.write_value(v).unwrap();
+            }
+            let bytes = w.finish().unwrap();
+            assert!(
+                bytes == go,
+                "{name}: {} bytes, SuperDB's {}",
+                bytes.len(),
+                go.len()
+            );
+            identical += 1;
+        }
+    }
+    assert_eq!(identical, 7);
+}

@@ -1,10 +1,17 @@
-//! BSUP typedefs tables, which define the complex types of a frame.
+//! Typedefs tables, which define complex types by type IDs local to the
+//! table (e.g., the types of a BSUP frame or of a [`Context`]).
+//!
+//! Go source: the `TypeDefs`, `TypeDefsBuilder`, `TypeDefsEncoder`,
+//! `TypeDefsMapper`, and `TypeIDMap` parts of `context.go` in the root
+//! package.  (Go's `TypeDefsMerger` isn't ported yet; nothing here uses it.)
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
+use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::types::{check_type_name, Field, NamedType, Primitive, Type, FIRST_COMPLEX_ID};
+use crate::types::{Field, NamedType, Primitive, Type, FIRST_COMPLEX_ID};
 use crate::varint::{put_name, put_uvarint, Cursor};
 
 pub(crate) const TYPEDEF_RECORD: u8 = 0;
@@ -19,38 +26,484 @@ pub(crate) const TYPEDEF_SUPER: u8 = 8;
 pub(crate) const TYPEDEF_OPTION: u8 = 9;
 pub(crate) const TYPEDEF_DECIMAL: u8 = 10;
 
-/// Bounds the nesting of types so malformed input can't exhaust the stack.
+/// Go's `MaxEnumSymbols`.
+pub const MAX_ENUM_SYMBOLS: usize = 100_000;
+/// Go's `MaxRecordFields`.
+pub const MAX_RECORD_FIELDS: usize = 100_000;
+/// Go's `MaxUnionTypes`.
+pub const MAX_UNION_TYPES: usize = 100_000;
+
+/// Bounds the nesting of type values so malformed input can't exhaust the
+/// stack.  (Go has no bound.)
 pub(crate) const MAX_TYPE_DEPTH: usize = 2000;
 
-/// Encodes types into a typedefs table, assigning each complex type an ID.
-#[derive(Default)]
-pub(crate) struct TypeDefsEncoder {
+/// Go's `unboundID`: the inner type ID of a named type declared but not yet
+/// bound.
+const UNBOUND_ID: u32 = 0xdead_beef;
+
+/// A read-only table of type definitions (typedefs) whose type IDs are local
+/// to the table, where the ID of the kth typedef is
+/// [`FIRST_COMPLEX_ID`]` + k` and a typedef refers to other types by their
+/// IDs (Go's `TypeDefs`).
+///
+/// A table is serialized (see [`TypeDefs::bytes`]) as the number of
+/// typedefs followed by two sections: the offset of each typedef in the
+/// second section, in type ID order, and the encoding of each typedef.  The
+/// number and the offsets are uvarints.
+#[derive(Clone, Debug)]
+pub struct TypeDefs {
+    /// `offsets[k]` is the offset of the typedef with ID
+    /// `FIRST_COMPLEX_ID + k`, and the last offset is the end of the last
+    /// typedef.
+    offsets: Vec<u32>,
     bytes: Vec<u8>,
-    offsets: Vec<usize>,
-    ids: HashMap<Type, u32>,
-    names: HashMap<String, (u32, Type)>,
+}
+
+impl Default for TypeDefs {
+    fn default() -> Self {
+        TypeDefs {
+            offsets: vec![0],
+            bytes: Vec::new(),
+        }
+    }
+}
+
+impl TypeDefs {
+    /// Go's `NewTypeDefsFromBytes`: the table serialized in `bytes`, or
+    /// `None` if the serialization is malformed.  It checks the offsets but
+    /// not the typedefs, so a malformed typedef is found only when it's
+    /// looked up.  Empty bytes is an empty table.
+    pub fn from_bytes(bytes: &[u8]) -> Option<TypeDefs> {
+        if bytes.is_empty() {
+            return Some(TypeDefs::default());
+        }
+        let mut c = Cursor::new(bytes);
+        let n = c.uvarint().ok()?;
+        // Each offset takes at least one byte.
+        if n > c.buf.len() as u64 {
+            return None;
+        }
+        let n = n as usize;
+        let mut offsets = Vec::with_capacity(n + 1);
+        for i in 0..n {
+            let off = c.uvarint().ok()?;
+            if off > u64::from(u32::MAX) {
+                return None;
+            }
+            let off = off as u32;
+            // The first typedef starts the section and each typedef takes at
+            // least one byte.
+            if (i == 0 && off != 0) || (i > 0 && off <= offsets[i - 1]) {
+                return None;
+            }
+            offsets.push(off);
+        }
+        let section = c.buf;
+        if section.len() as u64 > u64::from(u32::MAX)
+            || (n > 0 && section.len() as u32 <= offsets[n - 1])
+        {
+            return None;
+        }
+        offsets.push(section.len() as u32);
+        Some(TypeDefs {
+            offsets,
+            bytes: section.to_vec(),
+        })
+    }
+
+    /// Go's `TypeDefs.Bytes`: the serialization of the table, which is
+    /// empty for an empty table.
+    pub fn bytes(&self) -> Vec<u8> {
+        let n = self.n_types();
+        let mut out = Vec::new();
+        if n == 0 {
+            return out;
+        }
+        put_uvarint(&mut out, n as u64);
+        for &off in &self.offsets[..n] {
+            put_uvarint(&mut out, u64::from(off));
+        }
+        out.extend_from_slice(&self.bytes[..self.offsets[n] as usize]);
+        out
+    }
+
+    /// Go's `Serialization`: the encoding of the typedef with ID `id`, or
+    /// `None` if there isn't one.
+    pub fn serialization(&self, id: u32) -> Option<&[u8]> {
+        if id < FIRST_COMPLEX_ID || (id - FIRST_COMPLEX_ID) as usize >= self.n_types() {
+            return None;
+        }
+        let slot = (id - FIRST_COMPLEX_ID) as usize;
+        Some(&self.bytes[self.offsets[slot] as usize..self.offsets[slot + 1] as usize])
+    }
+
+    /// Returns the number of typedefs in the table.
+    pub fn n_types(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    /// Go's `namedInner`: the inner type ID of the named type with ID `id`,
+    /// which is [`UNBOUND_ID`] if it isn't bound yet.
+    fn named_inner(&self, id: u32) -> u32 {
+        let b = self.serialization(id).expect("named typedef");
+        assert_eq!(b[0], TYPEDEF_NAMED);
+        let mut c = Cursor::new(&b[1..]);
+        c.name().expect("named typedef");
+        decode_fixed_id(c.buf).expect("named typedef").0
+    }
+
+    /// Go's `conncomps`: the named types of the connected components of a
+    /// possibly mutually recursive type, or `None` if the table is
+    /// malformed.
+    fn conncomps(&self, id: u32) -> Option<Vec<CompId>> {
+        let mut scoreboard: HashMap<String, Comp> = HashMap::new();
+        if !self.loops(id, &mut scoreboard, 0) {
+            return None;
+        }
+        Some(
+            scoreboard
+                .into_iter()
+                .filter(|(_, c)| c.count > 1)
+                .map(|(name, c)| CompId {
+                    name,
+                    inner: c.inner,
+                })
+                .collect(),
+        )
+    }
+
+    /// Go's `loops`: updates `scoreboard` with the named types reachable
+    /// from `id` and returns false if the table is malformed.  Each type but
+    /// a named type must refer only to types that precede it, so a malformed
+    /// table can't cause unbounded recursion.  (Rust also bounds the depth,
+    /// since a chain of named types can still recurse deeply.)
+    fn loops(&self, id: u32, scoreboard: &mut HashMap<String, Comp>, depth: usize) -> bool {
+        if id < FIRST_COMPLEX_ID {
+            return true;
+        }
+        if depth > MAX_TYPE_DEPTH {
+            return false;
+        }
+        let Some(b) = self.serialization(id) else {
+            return false;
+        };
+        let mut c = Cursor::new(&b[1..]);
+        let child = |c: &mut Cursor, scoreboard: &mut HashMap<String, Comp>| -> bool {
+            match c.uvarint_u32() {
+                Ok(cid) => cid < id && self.loops(cid, scoreboard, depth + 1),
+                Err(_) => false,
+            }
+        };
+        match b[0] {
+            TYPEDEF_NAMED => {
+                let Ok(name) = c.name() else {
+                    return false;
+                };
+                let Some((inner, _)) = decode_fixed_id(c.buf) else {
+                    return false;
+                };
+                if let Some(comp) = scoreboard.get_mut(&name) {
+                    if comp.inner != inner {
+                        return false;
+                    }
+                    comp.count += 1;
+                    return true;
+                }
+                scoreboard.insert(name, Comp { inner, count: 1 });
+                self.loops(inner, scoreboard, depth + 1)
+            }
+            TYPEDEF_RECORD => {
+                let Ok(n) = c.len() else {
+                    return false;
+                };
+                if n > MAX_RECORD_FIELDS {
+                    return false;
+                }
+                for _ in 0..n {
+                    if c.name().is_err() || !child(&mut c, scoreboard) {
+                        return false;
+                    }
+                }
+                true
+            }
+            TYPEDEF_ARRAY | TYPEDEF_SET | TYPEDEF_ERROR | TYPEDEF_SUPER | TYPEDEF_OPTION => {
+                child(&mut c, scoreboard)
+            }
+            TYPEDEF_MAP => child(&mut c, scoreboard) && child(&mut c, scoreboard),
+            TYPEDEF_UNION => {
+                let Ok(n) = c.len() else {
+                    return false;
+                };
+                if n > MAX_UNION_TYPES {
+                    return false;
+                }
+                for _ in 0..n {
+                    if !child(&mut c, scoreboard) {
+                        return false;
+                    }
+                }
+                true
+            }
+            TYPEDEF_ENUM | TYPEDEF_DECIMAL => true,
+            _ => false,
+        }
+    }
+}
+
+struct Comp {
+    inner: u32,
+    count: usize,
+}
+
+pub(crate) struct CompId {
+    pub(crate) name: String,
+    pub(crate) inner: u32,
+}
+
+pub(crate) fn put_fixed_id(b: &mut [u8], id: u32) {
+    b[..4].copy_from_slice(&id.to_be_bytes());
+}
+
+pub(crate) fn decode_fixed_id(b: &[u8]) -> Option<(u32, &[u8])> {
+    if b.len() < 4 {
+        return None;
+    }
+    Some((u32::from_be_bytes([b[0], b[1], b[2], b[3]]), &b[4..]))
+}
+
+/// Builds a [`TypeDefs`] from type IDs, interning each typedef by its
+/// encoding so there is one typedef for every type (Go's
+/// `TypeDefsBuilder`).
+#[derive(Clone, Debug, Default)]
+pub struct TypeDefsBuilder {
+    defs: TypeDefs,
+    lut: HashMap<Vec<u8>, u32>,
+}
+
+impl TypeDefsBuilder {
+    /// Returns an empty builder.
+    pub fn new() -> TypeDefsBuilder {
+        TypeDefsBuilder::default()
+    }
+
+    /// Empties the builder.
+    pub fn reset(&mut self) {
+        self.defs.bytes.clear();
+        self.defs.offsets.truncate(1);
+        self.lut.clear();
+    }
+
+    /// Returns the table built so far.
+    pub fn type_defs(&self) -> &TypeDefs {
+        &self.defs
+    }
+
+    /// Go's `Snapshot`: a copy of the table built so far.  (Go shares the
+    /// builder's storage.)
+    pub fn snapshot(&self) -> TypeDefs {
+        self.defs.clone()
+    }
+
+    /// Returns the serialization of the table built so far.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.defs.bytes()
+    }
+
+    /// Returns the number of typedefs in the table.
+    pub fn n_types(&self) -> usize {
+        self.defs.n_types()
+    }
+
+    fn append_in_place(&mut self) -> u32 {
+        let slot = (self.defs.offsets.len() - 1) as u32;
+        self.defs.offsets.push(self.defs.bytes.len() as u32);
+        slot + FIRST_COMPLEX_ID
+    }
+
+    /// Go's `Lookup`: the ID of the typedef at `at` through the end of the
+    /// table's bytes, which is entered if it's new and otherwise removed.
+    pub(crate) fn lookup(&mut self, at: usize) -> u32 {
+        let mut key = &self.defs.bytes[at..];
+        if key[0] == TYPEDEF_NAMED {
+            // A named typedef is keyed on its name alone, not its inner type
+            // ID, so it's found whether or not it's bound yet (to support
+            // recursive types).
+            key = &key[..key.len() - 4];
+        }
+        if let Some(&id) = self.lut.get(key) {
+            self.defs.bytes.truncate(at);
+            return id;
+        }
+        let key = key.to_vec();
+        let id = self.append_in_place();
+        self.lut.insert(key, id);
+        id
+    }
+
+    /// Go's `begin`: starts a typedef with code `typedef` at the end of the
+    /// bytes and returns its position for [`TypeDefsBuilder::lookup`].
+    pub(crate) fn begin(&mut self, typedef: u8) -> usize {
+        let at = self.defs.bytes.len();
+        self.defs.bytes.push(typedef);
+        at
+    }
+
+    pub(crate) fn append_uvarint(&mut self, v: u64) {
+        put_uvarint(&mut self.defs.bytes, v);
+    }
+
+    pub(crate) fn append_name(&mut self, name: &str) {
+        put_name(&mut self.defs.bytes, name);
+    }
+
+    /// Go's `BindTypeRecord`.
+    pub fn bind_type_record(&mut self, names: &[&str], ids: &[u32]) -> u32 {
+        let at = self.begin(TYPEDEF_RECORD);
+        self.append_uvarint(ids.len() as u64);
+        for (name, &id) in names.iter().zip(ids) {
+            self.append_name(name);
+            self.append_uvarint(u64::from(id));
+        }
+        self.lookup(at)
+    }
+
+    /// Go's `BindTypeWrapped`: the ID of the array, set, error, super, or
+    /// option type (`typedef`) whose inner type has ID `inner`.
+    pub fn bind_type_wrapped(&mut self, typedef: u8, inner: u32) -> u32 {
+        let at = self.begin(typedef);
+        self.append_uvarint(u64::from(inner));
+        self.lookup(at)
+    }
+
+    /// Go's `BindTypeMap`.
+    pub fn bind_type_map(&mut self, key: u32, val: u32) -> u32 {
+        let at = self.begin(TYPEDEF_MAP);
+        self.append_uvarint(u64::from(key));
+        self.append_uvarint(u64::from(val));
+        self.lookup(at)
+    }
+
+    /// Go's `BindTypeUnion`: the ID of the union whose members have IDs
+    /// `ids`, in the members' canonical order.
+    pub fn bind_type_union(&mut self, ids: &[u32]) -> u32 {
+        let at = self.begin(TYPEDEF_UNION);
+        self.append_uvarint(ids.len() as u64);
+        for &id in ids {
+            self.append_uvarint(u64::from(id));
+        }
+        self.lookup(at)
+    }
+
+    /// Go's `BindTypeEnum`.
+    pub fn bind_type_enum(&mut self, symbols: &[String]) -> u32 {
+        let at = self.begin(TYPEDEF_ENUM);
+        self.append_uvarint(symbols.len() as u64);
+        for s in symbols {
+            self.append_name(s);
+        }
+        self.lookup(at)
+    }
+
+    /// Go's `BindTypeDecimal`.
+    pub fn bind_type_decimal(&mut self, precision: u32, scale: u32) -> u32 {
+        let at = self.begin(TYPEDEF_DECIMAL);
+        self.append_uvarint(u64::from(precision));
+        self.append_uvarint(u64::from(scale));
+        self.lookup(at)
+    }
+
+    /// Go's `checkBinding`: fails if the named type with ID `id` is bound to
+    /// a type other than the one with ID `inner`.
+    fn check_binding(&self, name: &str, id: u32, inner: u32) -> Result<()> {
+        let bound = self.defs.named_inner(id);
+        if bound != UNBOUND_ID && bound != inner {
+            return Err(Error::Redefined(name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Go's `LookupName`: the ID of the named type with `name`.
+    pub fn lookup_name(&self, name: &str) -> Option<u32> {
+        let mut key = vec![TYPEDEF_NAMED];
+        put_name(&mut key, name);
+        self.lut.get(&key).copied()
+    }
+
+    /// Go's `DeclareTypeNamed`: enters the named type with `name` and
+    /// returns its ID and the position of its inner type's ID, which
+    /// [`TypeDefsBuilder::bind_type_named`] sets (so the inner type may
+    /// refer to the named type).  It returns `None` if `name` is already
+    /// declared.
+    pub fn declare_type_named(&mut self, name: &str) -> Option<(u32, usize)> {
+        let at = self.begin(TYPEDEF_NAMED);
+        self.append_name(name);
+        if self.lut.contains_key(&self.defs.bytes[at..]) {
+            self.defs.bytes.truncate(at);
+            return None;
+        }
+        let patch = self.defs.bytes.len();
+        self.defs.bytes.extend_from_slice(&UNBOUND_ID.to_be_bytes());
+        Some((self.lookup(at), patch))
+    }
+
+    /// Forgets that `name` is declared, so declaring it again enters a new
+    /// named typedef.  (Its typedef stays in the table.)
+    pub(crate) fn forget_name(&mut self, name: &str) {
+        let mut key = vec![TYPEDEF_NAMED];
+        put_name(&mut key, name);
+        self.lut.remove(&key);
+    }
+
+    /// Go's `BindTypeNamed`: sets the inner type ID of the named type
+    /// declared with `patch`.
+    pub fn bind_type_named(&mut self, patch: usize, inner: u32) {
+        put_fixed_id(&mut self.defs.bytes[patch..patch + 4], inner);
+    }
+}
+
+/// Encodes types from contexts into a [`TypeDefsBuilder`], entering each
+/// type and the types it refers to and remembering the ID of each type it
+/// encodes (Go's `TypeDefsEncoder`).
+#[derive(Default)]
+pub struct TypeDefsEncoder {
+    builder: TypeDefsBuilder,
+    /// The ID in the table of each type encoded, by its context's serial
+    /// number and its ID in its context.  (Go keys on the type's pointer.)
+    to_id: HashMap<(u64, u32), u32>,
 }
 
 impl TypeDefsEncoder {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    /// Returns an empty encoder.
+    pub fn new() -> TypeDefsEncoder {
+        TypeDefsEncoder::default()
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.bytes.clear();
-        self.offsets.clear();
-        self.ids.clear();
-        self.names.clear();
+    /// Empties the encoder.
+    pub fn reset(&mut self) {
+        self.builder.reset();
+        self.to_id.clear();
     }
 
-    /// Returns the type ID of `ty`, entering it and the types it refers to
-    /// in the table if needed.  It fails if a name is bound to two different
-    /// types.
-    pub(crate) fn lookup(&mut self, ty: &Type) -> Result<u32> {
-        if let Type::Primitive(p) = ty {
-            return Ok(p.id());
-        }
-        if let Some(&id) = self.ids.get(ty) {
+    /// Returns the table built so far.
+    pub fn builder(&self) -> &TypeDefsBuilder {
+        &self.builder
+    }
+
+    /// Returns the serialization of the table built so far.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.builder.bytes()
+    }
+
+    /// Go's `TypeDefsEncoder.LookupType`: the ID of `ty` in the table,
+    /// entering it if needed.  It fails if a name is bound to two types
+    /// (Go panics).
+    pub fn lookup_type(&mut self, ty: &Type) -> Result<u32> {
+        let ctx = match ty.ctx() {
+            None => return Ok(ty.type_id()),
+            Some(ctx) => ctx,
+        };
+        let key = (ctx, ty.type_id());
+        if let Some(&id) = self.to_id.get(&key) {
             return Ok(id);
         }
         let id = match ty {
@@ -58,15 +511,10 @@ impl TypeDefsEncoder {
             Type::Record(fields) => {
                 let mut ids = Vec::with_capacity(fields.len());
                 for f in fields.iter() {
-                    ids.push(self.lookup(&f.ty)?);
+                    ids.push(self.lookup_type(&f.ty)?);
                 }
-                let at = self.begin(TYPEDEF_RECORD);
-                put_uvarint(&mut self.bytes, fields.len() as u64);
-                for (f, id) in fields.iter().zip(ids) {
-                    put_name(&mut self.bytes, &f.name);
-                    put_uvarint(&mut self.bytes, u64::from(id));
-                }
-                at
+                let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+                self.builder.bind_type_record(&names, &ids)
             }
             Type::Array(t) => self.wrapped(TYPEDEF_ARRAY, t)?,
             Type::Set(t) => self.wrapped(TYPEDEF_SET, t)?,
@@ -74,320 +522,380 @@ impl TypeDefsEncoder {
             Type::Super(t) => self.wrapped(TYPEDEF_SUPER, t)?,
             Type::Option(t) => self.wrapped(TYPEDEF_OPTION, t)?,
             Type::Map(kv) => {
-                let k = self.lookup(&kv.0)?;
-                let v = self.lookup(&kv.1)?;
-                let at = self.begin(TYPEDEF_MAP);
-                put_uvarint(&mut self.bytes, u64::from(k));
-                put_uvarint(&mut self.bytes, u64::from(v));
-                at
+                let k = self.lookup_type(&kv.0)?;
+                let v = self.lookup_type(&kv.1)?;
+                self.builder.bind_type_map(k, v)
             }
             Type::Union(types) => {
+                // The members of an interned union are in canonical order.
                 let mut ids = Vec::with_capacity(types.len());
                 for t in types.iter() {
-                    ids.push(self.lookup(t)?);
+                    ids.push(self.lookup_type(t)?);
                 }
-                let at = self.begin(TYPEDEF_UNION);
-                put_uvarint(&mut self.bytes, ids.len() as u64);
-                for id in ids {
-                    put_uvarint(&mut self.bytes, u64::from(id));
-                }
-                at
+                self.builder.bind_type_union(&ids)
             }
-            Type::Enum(symbols) => {
-                let at = self.begin(TYPEDEF_ENUM);
-                put_uvarint(&mut self.bytes, symbols.len() as u64);
-                for s in symbols.iter() {
-                    put_name(&mut self.bytes, s);
-                }
-                at
-            }
-            Type::Decimal(p, s) => {
-                let at = self.begin(TYPEDEF_DECIMAL);
-                put_uvarint(&mut self.bytes, u64::from(*p));
-                put_uvarint(&mut self.bytes, u64::from(*s));
-                at
-            }
-            Type::Named(named) => return self.named(ty, named),
+            Type::Enum(symbols) => self.builder.bind_type_enum(symbols),
+            Type::Decimal(d) => self.builder.bind_type_decimal(d.0, d.1),
+            Type::Named(named) => return self.lookup_type_named(key, named),
         };
-        self.ids.insert(ty.clone(), id);
+        self.to_id.insert(key, id);
         Ok(id)
     }
 
-    fn named(&mut self, ty: &Type, named: &Arc<NamedType>) -> Result<u32> {
-        if let Some((id, bound)) = self.names.get(named.name()) {
-            if bound != ty {
-                return Err(Error::Redefined(named.name().to_string()));
-            }
-            return Ok(*id);
+    fn wrapped(&mut self, typedef: u8, inner: &Type) -> Result<u32> {
+        let inner = self.lookup_type(inner)?;
+        Ok(self.builder.bind_type_wrapped(typedef, inner))
+    }
+
+    fn lookup_type_named(&mut self, key: (u64, u32), named: &NamedType) -> Result<u32> {
+        // Remember the ID before encoding the inner type, which may refer to
+        // the named type.
+        if let Some(id) = self.builder.lookup_name(named.name()) {
+            // The name is already bound (e.g., by a type from another
+            // context), so it must be bound to the same type here.
+            self.to_id.insert(key, id);
+            let inner = self.lookup_type(named.inner())?;
+            self.builder.check_binding(named.name(), id, inner)?;
+            return Ok(id);
         }
-        // Declare the name before encoding its underlying type, which may
-        // refer to it, and patch in the underlying type's ID afterward.
-        let id = self.begin(TYPEDEF_NAMED);
-        put_name(&mut self.bytes, named.name());
-        let patch = self.bytes.len();
-        self.bytes.extend_from_slice(&[0; 4]);
-        self.names
-            .insert(named.name().to_string(), (id, ty.clone()));
-        self.ids.insert(ty.clone(), id);
-        let inner = self.lookup(named.inner())?;
-        self.bytes[patch..patch + 4].copy_from_slice(&inner.to_be_bytes());
+        let (id, patch) = self
+            .builder
+            .declare_type_named(named.name())
+            .expect("name isn't declared");
+        self.to_id.insert(key, id);
+        let inner = self.lookup_type(named.inner())?;
+        self.builder.bind_type_named(patch, inner);
         Ok(id)
     }
-
-    fn wrapped(&mut self, code: u8, inner: &Type) -> Result<u32> {
-        let inner = self.lookup(inner)?;
-        let at = self.begin(code);
-        put_uvarint(&mut self.bytes, u64::from(inner));
-        Ok(at)
-    }
-
-    fn begin(&mut self, code: u8) -> u32 {
-        let id = FIRST_COMPLEX_ID + self.offsets.len() as u32;
-        self.offsets.push(self.bytes.len());
-        self.bytes.push(code);
-        id
-    }
-
-    /// Returns the encoding of the table.
-    pub(crate) fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        if self.offsets.is_empty() {
-            return out;
-        }
-        put_uvarint(&mut out, self.offsets.len() as u64);
-        for &off in &self.offsets {
-            put_uvarint(&mut out, off as u64);
-        }
-        out.extend_from_slice(&self.bytes);
-        out
-    }
 }
 
-/// A decoded typedefs table.
-pub(crate) struct TypeDefs {
-    types: Vec<Type>,
+/// A named type a [`TypeDefsMapper`] has declared in its context and will
+/// bind (Go's `patch`).  Its [`NamedPatch`](crate::context::NamedPatch)
+/// is held by the call frame that binds it.
+struct Patch {
+    named: Arc<NamedType>,
+    inner: u32,
 }
 
-impl TypeDefs {
-    /// Decodes a typedefs table.
-    pub(crate) fn decode(buf: &[u8]) -> Result<TypeDefs> {
-        if buf.is_empty() {
-            return Ok(TypeDefs { types: Vec::new() });
-        }
-        let mut c = Cursor::new(buf);
-        let n = c.uvarint()?;
-        if n > buf.len() as u64 {
-            return Err(Error::malformed("bad number of typedefs"));
-        }
-        let n = n as usize;
-        let mut offsets = Vec::with_capacity(n);
-        for _ in 0..n {
-            offsets.push(c.uvarint()?);
-        }
-        let defs = c.buf;
-        let mut raw = Vec::with_capacity(n);
-        for (i, &off) in offsets.iter().enumerate() {
-            let end = if i + 1 < n {
-                offsets[i + 1]
-            } else {
-                defs.len() as u64
-            };
-            if off > end || end > defs.len() as u64 || (i == 0 && off != 0) {
-                return Err(Error::malformed("bad typedef offsets"));
-            }
-            raw.push(&defs[off as usize..end as usize]);
-        }
-        let mut dec = Decoder {
-            raw,
-            types: vec![None; n],
-            chain: Vec::new(),
-            depth: 0,
-        };
-        let mut types = Vec::with_capacity(n);
-        for i in 0..n {
-            types.push(dec.resolve(FIRST_COMPLEX_ID + i as u32)?);
-        }
-        for t in &types {
-            if let Type::Named(named) = t {
-                if !named.is_bound() {
-                    return Err(Error::malformed("unbound named type"));
-                }
-            }
-        }
-        Ok(TypeDefs { types })
-    }
-
-    /// Returns the type with ID `id`.
-    pub(crate) fn lookup(&self, id: u32) -> Result<Type> {
-        if id < FIRST_COMPLEX_ID {
-            return Primitive::from_id(id)
-                .map(Type::Primitive)
-                .ok_or_else(|| Error::malformed(format!("bad type ID {id}")));
-        }
-        self.types
-            .get((id - FIRST_COMPLEX_ID) as usize)
-            .cloned()
-            .ok_or_else(|| Error::malformed(format!("bad type ID {id}")))
-    }
-}
-
-struct Decoder<'a> {
-    raw: Vec<&'a [u8]>,
-    types: Vec<Option<Type>>,
-    /// chain holds the named types whose underlying types are being resolved
-    /// with no other type between them, which detects a named type that
-    /// refers to itself through named types only.
-    chain: Vec<usize>,
+/// Creates the types of a [`TypeDefs`] table in a [`Context`] as their IDs
+/// are looked up, caching each (Go's `TypeDefsMapper`).
+pub struct TypeDefsMapper {
+    defs: Arc<TypeDefs>,
+    sctx: Context,
+    cache: HashMap<u32, Option<Type>>,
+    patches: HashMap<String, Patch>,
     depth: usize,
+    /// A name the table binds to a type other than the context's, if a
+    /// lookup failed for that reason (for errors; Go has none).
+    redefined: Option<String>,
 }
 
-impl Decoder<'_> {
-    fn resolve(&mut self, id: u32) -> Result<Type> {
-        if id < FIRST_COMPLEX_ID {
-            return Primitive::from_id(id)
-                .map(Type::Primitive)
-                .ok_or_else(|| Error::malformed(format!("bad type ID {id}")));
+impl TypeDefsMapper {
+    /// Go's `NewTypeDefsMapper`.
+    pub fn new(sctx: &Context, defs: Arc<TypeDefs>) -> TypeDefsMapper {
+        TypeDefsMapper {
+            defs,
+            sctx: sctx.clone(),
+            cache: HashMap::new(),
+            patches: HashMap::new(),
+            depth: 0,
+            redefined: None,
         }
-        let k = (id - FIRST_COMPLEX_ID) as usize;
-        if k >= self.raw.len() {
-            return Err(Error::malformed(format!("bad type ID {id}")));
+    }
+
+    /// Returns a name the table binds to a type other than the context's,
+    /// if a lookup failed for that reason.
+    pub fn redefined(&self) -> Option<&str> {
+        self.redefined.as_deref()
+    }
+
+    /// Returns the table the mapper maps.
+    pub fn type_defs(&self) -> &Arc<TypeDefs> {
+        &self.defs
+    }
+
+    /// Go's `TypeDefsMapper.LookupID`: the ID in the context of the type
+    /// with ID `id` in the table, or `None` if it can't be mapped.
+    pub fn lookup_id(&mut self, id: u32) -> Option<u32> {
+        self.lookup_type(id).map(|t| t.type_id())
+    }
+
+    /// Go's `TypeDefsMapper.LookupType`: the type in the context of the
+    /// type with ID `id` in the table, or `None` if the table is malformed
+    /// or the type can't be created in the context (e.g., it binds a name
+    /// the context binds to another type).
+    pub fn lookup_type(&mut self, id: u32) -> Option<Type> {
+        if let Some(t) = self.cache.get(&id) {
+            return t.clone();
         }
-        if let Some(t) = &self.types[k] {
-            if self.chain.contains(&k) {
-                return Err(Error::malformed(
-                    "named type refers to itself through named types only",
-                ));
-            }
-            return Ok(t.clone());
+        // Rust bounds the depth, since a chain of named types can recurse
+        // deeply.
+        if self.depth > MAX_TYPE_DEPTH {
+            return None;
         }
         self.depth += 1;
-        if self.depth > MAX_TYPE_DEPTH {
-            return Err(Error::malformed("types nested too deeply"));
-        }
-        let t = self.resolve_raw(id, k);
+        let t = self.lookup_type_uncached(id);
         self.depth -= 1;
-        let t = t?;
-        self.types[k] = Some(t.clone());
-        Ok(t)
+        self.cache.insert(id, t.clone());
+        t
     }
 
-    /// Resolves a reference from typedef `parent` to `child`, which must
-    /// precede it unless the parent is a named type.
-    fn child(&mut self, parent: u32, child: u32) -> Result<Type> {
-        if child >= parent {
-            return Err(Error::malformed(format!(
-                "typedef {parent} refers to typedef {child}"
-            )));
+    fn child(&mut self, id: u32, cid: u32) -> Option<Type> {
+        // A type but a named type must refer only to types that precede it
+        // so a malformed table can't cause unbounded recursion.
+        if cid >= id {
+            return None;
         }
-        self.resolve(child)
+        self.lookup_type(cid)
     }
 
-    fn resolve_raw(&mut self, id: u32, k: usize) -> Result<Type> {
-        let mut c = Cursor::new(self.raw[k]);
-        let code = c.byte()?;
-        let chain = if code == TYPEDEF_NAMED {
-            Vec::new()
-        } else {
-            std::mem::take(&mut self.chain)
-        };
-        let t = self.resolve_code(id, k, code, &mut c);
-        if code != TYPEDEF_NAMED {
-            self.chain = chain;
+    fn lookup_type_uncached(&mut self, id: u32) -> Option<Type> {
+        if id < FIRST_COMPLEX_ID {
+            return Primitive::from_id(id).map(Type::Primitive);
         }
-        let t = t?;
-        if !c.is_empty() {
-            return Err(Error::malformed("extra bytes in typedef"));
-        }
-        Ok(t)
-    }
-
-    fn resolve_code(&mut self, id: u32, k: usize, code: u8, c: &mut Cursor) -> Result<Type> {
-        let t = match code {
+        let defs = self.defs.clone();
+        let b = defs.serialization(id)?;
+        let mut c = Cursor::new(&b[1..]);
+        match b[0] {
+            TYPEDEF_NAMED => self.lookup_named(id, &mut c),
             TYPEDEF_RECORD => {
-                let n = c.len()?;
+                let n = c.len().ok()?;
+                if n > MAX_RECORD_FIELDS {
+                    return None;
+                }
                 let mut fields = Vec::with_capacity(n);
                 for _ in 0..n {
-                    let name = c.name()?;
-                    let child = c.uvarint_u32()?;
-                    fields.push(Field::new(name, self.child(id, child)?));
+                    let name = c.name().ok()?;
+                    let cid = c.uvarint_u32().ok()?;
+                    fields.push(Field::new(name, self.child(id, cid)?));
                 }
-                Type::record(fields).map_err(|e| Error::malformed(e.to_string()))?
+                self.sctx.lookup_type_record(fields).ok()
             }
-            TYPEDEF_ARRAY => Type::array(self.wrapped(id, c)?),
-            TYPEDEF_SET => Type::set(self.wrapped(id, c)?),
-            TYPEDEF_ERROR => Type::error(self.wrapped(id, c)?),
-            TYPEDEF_SUPER => Type::super_of(self.wrapped(id, c)?),
-            TYPEDEF_OPTION => {
-                let inner = self.wrapped(id, c)?;
-                Type::option(inner).map_err(|e| Error::malformed(e.to_string()))?
+            TYPEDEF_ARRAY => {
+                let inner = self.child(id, c.uvarint_u32().ok()?)?;
+                Some(self.sctx.lookup_type_array(&inner))
+            }
+            TYPEDEF_SET => {
+                let inner = self.child(id, c.uvarint_u32().ok()?)?;
+                Some(self.sctx.lookup_type_set(&inner))
             }
             TYPEDEF_MAP => {
-                let key = c.uvarint_u32()?;
-                let val = c.uvarint_u32()?;
-                Type::map(self.child(id, key)?, self.child(id, val)?)
+                let key = c.uvarint_u32().ok()?;
+                let val = c.uvarint_u32().ok()?;
+                let key = self.child(id, key)?;
+                let val = self.child(id, val)?;
+                Some(self.sctx.lookup_type_map(&key, &val))
             }
             TYPEDEF_UNION => {
-                let n = c.len()?;
+                let n = c.len().ok()?;
+                if n > MAX_UNION_TYPES {
+                    return None;
+                }
                 let mut types = Vec::with_capacity(n);
                 for _ in 0..n {
-                    let child = c.uvarint_u32()?;
-                    let t = self.child(id, child)?;
-                    if matches!(t, Type::Union(_)) {
-                        return Err(Error::malformed("union member is a union"));
-                    }
-                    types.push(t);
+                    let cid = c.uvarint_u32().ok()?;
+                    types.push(self.child(id, cid)?);
                 }
-                if types.is_empty() {
-                    return Err(Error::malformed("union of no types"));
-                }
-                // Keep the members in the order written since the order
-                // defines the tags of the union's values.
-                Type::Union(types.into())
+                self.sctx.lookup_type_union(&types)
             }
             TYPEDEF_ENUM => {
-                let n = c.len()?;
-                let mut symbols = Vec::with_capacity(n);
-                for _ in 0..n {
-                    symbols.push(c.name()?);
+                let n = c.len().ok()?;
+                if n > MAX_ENUM_SYMBOLS {
+                    return None;
                 }
-                Type::enumeration(symbols)
+                let mut symbols = Vec::new();
+                for _ in 0..n {
+                    symbols.push(c.name().ok()?);
+                }
+                Some(self.sctx.lookup_type_enum(symbols))
             }
             TYPEDEF_DECIMAL => {
-                let p = c.uvarint_u32()?;
-                let s = c.uvarint_u32()?;
-                Type::Decimal(p, s)
+                let precision = c.uvarint().ok()?;
+                let scale = c.uvarint().ok()?;
+                crate::context::check_decimal(precision, scale).ok()?;
+                Some(
+                    self.sctx
+                        .lookup_type_decimal(precision as u32, scale as u32),
+                )
             }
-            TYPEDEF_NAMED => {
-                let name = c.name()?;
-                check_type_name(&name).map_err(|e| Error::malformed(e.to_string()))?;
-                let b = c.bytes(4)?;
-                let inner = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
-                let named = NamedType::declare(name);
-                let t = Type::Named(named.clone());
-                // Enter the named type before resolving its underlying
-                // type, which may refer to it.
-                self.types[k] = Some(t.clone());
-                self.chain.push(k);
-                let result = self.resolve(inner);
-                self.chain.pop();
-                let inner = match result {
-                    Ok(inner) => inner,
-                    Err(err) => {
-                        self.types[k] = None;
-                        return Err(err);
-                    }
-                };
-                named.bind(inner);
-                t
+            TYPEDEF_ERROR => {
+                let inner = self.child(id, c.uvarint_u32().ok()?)?;
+                Some(self.sctx.lookup_type_error(&inner))
             }
-            _ => return Err(Error::malformed(format!("unknown typedef code {code}"))),
-        };
-        Ok(t)
+            TYPEDEF_SUPER => {
+                let inner = self.child(id, c.uvarint_u32().ok()?)?;
+                self.sctx.lookup_type_super(&inner).ok()
+            }
+            TYPEDEF_OPTION => {
+                let inner = self.child(id, c.uvarint_u32().ok()?)?;
+                if matches!(inner, Type::Option(_)) || inner == Type::MISSING || inner == Type::NONE
+                {
+                    return None;
+                }
+                Some(self.sctx.lookup_type_option(&inner))
+            }
+            // A malformed typedef.
+            _ => None,
+        }
     }
 
-    fn wrapped(&mut self, id: u32, c: &mut Cursor) -> Result<Type> {
-        let child = c.uvarint_u32()?;
-        self.child(id, child)
+    fn lookup_named(&mut self, id: u32, c: &mut Cursor) -> Option<Type> {
+        let name = c.name().ok()?;
+        // Hold the binder while looking up and defining named types (see
+        // Context).
+        let sctx = self.sctx.clone();
+        let _scope = sctx.binder_scope();
+        // If a call frame up the stack is resolving a loop with this name,
+        // it binds the type, so it's returned as is.
+        if let Some(p) = self.patches.get(&name) {
+            return Some(Type::Named(p.named.clone()));
+        }
+        let (inner_id, _) = decode_fixed_id(c.buf)?;
+        if let Some(typ) = self.sctx.lookup_by_name(&name) {
+            // The name is bound in the context, so it must be bound to the
+            // inner type here.  Cache the named type first since the inner
+            // type may refer to it.
+            let Type::Named(named) = &typ else {
+                unreachable!()
+            };
+            named.wait().ok()?;
+            self.cache.insert(id, Some(typ.clone()));
+            let ok = match self.lookup_type(inner_id) {
+                Some(inner) => {
+                    let ok = self.sctx.any_to_super(&inner) == *named.inner();
+                    if !ok && self.redefined.is_none() {
+                        self.redefined = Some(name.clone());
+                    }
+                    ok
+                }
+                None => false,
+            };
+            if !ok {
+                self.cache.remove(&id);
+                return None;
+            }
+            return Some(typ);
+        }
+        // The name isn't declared and isn't in a loop being resolved, so see
+        // whether it starts a loop and otherwise just resolve it.
+        let mut comps = self.defs.conncomps(id)?;
+        if comps.is_empty() {
+            let inner = self.lookup_type(inner_id)?;
+            return match self.sctx.lookup_type_named(&name, &inner) {
+                Ok(t) => Some(t),
+                Err(err) => {
+                    if matches!(err, Error::Redefined(_)) && self.redefined.is_none() {
+                        self.redefined = Some(name);
+                    }
+                    None
+                }
+            };
+        }
+        // A name being resolved by a call frame up the stack is declared but
+        // not yet bound.  That frame binds it, so it's left out here as
+        // declare_block would wait for it to be bound.
+        comps.retain(|cid| !self.patches.contains_key(&cid.name));
+        let mark = sctx.declared_mark();
+        let patches = match sctx.declare_block(&comps) {
+            Ok(patches) => patches,
+            Err(_) => {
+                sctx.retract_from(mark);
+                return None;
+            }
+        };
+        let names: Vec<String> = patches
+            .iter()
+            .map(|(p, _)| p.named().name().to_string())
+            .collect();
+        let mut guards = Vec::new();
+        for (p, inner) in patches {
+            let named = p.named().clone();
+            self.patches
+                .insert(named.name().to_string(), Patch { named, inner });
+            guards.push(p);
+        }
+        // With the patches pending, every named type of the loop resolves to
+        // at least a placeholder.
+        let inner = self.lookup_type(inner_id);
+        let mut ok = inner.is_some();
+        for (name, guard) in names.iter().zip(guards) {
+            if !ok {
+                // Dropping the rest of the guards forgets their names.
+                break;
+            }
+            let pinner = self.patches.get(name).expect("patch").inner;
+            ok = match self.lookup_type(pinner) {
+                Some(pinner) => sctx.bind_type_named(guard, &pinner).is_ok(),
+                None => false,
+            };
+        }
+        // Go leaves the patches in place.  Remove them, since the types are
+        // bound (or forgotten) and the context now has their names.
+        for name in &names {
+            self.patches.remove(name);
+        }
+        if !ok {
+            // Forget the names of the loop (Go binds them to missing), and
+            // the cached types that may refer to them.
+            sctx.retract_from(mark);
+            self.cache.clear();
+            return None;
+        }
+        sctx.lookup_type_named(&name, &inner?).ok()
+    }
+}
+
+/// Maps the type IDs of a [`TypeDefs`] table to type IDs in a [`Context`]
+/// on demand, caching each mapping (Go's `TypeIDMap`).  Unlike a
+/// [`TypeDefsMapper`], it's safe for concurrent use so the users of a
+/// table can share it.
+pub struct TypeIdMap {
+    mapper: Mutex<TypeDefsMapper>,
+    defs: Arc<TypeDefs>,
+    /// The type ID in the context of each complex type ID in the table
+    /// that's been mapped, or 0, which is never the ID of a complex type.
+    cache: Vec<AtomicU32>,
+}
+
+impl TypeIdMap {
+    /// Go's `NewTypeIDMap`.
+    pub fn new(sctx: &Context, defs: Arc<TypeDefs>) -> TypeIdMap {
+        let cache = (0..defs.n_types()).map(|_| AtomicU32::new(0)).collect();
+        TypeIdMap {
+            mapper: Mutex::new(TypeDefsMapper::new(sctx, defs.clone())),
+            defs,
+            cache,
+        }
+    }
+
+    /// Returns the table whose type IDs the map maps.
+    pub fn type_defs(&self) -> &Arc<TypeDefs> {
+        &self.defs
+    }
+
+    /// Go's `TypeIDMap.LookupID`: the type ID in the context of the type
+    /// with ID `id` in the table, or `None` if it can't be mapped.
+    pub fn lookup_id(&self, id: u32) -> Option<u32> {
+        if id < FIRST_COMPLEX_ID {
+            // Primitive type IDs are the same in every context.
+            return Some(id);
+        }
+        let slot = self.cache.get((id - FIRST_COMPLEX_ID) as usize);
+        if let Some(slot) = slot {
+            let local = slot.load(Ordering::Acquire);
+            if local != 0 {
+                return Some(local);
+            }
+        }
+        let local = self
+            .mapper
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup_id(id)?;
+        if let Some(slot) = slot {
+            slot.store(local, Ordering::Release);
+        }
+        Some(local)
     }
 }
 
@@ -397,81 +905,243 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let rec = Type::record(vec![
-            Field::new("a", Type::INT64),
-            Field::new(
-                "b",
-                Type::array(Type::union([Type::STRING, Type::NULL]).unwrap()),
-            ),
-        ])
-        .unwrap();
-        let named = Type::named("Thing", rec.clone()).unwrap();
+        let sctx = Context::new();
+        let rec = sctx
+            .lookup_type_record(vec![
+                Field::new("a", Type::INT64),
+                Field::new(
+                    "b",
+                    sctx.lookup_type_array(
+                        &sctx.must_lookup_type_union(&[Type::STRING, Type::NULL]),
+                    ),
+                ),
+            ])
+            .unwrap();
+        let named = sctx.lookup_type_named("Thing", &rec).unwrap();
         let types = vec![
             rec,
             named.clone(),
-            Type::map(Type::STRING, named),
-            Type::enumeration(vec!["a".into(), "b".into()]),
-            Type::option(Type::INT64).unwrap(),
-            Type::super_of(Type::ALL),
-            Type::error(Type::STRING),
-            Type::set(Type::IP),
-            Type::Decimal(10, 2),
+            sctx.lookup_type_map(&Type::STRING, &named),
+            sctx.lookup_type_enum(vec!["a".into(), "b".into()]),
+            sctx.lookup_type_option(&Type::INT64),
+            sctx.super_all(),
+            sctx.lookup_type_error(&Type::STRING),
+            sctx.lookup_type_set(&Type::IP),
+            sctx.lookup_type_decimal(10, 2),
         ];
         let mut enc = TypeDefsEncoder::new();
-        let ids: Vec<u32> = types.iter().map(|t| enc.lookup(t).unwrap()).collect();
-        assert_eq!(enc.lookup(&types[0]).unwrap(), ids[0]);
-        let defs = TypeDefs::decode(&enc.encode()).unwrap();
-        for (t, id) in types.iter().zip(ids) {
-            assert_eq!(&defs.lookup(id).unwrap(), t);
+        let ids: Vec<u32> = types.iter().map(|t| enc.lookup_type(t).unwrap()).collect();
+        assert_eq!(enc.lookup_type(&types[0]).unwrap(), ids[0]);
+        let defs = Arc::new(TypeDefs::from_bytes(&enc.bytes()).unwrap());
+        for other in [sctx.clone(), Context::new()] {
+            let mut m = TypeDefsMapper::new(&other, defs.clone());
+            for (t, &id) in types.iter().zip(&ids) {
+                assert_eq!(&m.lookup_type(id).unwrap(), t);
+            }
         }
     }
 
     #[test]
     fn redefinition() {
+        let (a, b) = (Context::new(), Context::new());
         let mut enc = TypeDefsEncoder::new();
-        enc.lookup(&Type::named("T", Type::INT64).unwrap()).unwrap();
+        enc.lookup_type(&a.lookup_type_named("T", &Type::INT64).unwrap())
+            .unwrap();
         assert!(matches!(
-            enc.lookup(&Type::named("T", Type::STRING).unwrap()),
+            enc.lookup_type(&b.lookup_type_named("T", &Type::STRING).unwrap()),
             Err(Error::Redefined(_))
         ));
+        // The same binding in another context is the same type.
+        let mut enc = TypeDefsEncoder::new();
+        let x = enc
+            .lookup_type(&a.lookup_type_named("T", &Type::INT64).unwrap())
+            .unwrap();
+        let c = Context::new();
+        let y = enc
+            .lookup_type(&c.lookup_type_named("T", &Type::INT64).unwrap())
+            .unwrap();
+        assert_eq!(x, y);
+        assert_eq!(enc.builder().n_types(), 1);
+    }
+
+    fn table(typedefs: &[Vec<u8>]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        put_uvarint(&mut buf, typedefs.len() as u64);
+        let mut off = 0;
+        for t in typedefs {
+            put_uvarint(&mut buf, off as u64);
+            off += t.len();
+        }
+        for t in typedefs {
+            buf.extend_from_slice(t);
+        }
+        buf
+    }
+
+    fn named(name: &str, inner: u32) -> Vec<u8> {
+        let mut b = vec![TYPEDEF_NAMED];
+        put_name(&mut b, name);
+        b.extend_from_slice(&inner.to_be_bytes());
+        b
     }
 
     #[test]
     fn recursive_named() {
-        // list={next:list|null} as Go would write it: the named typedef
-        // first, referring forward to its underlying record type.
-        let mut buf = Vec::new();
-        put_uvarint(&mut buf, 3);
-        let mut defs = Vec::new();
-        let mut offs = Vec::new();
-        offs.push(defs.len());
-        defs.push(TYPEDEF_NAMED);
-        put_name(&mut defs, "list");
-        defs.extend_from_slice(&50u32.to_be_bytes());
-        offs.push(defs.len());
-        defs.push(TYPEDEF_UNION);
-        put_uvarint(&mut defs, 2);
-        put_uvarint(&mut defs, 48);
-        put_uvarint(&mut defs, Primitive::Null.id() as u64);
-        offs.push(defs.len());
-        defs.push(TYPEDEF_RECORD);
-        put_uvarint(&mut defs, 1);
-        put_name(&mut defs, "next");
-        put_uvarint(&mut defs, 49);
-        for o in offs {
-            put_uvarint(&mut buf, o as u64);
-        }
-        buf.extend_from_slice(&defs);
-        let defs = TypeDefs::decode(&buf).unwrap();
-        let list = defs.lookup(48).unwrap();
+        // list={next:list|null} as Go writes it: the named typedef first,
+        // referring forward to its underlying record type.
+        let mut union = vec![TYPEDEF_UNION];
+        put_uvarint(&mut union, 2);
+        put_uvarint(&mut union, 48);
+        put_uvarint(&mut union, u64::from(Primitive::Null.id()));
+        let mut rec = vec![TYPEDEF_RECORD];
+        put_uvarint(&mut rec, 1);
+        put_name(&mut rec, "next");
+        put_uvarint(&mut rec, 49);
+        let buf = table(&[named("list", 50), union, rec]);
+        let defs = Arc::new(TypeDefs::from_bytes(&buf).unwrap());
+        let sctx = Context::new();
+        let list = TypeDefsMapper::new(&sctx, defs.clone())
+            .lookup_type(48)
+            .unwrap();
         assert_eq!(format!("{list:?}"), "list={next:list|null}");
+        // Mapping the table again, into the same context or another, gives
+        // an equal type, and comparing them terminates.
+        let again = TypeDefsMapper::new(&sctx, defs.clone())
+            .lookup_type(48)
+            .unwrap();
+        assert_eq!(list, again);
+        let other = TypeDefsMapper::new(&Context::new(), defs)
+            .lookup_type(48)
+            .unwrap();
+        assert_eq!(list, other);
         // A named type can't refer to itself through named types alone.
-        let mut buf = Vec::new();
-        put_uvarint(&mut buf, 1);
-        put_uvarint(&mut buf, 0);
-        buf.push(TYPEDEF_NAMED);
-        put_name(&mut buf, "x");
-        buf.extend_from_slice(&48u32.to_be_bytes());
-        assert!(TypeDefs::decode(&buf).is_err());
+        let buf = table(&[named("x", 48)]);
+        let defs = Arc::new(TypeDefs::from_bytes(&buf).unwrap());
+        assert!(TypeDefsMapper::new(&Context::new(), defs)
+            .lookup_type(48)
+            .is_none());
+        // Nor can a malformed table refer forward from a type but a named
+        // type.
+        let mut arr = vec![TYPEDEF_ARRAY];
+        put_uvarint(&mut arr, 48);
+        let defs = Arc::new(TypeDefs::from_bytes(&table(&[arr])).unwrap());
+        assert!(TypeDefsMapper::new(&Context::new(), defs)
+            .lookup_type(48)
+            .is_none());
+    }
+
+    #[test]
+    fn mapped_rebinding_fails() {
+        let sctx = Context::new();
+        sctx.lookup_type_named("foo", &Type::INT64).unwrap();
+        let defs = |inner: Primitive| {
+            Arc::new(TypeDefs::from_bytes(&table(&[named("foo", inner.id())])).unwrap())
+        };
+        assert!(TypeDefsMapper::new(&sctx, defs(Primitive::String))
+            .lookup_type(48)
+            .is_none());
+        let mut m = TypeDefsMapper::new(&sctx, defs(Primitive::String));
+        assert!(m.lookup_type(48).is_none());
+        assert_eq!(m.redefined(), Some("foo"));
+        let foo = TypeDefsMapper::new(&sctx, defs(Primitive::Int64))
+            .lookup_type(48)
+            .unwrap();
+        assert_eq!(foo.type_id(), 48);
+    }
+
+    #[test]
+    fn failed_mapping_forgets_its_names() {
+        // The loop A={b:B|null} and B={a:A|null}, where B's record is
+        // malformed if `dup` (it has field a twice), so mapping it fails
+        // after A and B are declared.  Go binds A and B to missing, so a
+        // later valid table of them fails as a redefinition.
+        let loop_table = |dup: bool| {
+            let union = |id: u64| {
+                let mut b = vec![TYPEDEF_UNION];
+                put_uvarint(&mut b, 2);
+                put_uvarint(&mut b, id);
+                put_uvarint(&mut b, u64::from(Primitive::Null.id()));
+                b
+            };
+            let rec = |field: &str, id: u64, n: u64| {
+                let mut b = vec![TYPEDEF_RECORD];
+                put_uvarint(&mut b, n);
+                for _ in 0..n {
+                    put_name(&mut b, field);
+                    put_uvarint(&mut b, id);
+                }
+                b
+            };
+            let buf = table(&[
+                named("A", 51),
+                named("B", 53),
+                union(49),
+                rec("b", 50, 1),
+                union(48),
+                rec("a", 52, if dup { 2 } else { 1 }),
+            ]);
+            Arc::new(TypeDefs::from_bytes(&buf).unwrap())
+        };
+        let sctx = Context::new();
+        assert!(TypeDefsMapper::new(&sctx, loop_table(true))
+            .lookup_type(48)
+            .is_none());
+        assert!(sctx.lookup_by_name("A").is_none());
+        assert!(sctx.lookup_by_name("B").is_none());
+        let a = TypeDefsMapper::new(&sctx, loop_table(false))
+            .lookup_type(48)
+            .unwrap();
+        assert_eq!(a.to_string(), "A");
+        assert_eq!(format!("{a:?}"), "A={b:(B={a:A|null})|null}");
+    }
+
+    /// The table of `A={b:B|null}` and `B={a:A|null}`, and the ID of `A`
+    /// in it, with `A` first or `B` first.
+    fn mutual(a_first: bool) -> (Arc<TypeDefs>, u32) {
+        let c = Context::new();
+        let (a, pa) = c.declare_type_named("A").unwrap();
+        let (b, pb) = c.declare_type_named("B").unwrap();
+        let (ta, tb) = (Type::Named(a.clone()), Type::Named(b.clone()));
+        let ra = c.must_lookup_type_record(vec![Field::new("b", c.nullable(&tb))]);
+        let rb = c.must_lookup_type_record(vec![Field::new("a", c.nullable(&ta))]);
+        c.bind_type_named(pa.unwrap(), &ra).unwrap();
+        c.bind_type_named(pb.unwrap(), &rb).unwrap();
+        let mut enc = TypeDefsEncoder::new();
+        let id = enc.lookup_type(if a_first { &ta } else { &tb }).unwrap();
+        (Arc::new(TypeDefs::from_bytes(&enc.bytes()).unwrap()), id)
+    }
+
+    #[test]
+    fn concurrent_mutually_recursive_mappers_succeed() {
+        // Each thread maps the loop from a different root.  In Go, each
+        // declares its root and waits for the other to bind the other name,
+        // and they deadlock.  Here both succeed, and the context stays
+        // usable (see port/DIVERGENCES.md).
+        let tables = [mutual(true), mutual(false)];
+        for _ in 0..1000 {
+            let sctx = Context::new();
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let (tx, rx) = std::sync::mpsc::channel();
+            for (defs, id) in tables.iter().cloned() {
+                let (sctx, barrier, tx) = (sctx.clone(), barrier.clone(), tx.clone());
+                std::thread::spawn(move || {
+                    let mut m = TypeDefsMapper::new(&sctx, defs);
+                    barrier.wait();
+                    tx.send(m.lookup_type(id).map(|t| t.to_string())).unwrap();
+                });
+            }
+            let mut got = Vec::new();
+            for _ in 0..2 {
+                got.push(
+                    rx.recv_timeout(std::time::Duration::from_secs(10))
+                        .expect("deadlock"),
+                );
+            }
+            got.sort();
+            assert_eq!(got, [Some("A".into()), Some("B".into())]);
+            for (defs, id) in tables.iter().cloned() {
+                assert!(TypeDefsMapper::new(&sctx, defs).lookup_type(id).is_some());
+            }
+        }
     }
 }

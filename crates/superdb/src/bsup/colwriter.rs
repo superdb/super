@@ -32,9 +32,6 @@ const KIND_NONE: u8 = 3;
 /// byte.
 const MAX_DICT: usize = 256;
 
-/// The smallest segment that's worth trying to compress.
-const MIN_COMPRESS: usize = 64;
-
 /// Returns true if values of type `ty` can be in a column frame.  (The
 /// values of some primitive types, like `int128` and `decimal`, have no
 /// vector encoding yet.)
@@ -203,7 +200,7 @@ impl Column {
                 vals: Box::new(Column::new(&kv.1)),
             },
             Type::Union(types) => Column::Union {
-                types: types.clone(),
+                types: types.iter().cloned().collect(),
                 tags: Vec::new(),
                 members: types.iter().map(Column::new).collect(),
             },
@@ -272,7 +269,7 @@ impl Column {
                 }
                 offsets.push(offset(bytes.len())?);
             }
-            (Column::Types(ids), Value::Type(t)) => ids.push(types.lookup(t)?),
+            (Column::Types(ids), Value::Type(t)) => ids.push(types.lookup_type(t)?),
             (Column::Unit(n), Value::Null | Value::Missing | Value::None) => *n += 1,
             (Column::Record { len, fields }, Value::Record(vals)) => {
                 if fields.len() != vals.len() {
@@ -374,7 +371,7 @@ impl Column {
                 } else {
                     col.append(inner, types)?;
                 }
-                subtypes.push(types.lookup(sub)?);
+                subtypes.push(types.lookup_type(sub)?);
             }
             (Column::Option { tags, nones, inner }, Value::Option(_, opt)) => match opt {
                 Some(v) => {
@@ -407,14 +404,7 @@ fn offset(n: usize) -> Result<u32> {
 
 /// Returns the index of the member of a union that's the type of `v`.
 fn member(types: &[Type], v: &Value) -> Option<usize> {
-    // The type of a value of a named type is at hand.
-    if let Value::Named(n, _) = v {
-        return types
-            .iter()
-            .position(|t| matches!(t, Type::Named(m) if Arc::ptr_eq(m, n) || **m == **n));
-    }
-    let ty = v.typ();
-    types.iter().position(|t| *t == ty)
+    types.iter().position(|t| v.has_type(t))
 }
 
 /// The sections of a column frame that follow its header.
@@ -436,7 +426,7 @@ pub(crate) fn encode_column_frame(roots: Vec<(Type, Column)>, tags: &[u32]) -> R
     };
     put_uvarint(&mut e.loc, roots.len() as u64);
     for (ty, _) in &roots {
-        put_uvarint(&mut e.loc, u64::from(vtypes.lookup(ty)?));
+        put_uvarint(&mut e.loc, u64::from(vtypes.lookup_type(ty)?));
     }
     if roots.len() > 1 {
         e.uint32s(tags);
@@ -445,7 +435,7 @@ pub(crate) fn encode_column_frame(roots: Vec<(Type, Column)>, tags: &[u32]) -> R
         e.vector(col);
     }
     Ok(ColumnFrame {
-        vector_typedefs: vtypes.encode(),
+        vector_typedefs: vtypes.bytes(),
         locators: e.loc,
         data: e.data,
     })
@@ -505,9 +495,8 @@ impl Encoder {
     /// Appends a segment and its locator.  The segment is compressed if
     /// `compress` is set and that makes it smaller.
     fn segment(&mut self, bytes: &[u8], compress: bool) {
-        if compress && bytes.len() >= MIN_COMPRESS {
-            let compressed = lz4::compress(bytes);
-            if compressed.len() < bytes.len() - bytes.len() / 16 {
+        if compress {
+            if let Some(compressed) = lz4::compress(bytes) {
                 self.loc.push(1);
                 put_uvarint(&mut self.loc, bytes.len() as u64);
                 put_uvarint(&mut self.loc, compressed.len() as u64);
@@ -615,7 +604,8 @@ impl Encoder {
                     words[i / 64] |= 1 << (i % 64);
                 }
                 let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-                self.segment(&bytes, false);
+                // Go compresses the bits (bsup/bool.go).
+                self.segment(&bytes, true);
             }
             Column::Bytes { ty, bytes, offsets } => {
                 let n = offsets.len() - 1;
@@ -767,7 +757,7 @@ fn body(v: &Value) -> Vec<u8> {
 
 /// Returns the address in `bytes`.
 fn ip(bytes: &[u8]) -> Option<Value> {
-    Value::decode(&Type::IP, bytes).ok()
+    crate::value::decode_ip(bytes).ok().map(Value::Ip)
 }
 
 /// Returns the network in `bytes`: its address and the length of its
@@ -948,6 +938,7 @@ fn runs(tags: &[u32]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::Context;
 
     #[test]
     fn union_runs() {
@@ -984,11 +975,12 @@ mod tests {
 
     #[test]
     fn encodable_types() {
-        assert!(has_vector_encoding(&Type::array(Type::STRING)));
-        assert!(has_vector_encoding(&Type::super_of(Type::ALL)));
-        assert!(!has_vector_encoding(&Type::Decimal(10, 2)));
-        assert!(!has_vector_encoding(&Type::array(Type::Primitive(
-            Primitive::Int128
-        ))));
+        let sctx = Context::new();
+        assert!(has_vector_encoding(&sctx.lookup_type_array(&Type::STRING)));
+        assert!(has_vector_encoding(&sctx.super_all()));
+        assert!(!has_vector_encoding(&sctx.lookup_type_decimal(10, 2)));
+        assert!(!has_vector_encoding(
+            &sctx.lookup_type_array(&Type::Primitive(Primitive::Int128))
+        ));
     }
 }

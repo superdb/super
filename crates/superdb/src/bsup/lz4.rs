@@ -77,81 +77,186 @@ pub(crate) fn decompress(src: &[u8], n: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The last match of a block starts at least this many bytes before its
-/// end.
-const MATCH_LIMIT: usize = 12;
-/// The last bytes of a block are literals.
-const LAST_LITERALS: usize = 5;
+// The compressor is a port of the fast block compressor of
+// github.com/pierrec/lz4/v4 v4.1.29 (internal/lz4block/block.go), which
+// SuperDB uses, so that the column frames written here are byte for byte
+// the ones SuperDB writes.
+
 const MIN_MATCH: usize = 4;
-const MAX_OFFSET: usize = 65535;
-const HASH_BITS: u32 = 14;
+const WIN_SIZE_LOG: u32 = 16;
+const WIN_SIZE: usize = 1 << WIN_SIZE_LOG;
+const WIN_MASK: usize = WIN_SIZE - 1;
+const HASH_LOG: u32 = 16;
+const HT_SIZE: usize = 1 << HASH_LOG;
+/// The last match can't start within the last `MF_LIMIT` bytes.
+const MF_LIMIT: usize = 10 + MIN_MATCH;
+/// How quickly the compressor starts skipping bytes of incompressible
+/// data: it skips `1 + (bytes since the last match >> ADAPT_SKIP_LOG)`.
+const ADAPT_SKIP_LOG: usize = 7;
 
-fn read32(src: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes([src[i], src[i + 1], src[i + 2], src[i + 3]])
+fn le32(src: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(src[i..i + 4].try_into().expect("four bytes"))
 }
 
-fn put_len(out: &mut Vec<u8>, mut n: usize) {
-    while n >= 255 {
-        out.push(255);
-        n -= 255;
-    }
-    out.push(n as u8);
+fn le64(src: &[u8], i: usize) -> u64 {
+    u64::from_le_bytes(src[i..i + 8].try_into().expect("eight bytes"))
 }
 
-/// Appends a sequence of the literals `lit` followed by a match of `len`
-/// bytes at `offset` (or by nothing, in the last sequence, if `len` is 0).
-fn put_sequence(out: &mut Vec<u8>, lit: &[u8], offset: usize, len: usize) {
-    let l = lit.len().min(15);
-    let m = if len == 0 {
-        0
-    } else {
-        (len - MIN_MATCH).min(15)
-    };
-    out.push((l << 4 | m) as u8);
-    if l == 15 {
-        put_len(out, lit.len() - 15);
-    }
-    out.extend_from_slice(lit);
-    if len > 0 {
-        out.extend_from_slice(&(offset as u16).to_le_bytes());
-        if m == 15 {
-            put_len(out, len - MIN_MATCH - 15);
+/// Hashes the lower six bytes of `x` into a value less than `HT_SIZE`.
+fn block_hash(x: u64) -> u32 {
+    const PRIME6BYTES: u64 = 227718039650203;
+    ((x << (64 - 48)).wrapping_mul(PRIME6BYTES) >> (64 - HASH_LOG)) as u32
+}
+
+/// pierrec's `Compressor`.  Offsets are at most 64KiB, so the table holds
+/// the lower 16 bits of positions, relative to the last 64KiB boundary or
+/// the one before.
+struct Compressor {
+    table: Vec<u16>,
+    in_use: Vec<u32>,
+}
+
+impl Compressor {
+    fn new() -> Compressor {
+        Compressor {
+            table: vec![0; HT_SIZE],
+            in_use: vec![0; HT_SIZE / 32],
         }
     }
-}
 
-/// Returns `src` compressed as an LZ4 block, with matches found greedily by
-/// hashing each four bytes to their last position.
-pub(crate) fn compress(src: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(src.len() / 2 + 16);
-    let mut anchor = 0;
-    if src.len() > MATCH_LIMIT {
-        let mut table = vec![0u32; 1 << HASH_BITS];
-        let limit = src.len() - MATCH_LIMIT;
-        let match_end = src.len() - LAST_LITERALS;
+    /// Returns the position of a presumptive match for the hash `h`, which
+    /// may be negative when `si` is in the first 64KiB.
+    fn get(&self, h: u32, si: usize) -> isize {
+        let h = h as usize & (HT_SIZE - 1);
         let mut i = 0;
-        while i < limit {
-            let seq = read32(src, i);
-            let h = (seq.wrapping_mul(2654435761) >> (32 - HASH_BITS)) as usize;
-            // Positions are stored plus one so that zero is empty.
-            let cand = table[h] as usize;
-            table[h] = (i + 1) as u32;
-            if cand == 0 || i + 1 - cand > MAX_OFFSET || read32(src, cand - 1) != seq {
-                i += 1;
-                continue;
-            }
-            let from = cand - 1;
-            let mut len = MIN_MATCH;
-            while i + len < match_end && src[from + len] == src[i + len] {
-                len += 1;
-            }
-            put_sequence(&mut out, &src[anchor..i], i - from, len);
-            i += len;
-            anchor = i;
+        if self.in_use[h / 32] & (1 << (h % 32)) != 0 {
+            i = self.table[h] as isize;
         }
+        i += (si & !WIN_MASK) as isize;
+        if i >= si as isize {
+            // The previous 64KiB block (negative in the first block).
+            i -= WIN_SIZE as isize;
+        }
+        i
     }
-    put_sequence(&mut out, &src[anchor..], 0, 0);
-    out
+
+    fn put(&mut self, h: u32, si: usize) {
+        let h = h as usize & (HT_SIZE - 1);
+        self.table[h] = si as u16;
+        self.in_use[h / 32] |= 1 << (h % 32);
+    }
+}
+
+/// Returns true if there's no match of the four bytes `seq` at `offset`
+/// before `si`.
+fn no_match(src: &[u8], si: usize, offset: isize, seq: u32) -> bool {
+    offset <= 0 || offset >= WIN_SIZE as isize || le32(src, si - offset as usize) != seq
+}
+
+/// Appends the length `n` beyond 15 of a literal run or a match.
+fn put_len(dst: &mut Vec<u8>, mut n: usize) {
+    while n >= 0xff {
+        dst.push(0xff);
+        n -= 0xff;
+    }
+    dst.push(n as u8);
+}
+
+/// Returns `src` compressed as an LZ4 block as SuperDB compresses a
+/// segment, or `None` if that doesn't make it smaller.  (SuperDB calls
+/// pierrec's `CompressBlock` with a destination one byte shorter than
+/// `src`, which fails if the block doesn't fit.)
+pub(crate) fn compress(src: &[u8]) -> Option<Vec<u8>> {
+    if src.is_empty() {
+        return None;
+    }
+    let cap = src.len() - 1;
+    let mut c = Compressor::new();
+    let mut dst: Vec<u8> = Vec::with_capacity(cap);
+    let (mut si, mut anchor) = (0usize, 0usize);
+    let sn = src.len().saturating_sub(MF_LIMIT);
+    while si < sn {
+        // Hash the next six bytes and check for a match at si, si+1 and
+        // si+2, taking the first.
+        let mtch = le64(src, si);
+        let mut h = block_hash(mtch);
+        let h2 = block_hash(mtch >> 8);
+        let ref1 = c.get(h, si);
+        let ref2 = c.get(h2, si + 1);
+        c.put(h, si);
+        c.put(h2, si + 1);
+        let mut offset = si as isize - ref1;
+        if no_match(src, si, offset, mtch as u32) {
+            h = block_hash(mtch >> 16);
+            let ref3 = c.get(h, si + 2);
+            si += 1;
+            offset = si as isize - ref2;
+            if no_match(src, si, offset, (mtch >> 8) as u32) {
+                si += 1;
+                offset = si as isize - ref3;
+                c.put(h, si);
+                if no_match(src, si, offset, (mtch >> 16) as u32) {
+                    si += 2 + ((si - anchor) >> ADAPT_SKIP_LOG);
+                    continue;
+                }
+            }
+        }
+        let offset = offset as usize;
+        // A match of four bytes, extended backward over the literals.
+        let mut l_len = si - anchor;
+        let mut m_len = 4;
+        while l_len > 0 && si > offset && src[si - 1] == src[si - offset - 1] {
+            si -= 1;
+            l_len -= 1;
+            m_len += 1;
+        }
+        let base = si + MIN_MATCH;
+        si += m_len;
+        // Extend the match eight bytes at a time.
+        while si + 8 <= sn {
+            let x = le64(src, si) ^ le64(src, si - offset);
+            if x == 0 {
+                si += 8;
+            } else {
+                si += (x.trailing_zeros() >> 3) as usize;
+                break;
+            }
+        }
+        let m_len = si - base;
+        let token = (l_len.min(0xf) << 4 | m_len.min(0xf)) as u8;
+        dst.push(token);
+        if l_len >= 0xf {
+            put_len(&mut dst, l_len - 0xf);
+        }
+        dst.extend_from_slice(&src[anchor..anchor + l_len]);
+        dst.extend_from_slice(&(offset as u16).to_le_bytes());
+        if m_len >= 0xf {
+            put_len(&mut dst, m_len - 0xf);
+        }
+        anchor = si;
+        if dst.len() > cap {
+            return None;
+        }
+        if si >= sn {
+            break;
+        }
+        // Hash the position two bytes before the end of the match.
+        c.put(block_hash(le64(src, si - 2)), si - 2);
+    }
+    if anchor == 0 {
+        // Incompressible.
+        return None;
+    }
+    let l_len = src.len() - anchor;
+    dst.push((l_len.min(0xf) << 4) as u8);
+    if l_len >= 0xf {
+        put_len(&mut dst, l_len - 0xf);
+    }
+    if dst.len() >= anchor || dst.len() + l_len > cap {
+        return None;
+    }
+    dst.extend_from_slice(&src[anchor..]);
+    Some(dst)
 }
 
 #[cfg(test)]
@@ -201,16 +306,31 @@ mod tests {
             }
             mixed.truncate(n);
             for src in [random, zeros, words, mixed] {
-                let c = compress(&src);
-                assert_eq!(decompress(&c, src.len()).unwrap(), src);
+                if let Some(c) = compress(&src) {
+                    assert!(c.len() < src.len());
+                    assert_eq!(decompress(&c, src.len()).unwrap(), src);
+                }
             }
         }
-        // Repetitive data shrinks.
-        assert!(compress(&vec![7u8; 10_000]).len() < 100);
-        // The block ends with five literals.
+        // Repetitive data shrinks, and random data doesn't.
+        assert!(compress(&vec![7u8; 10_000]).unwrap().len() < 100);
+        let random: Vec<u8> = (0..1000).map(|_| next() as u8).collect();
+        assert_eq!(compress(&random), None);
+        assert_eq!(compress(&[]), None);
+        // As pierrec/lz4 compresses it.
         assert_eq!(
-            compress(b"aaaaaaaaaaaaaaaaaaaa"),
-            [0x1a, b'a', 1, 0, 0x50, b'a', b'a', b'a', b'a', b'a']
+            compress(b"aaaaaaaaaaaaaaaaaaaa").unwrap(),
+            [
+                0x10, b'a', 1, 0, 0, 2, 0, 0xb0, b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+                b'a', b'a', b'a'
+            ]
+        );
+        assert_eq!(
+            compress(b"abcdefgh_abcdefgh_abcdefgh_abcdefgh_xyz").unwrap(),
+            [
+                0x98, b'a', b'b', b'c', b'd', b'e', b'f', b'g', b'h', b'_', 9, 0, 1, 0x12, 0, 0xd0,
+                b'_', b'a', b'b', b'c', b'd', b'e', b'f', b'g', b'h', b'_', b'x', b'y', b'z'
+            ]
         );
     }
 }

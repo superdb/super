@@ -2,14 +2,16 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read};
+use std::sync::Arc;
 
-use super::column::decode_column_frame;
+use super::column::{decode_column_frame, lookup};
 use super::{
     check_version, le32, le64, COLUMN_HEADER_SIZE, COLUMN_MAGIC, CONTROL_MAGIC, MAX_FRAME_SIZE,
     MAX_META_SIZE, ROW_HEADER_SIZE, ROW_MAGIC, SUPER_FOOTER_SIZE, SUPER_MAGIC,
 };
+use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::typedefs::TypeDefs;
+use crate::typedefs::{TypeDefs, TypeDefsMapper};
 use crate::types::Type;
 use crate::typevalue::decode_type_value;
 use crate::value::Value;
@@ -30,7 +32,10 @@ pub enum Item {
 /// doesn't need to seek and a frame's values are decoded when the frame is
 /// read.  Iterating over a reader yields its values (skipping control
 /// messages).
+///
+/// The types of the values are in the reader's own [`Context`].
 pub struct Reader<R: Read> {
+    sctx: Context,
     r: R,
     queue: VecDeque<Item>,
     fused_types: Vec<Option<Type>>,
@@ -41,7 +46,13 @@ pub struct Reader<R: Read> {
 impl<R: Read> Reader<R> {
     /// Returns a reader of `r`.
     pub fn new(r: R) -> Reader<R> {
+        Reader::with_context(r, Context::new())
+    }
+
+    /// Returns a reader of `r` whose values have types in `sctx`.
+    pub fn with_context(r: R, sctx: Context) -> Reader<R> {
         Reader {
+            sctx,
             r,
             queue: VecDeque::new(),
             fused_types: Vec::new(),
@@ -112,6 +123,11 @@ impl<R: Read> Reader<R> {
         &self.zone_maps
     }
 
+    /// Returns the context of the types of the values.
+    pub fn context(&self) -> &Context {
+        &self.sctx
+    }
+
     /// Returns the underlying reader.
     pub fn into_inner(self) -> R {
         self.r
@@ -139,14 +155,16 @@ impl<R: Read> Reader<R> {
                     .ok_or_else(|| Error::malformed("bad row frame size"))?;
                 let body = read_n(&mut self.r, body_size)?;
                 let (typedefs, values) = body.split_at(typedefs_size as usize);
-                let defs = TypeDefs::decode(typedefs)?;
-                defs.lookup(fused)?;
+                let defs = TypeDefs::from_bytes(typedefs)
+                    .ok_or_else(|| Error::malformed("bad typedefs table"))?;
+                let mut defs = TypeDefsMapper::new(&self.sctx, Arc::new(defs));
+                lookup(&mut defs, fused)?;
                 let control = m == CONTROL_MAGIC;
                 let mut c = Cursor::new(values);
                 while !c.is_empty() {
                     let id = c.uvarint_u32()?;
-                    let ty = defs.lookup(id)?;
-                    let v = Value::decode(&ty, c.body()?)?;
+                    let ty = lookup(&mut defs, id)?;
+                    let v = Value::decode(&self.sctx, &ty, c.body()?)?;
                     self.queue.push_back(if control {
                         Item::Control(v)
                     } else {
@@ -180,8 +198,14 @@ impl<R: Read> Reader<R> {
                 let (vector_typedefs, rest) = body.split_at(vector_typedefs_size as usize);
                 let (locators, rest) = rest.split_at(locators_size as usize);
                 let (type_values, data) = rest.split_at(type_values_size as usize);
-                let values =
-                    decode_column_frame(fused, vector_typedefs, locators, type_values, data)?;
+                let values = decode_column_frame(
+                    &self.sctx,
+                    fused,
+                    vector_typedefs,
+                    locators,
+                    type_values,
+                    data,
+                )?;
                 self.queue.extend(values.into_iter().map(Item::Value));
             }
             m if m == SUPER_MAGIC => {
@@ -201,7 +225,7 @@ impl<R: Read> Reader<R> {
                 self.fused_types.push(if fused.is_empty() {
                     None
                 } else {
-                    Some(decode_type_value(fused)?)
+                    Some(decode_type_value(&self.sctx, fused)?)
                 });
                 self.zone_maps.push(
                     rest[fused_size as usize..(fused_size + zone_map_size) as usize].to_vec(),

@@ -18,7 +18,12 @@ use crate::{
 /// Builds a vector of one type from the bodies of its values (Go's
 /// `ValueBuilder`).
 pub trait ValueBuilder: Send {
-    /// Appends a value given its body.
+    /// Appends a value given its body, which must be well-formed (e.g., the
+    /// body of a valid `superdb` value).
+    ///
+    /// # Panics
+    ///
+    /// May panic if the body is malformed.
     fn write(&mut self, bytes: &[u8]);
     /// Returns the vector of the values written.
     fn build(self: Box<Self>, sctx: &Context) -> Any;
@@ -54,9 +59,9 @@ impl DynamicValueBuilder {
         self.values[tag].write(bytes);
     }
 
-    /// Appends a `superdb` value.
-    pub fn write_value(&mut self, v: &superdb::Value) {
-        self.write(&v.typ(), &crate::types::encode_value(v));
+    /// Appends a `superdb` value, whose type is translated into `sctx`.
+    pub fn write_value(&mut self, sctx: &Context, v: &superdb::Value) {
+        self.write(&v.typ(sctx), &crate::types::encode_value(v));
     }
 
     /// Returns the vector of the values written.
@@ -340,7 +345,10 @@ impl ValueBuilder for UnionValueBuilder {
     fn build(self: Box<Self>, sctx: &Context) -> Any {
         let vecs = self.values.into_iter().map(|v| v.build(sctx)).collect();
         match self.rle {
-            Some(rle) => Union::from_rle(self.typ, rle.end(self.count), vecs).into(),
+            // The builder's runs cover its values.
+            Some(rle) => Union::from_rle(self.typ, rle.end(self.count), vecs)
+                .expect("union runs")
+                .into(),
             None => Union::new(self.typ, self.tags, vecs).into(),
         }
     }
@@ -542,7 +550,10 @@ struct IpValueBuilder {
 
 impl ValueBuilder for IpValueBuilder {
     fn write(&mut self, bytes: &[u8]) {
-        self.values.push(scode::decode_ip(bytes));
+        // The bodies come from valid superdb values today.  Once a BSUP
+        // vector loader lands, its super bodies must be validated first.
+        let addr = scode::decode_ip(bytes).unwrap_or_else(|err| panic!("{err}"));
+        self.values.push(Some(addr));
     }
 
     fn build(self: Box<Self>, _: &Context) -> Any {

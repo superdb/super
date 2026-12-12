@@ -9,8 +9,9 @@
 use std::sync::Arc;
 
 use super::{intcomp, lz4};
+use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::typedefs::TypeDefs;
+use crate::typedefs::{TypeDefs, TypeDefsMapper};
 use crate::types::{Primitive, Type};
 use crate::value::Value;
 use crate::varint::Cursor;
@@ -24,25 +25,31 @@ const KIND_NONE: u8 = 3;
 /// is recursive, so it uses a lower bound to stay within the stack.)
 const MAX_DEPTH: usize = 1000;
 
-/// Decodes the values of a column frame.
+/// Decodes the values of a column frame, whose types are created in
+/// `sctx`.
 pub(crate) fn decode_column_frame(
+    sctx: &Context,
     fused: u32,
     vector_typedefs: &[u8],
     locators: &[u8],
     type_values: &[u8],
     data: &[u8],
 ) -> Result<Vec<Value>> {
-    let vtypes = TypeDefs::decode(vector_typedefs)?;
-    let tvtypes = TypeDefs::decode(type_values)?;
-    tvtypes.lookup(fused)?;
+    let mapper = |b: &[u8]| {
+        TypeDefs::from_bytes(b)
+            .map(|defs| TypeDefsMapper::new(sctx, Arc::new(defs)))
+            .ok_or_else(|| Error::malformed("bad typedefs table"))
+    };
     let mut d = Decoder {
-        vtypes,
-        tvtypes,
+        sctx,
+        vtypes: mapper(vector_typedefs)?,
+        tvtypes: mapper(type_values)?,
         loc: Cursor::new(locators),
         data,
         off: 0,
         depth: 0,
     };
+    lookup(&mut d.tvtypes, fused)?;
     let n = d.loc.uvarint()?;
     if n == 0 || n > locators.len() as u64 {
         return Err(Error::malformed("bad number of root vectors"));
@@ -54,7 +61,7 @@ pub(crate) fn decode_column_frame(
     let tags = if n > 1 { Some(d.uint32s()?) } else { None };
     let mut roots = Vec::with_capacity(ids.len());
     for &id in &ids {
-        let ty = d.vtypes.lookup(id)?;
+        let ty = lookup(&mut d.vtypes, id)?;
         roots.push(d.vector(&ty, Place::Vector)?);
     }
     if !d.loc.is_empty() {
@@ -67,6 +74,14 @@ pub(crate) fn decode_column_frame(
         None => Ok(roots.pop().unwrap()),
         Some(tags) => interleave(&tags, roots),
     }
+}
+
+/// Returns the type with ID `id` in a frame's table.
+pub(crate) fn lookup(m: &mut TypeDefsMapper, id: u32) -> Result<Type> {
+    m.lookup_type(id).ok_or_else(|| match m.redefined() {
+        Some(name) => Error::Redefined(name.to_string()),
+        None => Error::malformed(format!("bad type ID {id}")),
+    })
 }
 
 /// Returns the values of `vecs` in the order given by `tags`, which select
@@ -98,8 +113,9 @@ enum Place {
 }
 
 struct Decoder<'a> {
-    vtypes: TypeDefs,
-    tvtypes: TypeDefs,
+    sctx: &'a Context,
+    vtypes: TypeDefsMapper,
+    tvtypes: TypeDefsMapper,
     loc: Cursor<'a>,
     data: &'a [u8],
     off: usize,
@@ -182,7 +198,7 @@ impl<'a> Decoder<'a> {
                 }
                 let v = match body {
                     None => Value::Null,
-                    Some(body) => Value::decode(ty, body)?,
+                    Some(body) => Value::decode(self.sctx, ty, body)?,
                 };
                 Ok(vec![v; n])
             }
@@ -298,16 +314,16 @@ impl<'a> Decoder<'a> {
                         // value bodies.
                         P::Net if b.len() == 5 || b.len() == 17 => {
                             let (addr, prefix) = b.split_at(b.len() - 1);
-                            let ip = match Value::decode(&Type::IP, addr)? {
+                            let ip = match Value::decode(self.sctx, &Type::IP, addr)? {
                                 Value::Ip(ip) => ip,
-                                _ => unreachable!(),
+                                _ => return Err(Error::malformed("bad net address")),
                             };
                             if usize::from(prefix[0]) > addr.len() * 8 {
                                 return Err(Error::malformed("bad net prefix length"));
                             }
                             Ok(Value::Net(ip, prefix[0]))
                         }
-                        _ => Value::decode(&Type::Primitive(p), &b),
+                        _ => Value::decode(self.sctx, &Type::Primitive(p), &b),
                     })
                     .collect::<Result<_>>()?
             }
@@ -315,7 +331,7 @@ impl<'a> Decoder<'a> {
                 let ids = self.uint32s()?;
                 check(ids.len())?;
                 ids.into_iter()
-                    .map(|id| Ok(Value::Type(self.tvtypes.lookup(id)?)))
+                    .map(|id| Ok(Value::Type(lookup(&mut self.tvtypes, id)?)))
                     .collect::<Result<_>>()?
             }
             P::Null => vec![Value::Null; n],
@@ -452,6 +468,7 @@ impl<'a> Decoder<'a> {
                     .collect())
             }
             Type::Enum(symbols) => {
+                let symbols = symbols.len() as u64;
                 let n = self.count()?;
                 let vals = intcomp::uint64s(&self.segment()?)?;
                 if vals.len() != n {
@@ -461,10 +478,10 @@ impl<'a> Decoder<'a> {
                 }
                 vals.into_iter()
                     .map(|k| {
-                        if k >= symbols.len() as u64 {
+                        if k >= symbols {
                             return Err(Error::malformed("enum index out of range"));
                         }
-                        Ok(Value::Enum(Arc::clone(symbols), k as u32))
+                        Ok(Value::Enum(ty.clone(), k as u32))
                     })
                     .collect()
             }
@@ -490,10 +507,10 @@ impl<'a> Decoder<'a> {
                     .into_iter()
                     .zip(subtypes)
                     .map(|(v, sub)| {
-                        let sub = self.tvtypes.lookup(sub)?;
+                        let sub = lookup(&mut self.tvtypes, sub)?;
                         let v = if **sup == Type::ALL {
                             match v {
-                                Value::Bytes(body) => Value::decode(&sub, &body)?,
+                                Value::Bytes(body) => Value::decode(self.sctx, &sub, &body)?,
                                 _ => return Err(Error::malformed("bad super(all) vector")),
                             }
                         } else {

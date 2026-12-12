@@ -66,12 +66,13 @@ impl<'de> Deserialize<'de> for Uuid {
     }
 }
 
+/// Go's `uuid.UUID`, which Go marshals as `uuid`.
 impl Marshal for Uuid {
-    fn static_type() -> Type {
-        Type::UUID
+    fn lookup_type(_: &superdb::Marshaler) -> superdb::Result<Type> {
+        Ok(Type::UUID)
     }
-    fn marshal(&self) -> Value {
-        Value::Uuid(self.0)
+    fn encode_any(&self, _: &superdb::Marshaler) -> superdb::Result<Value> {
+        Ok(Value::Uuid(self.0))
     }
 }
 

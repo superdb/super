@@ -88,16 +88,27 @@ impl Union {
     }
 
     /// Go's `NewUnionFromRLE`: a union of two types whose tags are encoded
-    /// by `rle` (see [`tags_from_rle`]).
-    pub fn from_rle(typ: Type, rle: Vec<u32>, vecs: Vec<Any>) -> Union {
+    /// by `rle` (see [`tags_from_rle`]).  It fails if `rle` runs past the
+    /// union's length, which Go finds (and panics on) only when it decodes
+    /// the tags.
+    pub fn from_rle(typ: Type, rle: Vec<u32>, vecs: Vec<Any>) -> superdb::Result<Union> {
         verify_union(&typ, &vecs);
-        Union::with(typ, vecs, Some(rle))
+        let u = Union::with(typ, vecs, Some(rle));
+        none_runs(u.rle.as_deref().unwrap_or_default(), u.len())?;
+        Ok(u)
     }
 
     /// Go's `NewUnionNoneRLE`: the union of `vec`'s type (or members) and
     /// `missing` where `runlens` encodes the runs of missings and values in
     /// `length` slots.
-    pub fn none_rle(sctx: &Context, vec: Any, length: u32, runlens: &[u32]) -> Union {
+    ///
+    /// It fails if `runlens` runs past `length` slots.
+    pub fn none_rle(
+        sctx: &Context,
+        vec: Any,
+        length: u32,
+        runlens: &[u32],
+    ) -> superdb::Result<Union> {
         let typ = vec.typ();
         let union_missing = sctx.union_missing(&typ);
         if let Any::Union(union) = &vec {
@@ -109,7 +120,7 @@ impl Union {
             // tags_from_rle gives tag 0 for a value and tag 1 for a
             // missing.  Convert to the union's tags for the values and
             // none_tag for the missings.
-            let (mut tags, missing_len) = tags_from_rle(runlens, length);
+            let (mut tags, missing_len) = tags_from_rle(runlens, length)?;
             vecs.push(Missing::new(missing_len).into());
             let from_tags = union.tags();
             let mut from = 0;
@@ -121,10 +132,11 @@ impl Union {
                     *t = none_tag;
                 }
             }
-            return Union::new(union_missing, tags, vecs);
+            return Ok(Union::new(union_missing, tags, vecs));
         }
         // XXX we should use the RLEs only when substantially smaller than
         // tags
+        none_runs(runlens, length)?;
         let vecs = vec![vec, Missing::new(missing_length(runlens)).into()];
         Union::from_rle(union_missing, runlens.to_vec(), vecs)
     }
@@ -189,7 +201,8 @@ impl Union {
     pub fn dynamic(&self) -> &Arc<Dynamic> {
         self.dynamic.get_or_init(|| {
             let rle = self.rle.as_deref().unwrap_or_default();
-            let (tags, _) = tags_from_rle(rle, self.len());
+            // from_rle checked the runs.
+            let (tags, _) = tags_from_rle(rle, self.len()).expect("tags runs");
             Arc::new(Dynamic::new(tags, self.values.clone()))
         })
     }
@@ -304,26 +317,43 @@ impl Rle {
 /// the runs are 0), and the number of tags that are 1.  Tag 1 is
 /// [`OPTION_NONE_TAG`](crate::types::OPTION_NONE_TAG) and tag 0 is
 /// [`OPTION_SOME_TAG`](crate::types::OPTION_SOME_TAG).
-pub fn tags_from_rle(runlens: &[u32], n: u32) -> (Vec<u32>, u32) {
+///
+/// A run of tag 1 past the `n` tags is an error.  (Go indexes past its
+/// slice and panics; see port/DIVERGENCES.md.)  As in Go, a run of tag 0
+/// past them, or an empty run of tag 1 after it, isn't.
+pub fn tags_from_rle(runlens: &[u32], n: u32) -> superdb::Result<(Vec<u32>, u32)> {
     let mut tags = vec![0u32; n as usize];
-    let mut off = 0usize;
     let mut missing_len = 0;
+    for (off, none_run) in none_runs(runlens, n)? {
+        tags[off..off + none_run as usize].fill(1);
+        missing_len += none_run;
+    }
+    Ok((tags, missing_len))
+}
+
+/// Returns the offset and length of each nonempty run of tag 1 encoded by
+/// `runlens` (see [`tags_from_rle`]), or an error if one is past `n` tags.
+fn none_runs(runlens: &[u32], n: u32) -> superdb::Result<Vec<(usize, u32)>> {
+    let mut out = Vec::new();
+    let mut off = 0u64;
     let mut runs = runlens.iter();
     while let Some(&none_run) = runs.next() {
-        // Index slot by slot as Go does, so a zero-length run never
-        // touches tags and only a nonzero run past n panics.
-        for k in 0..none_run as usize {
-            tags[off + k] = 1;
+        if none_run > 0 {
+            if off + u64::from(none_run) > u64::from(n) {
+                return Err(superdb::Error::Malformed(format!(
+                    "run-length encoded tags run past {n} tags"
+                )));
+            }
+            out.push((off as usize, none_run));
         }
-        off += none_run as usize;
-        missing_len += none_run;
+        off += u64::from(none_run);
         match runs.next() {
             // Skip over the values (leaving tags 0).
-            Some(&values_run) => off += values_run as usize,
+            Some(&values_run) => off += u64::from(values_run),
             None => break,
         }
     }
-    (tags, missing_len)
+    Ok(out)
 }
 
 fn missing_length(runlens: &[u32]) -> u32 {
@@ -391,7 +421,7 @@ mod tests {
                 let utyp = utyp.clone();
                 move || {
                     if from_rle {
-                        Union::from_rle(utyp, vec![], vals);
+                        let _ = Union::from_rle(utyp, vec![], vals);
                     } else {
                         Union::new(utyp, vec![], vals);
                     }
@@ -423,7 +453,8 @@ mod tests {
                 Int::new(Type::INT64, vec![1, 2]).into(),
                 Empty::new(Type::NULL).into(),
             ],
-        );
+        )
+        .unwrap();
         assert!(u.tags_rle().is_empty());
     }
 
@@ -433,11 +464,44 @@ mod tests {
     fn tags_from_rle_malformed_runs() {
         // Go writes tags slot by slot, so zero-length none runs never
         // index past n even when a values run overshoots it.
-        assert_eq!(tags_from_rle(&[0, 5, 0], 3), (vec![0, 0, 0], 0));
-        assert_eq!(tags_from_rle(&[0, 3, 0, 9, 0], 3), (vec![0, 0, 0], 0));
-        // A nonzero none run past n panics, as in Go.
-        assert!(std::panic::catch_unwind(|| tags_from_rle(&[0, 5, 1], 3)).is_err());
-        assert!(std::panic::catch_unwind(|| tags_from_rle(&[4], 3)).is_err());
+        assert_eq!(tags_from_rle(&[0, 5, 0], 3).unwrap(), (vec![0, 0, 0], 0));
+        assert_eq!(
+            tags_from_rle(&[0, 3, 0, 9, 0], 3).unwrap(),
+            (vec![0, 0, 0], 0)
+        );
+        assert_eq!(tags_from_rle(&[1, 1, 1], 3).unwrap(), (vec![1, 0, 1], 2));
+        // A nonzero none run past n is an error (Go panics).
+        for runs in [&[0, 5, 1][..], &[4], &[2, 1, 1], &[u32::MAX, 0, u32::MAX]] {
+            let err = tags_from_rle(runs, 3).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "malformed BSUP: run-length encoded tags run past 3 tags",
+                "{runs:?}"
+            );
+        }
+        // And so is a union or option built from such runs.
+        let utyp = Context::new().must_lookup_type_union(&[Type::INT64, Type::NULL]);
+        let vecs: Vec<Any> = vec![
+            Int::new(Type::INT64, vec![1, 2]).into(),
+            Empty::new(Type::NULL).into(),
+        ];
+        assert!(Union::from_rle(utyp.clone(), vec![3], vecs.clone()).is_err());
+        assert!(Union::from_rle(utyp, vec![0, 2], vecs).is_ok());
+        let sctx = Context::new();
+        let some: Any = Int::new(Type::INT64, vec![1]).into();
+        assert!(crate::OptionVec::from_rle(&sctx, some.clone(), 2, &[3]).is_err());
+        assert!(crate::OptionVec::from_rle(&sctx, some, 2, &[1]).is_ok());
+        // none_rle fails on runs past its length, even when they're within
+        // the length of its vector plus the missings.
+        let five: Any = Int::new(Type::INT64, vec![1, 2, 3, 4, 5]).into();
+        let Err(err) = Union::none_rle(&sctx, five.clone(), 3, &[0, 2, 2]) else {
+            panic!("runs past length")
+        };
+        assert_eq!(
+            err.to_string(),
+            "malformed BSUP: run-length encoded tags run past 3 tags"
+        );
+        assert!(Union::none_rle(&sctx, five, 7, &[0, 2, 2]).is_ok());
     }
 
     #[test]
@@ -462,7 +526,7 @@ mod tests {
                 }
             }
             let runs = rle.end(tags.len() as u32);
-            let (decoded, ones) = tags_from_rle(&runs, tags.len() as u32);
+            let (decoded, ones) = tags_from_rle(&runs, tags.len() as u32).unwrap();
             assert_eq!(decoded, tags, "runs {runs:?}");
             assert_eq!(ones as usize, tags.iter().filter(|&&t| t == 1).count());
             assert_eq!(missing_length(&runs), ones);
@@ -486,7 +550,8 @@ mod tests {
                 Int::new(Type::INT64, vec![7, 8, 9]).into(),
                 Missing::new(2).into(),
             ],
-        );
+        )
+        .unwrap();
         assert_eq!(u.len(), 5);
         assert_eq!(u.tags(), &[1, 0, 0, 1, 0]);
         assert_eq!(u.tags_rle(), vec![1, 2, 1, 1]);

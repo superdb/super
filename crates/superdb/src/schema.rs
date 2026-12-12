@@ -45,9 +45,10 @@ use serde::de::{
     self, value::BorrowedStrDeserializer, value::U32Deserializer, DeserializeSeed, Visitor,
 };
 
+use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::ser::{DURATION_NAME, TIMESTAMP_NAME};
-use crate::types::{Field, NamedType, Type};
+use crate::types::{Field, Type};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Format {
@@ -745,19 +746,24 @@ impl<'de, 'a, 'b> de::VariantAccess<'de> for EnumTracer<'a, 'b> {
     }
 }
 
-/// Returns the static type of `T` as [`type_of`] does, caching it, or
-/// `None` if `T` can't be traced.  A type name referring to two different
-/// Rust types is an error.
-pub(crate) fn cached_type_of<T: de::DeserializeOwned>() -> Result<Option<Type>> {
+/// Returns the static type of `T` as [`type_of`] does, with its context,
+/// caching it, or `None` if `T` can't be traced.  A type name referring to
+/// two different Rust types is an error.
+pub(crate) fn cached_type_of<T: de::DeserializeOwned>() -> Result<Option<(Context, Type)>> {
     use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<&'static str, Option<Type>>>> = OnceLock::new();
+    type Cache = HashMap<&'static str, Option<(Context, Type)>>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let key = std::any::type_name::<T>();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(t) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(key) {
         return Ok(t.clone());
     }
-    let t = match type_of::<T>() {
-        Ok(t) => Some(t),
+    // Each Rust type's static type is in a context of its own, so two Rust
+    // types that bind a name differently don't conflict until a value of
+    // each is written to one stream.
+    let sctx = Context::new();
+    let t = match type_of::<T>(&sctx) {
+        Ok(t) => Some((sctx, t)),
         Err(err @ Error::Redefined(_)) => return Err(err),
         Err(_) => None,
     };
@@ -772,12 +778,13 @@ pub(crate) fn cached_type_of<T: de::DeserializeOwned>() -> Result<Option<Type>> 
 const MAX_PASSES: usize = 1000;
 
 /// Returns the static super-structured type of `T` (see the [module
-/// documentation](self) for how Rust types map to super-structured types).
+/// documentation](self) for how Rust types map to super-structured types),
+/// as a type of `sctx`.
 ///
 /// It fails if `T`'s `Deserialize` impl can't be traced (e.g., it rejects
 /// the placeholder values the tracer supplies) or if a type name refers to
 /// two different Rust types (e.g., the instances of a generic struct).
-pub fn type_of<T: de::DeserializeOwned>() -> Result<Type> {
+pub fn type_of<T: de::DeserializeOwned>(sctx: &Context) -> Result<Type> {
     let mut st = State::default();
     let mut root = Format::Unknown;
     for _ in 0..MAX_PASSES {
@@ -796,7 +803,7 @@ pub fn type_of<T: de::DeserializeOwned>() -> Result<Type> {
         }
         merge(&mut root, out, "(root)")?;
         if r.is_ok() && complete(&st) {
-            return build(&root, &st.registry);
+            return build(sctx, &root, &st.registry);
         }
         if !st.progress {
             return Err(match r {
@@ -817,8 +824,13 @@ fn complete(st: &State) -> bool {
     })
 }
 
-fn build(root: &Format, registry: &HashMap<&'static str, Container>) -> Result<Type> {
+fn build(
+    sctx: &Context,
+    root: &Format,
+    registry: &HashMap<&'static str, Container>,
+) -> Result<Type> {
     let mut b = Builder {
+        sctx,
         registry,
         named: HashMap::new(),
     };
@@ -826,6 +838,7 @@ fn build(root: &Format, registry: &HashMap<&'static str, Container>) -> Result<T
 }
 
 struct Builder<'a> {
+    sctx: &'a Context,
     registry: &'a HashMap<&'static str, Container>,
     named: HashMap<String, Type>,
 }
@@ -833,22 +846,26 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn format(&mut self, f: &Format) -> Result<Type> {
         Ok(match f {
-            Format::Unknown | Format::Any => Type::super_of(Type::ALL),
+            Format::Unknown | Format::Any => self.sctx.super_all(),
             Format::Prim(t) => t.clone(),
             Format::Option(inner) => {
                 let t = self.format(inner)?;
                 // There's no option of an option, so nested options
                 // collapse, and any type already includes none.
-                if t == Type::super_of(Type::ALL) || matches!(t, Type::Option(_)) {
+                if t.is_super_all() || matches!(t, Type::Option(_)) {
                     t
                 } else {
-                    Type::option(t)?
+                    self.sctx.try_lookup_type_option(&t)?
                 }
             }
-            Format::Seq(inner) => Type::array(self.format(inner)?),
+            Format::Seq(inner) => {
+                let t = self.format(inner)?;
+                self.sctx.lookup_type_array(&t)
+            }
             Format::Map(k, v) => {
                 let k = self.format(k)?;
-                Type::map(k, self.format(v)?)
+                let v = self.format(v)?;
+                self.sctx.lookup_type_map(&k, &v)
             }
             Format::Tuple(fs) => self.tuple(fs)?,
             Format::Named(name) => self.container(name)?,
@@ -861,7 +878,7 @@ impl Builder<'_> {
             .enumerate()
             .map(|(i, f)| Ok(Field::new(format!("column{}", i + 1), self.format(f)?)))
             .collect::<Result<Vec<_>>>()?;
-        Ok(Type::Record(fields.into()))
+        self.sctx.lookup_type_record(fields)
     }
 
     fn shape(&mut self, s: Option<&Shape>) -> Result<Type> {
@@ -874,7 +891,7 @@ impl Builder<'_> {
                     .iter()
                     .map(|(n, f)| Ok(Field::new(*n, self.format(f)?)))
                     .collect::<Result<Vec<_>>>()?;
-                Type::record(fields)
+                self.sctx.lookup_type_record(fields)
             }
         }
     }
@@ -889,11 +906,30 @@ impl Builder<'_> {
         if let Some(t) = self.named.get(&name) {
             return Ok(t.clone());
         }
-        crate::types::check_type_name(&name)?;
-        let named = NamedType::declare(name.clone());
+        // Hold the binder while defining the type (see Context).
+        let sctx = self.sctx.clone();
+        let _scope = sctx.binder_scope();
+        let mark = sctx.declared_mark();
+        let (named, patch) = sctx.declare_type_named(&name)?;
         let t = Type::Named(named.clone());
-        self.named.insert(name, t.clone());
-        named.bind(build(self)?);
+        self.named.insert(name.clone(), t.clone());
+        let Some(patch) = patch else {
+            // The name was bound in the context before, so this type must be
+            // the type it's bound to.
+            let inner = build(self)?;
+            if sctx.any_to_super(&inner) != *named.inner() {
+                return Err(Error::Redefined(name));
+            }
+            return Ok(t);
+        };
+        match build(self) {
+            Ok(inner) => sctx.bind_type_named(patch, &inner)?,
+            Err(err) => {
+                // Forget the names defined for this type (see Context).
+                sctx.retract_from(mark);
+                return Err(err);
+            }
+        }
         Ok(t)
     }
 
@@ -911,7 +947,8 @@ impl Builder<'_> {
                 let vs = vs.clone();
                 if vs.iter().all(|(_, s)| matches!(s, Some(Shape::Unit))) {
                     let symbols = vs.iter().map(|(v, _)| v.to_string()).collect();
-                    return self.named(name.to_string(), |_| Ok(Type::enumeration(symbols)));
+                    let sctx = self.sctx;
+                    return self.named(name.to_string(), |_| Ok(sctx.lookup_type_enum(symbols)));
                 }
                 self.named(name.to_string(), |b| {
                     let mut types = Vec::with_capacity(vs.len());
@@ -919,7 +956,7 @@ impl Builder<'_> {
                         let s = s.clone();
                         types.push(b.named(format!("{name}_{v}"), |b| b.shape(s.as_ref()))?);
                     }
-                    Type::union(types)
+                    b.sctx.unique_union(types)
                 })
             }
         }

@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 
 use common::{count_kinds, round_trip, super_cmd};
 use superdb::bsup::Reader;
-use superdb_dag::{Expr, Main, MainExpr, Marshal, Op};
+use superdb_dag::{Expr, Main, MainExpr, Op};
 
 /// Runs `super` with `args`.  For a `super db` subcommand, `db` is the
 /// database, passed with `-attach` so the attached database (see
@@ -131,7 +131,7 @@ fn map_order() {
     let Op::HTTPScan(scan) = &dag.body[0] else {
         panic!("{:?}", dag.body[0])
     };
-    let headers = Op::HTTPScan(scan.clone()).marshal();
+    let headers = superdb_dag::marshal::marshal(&Op::HTTPScan(scan.clone())).unwrap();
     let Some(superdb::Value::Map(_, _, entries)) = headers.field("headers") else {
         panic!("{headers:?}")
     };
@@ -237,7 +237,7 @@ fn main_expr() {
     let go = run(&cmd, &["-f", "bsup", "-"], None, MAIN_EXPR.as_bytes());
     let go = Reader::new(go.as_slice()).next_value().unwrap().unwrap();
     let e: MainExpr = superdb::from_value(&go).unwrap();
-    assert_eq!(e.marshal(), go);
+    assert_eq!(superdb_dag::marshal::marshal(&e).unwrap(), go);
     let Some(Expr::CallExpr(call)) = &e.expr else {
         panic!("{:?}", e.expr)
     };

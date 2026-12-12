@@ -121,7 +121,10 @@ impl TypeValue {
         if inner.loader.is_some() || inner.tmap.is_some() {
             panic!("vector.TypeValue: Append on a foreign TypeValue");
         }
-        let id = self.sctx.local_type_id(typ);
+        let id = self
+            .sctx
+            .local_type_id(typ)
+            .unwrap_or_else(|err| panic!("{err}"));
         Arc::make_mut(&mut inner.ids).push(id);
     }
 
@@ -207,7 +210,7 @@ impl TypeValue {
         };
         match tmap {
             Some(tmap) => (tmap.type_defs().clone(), ids),
-            None => (self.sctx.type_defs_snapshot(), ids),
+            None => (Arc::new(self.sctx.type_defs_snapshot()), ids),
         }
     }
 
@@ -243,7 +246,11 @@ impl TypeValue {
     }
 
     pub(crate) fn serialize(&self, b: &mut Builder, slot: u32) {
-        b.append(&self.sctx.lookup_type_value(&self.value(slot)));
+        let tv = self
+            .sctx
+            .lookup_type_value(&self.value(slot))
+            .unwrap_or_else(|err| panic!("{err}"));
+        b.append(&tv);
     }
 }
 
@@ -277,7 +284,7 @@ fn map_id(tmap: &TypeIdMap, id: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Field;
+    use crate::types::{Field, TypeDefsEncoder};
 
     struct TestLoader {
         sctx: Context,
@@ -288,10 +295,10 @@ mod tests {
     }
 
     impl TestLoader {
-        fn new(sctx: &Context, defs: TypeDefs, ids: Vec<u32>) -> Arc<TestLoader> {
+        fn new(sctx: &Context, enc: TypeDefsEncoder, ids: Vec<u32>) -> Arc<TestLoader> {
             Arc::new(TestLoader {
                 sctx: sctx.clone(),
-                defs: Arc::new(defs),
+                defs: Arc::new(enc.builder().snapshot()),
                 ids,
                 tmap: Mutex::new(None),
                 loads: Default::default(),
@@ -309,8 +316,9 @@ mod tests {
         }
     }
 
-    fn rec(name: &str, t: Type) -> Type {
-        Type::record(vec![Field::new(name, t)]).unwrap()
+    /// Returns a record type in `fx`, the context of "foreign" types.
+    fn rec(fx: &Context, name: &str, t: Type) -> Type {
+        fx.must_lookup_type_record(vec![Field::new(name, t)])
     }
 
     // Ported from type_test.go.
@@ -318,11 +326,14 @@ mod tests {
     #[test]
     fn type_value_ids() {
         // Encode types in a foreign table.
-        let r = rec("a", Type::INT64);
-        let arr = Type::array(r.clone());
-        let mut enc = TypeDefs::new();
-        enc.lookup_type(&Type::record(vec![]).unwrap()); // shift the table's IDs from sctx's
-        let (rec_id, arr_id) = (enc.lookup_type(&r), enc.lookup_type(&arr));
+        let fx = Context::new();
+        let r = rec(&fx, "a", Type::INT64);
+        let arr = fx.lookup_type_array(&r);
+        let mut enc = TypeDefsEncoder::new();
+        // Shift the table's IDs from sctx's.
+        enc.lookup_type(&fx.must_lookup_type_record(vec![]))
+            .unwrap();
+        let (rec_id, arr_id) = (enc.lookup_type(&r).unwrap(), enc.lookup_type(&arr).unwrap());
         let sctx = Context::new();
         let loader = TestLoader::new(&sctx, enc, vec![rec_id, arr_id, rec_id, 29]);
         let vec = TypeValue::with_loader(&sctx, loader.clone());
@@ -355,13 +366,13 @@ mod tests {
 
     #[test]
     fn type_value_append_foreign() {
-        // A type "from another context" is entered in sctx.
-        let r = rec("a", Type::INT64);
+        // A type from another context is entered in sctx.
+        let r = rec(&Context::new(), "a", Type::INT64);
         let sctx = Context::new();
         sctx.must_lookup_type_record(vec![]);
         let vec = TypeValue::new(&sctx, &[r.clone(), Type::STRING]);
         let local = sctx.must_lookup_type_record(vec![Field::new("a", Type::INT64)]);
-        assert_eq!(*vec.ids(), vec![sctx.local_type_id(&local), 29]);
+        assert_eq!(*vec.ids(), vec![sctx.local_type_id(&local).unwrap(), 29]);
         assert_eq!(vec.ids()[0], 49);
         assert_eq!(vec.value(0), local);
     }
@@ -369,8 +380,8 @@ mod tests {
     #[test]
     fn type_value_type_ids_from_context() {
         // The type_ids of a local vector are its type IDs in a snapshot of
-        // sctx's table.  (Go's test also maps them through a TypeDefsMerger
-        // and TypeDefsMapper, which superdb doesn't have yet.)
+        // sctx's table.  (Go's test maps them through a TypeDefsMerger, which
+        // superdb doesn't have, and a TypeDefsMapper.)
         let sctx = Context::new();
         let r = sctx.must_lookup_type_record(vec![Field::new("a", Type::INT64)]);
         let types = [r.clone(), sctx.lookup_type_array(&r), Type::STRING];
@@ -382,18 +393,24 @@ mod tests {
         let n = defs.n_types();
         sctx.lookup_type_set(&r);
         assert_eq!(defs.n_types(), n);
+        let mut mapper = superdb::TypeDefsMapper::new(&Context::new(), defs);
         for (k, &id) in ids.iter().enumerate() {
-            assert_eq!(defs.type_of(id).unwrap(), types[k]);
+            assert_eq!(mapper.lookup_type(id).unwrap(), types[k]);
         }
     }
 
     #[test]
     fn type_value_map_on_demand() {
         // Only the types of the slots that are used are created in sctx.
-        let r = rec("a", Type::INT64);
-        let arr = Type::array(rec("b", Type::STRING));
-        let mut enc = TypeDefs::new();
-        let ids = vec![enc.lookup_type(&arr), enc.lookup_type(&r), 29];
+        let fx = Context::new();
+        let r = rec(&fx, "a", Type::INT64);
+        let arr = fx.lookup_type_array(&rec(&fx, "b", Type::STRING));
+        let mut enc = TypeDefsEncoder::new();
+        let ids = vec![
+            enc.lookup_type(&arr).unwrap(),
+            enc.lookup_type(&r).unwrap(),
+            29,
+        ];
         let sctx = Context::new();
         let loader = TestLoader::new(&sctx, enc, ids);
         let vec = TypeValue::with_loader(&sctx, loader.clone());
@@ -420,11 +437,13 @@ mod tests {
     #[test]
     fn type_value_concurrent() {
         // The picks of a foreign vector may map their values concurrently.
-        let mut enc = TypeDefs::new();
+        let fx = Context::new();
+        let mut enc = TypeDefsEncoder::new();
         let ids: Vec<u32> = (0..50)
             .map(|k| {
                 let name = ((b'a' + (k % 26) as u8) as char).to_string();
-                enc.lookup_type(&Type::array(rec(&name, Type::INT64)))
+                enc.lookup_type(&fx.lookup_type_array(&rec(&fx, &name, Type::INT64)))
+                    .unwrap()
             })
             .collect();
         let sctx = Context::new();
@@ -449,7 +468,8 @@ mod tests {
             (0..50)
                 .map(|k| {
                     let name = ((b'a' + (k % 26) as u8) as char).to_string();
-                    sctx.local_type_id(&Type::array(rec(&name, Type::INT64)))
+                    sctx.local_type_id(&fx.lookup_type_array(&rec(&fx, &name, Type::INT64)))
+                        .unwrap()
                 })
                 .collect::<Vec<_>>()
         );
