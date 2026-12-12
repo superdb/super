@@ -221,7 +221,9 @@ func loadBytesTable(loader *FrameLoader, offsets, bytes bsup.Segment, n uint32) 
 }
 
 func (b *Bytes) strings(c *collector) {
-	if b.TypeID != super.IDString {
+	// The values of a super(all) vector are encoded values, which hold
+	// their strings verbatim.
+	if b.TypeID != super.IDString && b.TypeID != super.IDAll {
 		return
 	}
 	table := b.load(c.loader)
