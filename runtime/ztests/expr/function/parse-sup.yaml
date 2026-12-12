@@ -21,3 +21,16 @@ spq: values parse_sup("xyz"), parse_sup("[1,xyz]")
 output: |
   error({message:"parse_sup: line 1: syntax error at \"xyz\"",on:"xyz"})
   error({message:"parse_sup: line 1: syntax error at \"xyz\"",on:"[1,xyz]"})
+
+---
+
+# An error parsing one value must not affect the parse of a following value.
+spq: parse_sup(this)
+
+input: |
+  "{foo:{1}"
+  "{bar:1}"
+
+output: |
+  error({message:"parse_sup: line 1: parse error: mismatched braces while parsing record type",on:"{foo:{1}"})
+  {bar:1}
