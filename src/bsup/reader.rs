@@ -34,6 +34,7 @@ pub struct Reader<R: Read> {
     r: R,
     queue: VecDeque<Item>,
     fused_types: Vec<Option<Type>>,
+    zone_maps: Vec<Vec<u8>>,
     done: bool,
 }
 
@@ -44,6 +45,7 @@ impl<R: Read> Reader<R> {
             r,
             queue: VecDeque::new(),
             fused_types: Vec::new(),
+            zone_maps: Vec::new(),
             done: false,
         }
     }
@@ -97,6 +99,17 @@ impl<R: Read> Reader<R> {
     /// no fused type.
     pub fn fused_types(&self) -> &[Option<Type>] {
         &self.fused_types
+    }
+
+    /// Returns the zone maps of the super frames read so far, one for each
+    /// super footer.  The zone maps of a super frame are a BSUP column
+    /// frame (so they can be read with another reader), which has a value
+    /// like `{offset:uint64,min:{...},max:{...}}` for each column frame of
+    /// the super frame with the offset of the frame in the super frame and
+    /// the least and greatest values of its fields.  They're empty for a
+    /// super frame that has none (e.g., one of row frames).
+    pub fn zone_maps(&self) -> &[Vec<u8>] {
+        &self.zone_maps
     }
 
     /// Returns the underlying reader.
@@ -190,6 +203,9 @@ impl<R: Read> Reader<R> {
                 } else {
                     Some(decode_type_value(fused)?)
                 });
+                self.zone_maps.push(
+                    rest[fused_size as usize..(fused_size + zone_map_size) as usize].to_vec(),
+                );
                 let trailer = le64(&rest[rest.len() - 8..]);
                 if trailer != footer_size {
                     return Err(Error::malformed(

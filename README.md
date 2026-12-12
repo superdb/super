@@ -6,8 +6,8 @@ format, [Super Binary (BSUP)](https://superdb.org/docs/formats/bsup).
 This crate provides
 
 * the super-structured type system (`Type`) and values (`Value`),
-* a BSUP `Reader` of row frames and column frames and a `Writer` of row
-  frames (BSUP version 0.32),
+* a BSUP `Reader` and `Writer` of row frames and column frames (BSUP
+  version 0.32),
 * serde support, so Rust values can be written to and read from BSUP while
   retaining their types, and
 * a SUP formatter (`superdb::sup`) whose output matches `super -s`.
@@ -60,6 +60,14 @@ let things: Vec<Thing> = superdb::from_slice(&bytes)?;
 let mut w = superdb::bsup::Writer::new(file);
 w.write(&thing)?;
 w.finish()?;
+
+// Or write them in column frames, which are usually smaller.
+let opts = superdb::bsup::WriterOptions { column_frames: true, ..Default::default() };
+let mut w = superdb::bsup::Writer::with_options(file, opts);
+w.write(&thing)?;
+w.finish()?;
+
+// Either way, read them back.
 for thing in superdb::bsup::Reader::new(file).deserialize::<Thing>() {
     let thing = thing?;
 }
@@ -92,9 +100,15 @@ commit SHA works too.
   branch since superdb/super#7749), in row or column frames, and is tested
   against files written by `super`.  Files from `super` v0.5.0 (BSUP 2.0)
   can't be read.
-* Writing produces row frames, whose fused types match those `super` writes.
-  Writing column frames isn't implemented yet.
-* Zone maps in super footers are skipped.
+* Writing produces row frames or, with `WriterOptions::column_frames`, column
+  frames, whose fused types match those `super` writes.  The column frames
+  make the encoding choices that `super` does (const and dict vectors,
+  LZ4-compressed strings and floats).
+* Column frames are written with zone maps (the least and greatest values of
+  the fields of each frame, in the super footer), which let `super` skip
+  frames that can't match a query.  They hold what `super` writes except the
+  bounds of networks and of floats with a NaN.  The reader doesn't use zone
+  maps but returns them (`Reader::zone_maps`).
 * The SUP formatter writes super types as `super(...)`, as `super` does since
   superdb/super#7743, which came after v0.5.0. v0.5.0 writes `fusion(...)`.
 

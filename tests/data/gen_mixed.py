@@ -5,12 +5,17 @@ out = []
 out.append("type Pt={x:int64,y:int64}")
 import sys
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 25000
+# With "records", the values are all records, so the zone maps of their
+# column frames have the bounds of each field.
+records = len(sys.argv) > 2 and sys.argv[2] == "records"
 for i in range(N):
     r = random.random()
-    if i % 97 == 0:
+    if records:
+        pass
+    elif i % 97 == 0:
         out.append(json.dumps(random.choice(words)))  # dynamic root: string
         continue
-    if i % 199 == 0:
+    elif i % 199 == 0:
         out.append(str(random.randint(-10**12, 10**12)))  # dynamic root: int
         continue
     f = []

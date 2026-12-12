@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use superdb::bsup::{Reader, Writer};
+use superdb::bsup::{Reader, Writer, WriterOptions};
 use superdb::sup::Formatter;
 use superdb::Value;
 
@@ -50,6 +50,83 @@ fn check(stem: &str) {
     }
     assert_eq!(again, cols);
     assert_eq!(r.fused_types(), go_rows.fused_types());
+    // So does writing them in column frames, whatever the size of the
+    // frames.
+    for frame_values in [1, 7, 100, 20_000] {
+        let opts = WriterOptions {
+            column_frames: true,
+            frame_values,
+            ..WriterOptions::default()
+        };
+        let mut w = Writer::with_options(Vec::new(), opts);
+        for v in &cols {
+            w.write_value(v).unwrap();
+        }
+        let bytes = w.finish().unwrap();
+        assert_eq!(frame_magics(&bytes), [*b"SUPC"]);
+        let mut r = Reader::new(&bytes[..]);
+        let mut again = Vec::new();
+        while let Some(v) = r.next_value().unwrap() {
+            again.push(v);
+        }
+        assert_eq!(again, cols, "{stem} in column frames of {frame_values}");
+        assert_eq!(r.fused_types(), go_rows.fused_types());
+    }
+}
+
+/// Returns the zone maps of the super frames of a BSUP file as SUP.
+fn zone_maps(bytes: &[u8]) -> Vec<Vec<String>> {
+    let mut r = Reader::new(bytes);
+    while r.next_value().unwrap().is_some() {}
+    r.zone_maps()
+        .iter()
+        .map(|z| {
+            Reader::new(&z[..])
+                .map(|v| v.unwrap().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// The zone maps that the writer makes for the values of a file that
+/// SuperDB wrote are the ones that SuperDB made.  (zones.cols.bsup, which
+/// has records only, so its zone maps have a field for each path, is made
+/// by tests/data/gen.sh.)
+#[test]
+fn same_zone_maps() {
+    for stem in ["types", "mixed", "zones"] {
+        let name = format!("{stem}.cols.bsup");
+        let go = fs::read(data(&name)).unwrap();
+        let (vals, _) = read(&name);
+        let opts = WriterOptions {
+            column_frames: true,
+            ..WriterOptions::default()
+        };
+        let mut w = Writer::with_options(Vec::new(), opts);
+        for v in &vals {
+            w.write_value(v).unwrap();
+        }
+        let bytes = w.finish().unwrap();
+        let want = zone_maps(&go);
+        assert_eq!(want.len(), 1);
+        assert!(!want[0].is_empty());
+        assert_eq!(zone_maps(&bytes), want, "{stem}");
+    }
+}
+
+/// Returns the distinct magics of the frames of a BSUP file other than
+/// its super footers.
+fn frame_magics(bytes: &[u8]) -> Vec<[u8; 4]> {
+    let mut magics = Vec::new();
+    let mut off = 0;
+    while off < bytes.len() {
+        let magic: [u8; 4] = bytes[off..off + 4].try_into().unwrap();
+        if &magic != b"SUPS" && !magics.contains(&magic) {
+            magics.push(magic);
+        }
+        off += u64::from_le_bytes(bytes[off + 6..off + 14].try_into().unwrap()) as usize;
+    }
+    magics
 }
 
 #[test]
