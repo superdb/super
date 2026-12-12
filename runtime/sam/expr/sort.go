@@ -167,6 +167,8 @@ func CompareValues(a, b super.Value, nullsMax bool) int {
 		return cmp.Compare(super.DecodeString(a.Bytes()), super.DecodeString(b.Bytes()))
 	case aid == super.IDIP:
 		return super.DecodeIP(a.Bytes()).Compare(super.DecodeIP(b.Bytes()))
+	case aid == super.IDNet:
+		return super.DecodeNet(a.Bytes()).Compare(super.DecodeNet(b.Bytes()))
 	case aid == super.IDType:
 		sctx := super.NewContext() // XXX This is expensive.
 		// XXX This isn't cheap eventually we should add
