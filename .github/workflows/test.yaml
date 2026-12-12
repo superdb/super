@@ -48,14 +48,25 @@ jobs:
         go-version-file: super/go.mod
         cache-dependency-path: super/go.sum
 
-    # The oldest Rust that the crate supports (rust-version in Cargo.toml), with
-    # the newest versions of its dependencies that support it.  The lockfile is
-    # made with the runner's stable Rust, since older Cargo can't choose
-    # versions by rust-version.
+    # The oldest Rust that superdb supports (rust-version in
+    # crates/superdb/Cargo.toml), with the newest versions of its dependencies
+    # that support it.  The lockfile is made with the runner's stable Rust,
+    # since older Cargo can't choose versions by rust-version.
+    #
+    # Other crates in the workspace may need newer Rust, and Cargo loads the
+    # manifest of every workspace member even with -p superdb, so a member on
+    # a newer edition or with a newer manifest key breaks Rust 1.75 before any
+    # test runs.  generate-lockfile would also resolve every member's
+    # dependencies for 1.75.  So this narrows the workspace's members to
+    # superdb in the checkout (keeping [workspace.package], which superdb
+    # inherits) before making the lockfile, and the test steps below run in
+    # that narrowed workspace.
     - name: Install Rust
       working-directory: super-rs
       run: |
-        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/superdb/Cargo.toml)
+        sed -i 's|^members = .*|members = ["crates/superdb"]|' Cargo.toml
+        grep -x 'members = \["crates/superdb"\]' Cargo.toml
         rustup toolchain install "$version" --profile minimal
         CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo generate-lockfile
         echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
@@ -64,7 +75,7 @@ jobs:
       working-directory: super-rs
       run: |
         cargo --version
-        cargo test --no-fail-fast
+        cargo test -p superdb --no-fail-fast
 
     - name: Build super
       run: |
@@ -73,12 +84,12 @@ jobs:
 
     - name: Make the test data with super
       working-directory: super-rs
-      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" sh tests/data/gen.sh
+      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" sh crates/superdb/tests/data/gen.sh
 
-    # SUPER also lets the tests in tests/super.rs run this build.
+    # SUPER also lets the tests in crates/superdb/tests/super.rs run this build.
     - name: Test with super's test data
       working-directory: super-rs
-      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" cargo test --no-fail-fast
+      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" cargo test -p superdb --no-fail-fast
 
     # Runs by hand, e.g., against an old super, are watched by whoever ran
     # them.

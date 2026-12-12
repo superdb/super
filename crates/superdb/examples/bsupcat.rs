@@ -3,7 +3,7 @@
 //! fused types of their super frames with `-t`.
 //!
 //! ```text
-//! cargo run --example bsupcat -- [-s] file.bsup ...
+//! cargo run -p superdb --example bsupcat -- [-s] file.bsup ...
 //! ```
 
 use std::fs::File;

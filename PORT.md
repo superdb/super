@@ -1,0 +1,239 @@
+# Porting super to Rust
+
+This file is the plan and the process for porting the `super` command
+from Go (superdb/super) to Rust (this repo).  It is written for the team
+and for the AI agents doing much of the work.  Keep it short and current:
+update the plan tables when tasks start and finish, and put history in
+PRs, not here.
+
+## Goal and end state
+
+The `super` binary, the BSUP/serde library crate, and eventually the
+database and service are implemented here.  The Go repo keeps working
+until cutover, then freezes.
+
+Cutover happens when
+
+* every ztest and book example in the pinned super tree passes, or is on
+  the skip list with a reason the team accepted,
+* the Rust `super` is at least as fast as Go `super` on the benchmark set
+  (see Performance), and
+* superlens and super-ts work against the Rust service.
+
+## Principles
+
+1. **The tests are the spec.**  super's 1,370 ztests and the book's
+   examples define correct behavior.  A port task is done when its tests
+   pass and nothing that passed before fails.  We don't hand-maintain
+   status where the test runner can report it.
+
+2. **Port, don't redesign.**  Keep Go's architecture: the vectorized
+   runtime, the AST → DAG → runtime pipeline, the package boundaries.
+   Translate into idiomatic Rust where the language requires it
+   (ownership, traits for interfaces, `Result` errors, macros for Go's
+   code generators), but save redesigns until after parity.  A faithful
+   structure makes Rust/Go differences easy to debug.  Each Rust module
+   lists its Go source in the plan tables below.
+
+3. **Split the work at serialized seams so tracks run in parallel.**  Go
+   can already serialize both the AST (`super compile`) and the DAG
+   (`super compile -dag`, `-O` for optimized) as super-structured values,
+   which this crate can read as BSUP via serde.  That gives two
+   independent tracks from day one:
+   * **Compiler track:** Rust parser and analyzer, checked by diffing
+     their AST and DAG against Go's for every query in the test corpus.
+   * **Runtime track:** a Rust runtime that executes DAGs compiled by Go,
+     checked by running the ztests.
+   The tracks meet when the Rust compiler feeds the Rust runtime.
+
+4. **Plan only near-term work in detail.**  The phases and tracks below
+   are fixed.  Break down tasks only for the next wave; later work stays
+   one line until it's next.
+
+## Repo layout
+
+Convert this repo to a Cargo workspace.  Each crate is a unit of
+ownership for parallel work as well as a unit of compilation.
+
+| Crate (dir)              | Go source                                   | Notes |
+|--------------------------|---------------------------------------------|-------|
+| `superdb` (crates/superdb) | root pkg (types, values, Context), `sup`, `bsup`, `scode` | Existing crate; keeps its serde API and Rust 1.75 MSRV |
+| `superdb-vector`         | `vector`                                    | |
+| `superdb-dag`            | `compiler/dag`                              | The seam: both tracks depend on it |
+| `superdb-compiler`       | `compiler/{parser,ast,semantic,optimizer,sfmt,describe}` | |
+| `superdb-runtime`        | `runtime/*`, `compiler/rungen`              | rungen builds the runtime from the DAG, so it lives here |
+| `superdb-sio`            | `sio/*`                                     | One module per format |
+| `superdb-db`             | `db`, `dbid`                                | Later |
+| `superdb-service`        | `service`, `api`                            | Later |
+| `super` (bin)            | `cmd/super`, `cli`                          | |
+| `xtask`                  | `ztest`, `mdtest`                           | Test runner and reports |
+
+Only the `superdb` library crate keeps the old MSRV; the other crates
+can use current stable, which arrow and parquet need anyway.
+
+## Testing
+
+**ztests from super, not copies.**  CI checks out superdb/super at a
+pinned SHA and runs its ztests and book examples.  Bump the pin on
+purpose, in its own PR, so new Go tests and changed expectations show up
+as a reviewable diff.  A nightly job also runs against super's `main` to
+show drift early.
+
+**Runner** (`cargo xtask ztest`):
+
+* SPQ-style tests run in-process.  Until the Rust compiler is ready, the
+  runner gets each test's DAG from Go `super compile -dag` (cached by
+  query hash) and runs it on the Rust runtime.  Once the compiler is
+  ready, a flag picks Go or Rust compilation, and CI runs both.
+* Script-style tests (573 of them) run with the Rust `super` binary
+  first on PATH.
+* `--diff-ast` / `--diff-dag` compare Rust compiler output with Go's for
+  every query in the corpus (the ztests plus the book examples).
+
+**Pass list** (`port/ztests.pass`): every test expected to pass.  CI
+fails if one of them fails.  `cargo xtask ztest --update` adds the tests
+that newly pass.  A task's PR includes its additions, which is the
+record that it's done.
+
+**Skip list** (`port/ztests.skip`): tests we deliberately won't pass,
+with a one-line reason each.  The team approves every entry.
+
+**Report** (`cargo xtask ztest --report`): pass counts by Go directory,
+e.g. `runtime/ztests 212/547`.  This is the progress dashboard.
+
+**Rust unit tests** are for internals the ztests can't reach directly
+(vector encodings, varint and compression edge cases).  Check that each
+new one fails against a broken implementation before relying on it.
+Check once that the runner itself can fail, with a deliberately wrong
+expected output in its own test suite.
+
+**Differential fuzzing** (later): generate queries and inputs, run both
+Go and Rust `super`, and compare outputs.  This catches what the ztests
+miss.
+
+## Performance
+
+No per-task scaling gates.  Instead, keep a benchmark set of queries
+over real data (including large lakes like the ones Gilles reports
+from).  Run Go and Rust `super` on it at the end of each phase and
+report the ratio per query.  Treat a query that's slower in Rust than in
+Go as a bug to fix before cutover, not a merge blocker during the port.
+
+## Divergences
+
+Record every intended difference from Go, and every Go bug found while
+porting, in `port/DIVERGENCES.md`.  While Go is still open, fix Go bugs
+in Go with a ztest, so both sides stay on one spec.
+
+## Phases
+
+Each phase ends with something that works on its own.
+
+### P0: Foundation
+
+| Id    | Task | Go source | Rust dest | Done when | Status |
+|-------|------|-----------|-----------|-----------|--------|
+| P0-1  | Convert to a Cargo workspace; move the library into crates/superdb | — | workspace | Existing tests pass; CI green | |
+| P0-2  | SUP parser (values and types) | `sup/{lexer,parser*,analyzer,builder}.go` | superdb::sup | Every ztest input and output in SUP parses and re-formats byte-for-byte as Go does | |
+| P0-3  | Match Go's Context type interning and type IDs | root pkg `context.go`, `type.go` | superdb | BSUP output identical to Go's on the tests/data corpus | |
+| P0-4  | ztest runner, pass/skip lists, report, CI against pinned super | `ztest` | xtask | Runner runs the corpus and reports; negative-control test fails as expected | |
+| P0-5  | DAG seam: read `super compile -dag -f bsup` into Rust `dag` types | `compiler/dag` | superdb-dag | Every ztest query's DAG round-trips (Go → Rust → BSUP → equal) | |
+| P0-6  | AST seam: same for the AST | `compiler/ast` | superdb-compiler::ast | Every ztest query's AST round-trips | |
+| P0-7  | Vector package | `vector` | superdb-vector | Unit tests; ready to use from runtime | |
+| P0-8  | JSON reader/writer | `sio/jsonio` | superdb-sio | `sio/jsonio` ztests (needs runtime pass-through; until then, round trip) | |
+| P0-9  | Benchmark harness, Go vs Rust | — | xtask | Runs the set and prints ratios | |
+
+P0-5 decides whether the runtime track can start before the compiler.
+Do it first after P0-1.  Go's marshaling of interface-typed fields may
+need a small adapter on the Rust side.
+
+### P1: Thin vertical slice (runtime track)
+
+The Rust runtime runs Go-compiled DAGs for the simplest pipelines:
+file scan, `values`, `where`, `head`, `tail`, `count`, `pass`, writing
+SUP.  This proves rungen, the vector evaluator interfaces, and the
+operator protocol before the work fans out.
+
+Done when: a chosen set of ~50 basic `runtime/ztests` passes with Go
+compilation.
+
+### P2: Fan-out
+
+After P1, these streams are independent and can run in parallel, with
+one owner per row:
+
+* **Runtime expressions:** by family in `runtime/expr` and
+  `runtime/expr/function` (arith, compare, cast, string, time,
+  regexp/grep/grok, network, type functions, JSON parse, …).
+* **Runtime operators:** by group in `runtime/op` (sort/top, aggregate,
+  joins, fuse/infer, unnest, subquery, switch/fork/merge, …).
+* **Compiler, parser:** port `parser.peg` (2,790 lines; pigeon with left
+  recursion) to a Rust PEG generator, probably rust-peg.  The grammar is
+  one file, so it has one owner.  Done when `--diff-ast` is clean across
+  the corpus.
+* **Compiler, semantic and optimizer:** after the parser.  Done when
+  `--diff-dag` and the optimized `--diff-dag` are clean.
+* **I/O formats:** csv, parquet, arrow, zeek, line, BSUP/SUP I/O
+  wrappers, `anyio` detection.  Done when each `sio/*/ztests` passes.
+
+Detailed rows for whichever streams are starting go here when they
+start.
+
+### P3: Integration
+
+Rust compiler + Rust runtime = the Rust `super` binary.  Done when every
+`compiler/` and `runtime/` ztest passes with Rust compilation, plus the
+`cmd/super` ztests, script-style ztests and book examples.  Go is
+feature-frozen at the start of this phase (see Go freeze below).
+
+### P4: Database and service
+
+`db`, `service`, `api`, the `super db` commands.  Done when their
+ztests pass and superlens and super-ts work against the Rust service.
+
+### Cutover
+
+See the end-state criteria.  Rename the Go repo to super-go and this
+repo to super (see the end of this file).
+
+## How a task runs
+
+1. Pick a row whose dependencies are done.  Put your name in its Status
+   (`active: noah`).  Work on a branch in its own worktree.  An agent
+   commits to its own branch but never pushes or opens a PR; a person
+   reviews the branch and pushes it.
+2. Edit only the Rust destination listed for the task.  If you need to
+   change another task's code, or the shared `superdb` / `superdb-dag`
+   crates, stop and raise it with the owner.  Changes to the shared
+   crates go through one owner at a time.
+3. Done means: the "done when" tests pass and are added to the pass
+   list; nothing previously passing fails; `cargo fmt`, `cargo clippy
+   -D warnings` and `cargo test` are clean; any divergence is recorded.
+   No `unsafe` without a comment saying why and the reviewer's OK.
+4. Open a small PR (a person opens it, from the pushed branch).  Set
+   Status to `review`, then `done` on merge.  **During the port, the
+   coordinating agent's deep review is the review gate:** Steve merges
+   on it, without a human review.  A deep review runs every check
+   above, reads the whole diff, hunts for bugs with a fresh reviewer
+   that sees the code but not the author's account of it, reproduces
+   each finding before reporting it, and confirms that each new test
+   fails without its fix.  Human review by Noah or Nibs resumes once
+   the port is complete and working.
+5. At the end of each phase, run one batched independent review (a
+   different model or a fresh agent) over the code for that phase.
+   Verify every finding before patching, and patch on top of main.
+
+## Go freeze and repo endgame
+
+* **Until P3:** Go development continues.  Every Go change already
+  lands with ztests, so the pinned-SHA bump picks it up as new or
+  changed tests for the port.
+* **Start of P3: feature freeze.**  Go takes bug fixes only, each with a
+  ztest.  New features go into Rust only.
+* **Cutover: hard freeze.**  Tag the last Go release, then rename the
+  repos: superdb/super becomes superdb/super-go (archived), and this
+  repo, superdb/super-rs, becomes superdb/super.  The Go repo has to be
+  renamed first, to free the name.  Before the rename, move the ztests
+  and the book into this repo, so the new superdb/super has the tests
+  and docs that define it.  Open issues stay with super-go unless they
+  are transferred, so transfer the ones still open.
