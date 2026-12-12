@@ -133,15 +133,15 @@ Each phase ends with something that works on its own.
 
 | Id    | Task | Go source | Rust dest | Done when | Status |
 |-------|------|-----------|-----------|-----------|--------|
-| P0-1  | Convert to a Cargo workspace; move the library into crates/superdb | — | workspace | Existing tests pass; CI green | |
+| P0-1  | Convert to a Cargo workspace; move the library into crates/superdb | — | workspace | Existing tests pass; CI green | done (#6) |
 | P0-2  | SUP parser (values and types) | `sup/{lexer,parser*,analyzer,builder}.go` | superdb::sup | Every ztest input and output in SUP parses and re-formats byte-for-byte as Go does | |
-| P0-3  | Match Go's Context type interning and type IDs | root pkg `context.go`, `type.go` | superdb | BSUP output identical to Go's on the tests/data corpus | |
-| P0-4  | ztest runner, pass/skip lists, report, CI against pinned super | `ztest` | xtask | Runner runs the corpus and reports; negative-control test fails as expected | |
-| P0-5  | DAG seam: read `super compile -dag -f bsup` into Rust `dag` types | `compiler/dag` | superdb-dag | Every ztest query's DAG round-trips (Go → Rust → BSUP → equal) | |
-| P0-6  | AST seam: same for the AST | `compiler/ast` | superdb-compiler::ast | Every ztest query's AST round-trips | |
-| P0-7  | Vector package | `vector` | superdb-vector | Unit tests; ready to use from runtime | |
-| P0-8  | JSON reader/writer | `sio/jsonio` | superdb-sio | `sio/jsonio` ztests (needs runtime pass-through; until then, round trip) | |
-| P0-9  | Benchmark harness, Go vs Rust | — | xtask | Runs the set and prints ratios | |
+| P0-3  | Match Go's Context type interning and type IDs | root pkg `context.go`, `type.go` | superdb | BSUP output identical to Go's on the tests/data corpus | active: claude |
+| P0-4  | ztest runner, pass/skip lists, report, CI against pinned super | `ztest` | xtask | Runner runs the corpus and reports; negative-control test fails as expected | done (#9) |
+| P0-5  | DAG seam: read `super compile -dag -f bsup` into Rust `dag` types | `compiler/dag` | superdb-dag | Every ztest query's DAG round-trips (Go → Rust → BSUP → equal) | done (#10) |
+| P0-6  | AST seam: same for the AST | `compiler/ast` | superdb-compiler::ast | Every ztest query's AST round-trips | done (#11) |
+| P0-7  | Vector package | `vector` | superdb-vector | Unit tests; ready to use from runtime | done (#12) |
+| P0-8  | JSON reader/writer | `sio/jsonio` | superdb-sio | `sio/jsonio` ztests (needs runtime pass-through; until then, round trip) | active: claude |
+| P0-9  | Benchmark harness, Go vs Rust | — | xtask | Runs the set and prints ratios | on hold: nothing to compare until a Rust super exists |
 
 P0-5 decides whether the runtime track can start before the compiler.
 Do it first after P0-1.  Go's marshaling of interface-typed fields may
@@ -170,7 +170,8 @@ one owner per row:
 * **Compiler, parser:** port `parser.peg` (2,790 lines; pigeon with left
   recursion) to a Rust PEG generator, probably rust-peg.  The grammar is
   one file, so it has one owner.  Done when `--diff-ast` is clean across
-  the corpus.
+  the corpus.  Started early, during P0 (active: claude), since it
+  needs only the AST types.
 * **Compiler, semantic and optimizer:** after the parser.  Done when
   `--diff-dag` and the optimized `--diff-dag` are clean.
 * **I/O formats:** csv, parquet, arrow, zeek, line, BSUP/SUP I/O
