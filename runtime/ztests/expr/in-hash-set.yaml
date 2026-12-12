@@ -1,0 +1,44 @@
+# The elements of a list that's the same for every row, as for an
+# uncorrelated subquery, are searched with a hash set when they all have
+# one type whose equal values have equal bytes.  Otherwise, and for
+# left-hand values of another type, the list is searched as usual.
+spq: |
+  type myint=int64
+  let ints = materialized (values 2,4)
+  let strs = materialized (values "c","a")
+  let myints = materialized (values 2::myint,4::myint)
+  let floats = materialized (values 2.,-0.)
+  let mixed = materialized (values "c",1)
+  fork
+    ( where i in [from ints] | values {a:i} )
+    ( where s in [from strs] | values {b:s} )
+    ( where i in [from myints] | values {c:i} )
+    ( values i::myint | where this in [from ints] | values {d:this} )
+    ( where i8 in [from ints] | values {e:i8} )
+    ( where f in [from floats] | values {f} )
+    ( where s in [from mixed] | values {g:s} )
+    ( where i in [from mixed] | values {h:i} )
+  | sort this
+
+input: |
+  {i:1,s:"a",i8:1::int8,f:0.}
+  {i:2,s:"b",i8:2::int8,f:1.}
+  {i:3,s:"c",i8:3::int8,f:2.}
+  {i:4,s:"d",i8:4::int8,f:3.}
+
+output: |
+  {a:2}
+  {a:4}
+  {b:"a"}
+  {b:"c"}
+  {c:2}
+  {c:4}
+  type myint=int64
+  {d:2::myint}
+  {d:4::myint}
+  {e:2::int8}
+  {e:4::int8}
+  {f:0.}
+  {f:2.}
+  {g:"c"}
+  {h:1}
