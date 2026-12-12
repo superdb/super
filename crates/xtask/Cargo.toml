@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Developer tasks for the super port: the ztest runner"
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+nix = { version = "0.30", features = ["signal"] }
+regex = "1"
+saphyr-parser = "0.4"
+sha2 = "0.10"
+signal-hook = "0.3"
+similar = "2"
+tempfile = "3"
