@@ -5,8 +5,8 @@
 //! command, and reads query results back into the same Rust types.
 //!
 //! ```text
-//! cargo run --example shapes            # finds super on your PATH
-//! SUPER=~/repo/super/dist/super cargo run --example shapes
+//! cargo run -p superdb --example shapes            # finds super on your PATH
+//! SUPER=~/repo/super/dist/super cargo run -p superdb --example shapes
 //! ```
 
 use std::process::Command;
