@@ -26,6 +26,10 @@ run "$SUPER" -f bsup -rows -o mixed.rows.bsup mixed.sup
 run "$SUPER" -s -o mixed.expected.sup mixed.sup
 rm -f mixed.sup
 
+run python3 gen_mixed.py 600 records > zones.sup
+run "$SUPER" -f bsup -o zones.cols.bsup zones.sup
+rm -f zones.sup
+
 if [ $failed -ne 0 ]; then
   echo "super couldn't make some of the test data" >&2
   exit 1

@@ -170,11 +170,19 @@ impl<'a> Decoder<'a> {
             KIND_CONST => {
                 let n = self.count()?;
                 let len = self.loc.uvarint()?;
-                let v = if len == 0 {
-                    Value::Null
-                } else {
-                    let body = self.loc.bytes((len - 1) as usize)?;
-                    Value::decode(ty, body)?
+                let body = match len {
+                    0 => None,
+                    _ => Some(self.loc.bytes((len - 1) as usize)?),
+                };
+                // A const vector of no values, which is how SuperDB writes
+                // some vectors with no values, may have no body or an
+                // empty one, whatever its type.
+                if n == 0 {
+                    return Ok(Vec::new());
+                }
+                let v = match body {
+                    None => Value::Null,
+                    Some(body) => Value::decode(ty, body)?,
                 };
                 Ok(vec![v; n])
             }

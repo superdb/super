@@ -3,15 +3,18 @@
 //! A BSUP file is a sequence of super frames, each a sequence of frames
 //! followed by a super footer.  A frame holds values either in rows (row
 //! frames) or as vectors (column frames).  The [`Reader`] reads both kinds
-//! and the [`Writer`] writes row frames.  See the [BSUP specification].
+//! and the [`Writer`] writes either (see [`WriterOptions::column_frames`]).
+//! See the [BSUP specification].
 //!
 //! [BSUP specification]: https://superdb.org/docs/formats/bsup
 
 mod column;
+mod colwriter;
 mod intcomp;
 mod lz4;
 mod reader;
 mod writer;
+mod zonemap;
 
 pub use reader::{Item, Reader};
 pub use writer::{Writer, WriterOptions};

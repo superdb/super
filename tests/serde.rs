@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use superdb::bsup::{Reader, Writer};
+use superdb::bsup::{Reader, Writer, WriterOptions};
 use superdb::{from_value, to_value, to_value_untyped, type_of, Timestamp, Value};
 
 #[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
@@ -455,4 +455,238 @@ fn generic_name_conflict() {
     // Without static types, the value can still be written.
     let v = to_value_untyped(&two).unwrap();
     assert_eq!(from_value::<Two>(&v).unwrap(), two);
+}
+
+/// Returns the magic of each frame of a BSUP file.
+fn frames(bytes: &[u8]) -> Vec<String> {
+    let mut magics = Vec::new();
+    let mut off = 0;
+    while off < bytes.len() {
+        magics.push(String::from_utf8_lossy(&bytes[off..off + 4]).into_owned());
+        off += u64::from_le_bytes(bytes[off + 6..off + 14].try_into().unwrap()) as usize;
+    }
+    magics
+}
+
+fn columnar() -> WriterOptions {
+    WriterOptions {
+        column_frames: true,
+        ..WriterOptions::default()
+    }
+}
+
+#[test]
+fn column_frames() {
+    // Values of different Rust types in a column frame.
+    let things: Vec<Thing> = (0..50)
+        .map(|i| Thing {
+            name: format!("thing{}", i % 7),
+            color: [Color::Red, Color::Green, Color::Blue][i % 3].clone(),
+            shapes: thing().shapes[..i % 4].to_vec(),
+            at: (i % 3 != 0).then_some(Point {
+                x: i as i64,
+                y: -(i as i64),
+            }),
+            small: (i % 2) as u8,
+            ..thing()
+        })
+        .collect();
+    let tree = Tree {
+        label: "root".into(),
+        kids: vec![
+            Tree {
+                label: "kid".into(),
+                kids: vec![],
+                next: None,
+            },
+            Tree {
+                label: "kid".into(),
+                kids: vec![Tree {
+                    label: "grandkid".into(),
+                    kids: vec![],
+                    next: None,
+                }],
+                next: None,
+            },
+        ],
+        next: Some(Box::new(Tree {
+            label: "next".into(),
+            kids: vec![],
+            next: None,
+        })),
+    };
+    // A value of a type that refers to itself and has no values inside.
+    let leaf = Tree {
+        label: "leaf".into(),
+        kids: vec![],
+        next: None,
+    };
+    let exprs = vec![
+        Expr::Lit(1),
+        Expr::Neg(Box::new(Expr::Neg(Box::new(Expr::Lit(3))))),
+    ];
+    let mut w = Writer::with_options(Vec::new(), columnar());
+    for t in &things[..25] {
+        w.write(t).unwrap();
+    }
+    w.write(&tree).unwrap();
+    for t in &things[25..] {
+        w.write(t).unwrap();
+    }
+    for e in &exprs {
+        w.write(e).unwrap();
+    }
+    let bytes = w.finish().unwrap();
+    assert_eq!(frames(&bytes), ["SUPC", "SUPS"]);
+    let mut r = Reader::new(&bytes[..]);
+    for t in &things[..25] {
+        assert_eq!(&r.read::<Thing>().unwrap().unwrap(), t);
+    }
+    assert_eq!(r.read::<Tree>().unwrap().unwrap(), tree);
+    for t in &things[25..] {
+        assert_eq!(&r.read::<Thing>().unwrap().unwrap(), t);
+    }
+    for e in &exprs {
+        assert_eq!(&r.read::<Expr>().unwrap().unwrap(), e);
+    }
+    assert!(r.next_value().unwrap().is_none());
+    // The fused type is the same as the row frames'.
+    let mut rows = Writer::new(Vec::new());
+    for t in &things {
+        rows.write(t).unwrap();
+    }
+    let mut cols = Writer::with_options(Vec::new(), columnar());
+    for t in &things {
+        cols.write(t).unwrap();
+    }
+    let (rows, cols) = (rows.finish().unwrap(), cols.finish().unwrap());
+    let fused = |bytes: &[u8]| {
+        let mut r = Reader::new(bytes);
+        while r.next_value().unwrap().is_some() {}
+        r.fused_types().to_vec()
+    };
+    assert_eq!(fused(&cols), fused(&rows));
+    // Column frames are smaller.
+    assert!(cols.len() < rows.len(), "{} {}", cols.len(), rows.len());
+    for v in [&leaf, &tree] {
+        let mut w = Writer::with_options(Vec::new(), columnar());
+        w.write(v).unwrap();
+        let bytes = w.finish().unwrap();
+        assert_eq!(&superdb::from_slice::<Tree>(&bytes).unwrap()[0], v);
+    }
+    // Options that are all present, all none, and mixed.
+    for nones in [
+        vec![false; 5],
+        vec![true; 5],
+        vec![true, false, false, true],
+    ] {
+        let opts: Vec<Opts> = nones
+            .iter()
+            .enumerate()
+            .map(|(i, &none)| Opts {
+                a: (!none).then_some(i as i64),
+                b: (!none).then_some(Point { x: 1, y: 2 }),
+                c: (!none).then_some(Some("c".into())),
+                d: (!none).then_some(()),
+                e: vec![None, (!none).then_some(i as u8)],
+            })
+            .collect();
+        let mut w = Writer::with_options(Vec::new(), columnar());
+        for o in &opts {
+            w.write(o).unwrap();
+        }
+        let bytes = w.finish().unwrap();
+        assert_eq!(superdb::from_slice::<Opts>(&bytes).unwrap(), opts);
+    }
+}
+
+#[test]
+fn column_frames_fall_back_to_rows() {
+    use superdb::{Primitive, Type};
+    // int128 values have no vector encoding, so they're written in row
+    // frames, in order with the values in column frames.
+    let big = Value::Reserved(Type::Primitive(Primitive::Int128), vec![7; 16]);
+    let vals = vec![
+        Value::Int64(1),
+        Value::String("a".into()),
+        big.clone(),
+        Value::record([("x", big.clone())]),
+        Value::Int64(2),
+    ];
+    let mut w = Writer::with_options(Vec::new(), columnar());
+    for v in &vals {
+        w.write_value(v).unwrap();
+    }
+    w.write_control(&Value::String("control".into())).unwrap();
+    w.write_value(&Value::Int64(3)).unwrap();
+    let bytes = w.finish().unwrap();
+    // The row frame is in a super frame of its own, between those of the
+    // column frames.
+    assert_eq!(
+        frames(&bytes),
+        ["SUPC", "SUPS", "SUPR", "SUPS", "SUPC", "SUPX", "SUPC", "SUPS"]
+    );
+    let mut r = Reader::new(&bytes[..]);
+    while r.next_value().unwrap().is_some() {}
+    let zone_maps: Vec<bool> = r.zone_maps().iter().map(|z| !z.is_empty()).collect();
+    assert_eq!(zone_maps, [true, false, true]);
+    let got: Vec<Value> = Reader::new(&bytes[..]).collect::<Result<_, _>>().unwrap();
+    let mut want = vals;
+    want.push(Value::Int64(3));
+    assert_eq!(got, want);
+    // Ending a frame that has no values writes nothing.
+    let mut w = Writer::with_options(Vec::new(), columnar());
+    w.end_frame().unwrap();
+    assert!(w.finish().unwrap().is_empty());
+}
+
+#[test]
+fn column_frames_hold_what_row_frames_do() {
+    use superdb::Type;
+    // Row frames hold the elements of a set and the entries of a map in
+    // order without duplicates, and a network without the bits past its
+    // prefix, so column frames do too.  Zeros of each sign are kept apart
+    // though they're equal.
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    let int = Value::Int64;
+    let vals: Vec<Value> = (0..6)
+        .map(|i| {
+            Value::record([
+                (
+                    "set",
+                    Value::Set(Type::INT64, vec![int(3), int(1), int(3), int(2 - i)]),
+                ),
+                (
+                    "map",
+                    Value::Map(
+                        Type::STRING,
+                        Type::INT64,
+                        vec![
+                            (Value::String("b".into()), int(1)),
+                            (Value::String("a".into()), int(2)),
+                            (Value::String("b".into()), int(3)),
+                        ],
+                    ),
+                ),
+                ("net", Value::Net(ip("10.1.2.3"), 16)),
+                ("zero", Value::Float64(if i % 2 == 0 { 0.0 } else { -0.0 })),
+                ("same", Value::Float32(-0.0)),
+            ])
+        })
+        .collect();
+    let read = |opts: WriterOptions| {
+        let mut w = Writer::with_options(Vec::new(), opts);
+        for v in &vals {
+            w.write_value(v).unwrap();
+        }
+        let bytes = w.finish().unwrap();
+        let vals: Vec<Value> = Reader::new(&bytes[..]).collect::<Result<_, _>>().unwrap();
+        // Debug shows the sign of a zero.
+        format!("{vals:?}")
+    };
+    let rows = read(WriterOptions::default());
+    assert_eq!(read(columnar()), rows);
+    assert!(rows.contains("Set(int64, [Int64(1), Int64(2), Int64(3)])"));
+    assert!(rows.contains("Net(10.1.0.0, 16)"));
+    assert!(rows.contains("Float64(-0.0)") && rows.contains("Float64(0.0)"));
 }

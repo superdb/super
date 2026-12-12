@@ -1,5 +1,5 @@
-//! Decoding of the integer segments of column frames, which are compressed
-//! with the codec of github.com/ronanh/intcomp (`CompressUint32`,
+//! Encoding and decoding of the integer segments of column frames, which are
+//! compressed with the codec of github.com/ronanh/intcomp (`CompressUint32`,
 //! `CompressInt64`, and `CompressUint64`): delta bit-packing of blocks of
 //! 128 (32-bit) or 256 (64-bit) integers, with any remainder delta-encoded
 //! as variable-length bytes.
@@ -266,6 +266,189 @@ fn binpack64<'a>(input: &'a [u64], out: &mut Vec<u64>, signed: bool) -> Result<&
     Ok(&input[pos..])
 }
 
+/// Encodes a segment of unsigned 32-bit integers.
+pub(crate) fn compress_uint32s(vals: &[u32]) -> Vec<u8> {
+    let mut out: Vec<u32> = Vec::new();
+    if vals.is_empty() {
+        return Vec::new();
+    }
+    let full = vals.len() / BLOCK32 * BLOCK32;
+    let mut last = 0;
+    if full > 0 {
+        last = pack32(&vals[..full], &mut out);
+    }
+    if full < vals.len() {
+        let rest = &vals[full..];
+        let start = out.len();
+        out.push(rest.len() as u32);
+        out.push(0);
+        let mut bytes = Vec::with_capacity(rest.len() * 2);
+        let mut prev = 0u32;
+        for &v in rest {
+            put_varbyte(&mut bytes, u64::from(v.wrapping_sub(prev)));
+            prev = v;
+        }
+        for chunk in bytes.chunks(4) {
+            // Pad with continuation bytes, which don't end a value.
+            let mut b = [0x80u8; 4];
+            b[..chunk.len()].copy_from_slice(chunk);
+            out.push(u32::from_be_bytes(b));
+        }
+        last = out.len() - start;
+        out[start + 1] = last as u32;
+    }
+    // The length of the last block ends the segment.
+    out.push(last as u32);
+    out.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// Encodes a segment of 64-bit integers, signed (as their bits) or
+/// unsigned.  (The signed codec can also trim the trailing zeros of a
+/// group's deltas, which this encoder doesn't do, so both codecs encode
+/// alike.)
+pub(crate) fn compress_uint64s(vals: &[u64]) -> Vec<u8> {
+    let mut out: Vec<u64> = Vec::new();
+    if vals.is_empty() {
+        return Vec::new();
+    }
+    let full = vals.len() / BLOCK64 * BLOCK64;
+    let mut last = 0;
+    if full > 0 {
+        last = pack64(&vals[..full], &mut out);
+    }
+    if full < vals.len() {
+        let rest = &vals[full..];
+        let start = out.len();
+        out.push(0);
+        let mut bytes = Vec::with_capacity(rest.len() * 2);
+        let mut prev = 0u64;
+        for &v in rest {
+            put_varbyte(&mut bytes, v.wrapping_sub(prev));
+            prev = v;
+        }
+        for chunk in bytes.chunks(8) {
+            let mut b = [0x80u8; 8];
+            b[..chunk.len()].copy_from_slice(chunk);
+            out.push(u64::from_be_bytes(b));
+        }
+        last = out.len() - start;
+        out[start] = rest.len() as u64 | (last as u64) << 32;
+    }
+    out.push(last as u64);
+    out.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// Appends `v` in groups of seven bits, low bits first, where the high bit
+/// of a byte says another byte follows.
+fn put_varbyte(bytes: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        bytes.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    bytes.push(v as u8);
+}
+
+/// Appends a delta bit-packed block of the 32-bit integers `vals`, whose
+/// length is a multiple of the block size, and returns the block's length
+/// in words.
+fn pack32(vals: &[u32], out: &mut Vec<u32>) -> usize {
+    let start = out.len();
+    out.extend_from_slice(&[vals.len() as u32, 0, vals[0]]);
+    let mut prev = vals[0];
+    for block in vals.chunks_exact(BLOCK32) {
+        let at = out.len();
+        out.push(0);
+        let mut header = 0u32;
+        for (g, group) in block.chunks_exact(32).enumerate() {
+            let mut deltas = [0u32; 32];
+            let mut p = prev;
+            let mut negative = false;
+            for (d, &v) in deltas.iter_mut().zip(group) {
+                *d = v.wrapping_sub(p);
+                negative |= (*d as i32) < 0;
+                p = v;
+            }
+            if negative {
+                for d in &mut deltas {
+                    *d = (*d << 1) ^ ((*d as i32) >> 31) as u32;
+                }
+            }
+            let width = 32 - deltas.iter().fold(0, |a, d| a | d).leading_zeros();
+            header |= (u32::from(negative) << 7 | width) << (24 - 8 * g);
+            if width == 32 {
+                // The values are stored as is.
+                out.extend_from_slice(group);
+            } else {
+                let mut acc = 0u64;
+                let mut bits = 0;
+                for &d in &deltas {
+                    acc |= u64::from(d) << bits;
+                    bits += width;
+                    if bits >= 32 {
+                        out.push(acc as u32);
+                        acc >>= 32;
+                        bits -= 32;
+                    }
+                }
+            }
+            prev = group[31];
+        }
+        out[at] = header;
+    }
+    out[start + 1] = (out.len() - start) as u32;
+    out.len() - start
+}
+
+/// Appends a delta bit-packed block of the 64-bit integers `vals`, whose
+/// length is a multiple of the block size, and returns the block's length
+/// in words.
+fn pack64(vals: &[u64], out: &mut Vec<u64>) -> usize {
+    let start = out.len();
+    out.extend_from_slice(&[0, vals[0]]);
+    let mut prev = vals[0];
+    for block in vals.chunks_exact(BLOCK64) {
+        let at = out.len();
+        out.push(0);
+        let mut header = 0u64;
+        for (g, group) in block.chunks_exact(64).enumerate() {
+            let mut deltas = [0u64; 64];
+            let mut p = prev;
+            let mut negative = false;
+            for (d, &v) in deltas.iter_mut().zip(group) {
+                *d = v.wrapping_sub(p);
+                negative |= (*d as i64) < 0;
+                p = v;
+            }
+            if negative {
+                for d in &mut deltas {
+                    *d = (*d << 1) ^ ((*d as i64) >> 63) as u64;
+                }
+            }
+            let width = 64 - deltas.iter().fold(0, |a, d| a | d).leading_zeros();
+            header |= (u64::from(negative) << 7 | u64::from(width)) << (24 - 8 * g);
+            if width == 64 {
+                out.extend_from_slice(group);
+            } else {
+                let mut acc = 0u128;
+                let mut bits = 0;
+                for &d in &deltas {
+                    acc |= u128::from(d) << bits;
+                    bits += width;
+                    if bits >= 64 {
+                        out.push(acc as u64);
+                        acc >>= 64;
+                        bits -= 64;
+                    }
+                }
+            }
+            prev = group[63];
+        }
+        out[at] = header;
+    }
+    out[start] = vals.len() as u64 | ((out.len() - start) as u64) << 32;
+    out.len() - start
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +480,61 @@ mod tests {
             extract(&words, 32, 5, 5),
             ((0xf000_0000u64 >> 25) | (1 << 7)) & 0x1f
         );
+    }
+
+    /// A sequence of pseudorandom numbers.
+    fn random(seed: u64) -> impl FnMut() -> u64 {
+        let mut x = seed | 1;
+        move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        }
+    }
+
+    #[test]
+    fn compress() {
+        // The encodings that CompressUint32 and CompressInt64 make.
+        assert_eq!(
+            compress_uint32s(&[1, 2, 300]),
+            bytes32(&[3, 3, 0x0101_aa02, 3])
+        );
+        assert_eq!(compress_uint32s(&[0, 3]), bytes32(&[2, 3, 0x0003_8080, 3]));
+        let words: Vec<u8> = [0x3_0000_0001u64, u64::MAX, 0xff01_8080_8080_8080, 3]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        assert_eq!(compress_uint64s(&[-1i64 as u64]), words);
+        assert!(compress_uint32s(&[]).is_empty());
+        assert!(compress_uint64s(&[]).is_empty());
+        // Values of each shape and length round trip.
+        let mut next = random(42);
+        for n in [1, 2, 31, 127, 128, 129, 255, 256, 257, 511, 512, 700, 1300] {
+            for shape in 0..7 {
+                let vals: Vec<u64> = (0..n as u64)
+                    .map(|i| match shape {
+                        0 => i,
+                        1 => 7,
+                        2 => next(),
+                        3 => next() % 1000,
+                        4 => u64::MAX - i * 3,
+                        5 => (i * 1000).wrapping_sub(next() % 3),
+                        _ => {
+                            if i % 64 == 5 {
+                                next()
+                            } else {
+                                i
+                            }
+                        }
+                    })
+                    .collect();
+                assert_eq!(uint64s(&compress_uint64s(&vals)).unwrap(), vals);
+                let signed: Vec<i64> = vals.iter().map(|&v| v as i64).collect();
+                assert_eq!(int64s(&compress_uint64s(&vals)).unwrap(), signed);
+                let small: Vec<u32> = vals.iter().map(|&v| v as u32).collect();
+                assert_eq!(uint32s(&compress_uint32s(&small)).unwrap(), small);
+            }
+        }
     }
 }

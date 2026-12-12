@@ -19,3 +19,8 @@ generator) has enough values of varied types to exercise the encodings of
 column frames: bit-packed and variable-byte integer segments, dictionary and
 constant vectors, LZ4-compressed segments, unions, options, and frames whose
 values have more than one type.
+
+`zones.cols.bsup` has the records of the generator alone (no values of
+other types), so the zone maps in its super footer have the bounds of each
+field of the records, which `tests/interop.rs` compares with the zone maps
+that the crate writes for the same values.

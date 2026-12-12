@@ -1,11 +1,13 @@
-//! The BSUP writer, which writes row frames.
+//! The BSUP writer, which writes row frames or column frames.
 
 use std::collections::HashMap;
 use std::io::Write;
 
+use super::colwriter::{encode_column_frame, has_vector_encoding, stats, Column};
+use super::zonemap::ZoneMaps;
 use super::{
-    version_bytes, CONTROL_MAGIC, ROW_HEADER_SIZE, ROW_MAGIC, SUPER_FOOTER_SIZE,
-    SUPER_FOOTER_TRAILER, SUPER_MAGIC,
+    version_bytes, COLUMN_HEADER_SIZE, COLUMN_MAGIC, CONTROL_MAGIC, ROW_HEADER_SIZE, ROW_MAGIC,
+    SUPER_FOOTER_SIZE, SUPER_FOOTER_TRAILER, SUPER_MAGIC,
 };
 use crate::error::{Error, Result};
 use crate::fuser::Fuser;
@@ -28,6 +30,16 @@ pub struct WriterOptions {
     /// super frame ends only when [`Writer::end_super_frame`] or
     /// [`Writer::finish`] is called.
     pub super_frame_frames: Option<usize>,
+    /// Whether values are written in column frames, which hold the values
+    /// of each field together, compressed, instead of in row frames.
+    /// Column frames are usually smaller, and each super footer has their
+    /// zone maps (the least and greatest values of the fields of each
+    /// frame), which let SuperDB skip the frames that can't match a query.
+    /// The values of a frame are held in memory until the frame is written.
+    /// (A value of a type that has no vector encoding yet, like `int128`
+    /// or `decimal`, is written in a row frame, in a super frame apart
+    /// from those of the column frames, with no zone maps.)
+    pub column_frames: bool,
 }
 
 impl Default for WriterOptions {
@@ -36,11 +48,13 @@ impl Default for WriterOptions {
             frame_values: 20_000,
             frame_bytes: 8 * 1024 * 1024,
             super_frame_frames: None,
+            column_frames: false,
         }
     }
 }
 
-/// Writes super-structured values to BSUP row frames.
+/// Writes super-structured values to BSUP row frames or, if
+/// [`WriterOptions::column_frames`] is set, column frames.
 ///
 /// Values are buffered into frames, so [`Writer::finish`] must be called to
 /// write the last frame and the super footer.  (Dropping the writer calls
@@ -62,6 +76,32 @@ pub struct Writer<W: Write> {
     size: u64,
     names: HashMap<String, Type>,
     scratch: Vec<u8>,
+    columns: Columns,
+    /// The zone maps of the column frames of the current super frame.
+    zone_maps: ZoneMaps,
+    /// Set if the current super frame has the row frames of values that
+    /// have no vector encoding (when column frames are written).
+    rows: bool,
+}
+
+/// The values of a column frame as they're gathered.
+#[derive(Default)]
+struct Columns {
+    /// The column of each type of value in the frame, in order of the
+    /// first value of each type.
+    roots: Vec<(Type, Column)>,
+    /// The index in `roots` of each type.
+    index: HashMap<Type, usize>,
+    /// The index in `roots` of the column of each value.
+    tags: Vec<u32>,
+    /// The types of the frame's type values and of its values of super
+    /// types.
+    types: TypeDefsEncoder,
+    /// The size of the values as rows, which bounds the frame.
+    bytes: usize,
+    /// Set if a value was partly gathered when it failed, after which the
+    /// frame can't be written.
+    failed: bool,
 }
 
 impl<W: Write> Writer<W> {
@@ -84,6 +124,9 @@ impl<W: Write> Writer<W> {
             size: 0,
             names: HashMap::new(),
             scratch: Vec::new(),
+            columns: Columns::default(),
+            zone_maps: ZoneMaps::default(),
+            rows: false,
         }
     }
 
@@ -91,19 +134,59 @@ impl<W: Write> Writer<W> {
     pub fn write_value(&mut self, value: &Value) -> Result<()> {
         let ty = value.typ();
         self.check_names(&ty)?;
+        // Encoding the value as a row also checks it.
         self.scratch.clear();
         value.encode_body(&mut self.scratch)?;
-        let id = self.typedefs.lookup(&ty)?;
-        put_uvarint(&mut self.values, u64::from(id));
-        put_uvarint(&mut self.values, self.scratch.len() as u64);
-        self.values.extend_from_slice(&self.scratch);
+        if self.opts.column_frames && self.gather(value, &ty)? {
+            self.columns.bytes += self.scratch.len();
+        } else {
+            let id = self.typedefs.lookup(&ty)?;
+            put_uvarint(&mut self.values, u64::from(id));
+            put_uvarint(&mut self.values, self.scratch.len() as u64);
+            self.values.extend_from_slice(&self.scratch);
+        }
         self.frame_fuser.fuse(&ty);
         self.super_fuser.fuse(&ty);
         self.count += 1;
-        if self.count >= self.opts.frame_values || self.values.len() >= self.opts.frame_bytes {
+        if self.count >= self.opts.frame_values
+            || self.values.len() + self.columns.bytes >= self.opts.frame_bytes
+        {
             self.end_frame()?;
         }
         Ok(())
+    }
+
+    /// Adds `value` to the columns of the current frame.  It returns false
+    /// if the type of the value has no vector encoding, in which case the
+    /// value is to be written as a row.
+    fn gather(&mut self, value: &Value, ty: &Type) -> Result<bool> {
+        if self.columns.failed {
+            return Err(Error::msg("BSUP writer failed in a column frame"));
+        }
+        let slot = self.columns.index.get(ty).copied();
+        let rows = slot.is_none() && !has_vector_encoding(ty);
+        // The row frames of values with no vector encoding are in super
+        // frames of their own, in order with the rest, so that the zone
+        // maps of a super frame cover every frame of values in it.
+        if rows != self.rows && (self.count > 0 || self.size > 0) {
+            self.end_super_frame()?;
+        }
+        self.rows = rows;
+        if rows {
+            return Ok(false);
+        }
+        let c = &mut self.columns;
+        let slot = slot.unwrap_or_else(|| {
+            c.roots.push((ty.clone(), Column::new(ty)));
+            c.index.insert(ty.clone(), c.roots.len() - 1);
+            c.roots.len() - 1
+        });
+        if let Err(err) = c.roots[slot].1.append(value, &mut c.types) {
+            c.failed = true;
+            return Err(err);
+        }
+        c.tags.push(slot as u32);
+        Ok(true)
     }
 
     /// Writes a Rust value with the static type of `T` (see
@@ -141,6 +224,9 @@ impl<W: Write> Writer<W> {
 
     /// Ends the current frame, writing it if it has any values.
     pub fn end_frame(&mut self) -> Result<()> {
+        if !self.columns.tags.is_empty() {
+            return self.end_column_frame();
+        }
         if self.values.is_empty() {
             return Ok(());
         }
@@ -155,6 +241,39 @@ impl<W: Write> Writer<W> {
         self.values = values;
         self.values.clear();
         self.typedefs.reset();
+        self.frame_done()
+    }
+
+    /// Writes the values gathered in columns as a column frame.
+    fn end_column_frame(&mut self) -> Result<()> {
+        let columns = std::mem::take(&mut self.columns);
+        if columns.failed {
+            self.columns.failed = true;
+            return Err(Error::msg("BSUP writer failed in a column frame"));
+        }
+        let fused = self
+            .frame_fuser
+            .fused_type()
+            .expect("a frame with values has a fused type");
+        for (ty, col) in &columns.roots {
+            let zone_maps = &mut self.zone_maps;
+            stats(col, ty, &mut Vec::new(), &mut |path, min, max| {
+                zone_maps.collect(path, min, max)
+            });
+        }
+        let frame = column_frame(columns.roots, &columns.tags, columns.types, &fused)?;
+        let w = self
+            .w
+            .as_mut()
+            .ok_or_else(|| Error::msg("BSUP writer is finished"))?;
+        w.write_all(&frame)?;
+        self.zone_maps.end_frame(self.size);
+        self.size += frame.len() as u64;
+        self.frame_done()
+    }
+
+    /// Starts the next frame after a frame is written.
+    fn frame_done(&mut self) -> Result<()> {
         self.frame_fuser = Fuser::new();
         self.count = 0;
         self.frames += 1;
@@ -202,16 +321,18 @@ impl<W: Write> Writer<W> {
             Some(t) => encode_type_value(&t)?,
             None => Vec::new(),
         };
-        let footer_size = (SUPER_FOOTER_SIZE + fused.len() + SUPER_FOOTER_TRAILER) as u64;
+        let zone_maps = self.encode_zone_maps()?;
+        let footer_size =
+            (SUPER_FOOTER_SIZE + fused.len() + zone_maps.len() + SUPER_FOOTER_TRAILER) as u64;
         let mut footer = Vec::with_capacity(footer_size as usize);
         footer.extend_from_slice(SUPER_MAGIC);
         footer.extend_from_slice(&version_bytes());
         footer.extend_from_slice(&footer_size.to_le_bytes());
         footer.extend_from_slice(&(fused.len() as u64).to_le_bytes());
-        // A super frame of row frames has no zone maps.
-        footer.extend_from_slice(&0u64.to_le_bytes());
+        footer.extend_from_slice(&(zone_maps.len() as u64).to_le_bytes());
         footer.extend_from_slice(&self.size.to_le_bytes());
         footer.extend_from_slice(&fused);
+        footer.extend_from_slice(&zone_maps);
         footer.extend_from_slice(&footer_size.to_le_bytes());
         let w = self
             .w
@@ -222,6 +343,24 @@ impl<W: Write> Writer<W> {
         self.frames = 0;
         self.super_fuser = Fuser::new();
         Ok(())
+    }
+
+    /// Returns the zone maps section of the super footer: a column frame
+    /// of the zone map of each column frame of the super frame, which is
+    /// empty if there are none.
+    fn encode_zone_maps(&mut self) -> Result<Vec<u8>> {
+        let Some(vals) = std::mem::take(&mut self.zone_maps).build() else {
+            return Ok(Vec::new());
+        };
+        // The zone maps all have one type, which is the frame's fused
+        // type.
+        let ty = vals[0].typ();
+        let mut col = Column::new(&ty);
+        let mut types = TypeDefsEncoder::new();
+        for v in &vals {
+            col.append(v, &mut types)?;
+        }
+        column_frame(vec![(ty.clone(), col)], &[], types, &ty)
     }
 
     /// Ends the super frame, flushes the underlying writer, and returns it.
@@ -241,6 +380,40 @@ impl<W: Write> Writer<W> {
         let mut seen = Vec::new();
         check_names(ty, &mut self.names, &mut seen)
     }
+}
+
+/// Returns a column frame of the values in `roots` (see
+/// [`encode_column_frame`]), where `types` has the types of the type values
+/// in the columns and `fused` is the fused type of the values.
+fn column_frame(
+    roots: Vec<(Type, Column)>,
+    tags: &[u32],
+    mut types: TypeDefsEncoder,
+    fused: &Type,
+) -> Result<Vec<u8>> {
+    // The fused type is in the table of the types of type values.
+    let fused = types.lookup(fused)?;
+    let frame = encode_column_frame(roots, tags)?;
+    let type_values = types.encode();
+    let sections = [
+        &frame.vector_typedefs,
+        &frame.locators,
+        &type_values,
+        &frame.data,
+    ];
+    let size = COLUMN_HEADER_SIZE + sections.iter().map(|s| s.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(COLUMN_MAGIC);
+    out.extend_from_slice(&version_bytes());
+    out.extend_from_slice(&(size as u64).to_le_bytes());
+    out.extend_from_slice(&fused.to_le_bytes());
+    out.extend_from_slice(&(frame.vector_typedefs.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(frame.locators.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(type_values.len() as u64).to_le_bytes());
+    for s in sections {
+        out.extend_from_slice(s);
+    }
+    Ok(out)
 }
 
 fn check_names(ty: &Type, names: &mut HashMap<String, Type>, seen: &mut Vec<String>) -> Result<()> {
