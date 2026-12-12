@@ -97,7 +97,7 @@ impl Const {
 
     /// Like [`Const::from_value`] for a `superdb` value.
     pub fn from_super_value(sctx: &Context, v: &superdb::Value, length: u32) -> Const {
-        Const::from_value(sctx, &v.typ(), &crate::types::encode_value(v), length)
+        Const::from_value(sctx, &v.typ(sctx), &crate::types::encode_value(v), length)
     }
 
     pub(crate) fn serialize(&self, b: &mut Builder, slot: u32) {

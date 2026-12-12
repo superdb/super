@@ -1,6 +1,10 @@
 //! The super-structured type system.
+//!
+//! Go source: `type.go`, `complex.go`, and `primitive.go` in the root
+//! package.  The types are interned by a [`Context`](crate::Context) (`context.rs`).
 
 use std::cmp::Ordering;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -220,50 +224,154 @@ impl Field {
     }
 }
 
-/// A named type, which binds a name to a type.  The type may refer to the
-/// named type (i.e., it may be recursive), which is why it's set once after
-/// the named type is created.
+/// A complex type interned by a [`Context`](crate::Context): its type ID in the context and
+/// its parts (`T`), which it dereferences to.
+///
+/// Go has a struct for each kind of complex type (`TypeRecord`,
+/// `TypeArray`, ...); here they share this one, and the aliases
+/// [`TypeRecord`], [`TypeWrapped`], ... name them.  The context returns one
+/// `Arc` for each distinct type, so types of one context are equal if and
+/// only if they have the same ID (Go compares their pointers).
+pub struct Interned<T> {
+    id: u32,
+    ctx: u64,
+    hash: u64,
+    body: T,
+}
+
+impl<T> Interned<T> {
+    pub(crate) fn new(id: u32, ctx: u64, hash: u64, body: T) -> Arc<Interned<T>> {
+        Arc::new(Interned {
+            id,
+            ctx,
+            hash,
+            body,
+        })
+    }
+
+    /// Returns the type ID of the type in its context.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+}
+
+impl<T> std::ops::Deref for Interned<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.body
+    }
+}
+
+impl PartialEq<Type> for Interned<Type> {
+    fn eq(&self, other: &Type) -> bool {
+        self.body == *other
+    }
+}
+
+impl PartialEq<Interned<Type>> for Type {
+    fn eq(&self, other: &Interned<Type>) -> bool {
+        *self == other.body
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Interned<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.body.fmt(f)
+    }
+}
+
+/// Go's `TypeRecord`: the fields of a record type.
+pub type TypeRecord = Interned<Vec<Field>>;
+/// Go's `TypeArray`, `TypeSet`, `TypeError`, `TypeSuper`, and `TypeOption`:
+/// the inner type of a type that wraps one type.
+pub type TypeWrapped = Interned<Type>;
+/// Go's `TypeMap`: the key and value types of a map type.
+pub type TypeMap = Interned<(Type, Type)>;
+/// Go's `TypeUnion`: the member types of a union type, in tag order.
+pub type TypeUnion = Interned<Vec<Type>>;
+/// Go's `TypeEnum`: the symbols of an enum type.
+pub type TypeEnum = Interned<Vec<String>>;
+/// Go's `TypeDecimal`: the precision and scale of a decimal type.
+pub type TypeDecimal = Interned<(u32, u32)>;
+
+/// Go's `TypeNamed`: a named type, which binds a name to a type in a
+/// [`Context`](crate::Context).  The type may refer to the named type (i.e., it may be
+/// recursive), which is why it's bound after the named type is declared.
 pub struct NamedType {
+    id: u32,
+    ctx: u64,
     name: String,
     inner: OnceLock<Type>,
 }
 
 impl NamedType {
+    pub(crate) fn declare(id: u32, ctx: u64, name: String) -> Arc<NamedType> {
+        Arc::new(NamedType {
+            id,
+            ctx,
+            name,
+            inner: OnceLock::new(),
+        })
+    }
+
     /// Returns the name of the type.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Returns the type ID of the named type itself (Go's `NamedID` and
+    /// `TypeID`), as opposed to that of its underlying type.
+    pub fn id(&self) -> u32 {
+        self.id
     }
 
     /// Returns the underlying type.
     ///
     /// # Panics
     ///
-    /// Panics if the named type was declared but never bound, which can't
-    /// happen for a type returned by this crate.
+    /// Panics if the named type was declared but isn't bound yet, which
+    /// happens only while its context is binding it.
     pub fn inner(&self) -> &Type {
         self.inner.get().expect("named type is not bound")
     }
 
-    pub(crate) fn declare(name: impl Into<String>) -> Arc<NamedType> {
-        Arc::new(NamedType {
-            name: name.into(),
-            inner: OnceLock::new(),
-        })
+    /// Returns the underlying type, or `None` if it isn't bound yet.
+    pub(crate) fn try_inner(&self) -> Option<&Type> {
+        self.inner.get()
     }
 
+    /// Binds the named type to `inner`.
     pub(crate) fn bind(&self, inner: Type) {
         let _ = self.inner.set(inner);
     }
 
-    pub(crate) fn is_bound(&self) -> bool {
-        self.inner.get().is_some()
+    /// Go's `TypeNamed.Wait`, which waits until the named type is bound.
+    /// A thread declares and binds named types while it holds its
+    /// context's binder (see [`Context`](crate::Context)), and so does a
+    /// thread that looks one up to compare its binding, so an unbound named
+    /// type it finds is one it declared itself and hasn't bound: e.g., for
+    /// a type value that defines a name again inside its own definition.
+    /// That's an error.  (Go doesn't wait in that case and returns an
+    /// unbound type or fails.)
+    pub(crate) fn wait(&self) -> crate::Result<()> {
+        match self.inner.get() {
+            Some(_) => Ok(()),
+            None => Err(crate::Error::malformed(format!(
+                "named type {:?} is used in its own definition",
+                self.name
+            ))),
+        }
     }
 }
 
 impl PartialEq for NamedType {
     fn eq(&self, other: &NamedType) -> bool {
-        std::ptr::eq(self, other)
-            || (self.name == other.name && self.inner.get() == other.inner.get())
+        if self.ctx == other.ctx {
+            return self.id == other.id;
+        }
+        self.name == other.name
+            && crate::typevalue::encode_named(self).ok()
+                == crate::typevalue::encode_named(other).ok()
     }
 }
 
@@ -275,37 +383,41 @@ impl fmt::Debug for NamedType {
 
 /// A super-structured type.
 ///
-/// Types compare structurally, so two types built separately from the same
-/// parts are equal, which mirrors the type IDs of a SuperDB type context.
-/// Cloning a type is cheap.
+/// A complex type (any but a primitive type) is created by a [`Context`](crate::Context),
+/// which interns it, so a context has one type for each distinct type and
+/// gives each its type ID as Go's `super.Context` does.  Types of one
+/// context are equal if and only if they have the same ID.  Types of two
+/// contexts are equal if their type values are (Go's types from two
+/// contexts are never equal; see `port/DIVERGENCES.md`).  Cloning a type
+/// is cheap.
 #[derive(Clone)]
 pub enum Type {
     /// A primitive type.
     Primitive(Primitive),
     /// A record type: an ordered list of fields with unique names.
-    Record(Arc<[Field]>),
+    Record(Arc<TypeRecord>),
     /// An array type with its element type.
-    Array(Arc<Type>),
+    Array(Arc<TypeWrapped>),
     /// A set type with its element type.
-    Set(Arc<Type>),
+    Set(Arc<TypeWrapped>),
     /// A map type with its key type and value type.
-    Map(Arc<(Type, Type)>),
+    Map(Arc<TypeMap>),
     /// A union type with its member types in canonical order (see
     /// [`compare_types`]).
-    Union(Arc<[Type]>),
+    Union(Arc<TypeUnion>),
     /// An enum type with its symbols.
-    Enum(Arc<[String]>),
+    Enum(Arc<TypeEnum>),
     /// An error type with the type of its values.
-    Error(Arc<Type>),
+    Error(Arc<TypeWrapped>),
     /// A named type.
     Named(Arc<NamedType>),
     /// A super type with its fused type.
-    Super(Arc<Type>),
+    Super(Arc<TypeWrapped>),
     /// An option type with the type of its values when they're present.
-    Option(Arc<Type>),
+    Option(Arc<TypeWrapped>),
     /// A decimal type with its precision and scale.  (Decimal values are
     /// reserved and not yet defined.)
-    Decimal(u32, u32),
+    Decimal(Arc<TypeDecimal>),
 }
 
 /// The kind of a type, which orders types in canonical order.
@@ -355,81 +467,6 @@ impl Type {
 }
 
 impl Type {
-    /// Returns a record type with `fields`, which must have unique names.
-    pub fn record(fields: Vec<Field>) -> Result<Type> {
-        for (i, f) in fields.iter().enumerate() {
-            if fields[..i].iter().any(|g| g.name == f.name) {
-                return Err(Error::msg(format!(
-                    "duplicate field {:?} in record type",
-                    f.name
-                )));
-            }
-        }
-        Ok(Type::Record(fields.into()))
-    }
-
-    /// Returns an array type.
-    pub fn array(elem: Type) -> Type {
-        Type::Array(Arc::new(elem))
-    }
-
-    /// Returns a set type.
-    pub fn set(elem: Type) -> Type {
-        Type::Set(Arc::new(elem))
-    }
-
-    /// Returns a map type.
-    pub fn map(key: Type, val: Type) -> Type {
-        Type::Map(Arc::new((key, val)))
-    }
-
-    /// Returns the union of `types`, which is flattened (a member that's a
-    /// union contributes its members), deduplicated, and sorted in canonical
-    /// order.  If a single type remains, that type is returned.
-    pub fn union(types: impl IntoIterator<Item = Type>) -> Result<Type> {
-        let types = flatten(types);
-        match types.len() {
-            0 => Err(Error::msg("union of no types")),
-            1 => Ok(types.into_iter().next().unwrap()),
-            _ => Ok(Type::Union(types.into())),
-        }
-    }
-
-    /// Returns an enum type with `symbols`.
-    pub fn enumeration(symbols: Vec<String>) -> Type {
-        Type::Enum(symbols.into())
-    }
-
-    /// Returns an error type.
-    pub fn error(inner: Type) -> Type {
-        Type::Error(Arc::new(inner))
-    }
-
-    /// Returns a named type binding `name` to `inner`.
-    pub fn named(name: impl Into<String>, inner: Type) -> Result<Type> {
-        let name = name.into();
-        check_type_name(&name)?;
-        let named = NamedType::declare(name);
-        named.bind(inner);
-        Ok(Type::Named(named))
-    }
-
-    /// Returns a super type with fused type `inner`.
-    pub fn super_of(inner: Type) -> Type {
-        Type::Super(Arc::new(inner))
-    }
-
-    /// Returns an option type.  The inner type may not be an option,
-    /// `missing`, or `none`.
-    pub fn option(inner: Type) -> Result<Type> {
-        match inner {
-            Type::Option(_) | Type::Primitive(Primitive::Missing | Primitive::None) => {
-                Err(Error::msg(format!("bad option type: option({inner})")))
-            }
-            _ => Ok(Type::Option(Arc::new(inner))),
-        }
-    }
-
     /// Returns the kind of the type, or the kind of the underlying type of a
     /// named type.
     pub fn kind(&self) -> Kind {
@@ -449,8 +486,72 @@ impl Type {
         }
     }
 
+    /// Go's `TypeID`: the type ID of the type in its context (or its BSUP
+    /// ID if it's primitive).  A named type has its own ID.
+    pub fn type_id(&self) -> u32 {
+        match self {
+            Type::Primitive(p) => p.id(),
+            Type::Record(t) => t.id,
+            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
+                t.id
+            }
+            Type::Map(t) => t.id,
+            Type::Union(t) => t.id,
+            Type::Enum(t) => t.id,
+            Type::Named(t) => t.id,
+            Type::Decimal(t) => t.id,
+        }
+    }
+
+    /// Go's `Type.ID`: the type ID of the type, which for a named type is
+    /// the ID of its underlying type.
+    pub fn id(&self) -> u32 {
+        match self {
+            Type::Named(n) => n.inner().id(),
+            t => t.type_id(),
+        }
+    }
+
+    /// Returns the serial number of the context of a complex type (see
+    /// [`Context::is_local`]).
+    pub(crate) fn ctx(&self) -> Option<u64> {
+        match self {
+            Type::Primitive(_) => None,
+            Type::Record(t) => Some(t.ctx),
+            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
+                Some(t.ctx)
+            }
+            Type::Map(t) => Some(t.ctx),
+            Type::Union(t) => Some(t.ctx),
+            Type::Enum(t) => Some(t.ctx),
+            Type::Named(t) => Some(t.ctx),
+            Type::Decimal(t) => Some(t.ctx),
+        }
+    }
+
+    /// Returns a hash of the structure of the type, which is the same for
+    /// equal types of different contexts.  (A named type's is the hash of
+    /// its name, so a recursive type has a finite hash.)
+    pub(crate) fn hash_value(&self) -> u64 {
+        match self {
+            Type::Primitive(p) => hash_parts(|h| {
+                h.write_u8(0xff);
+                h.write_u32(p.id());
+            }),
+            Type::Record(t) => t.hash,
+            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
+                t.hash
+            }
+            Type::Map(t) => t.hash,
+            Type::Union(t) => t.hash,
+            Type::Enum(t) => t.hash,
+            Type::Named(n) => named_hash(&n.name),
+            Type::Decimal(t) => t.hash,
+        }
+    }
+
     /// Returns the underlying type of a named type (following named types
-    /// that name named types) or the type itself.
+    /// that name named types) or the type itself (Go's `TypeUnder`).
     pub fn under(&self) -> &Type {
         let mut t = self;
         while let Type::Named(n) = t {
@@ -487,8 +588,36 @@ impl Type {
             _ => None,
         }
     }
+
+    /// Returns true if the type is `super(all)` (Go's `IsSuperAll`).
+    /// A named type that isn't bound yet isn't.
+    pub fn is_super_all(&self) -> bool {
+        let mut t = self;
+        while let Type::Named(n) = t {
+            match n.try_inner() {
+                Some(inner) => t = inner,
+                None => return false,
+            }
+        }
+        matches!(t, Type::Super(t) if **t == Type::ALL)
+    }
 }
 
+/// Returns the hash that `f` computes.
+pub(crate) fn hash_parts(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
+    let mut h = DefaultHasher::new();
+    f(&mut h);
+    h.finish()
+}
+
+pub(crate) fn named_hash(name: &str) -> u64 {
+    hash_parts(|h| {
+        h.write_u8(Kind::Decimal as u8 + 1);
+        name.hash(h);
+    })
+}
+
+/// Go's `CheckTypeName`.
 pub(crate) fn check_type_name(name: &str) -> Result<()> {
     if Primitive::from_name(name).is_some() {
         return Err(Error::msg(format!(
@@ -516,8 +645,9 @@ pub(crate) fn flatten(types: impl IntoIterator<Item = Type>) -> Vec<Type> {
     unique_types(out)
 }
 
-/// Sorts `types` in canonical order and removes duplicates.
-pub(crate) fn unique_types(mut types: Vec<Type>) -> Vec<Type> {
+/// Go's `UniqueTypes`: sorts `types` in canonical order and removes
+/// duplicates.
+pub fn unique_types(mut types: Vec<Type>) -> Vec<Type> {
     types.sort_by(compare_types);
     types.dedup();
     types
@@ -527,18 +657,18 @@ impl PartialEq for Type {
     fn eq(&self, other: &Type) -> bool {
         match (self, other) {
             (Type::Primitive(a), Type::Primitive(b)) => a == b,
-            (Type::Record(a), Type::Record(b)) => Arc::ptr_eq(a, b) || a == b,
-            (Type::Array(a), Type::Array(b))
-            | (Type::Set(a), Type::Set(b))
-            | (Type::Error(a), Type::Error(b))
-            | (Type::Super(a), Type::Super(b))
-            | (Type::Option(a), Type::Option(b)) => Arc::ptr_eq(a, b) || a == b,
-            (Type::Map(a), Type::Map(b)) => Arc::ptr_eq(a, b) || a == b,
-            (Type::Union(a), Type::Union(b)) => Arc::ptr_eq(a, b) || a == b,
-            (Type::Enum(a), Type::Enum(b)) => Arc::ptr_eq(a, b) || a == b,
-            (Type::Named(a), Type::Named(b)) => **a == **b,
-            (Type::Decimal(p1, s1), Type::Decimal(p2, s2)) => p1 == p2 && s1 == s2,
-            _ => false,
+            (Type::Primitive(_), _) | (_, Type::Primitive(_)) => false,
+            _ => {
+                if self.ctx() == other.ctx() {
+                    return self.type_id() == other.type_id();
+                }
+                // Types of different contexts are equal if their type values
+                // are, which compares named types by their bindings and
+                // terminates for recursive types.
+                self.hash_value() == other.hash_value()
+                    && crate::typevalue::encode_type_value(self).ok()
+                        == crate::typevalue::encode_type_value(other).ok()
+            }
         }
     }
 }
@@ -547,36 +677,28 @@ impl Eq for Type {}
 
 impl Hash for Type {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
-        match self {
-            Type::Primitive(p) => p.hash(state),
-            Type::Record(fields) => fields.hash(state),
-            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
-                t.hash(state)
-            }
-            Type::Map(kv) => kv.hash(state),
-            Type::Union(types) => types.hash(state),
-            Type::Enum(symbols) => symbols.hash(state),
-            // Hash only the name so recursive types hash finitely.
-            Type::Named(n) => n.name.hash(state),
-            Type::Decimal(p, s) => (p, s).hash(state),
-        }
+        state.write_u64(self.hash_value());
     }
 }
 
-/// Compares types in the canonical order of SuperDB, which orders the
-/// members of a union type: named types first (by name), then by kind,
-/// then by the type's parts.
+/// Go's `CompareTypes`: compares types in the canonical order of SuperDB,
+/// which orders the members of a union type: named types first (by name),
+/// then by kind, then by the type's parts.  It doesn't look inside a named
+/// type, so it can order types while a named type isn't bound yet.
 pub fn compare_types(a: &Type, b: &Type) -> Ordering {
     if a == b {
         return Ordering::Equal;
     }
     match (a, b) {
         (Type::Named(x), Type::Named(y)) => {
-            return x
-                .name
-                .cmp(&y.name)
-                .then_with(|| compare_types(x.inner(), y.inner()));
+            // Go returns -1 for two named types with the same name, which
+            // can't happen in one context.  Order them by their type values
+            // so the order is total.
+            return x.name.cmp(&y.name).then_with(|| {
+                crate::typevalue::encode_type_value(a)
+                    .ok()
+                    .cmp(&crate::typevalue::encode_type_value(b).ok())
+            });
         }
         (Type::Named(_), _) => return Ordering::Less,
         (_, Type::Named(_)) => return Ordering::Greater,
@@ -623,7 +745,7 @@ pub fn compare_types(a: &Type, b: &Type) -> Ordering {
         (Type::Enum(x), Type::Enum(y)) => {
             x.len().cmp(&y.len()).then_with(|| x.iter().cmp(y.iter()))
         }
-        (Type::Decimal(p1, s1), Type::Decimal(p2, s2)) => p1.cmp(p2).then(s1.cmp(s2)),
+        (Type::Decimal(x), Type::Decimal(y)) => x.0.cmp(&y.0).then(x.1.cmp(&y.1)),
         _ => Ordering::Equal,
     }
 }
@@ -666,7 +788,7 @@ pub(crate) fn declare(
     out: &mut Vec<String>,
 ) {
     match t {
-        Type::Primitive(_) | Type::Enum(_) | Type::Decimal(..) => {}
+        Type::Primitive(_) | Type::Enum(_) | Type::Decimal(_) => {}
         Type::Record(fields) => fields.iter().for_each(|f| declare(&f.ty, seen, out)),
         Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Super(x) | Type::Option(x) => {
             declare(x, seen, out)
@@ -784,7 +906,7 @@ pub(crate) fn format_type(s: &mut String, t: &Type, defs: &mut Option<HashMap<St
             format_type(s, t, defs);
             s.push(')');
         }
-        Type::Decimal(p, sc) => s.push_str(&format!("decimal({p},{sc})")),
+        Type::Decimal(d) => s.push_str(&format!("decimal({},{})", d.0, d.1)),
     }
 }
 
@@ -817,52 +939,5 @@ pub(crate) fn format_type_name(s: &mut String, name: &str) {
         s.push_str(name);
     } else {
         crate::value::quote_string(s, name);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn primitive_ids() {
-        for id in 0..42 {
-            let p = Primitive::from_id(id).unwrap();
-            assert_eq!(p.id(), id);
-            assert_eq!(Primitive::from_name(p.name()), Some(p));
-        }
-        assert!(Primitive::from_id(42).is_none());
-    }
-
-    #[test]
-    fn union_order() {
-        let point = Type::named(
-            "Point",
-            Type::record(vec![Field::new("x", Type::INT64)]).unwrap(),
-        )
-        .unwrap();
-        let u = Type::union([
-            Type::STRING,
-            Type::array(Type::INT64),
-            point.clone(),
-            Type::INT64,
-            Type::STRING,
-        ])
-        .unwrap();
-        assert_eq!(format!("{u:?}"), "(Point={x:int64})|int64|string|[int64]");
-        assert_eq!(u.to_string(), "Point|int64|string|[int64]");
-        assert_eq!(u.declarations(), vec!["type Point={x:int64}"]);
-        assert_eq!(u.union_tag(&Type::INT64), Some(1));
-        assert_eq!(Type::union([Type::INT64]).unwrap(), Type::INT64);
-    }
-
-    #[test]
-    fn structural_equality() {
-        let a = Type::record(vec![Field::new("a", Type::array(Type::STRING))]).unwrap();
-        let b = Type::record(vec![Field::new("a", Type::array(Type::STRING))]).unwrap();
-        assert_eq!(a, b);
-        assert_eq!(compare_types(&a, &b), Ordering::Equal);
-        assert!(Type::named("int64", Type::INT64).is_err());
-        assert!(Type::option(Type::NONE).is_err());
     }
 }

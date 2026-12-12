@@ -15,9 +15,16 @@
 //! implement [`Marshal`] (via the `node!` macros in [`crate::ast`]) and are
 //! read back with serde.
 
-use std::sync::Arc;
+use std::sync::OnceLock;
 
-use superdb::{Field, Type, Value};
+use superdb::{Context, Field, Type, Value};
+
+/// The context of the types of marshaled values.  (The AST's types are a
+/// small fixed set, so one context holds them all.)
+fn ctx() -> &'static Context {
+    static CTX: OnceLock<Context> = OnceLock::new();
+    CTX.get_or_init(Context::new)
+}
 
 /// A Rust type that converts to a super-structured value as Go's
 /// `super.Marshal` converts the Go type it ports.
@@ -89,7 +96,7 @@ impl<T: Marshal> Marshal for Option<T> {
 impl<T: Marshal> Marshal for Vec<T> {
     fn marshal(&self) -> Value {
         let vals: Vec<Value> = self.iter().map(Marshal::marshal).collect();
-        let types: Vec<Type> = vals.iter().map(Value::typ).collect();
+        let types: Vec<Type> = vals.iter().map(|v| v.typ(ctx())).collect();
         let mut unique = types.clone();
         unique.sort_by(superdb::compare_types);
         unique.dedup();
@@ -97,7 +104,7 @@ impl<T: Marshal> Marshal for Vec<T> {
             0 => Value::Array(T::static_type(), vals),
             1 => Value::Array(unique.pop().unwrap(), vals),
             _ => {
-                let union = Type::Union(unique.into());
+                let union = ctx().must_lookup_type_union(&unique);
                 let vals = vals
                     .into_iter()
                     .map(|v| Value::Union(union.clone(), Box::new(v)))
@@ -107,18 +114,18 @@ impl<T: Marshal> Marshal for Vec<T> {
         }
     }
     fn static_type() -> Type {
-        Type::array(T::static_type())
+        ctx().lookup_type_array(&T::static_type())
     }
 }
 
 /// Returns a record type with `fields` (used by the `node!` macros).
 #[doc(hidden)]
 pub fn record_type(fields: Vec<(&'static str, Type)>) -> Type {
-    Type::Record(
+    ctx().must_lookup_type_record(
         fields
             .into_iter()
             .map(|(name, ty)| Field::new(name, ty))
-            .collect::<Arc<[Field]>>(),
+            .collect(),
     )
 }
 
@@ -185,7 +192,7 @@ mod tests {
         ];
         let v = seq.marshal();
         assert_eq!(
-            v.typ().to_string(),
+            v.typ(&superdb::Context::new()).to_string(),
             "[{kind:string,loc:{first:int64,last:int64}}|{kind:string,name:{name:string,loc:{first:int64,last:int64}},loc:{first:int64,last:int64}}|{kind:string,exprs:[{expr:null,order:{name:string,loc:{first:int64,last:int64}},nulls:{name:string,loc:{first:int64,last:int64}},loc:{first:int64,last:int64}}],reverse:bool,loc:{first:int64,last:int64}}]"
         );
         assert_eq!(crate::ast::unmarshal(&v).unwrap(), seq);

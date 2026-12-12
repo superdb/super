@@ -375,7 +375,7 @@ pub fn from_values(sctx: &crate::types::Context, values: &[superdb::Value]) -> O
     }
     let mut b = DynamicValueBuilder::new();
     for v in values {
-        b.write_value(v);
+        b.write_value(sctx, v);
     }
     Some(b.build(sctx))
 }

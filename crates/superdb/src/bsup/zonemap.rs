@@ -30,6 +30,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use crate::context::Context;
 use crate::types::{compare_types, Type};
 use crate::value::Value;
 
@@ -54,6 +55,8 @@ struct PathBounds {
 /// Builds the zone maps of a super frame.
 #[derive(Default)]
 pub(crate) struct ZoneMaps {
+    /// The context of the types of the zone maps.
+    sctx: Context,
     /// The offset of each frame.
     offsets: Vec<u64>,
     /// The bounds of the current frame.
@@ -63,6 +66,14 @@ pub(crate) struct ZoneMaps {
 }
 
 impl ZoneMaps {
+    /// Returns zone maps whose types are in `sctx`.
+    pub(crate) fn new(sctx: &Context) -> ZoneMaps {
+        ZoneMaps {
+            sctx: sctx.clone(),
+            ..ZoneMaps::default()
+        }
+    }
+
     /// Widens the bounds at `path` in the current frame to include `min`
     /// and `max`.
     pub(crate) fn collect(&mut self, path: &[String], min: Value, max: Value) {
@@ -80,10 +91,10 @@ impl ZoneMaps {
         match &mut node.bounds {
             None => node.bounds = Some((min, max)),
             Some((lo, hi)) => {
-                if compare_values(&min, lo) == Ordering::Less {
+                if compare_values(&self.sctx, &min, lo) == Ordering::Less {
                     *lo = min;
                 }
-                if compare_values(&max, hi) == Ordering::Greater {
+                if compare_values(&self.sctx, &max, hi) == Ordering::Greater {
                     *hi = max;
                 }
             }
@@ -140,8 +151,8 @@ impl ZoneMaps {
                     continue;
                 }
             }
-            let mins = column(&bounds.frames, bounds.mins, n);
-            let maxs = column(&bounds.frames, bounds.maxs, n);
+            let mins = column(&self.sctx, &bounds.frames, bounds.mins, n);
+            let maxs = column(&self.sctx, &bounds.frames, bounds.maxs, n);
             kept.push((path, mins, maxs));
         }
         let mut out = Vec::with_capacity(n);
@@ -173,10 +184,10 @@ impl ZoneMaps {
 /// `vals` of the frames `frames` that have them.  The values have one
 /// type: that of the bounds, or a union of their types, with `missing` for
 /// the frames that have none.
-fn column(frames: &[usize], vals: Vec<Value>, n: usize) -> Vec<Value> {
+fn column(sctx: &Context, frames: &[usize], vals: Vec<Value>, n: usize) -> Vec<Value> {
     let mut types: Vec<Type> = Vec::new();
     for v in &vals {
-        let ty = v.typ();
+        let ty = v.typ(sctx);
         if !types.contains(&ty) {
             types.push(ty);
         }
@@ -188,7 +199,7 @@ fn column(frames: &[usize], vals: Vec<Value>, n: usize) -> Vec<Value> {
     if absent {
         types.push(Type::MISSING);
     }
-    let union = Type::union(types).expect("a union of the types of bounds");
+    let union = sctx.must_lookup_type_union(&types);
     let mut out = vec![Value::Union(union.clone(), Box::new(Value::Missing)); n];
     for (&frame, v) in frames.iter().zip(vals) {
         out[frame] = Value::Union(union.clone(), Box::new(v));
@@ -242,7 +253,7 @@ fn number(v: &Value) -> Option<Number> {
 /// Compares bounds in SuperDB's order of values: numbers by value
 /// whatever their types, other values of different types by type, and
 /// values of the same type by value.  (The bounds are never null or NaN.)
-fn compare_values(a: &Value, b: &Value) -> Ordering {
+fn compare_values(sctx: &Context, a: &Value, b: &Value) -> Ordering {
     use Number::{Float, Int, Uint};
     if let (Some(x), Some(y)) = (number(a), number(b)) {
         let float = |n: &Number| match *n {
@@ -260,7 +271,7 @@ fn compare_values(a: &Value, b: &Value) -> Ordering {
             (Uint(x), Int(y)) => u64::try_from(*y).map_or(Ordering::Greater, |y| x.cmp(&y)),
         };
     }
-    let (ta, tb) = (a.typ(), b.typ());
+    let (ta, tb) = (a.typ(sctx), b.typ(sctx));
     if ta != tb {
         return compare_types(&ta, &tb);
     }
@@ -421,7 +432,8 @@ mod tests {
     #[test]
     fn order() {
         use Ordering::{Greater, Less};
-        let cmp = compare_values;
+        let sctx = Context::new();
+        let cmp = |a: &Value, b: &Value| compare_values(&sctx, a, b);
         assert_eq!(cmp(&Value::Int8(-1), &Value::Uint64(u64::MAX)), Less);
         assert_eq!(
             cmp(&Value::Uint64(u64::MAX), &Value::Int64(i64::MAX)),

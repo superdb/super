@@ -31,11 +31,11 @@ impl Which {
 }
 
 impl Marshal for Which {
-    fn static_type() -> Type {
-        Type::STRING
+    fn lookup_type(_: &superdb::Marshaler) -> superdb::Result<Type> {
+        Ok(Type::STRING)
     }
-    fn marshal(&self) -> Value {
-        Value::String(self.as_str().into())
+    fn encode_any(&self, _: &superdb::Marshaler) -> superdb::Result<Value> {
+        Ok(Value::String(self.as_str().into()))
     }
 }
 
@@ -64,10 +64,10 @@ impl Marshal for Nulls {
     // Go's lookupType doesn't consult the custom marshaler and sees a
     // bool, so the static type of a SortExpr (e.g., in an empty
     // []SortExpr) has `nulls:bool` even though its values are strings.
-    fn static_type() -> Type {
-        Type::BOOL
+    fn lookup_type(_: &superdb::Marshaler) -> superdb::Result<Type> {
+        Ok(Type::BOOL)
     }
-    fn marshal(&self) -> Value {
-        Value::String(self.as_str().into())
+    fn encode_any(&self, _: &superdb::Marshaler) -> superdb::Result<Value> {
+        Ok(Value::String(self.as_str().into()))
     }
 }

@@ -4,6 +4,8 @@
 //! [SuperDB].  It provides
 //!
 //! * the super-structured type system ([`Type`]) and values ([`Value`]),
+//!   with type contexts ([`Context`]) that intern types and assign their
+//!   IDs as SuperDB's do,
 //! * a [`bsup::Reader`] of BSUP row and column frames and a [`bsup::Writer`]
 //!   of row frames,
 //! * serde support: [`to_value`] and [`from_value`] convert between Rust
@@ -51,9 +53,11 @@
 
 pub mod bsup;
 mod coerce;
+mod context;
 pub mod de;
 mod error;
 mod fuser;
+pub mod marshal;
 pub mod schema;
 pub mod ser;
 pub mod sup;
@@ -63,11 +67,20 @@ mod typevalue;
 mod value;
 mod varint;
 
+pub use context::{check_decimal, has_any, Context, NamedPatch, TypeCache, MAX_DECIMAL_PRECISION};
 pub use error::{Error, Result};
 pub use fuser::Fuser;
+pub use marshal::{marshal, Marshal, Marshaler};
 pub use schema::type_of;
 pub use ser::{Duration, Timestamp};
-pub use types::{compare_types, Field, Kind, NamedType, Primitive, Type};
+pub use typedefs::{
+    TypeDefs, TypeDefsBuilder, TypeDefsEncoder, TypeDefsMapper, TypeIdMap, MAX_ENUM_SYMBOLS,
+    MAX_RECORD_FIELDS, MAX_UNION_TYPES,
+};
+pub use types::{
+    compare_types, unique_types, Field, Interned, Kind, NamedType, Primitive, Type, TypeDecimal,
+    TypeEnum, TypeMap, TypeRecord, TypeUnion, TypeWrapped, FIRST_COMPLEX_ID,
+};
 pub use typevalue::{decode_type_value, encode_type_value};
 pub use value::Value;
 
@@ -85,10 +98,21 @@ use serde::{Deserialize, Serialize};
 /// if the value doesn't conform to `T`'s static type (e.g., a field that
 /// isn't an `Option` is skipped when it's serialized).
 pub fn to_value<T: Serialize + DeserializeOwned>(value: &T) -> Result<Value> {
-    let v = value.serialize(ser::Serializer)?;
+    to_value_in(&Context::new(), value)
+}
+
+/// [`to_value`], inferring the type of a value of a type that can't be
+/// traced in `sctx`.
+pub(crate) fn to_value_in<T: Serialize + DeserializeOwned>(
+    sctx: &Context,
+    value: &T,
+) -> Result<Value> {
     match schema::cached_type_of::<T>()? {
-        Some(t) => coerce::coerce(v, &t),
-        None => Ok(v),
+        Some((sctx, t)) => {
+            let v = value.serialize(ser::Serializer::new(&sctx))?;
+            coerce::coerce(&sctx, v, &t)
+        }
+        None => value.serialize(ser::Serializer::new(sctx)),
     }
 }
 
@@ -97,7 +121,7 @@ pub fn to_value<T: Serialize + DeserializeOwned>(value: &T) -> Result<Value> {
 /// the option value `some(x)`, `None` is `none`, and enum variants are
 /// represented as they are in JSON.
 pub fn to_value_untyped<T: Serialize + ?Sized>(value: &T) -> Result<Value> {
-    value.serialize(ser::Serializer)
+    value.serialize(ser::Serializer::new(&Context::new()))
 }
 
 /// Converts a super-structured value to a Rust value (see [`de`]).

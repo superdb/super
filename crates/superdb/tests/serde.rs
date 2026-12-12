@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use superdb::bsup::{Reader, Writer, WriterOptions};
-use superdb::{from_value, to_value, to_value_untyped, type_of, Timestamp, Value};
+use superdb::{from_value, to_value, to_value_untyped, type_of, Context, Timestamp, Value};
 
 #[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
 struct Point {
@@ -70,31 +70,34 @@ fn thing() -> Thing {
 #[test]
 fn static_types() {
     assert_eq!(
-        format!("{:?}", type_of::<Point>().unwrap()),
+        format!("{:?}", type_of::<Point>(&Context::new()).unwrap()),
         "Point={x:int64,y:int64}"
     );
     assert_eq!(
-        format!("{:?}", type_of::<Color>().unwrap()),
+        format!("{:?}", type_of::<Color>(&Context::new()).unwrap()),
         "Color=enum(Red,Green,Blue)"
     );
     assert_eq!(
-        format!("{:?}", type_of::<Shape>().unwrap()),
+        format!("{:?}", type_of::<Shape>(&Context::new()).unwrap()),
         "Shape=(Shape_Circle=float64)|(Shape_Empty=null)|(Shape_Rect={w:float64,h:float64})"
     );
     assert_eq!(
-        format!("{:?}", type_of::<Thing>().unwrap()),
+        format!("{:?}", type_of::<Thing>(&Context::new()).unwrap()),
         "Thing={name:string,color:Color=enum(Red,Green,Blue),shapes:[Shape=(Shape_Circle=float64)|(Shape_Empty=null)|(Shape_Rect={w:float64,h:float64})],at?:Point={x:int64,y:int64},tags:map{string:uint32},when:timestamp,small:uint8}"
     );
     assert_eq!(
-        format!("{:?}", type_of::<Tree>().unwrap()),
+        format!("{:?}", type_of::<Tree>(&Context::new()).unwrap()),
         "Tree={label:string,kids:[Tree],next?:Tree}"
     );
     assert_eq!(
-        format!("{:?}", type_of::<Expr>().unwrap()),
+        format!("{:?}", type_of::<Expr>(&Context::new()).unwrap()),
         "Expr=(Expr_Lit=int64)|(Expr_Neg=Expr)"
     );
     assert_eq!(
-        format!("{:?}", type_of::<Option<Vec<(i32, String)>>>().unwrap()),
+        format!(
+            "{:?}",
+            type_of::<Option<Vec<(i32, String)>>>(&Context::new()).unwrap()
+        ),
         "option([{column1:int32,column2:string}])"
     );
 }
@@ -103,17 +106,23 @@ fn static_types() {
 fn typed_roundtrip() {
     let t = thing();
     let v = to_value(&t).unwrap();
-    assert_eq!(v.typ(), type_of::<Thing>().unwrap());
+    assert_eq!(
+        v.typ(&Context::new()),
+        type_of::<Thing>(&Context::new()).unwrap()
+    );
     assert_eq!(
         v.to_string(),
-        r#"{name:"widget",color:"Green"::Color,shapes:[1.5::Shape_Circle::Shape,{w:2.,h:3.}::Shape_Rect::Shape,null::Shape_Empty::Shape],at?:{x:1,y:2}::Point,tags:map{"a":1::uint32,"b":2::uint32},when:2023-11-14T22:13:20Z,small:7::uint8}::Thing"#
+        r#"{name:"widget",color:"Green",shapes:[1.5::Shape_Circle,{w:2.,h:3.}::Shape_Rect,null::Shape_Empty],at?:{x:1,y:2},tags:map{"a":1,"b":2},when:2023-11-14T22:13:20Z,small:7}::Thing"#
     );
     assert_eq!(from_value::<Thing>(&v).unwrap(), t);
     // Values of the same Rust type have the same type.
     let mut t2 = thing();
     t2.at = None;
     t2.shapes.clear();
-    assert_eq!(to_value(&t2).unwrap().typ(), v.typ());
+    assert_eq!(
+        to_value(&t2).unwrap().typ(&Context::new()),
+        v.typ(&Context::new())
+    );
     assert_eq!(from_value::<Thing>(&to_value(&t2).unwrap()).unwrap(), t2);
 }
 
@@ -189,7 +198,7 @@ fn std_types() {
     let opts = vec![Some(1i64), None];
     let v = to_value(&opts).unwrap();
     assert_eq!(v.to_string(), "[some(1),none::int64]");
-    assert_eq!(format!("{:?}", v.typ()), "[option(int64)]");
+    assert_eq!(format!("{:?}", v.typ(&Context::new())), "[option(int64)]");
     assert_eq!(from_value::<Vec<Option<i64>>>(&v).unwrap(), opts);
 }
 
@@ -198,7 +207,8 @@ fn shapes_from_other_sources() {
     // A variant as a value of a named type, an enum value, or a string.
     let v = Value::String("Blue".into());
     assert_eq!(from_value::<Color>(&v).unwrap(), Color::Blue);
-    let v = Value::Enum(vec!["Red".to_string(), "Blue".to_string()].into(), 1);
+    let enm = Context::new().lookup_type_enum(vec!["Red".to_string(), "Blue".to_string()]);
+    let v = Value::Enum(enm, 1);
     assert_eq!(from_value::<Color>(&v).unwrap(), Color::Blue);
     // Missing and absent fields.
     let v = Value::record([
@@ -223,7 +233,7 @@ struct Opts {
 fn options() {
     // An Option is an option type, so an Option field is an optional field.
     assert_eq!(
-        format!("{:?}", type_of::<Opts>().unwrap()),
+        format!("{:?}", type_of::<Opts>(&Context::new()).unwrap()),
         "Opts={a?:int64,b?:Point={x:int64,y:int64},c?:string,d?:null,e:[option(uint8)]}"
     );
     let some = Opts {
@@ -243,16 +253,19 @@ fn options() {
     let v = to_value(&some).unwrap();
     assert_eq!(
         v.to_string(),
-        r#"{a?:1,b?:{x:1,y:2}::Point,c?:"s",d?:null,e:[none::uint8,some(2::uint8)]}::Opts"#
+        r#"{a?:1,b?:{x:1,y:2},c?:"s",d?:null,e:[none,some(2)]}::Opts"#
     );
-    assert_eq!(v.typ(), type_of::<Opts>().unwrap());
+    assert_eq!(
+        v.typ(&Context::new()),
+        type_of::<Opts>(&Context::new()).unwrap()
+    );
     assert_eq!(from_value::<Opts>(&v).unwrap(), some);
     let v = to_value(&none).unwrap();
+    assert_eq!(v.to_string(), "{e:[none]}::Opts");
     assert_eq!(
-        v.to_string(),
-        "{a?:none::int64,b?:none::Point,c?:none::string,d?:none::null,e:[none::uint8]}::Opts"
+        v.typ(&Context::new()),
+        type_of::<Opts>(&Context::new()).unwrap()
     );
-    assert_eq!(v.typ(), type_of::<Opts>().unwrap());
     assert_eq!(from_value::<Opts>(&v).unwrap(), none);
     // There's no option of an option, so Some(None) is none.
     let flat = Opts {
@@ -288,7 +301,7 @@ fn options_from_other_sources() {
     use superdb::Type;
     // Nullable values (e.g., from a SQL table or written when an Option
     // was T|null), absent fields, and missing fields are None.
-    let nullable = Type::union([Type::INT64, Type::NULL]).unwrap();
+    let nullable = Context::new().must_lookup_type_union(&[Type::INT64, Type::NULL]);
     let null = |v: Value| Value::Union(nullable.clone(), Box::new(v));
     let rec = |a: Value| {
         Value::record([
@@ -415,7 +428,7 @@ struct Two {
 #[test]
 fn serde_attributes() {
     assert_eq!(
-        format!("{:?}", type_of::<Attrs>().unwrap()),
+        format!("{:?}", type_of::<Attrs>(&Context::new()).unwrap()),
         "Renamed={maybe?:uint16,kind:Kind=enum(big,small),pair:Pair={column1:int8,column2:string},meters:Meters=float64,unit:Unit=null}"
     );
     let a = Attrs {
@@ -426,9 +439,17 @@ fn serde_attributes() {
         unit: Unit,
     };
     let v = to_value(&a).unwrap();
-    assert_eq!(v.typ(), type_of::<Attrs>().unwrap());
-    // The skipped field is none.
-    assert!(v.to_string().starts_with("{maybe?:none::uint16,"));
+    assert_eq!(
+        v.typ(&Context::new()),
+        type_of::<Attrs>(&Context::new()).unwrap()
+    );
+    // The skipped field is none (which SUP leaves out of a value of a
+    // named type, as Go does).
+    let Value::Record(fields) = v.under() else {
+        panic!("{v}")
+    };
+    assert!(matches!(&fields[0], (n, Value::Option(_, None)) if n == "maybe"));
+    assert!(v.to_string().starts_with("{kind:"), "{v}");
     assert_eq!(from_value::<Attrs>(&v).unwrap(), a);
 }
 
@@ -436,7 +457,7 @@ fn serde_attributes() {
 fn untraceable_types_are_inferred() {
     // An untagged enum deserializes with deserialize_any, so its type is
     // inferred from each value.
-    assert!(type_of::<Loose>().is_err());
+    assert!(type_of::<Loose>(&Context::new()).is_err());
     let v = to_value(&vec![Loose::Num(1), Loose::Text("x".into())]).unwrap();
     assert_eq!(v.to_string(), r#"[1,"x"]"#);
     assert_eq!(

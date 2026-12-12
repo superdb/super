@@ -46,18 +46,24 @@ impl OptionVec {
     }
 
     /// Go's `NewOptionFromRLE`: the option of `some`'s type whose `n` tags
-    /// are encoded by `rle` (see [`tags_from_rle`]).
+    /// are encoded by `rle` (see [`tags_from_rle`]).  It fails if `rle`
+    /// runs past `n` tags.
     ///
     /// # Panics
     ///
     /// Panics if `rle` encodes no nones.
-    pub fn from_rle(sctx: &Context, some: Any, n: u32, rle: &[u32]) -> OptionVec {
-        let (tags, none_len) = tags_from_rle(rle, n);
+    pub fn from_rle(sctx: &Context, some: Any, n: u32, rle: &[u32]) -> superdb::Result<OptionVec> {
+        let (tags, none_len) = tags_from_rle(rle, n)?;
         let option_type = sctx.lookup_type_option(&some.typ());
         if none_len == 0 {
             panic!("can't be zero");
         }
-        OptionVec::new(option_type, tags, some, NoneVec::new(none_len))
+        Ok(OptionVec::new(
+            option_type,
+            tags,
+            some,
+            NoneVec::new(none_len),
+        ))
     }
 
     /// Returns the number of values.

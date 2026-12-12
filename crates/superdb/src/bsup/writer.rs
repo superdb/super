@@ -9,6 +9,7 @@ use super::{
     version_bytes, COLUMN_HEADER_SIZE, COLUMN_MAGIC, CONTROL_MAGIC, ROW_HEADER_SIZE, ROW_MAGIC,
     SUPER_FOOTER_SIZE, SUPER_FOOTER_TRAILER, SUPER_MAGIC,
 };
+use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::fuser::Fuser;
 use crate::typedefs::TypeDefsEncoder;
@@ -60,11 +61,12 @@ impl Default for WriterOptions {
 /// write the last frame and the super footer.  (Dropping the writer calls
 /// `finish` but ignores any error.)
 ///
-/// A type name may be bound to only one type in a BSUP file (as in a
-/// SuperDB type context), so writing a value whose type binds a name to a
-/// type other than the one it was bound to earlier fails with
-/// [`Error::Redefined`].
+/// The writer has its own [`Context`], into which the types of the values
+/// written are translated.  A type name may be bound to only one type in a
+/// context, so writing a value whose type binds a name to a type other than
+/// the one it was bound to earlier fails with [`Error::Redefined`].
 pub struct Writer<W: Write> {
+    sctx: Context,
     w: Option<W>,
     opts: WriterOptions,
     typedefs: TypeDefsEncoder,
@@ -74,7 +76,6 @@ pub struct Writer<W: Write> {
     frame_fuser: Fuser,
     super_fuser: Fuser,
     size: u64,
-    names: HashMap<String, Type>,
     scratch: Vec<u8>,
     columns: Columns,
     /// The zone maps of the column frames of the current super frame.
@@ -112,41 +113,42 @@ impl<W: Write> Writer<W> {
 
     /// Returns a writer to `w` with `opts`.
     pub fn with_options(w: W, opts: WriterOptions) -> Writer<W> {
+        let sctx = Context::new();
         Writer {
+            frame_fuser: Fuser::new(&sctx),
+            zone_maps: ZoneMaps::new(&sctx),
+            super_fuser: Fuser::new(&sctx),
+            sctx,
             w: Some(w),
             opts,
             typedefs: TypeDefsEncoder::new(),
             values: Vec::new(),
             count: 0,
             frames: 0,
-            frame_fuser: Fuser::new(),
-            super_fuser: Fuser::new(),
             size: 0,
-            names: HashMap::new(),
             scratch: Vec::new(),
             columns: Columns::default(),
-            zone_maps: ZoneMaps::default(),
+
             rows: false,
         }
     }
 
     /// Writes `value`.
     pub fn write_value(&mut self, value: &Value) -> Result<()> {
-        let ty = value.typ();
-        self.check_names(&ty)?;
+        let ty = value.try_typ(&self.sctx)?;
         // Encoding the value as a row also checks it.
         self.scratch.clear();
         value.encode_body(&mut self.scratch)?;
         if self.opts.column_frames && self.gather(value, &ty)? {
             self.columns.bytes += self.scratch.len();
         } else {
-            let id = self.typedefs.lookup(&ty)?;
+            let id = self.typedefs.lookup_type(&ty)?;
             put_uvarint(&mut self.values, u64::from(id));
             put_uvarint(&mut self.values, self.scratch.len() as u64);
             self.values.extend_from_slice(&self.scratch);
         }
-        self.frame_fuser.fuse(&ty);
-        self.super_fuser.fuse(&ty);
+        self.frame_fuser.fuse(&ty)?;
+        self.super_fuser.fuse(&ty)?;
         self.count += 1;
         if self.count >= self.opts.frame_values
             || self.values.len() + self.columns.bytes >= self.opts.frame_bytes
@@ -195,13 +197,16 @@ impl<W: Write> Writer<W> {
         &mut self,
         value: &T,
     ) -> Result<()> {
-        self.write_value(&crate::to_value(value)?)
+        // A value whose type is inferred gets its types in the writer's
+        // context, so they needn't be translated (and cached) there.
+        self.write_value(&crate::to_value_in(&self.sctx, value)?)
     }
 
     /// Writes a Rust value with a type inferred from the value (see
     /// [`crate::to_value_untyped`]).
     pub fn write_untyped<T: serde::Serialize + ?Sized>(&mut self, value: &T) -> Result<()> {
-        self.write_value(&crate::to_value_untyped(value)?)
+        let v = value.serialize(crate::ser::Serializer::new(&self.sctx))?;
+        self.write_value(&v)
     }
 
     /// Writes a control message, which a reader delivers in order with the
@@ -209,17 +214,16 @@ impl<W: Write> Writer<W> {
     /// the message in a control frame of its own.
     pub fn write_control(&mut self, value: &Value) -> Result<()> {
         self.end_frame()?;
-        let ty = value.typ();
-        self.check_names(&ty)?;
+        let ty = value.try_typ(&self.sctx)?;
         let mut typedefs = TypeDefsEncoder::new();
         let mut body = Vec::new();
         value.encode_body(&mut body)?;
         let mut values = Vec::new();
-        put_uvarint(&mut values, u64::from(typedefs.lookup(&ty)?));
+        put_uvarint(&mut values, u64::from(typedefs.lookup_type(&ty)?));
         put_uvarint(&mut values, body.len() as u64);
         values.extend_from_slice(&body);
-        let fused = typedefs.lookup(&ty)?;
-        self.write_frame(CONTROL_MAGIC, fused, &typedefs.encode(), &values)
+        let fused = typedefs.lookup_type(&ty)?;
+        self.write_frame(CONTROL_MAGIC, fused, &typedefs.bytes(), &values)
     }
 
     /// Ends the current frame, writing it if it has any values.
@@ -234,8 +238,8 @@ impl<W: Write> Writer<W> {
             .frame_fuser
             .fused_type()
             .expect("a frame with values has a fused type");
-        let fused = self.typedefs.lookup(&fused)?;
-        let typedefs = self.typedefs.encode();
+        let fused = self.typedefs.lookup_type(&fused)?;
+        let typedefs = self.typedefs.bytes();
         let values = std::mem::take(&mut self.values);
         self.write_frame(ROW_MAGIC, fused, &typedefs, &values)?;
         self.values = values;
@@ -274,7 +278,7 @@ impl<W: Write> Writer<W> {
 
     /// Starts the next frame after a frame is written.
     fn frame_done(&mut self) -> Result<()> {
-        self.frame_fuser = Fuser::new();
+        self.frame_fuser = Fuser::new(&self.sctx);
         self.count = 0;
         self.frames += 1;
         if let Some(n) = self.opts.super_frame_frames {
@@ -341,7 +345,7 @@ impl<W: Write> Writer<W> {
         w.write_all(&footer)?;
         self.size = 0;
         self.frames = 0;
-        self.super_fuser = Fuser::new();
+        self.super_fuser = Fuser::new(&self.sctx);
         Ok(())
     }
 
@@ -349,12 +353,13 @@ impl<W: Write> Writer<W> {
     /// of the zone map of each column frame of the super frame, which is
     /// empty if there are none.
     fn encode_zone_maps(&mut self) -> Result<Vec<u8>> {
-        let Some(vals) = std::mem::take(&mut self.zone_maps).build() else {
+        let Some(vals) = std::mem::replace(&mut self.zone_maps, ZoneMaps::new(&self.sctx)).build()
+        else {
             return Ok(Vec::new());
         };
         // The zone maps all have one type, which is the frame's fused
         // type.
-        let ty = vals[0].typ();
+        let ty = vals[0].try_typ(&self.sctx)?;
         let mut col = Column::new(&ty);
         let mut types = TypeDefsEncoder::new();
         for v in &vals {
@@ -375,11 +380,6 @@ impl<W: Write> Writer<W> {
     pub fn get_ref(&self) -> &W {
         self.w.as_ref().expect("writer is present until finished")
     }
-
-    fn check_names(&mut self, ty: &Type) -> Result<()> {
-        let mut seen = Vec::new();
-        check_names(ty, &mut self.names, &mut seen)
-    }
 }
 
 /// Returns a column frame of the values in `roots` (see
@@ -392,9 +392,9 @@ fn column_frame(
     fused: &Type,
 ) -> Result<Vec<u8>> {
     // The fused type is in the table of the types of type values.
-    let fused = types.lookup(fused)?;
+    let fused = types.lookup_type(fused)?;
     let frame = encode_column_frame(roots, tags)?;
-    let type_values = types.encode();
+    let type_values = types.bytes();
     let sections = [
         &frame.vector_typedefs,
         &frame.locators,
@@ -416,37 +416,6 @@ fn column_frame(
     Ok(out)
 }
 
-fn check_names(ty: &Type, names: &mut HashMap<String, Type>, seen: &mut Vec<String>) -> Result<()> {
-    match ty {
-        Type::Primitive(_) | Type::Enum(_) | Type::Decimal(..) => Ok(()),
-        Type::Record(fields) => fields
-            .iter()
-            .try_for_each(|f| check_names(&f.ty, names, seen)),
-        Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
-            check_names(t, names, seen)
-        }
-        Type::Map(kv) => {
-            check_names(&kv.0, names, seen)?;
-            check_names(&kv.1, names, seen)
-        }
-        Type::Union(types) => types.iter().try_for_each(|t| check_names(t, names, seen)),
-        Type::Named(n) => {
-            if seen.iter().any(|s| s == n.name()) {
-                return Ok(());
-            }
-            seen.push(n.name().to_string());
-            match names.get(n.name()) {
-                Some(bound) if bound != ty => return Err(Error::Redefined(n.name().to_string())),
-                Some(_) => {}
-                None => {
-                    names.insert(n.name().to_string(), ty.clone());
-                }
-            }
-            check_names(n.inner(), names, seen)
-        }
-    }
-}
-
 impl<W: Write> Drop for Writer<W> {
     fn drop(&mut self) {
         if self.w.is_some() {
@@ -455,5 +424,61 @@ impl<W: Write> Drop for Writer<W> {
                 let _ = w.flush();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct S {
+        a: i64,
+    }
+
+    #[test]
+    fn untyped_writes_dont_grow_the_context() {
+        // A value whose type is inferred is built in the writer's context,
+        // so writing many adds no translations there.
+        let mut w = Writer::new(Vec::new());
+        for _ in 0..(crate::context::MAX_TRANSLATED + 100) {
+            w.write_untyped(&vec![S { a: 1 }]).unwrap();
+        }
+        assert_eq!(w.sctx.n_translated(), 0);
+        assert_eq!(w.sctx.n_types(), 2);
+        // Values from fresh contexts are translated, but the cache of their
+        // translations is bounded.
+        for _ in 0..(crate::context::MAX_TRANSLATED + 100) {
+            w.write_value(&crate::to_value_untyped(&vec![S { a: 1 }]).unwrap())
+                .unwrap();
+        }
+        assert!(w.sctx.n_translated() <= crate::context::MAX_TRANSLATED);
+        assert_eq!(w.sctx.n_types(), 2);
+        let bytes = w.finish().unwrap();
+        let mut r = super::super::Reader::new(&bytes[..]);
+        assert_eq!(r.next_value().unwrap().unwrap().to_string(), "[{a:1}]");
+    }
+
+    #[test]
+    fn rebinding_across_streams_names_the_type() {
+        let mut bytes = Vec::new();
+        for inner in [Type::INT64, Type::STRING] {
+            let c = Context::new();
+            let Type::Named(foo) = c.lookup_type_named("foo", &inner).unwrap() else {
+                unreachable!()
+            };
+            let v = if inner == Type::INT64 {
+                Value::Int64(1)
+            } else {
+                Value::String("x".into())
+            };
+            let mut w = Writer::new(Vec::new());
+            w.write_value(&Value::Named(foo, Box::new(v))).unwrap();
+            bytes.extend(w.finish().unwrap());
+        }
+        let mut r = super::super::Reader::new(&bytes[..]);
+        assert_eq!(r.next_value().unwrap().unwrap().to_string(), "1::foo");
+        let err = r.next_value().unwrap_err();
+        assert_eq!(err.to_string(), r#"type "foo" redefined"#);
     }
 }

@@ -27,7 +27,8 @@
 //!
 //! Writing doesn't use serde: Go's marshaler types values by their Go types
 //! (e.g., an empty `[]Expr` is `[]::[null]`), which serde can't express, so
-//! [`Marshal`] reproduces it (see [`marshal`]).
+//! `superdb`'s port of Go's marshaler ([`Marshal`]) reproduces it (see
+//! [`marshal`]).
 
 pub mod expr;
 pub mod field;
@@ -68,14 +69,14 @@ impl Main {
     }
 
     /// Returns the DAG as the value Go's marshaler gives it.
-    pub fn to_value(&self) -> Value {
-        self.marshal()
+    pub fn to_value(&self) -> Result<Value> {
+        marshal::marshal(self)
     }
 
     /// Returns the BSUP encoding of the DAG's value.
     pub fn to_bsup(&self) -> Result<Vec<u8>> {
         let mut w = Writer::new(Vec::new());
-        w.write_value(&self.to_value())?;
+        w.write_value(&self.to_value()?)?;
         w.finish()
     }
 }
@@ -101,7 +102,7 @@ mod tests {
 
     #[test]
     fn from_bsup_rejects_extra_values() {
-        let v = empty().to_value();
+        let v = empty().to_value().unwrap();
         let mut w = Writer::new(Vec::new());
         w.write_value(&v).unwrap();
         w.write_value(&v).unwrap();

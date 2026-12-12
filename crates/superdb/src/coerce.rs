@@ -1,6 +1,7 @@
 //! Conversion of a value whose type was inferred from the value (see
 //! [`crate::ser`]) to a value of a static type (see [`crate::schema`]).
 
+use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::types::{Primitive, Type};
 use crate::value::Value;
@@ -36,9 +37,9 @@ fn strip_union(v: Value) -> Value {
     }
 }
 
-/// Converts `v` to a value of type `t`.
-pub(crate) fn coerce(v: Value, t: &Type) -> Result<Value> {
-    coerce_in(v, t, None)
+/// Converts `v` to a value of type `t`, which is a type of `sctx`.
+pub(crate) fn coerce(sctx: &Context, v: Value, t: &Type) -> Result<Value> {
+    coerce_in(sctx, v, t, None)
 }
 
 /// Returns the tag of a variant in serde's externally tagged representation
@@ -54,7 +55,7 @@ fn tag(v: &Value) -> Option<&str> {
 
 /// Converts `v` to a value of type `t`, where `enum_name` is the name of the
 /// enum whose variants `t` may be (whose named types are "Enum_Variant").
-fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
+fn coerce_in(sctx: &Context, v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
     let v = match (strip_union(v), t) {
         // A present option where the static type isn't an option (e.g.,
         // inside an `Option<Option<T>>`, which is `option(T)`).
@@ -72,14 +73,14 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
     };
     match t {
         Type::Primitive(_) => {
-            if v.typ() == *t {
+            if v.has_type(t) {
                 Ok(v)
             } else {
                 Err(mismatch(&v, t))
             }
         }
         Type::Super(inner) if **inner == Type::ALL => {
-            let sub = v.typ();
+            let sub = v.try_typ(sctx)?;
             Ok(Value::Super(Type::ALL, Box::new(v), sub))
         }
         Type::Named(n) => {
@@ -97,7 +98,10 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
                         Value::Record(mut fields) => fields.pop().unwrap().1,
                         _ => Value::Null,
                     };
-                    return Ok(Value::Named(n.clone(), Box::new(coerce(payload, inner)?)));
+                    return Ok(Value::Named(
+                        n.clone(),
+                        Box::new(coerce(sctx, payload, inner)?),
+                    ));
                 }
                 return Err(mismatch(&v, t));
             }
@@ -112,15 +116,17 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
             } else {
                 None
             };
-            Ok(Value::Named(n.clone(), Box::new(coerce_in(v, inner, ctx)?)))
+            Ok(Value::Named(
+                n.clone(),
+                Box::new(coerce_in(sctx, v, inner, ctx)?),
+            ))
         }
         Type::Union(members) => {
-            let vt = v.typ();
-            if members.contains(&vt) {
+            if members.iter().any(|m| v.has_type(m)) {
                 return Ok(Value::Union(t.clone(), Box::new(v)));
             }
             for m in members.iter() {
-                if let Ok(c) = coerce_in(v.clone(), m, enum_name) {
+                if let Ok(c) = coerce_in(sctx, v.clone(), m, enum_name) {
                     return Ok(Value::Union(t.clone(), Box::new(c)));
                 }
             }
@@ -138,7 +144,7 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
                         Error::msg(format!("missing field {:?} of type {:?}", f.name, t))
                     })?,
                 };
-                out.push((f.name.clone(), coerce(val, &f.ty)?));
+                out.push((f.name.clone(), coerce(sctx, val, &f.ty)?));
             }
             if let Some((name, _)) = vals.first() {
                 return Err(Error::msg(format!("field {name:?} isn't in type {t:?}")));
@@ -149,7 +155,7 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
             Value::Array(_, vals) => Ok(Value::Array(
                 (**elem).clone(),
                 vals.into_iter()
-                    .map(|v| coerce(v, elem))
+                    .map(|v| coerce(sctx, v, elem))
                     .collect::<Result<_>>()?,
             )),
             v => Err(mismatch(&v, t)),
@@ -158,7 +164,7 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
             Value::Array(_, vals) | Value::Set(_, vals) => Ok(Value::Set(
                 (**elem).clone(),
                 vals.into_iter()
-                    .map(|v| coerce(v, elem))
+                    .map(|v| coerce(sctx, v, elem))
                     .collect::<Result<_>>()?,
             )),
             v => Err(mismatch(&v, t)),
@@ -169,14 +175,14 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
                 kv.1.clone(),
                 entries
                     .into_iter()
-                    .map(|(k, v)| Ok((coerce(k, &kv.0)?, coerce(v, &kv.1)?)))
+                    .map(|(k, v)| Ok((coerce(sctx, k, &kv.0)?, coerce(sctx, v, &kv.1)?)))
                     .collect::<Result<_>>()?,
             )),
             v => Err(mismatch(&v, t)),
         },
         Type::Enum(symbols) => match &v {
             Value::String(s) => match symbols.iter().position(|x| x == s) {
-                Some(k) => Ok(Value::Enum(symbols.clone(), k as u32)),
+                Some(k) => Ok(Value::Enum(t.clone(), k as u32)),
                 None => Err(mismatch(&v, t)),
             },
             _ => Err(mismatch(&v, t)),
@@ -186,15 +192,15 @@ fn coerce_in(v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
             let none = || Value::Option((**inner).clone(), None);
             match v {
                 Value::None | Value::Option(_, None) => Ok(none()),
-                Value::Option(_, Some(v)) => Ok(some(coerce(*v, inner)?)),
+                Value::Option(_, Some(v)) => Ok(some(coerce(sctx, *v, inner)?)),
                 // A null where the option's type has no null is an absent
                 // value from a Serialize impl that writes a unit for None.
-                Value::Null => Ok(coerce(Value::Null, inner).map_or_else(|_| none(), some)),
-                v => Ok(some(coerce(v, inner)?)),
+                Value::Null => Ok(coerce(sctx, Value::Null, inner).map_or_else(|_| none(), some)),
+                v => Ok(some(coerce(sctx, v, inner)?)),
             }
         }
         Type::Error(inner) => match v {
-            Value::Error(x) => Ok(Value::Error(Box::new(coerce(*x, inner)?))),
+            Value::Error(x) => Ok(Value::Error(Box::new(coerce(sctx, *x, inner)?))),
             v => Err(mismatch(&v, t)),
         },
         _ => Err(mismatch(&v, t)),
@@ -208,22 +214,36 @@ mod tests {
 
     #[test]
     fn options_and_variants() {
-        let opt = Type::option(Type::INT64).unwrap();
-        let rec = Type::record(vec![
+        let sctx = &Context::new();
+        let opt = sctx.lookup_type_option(&Type::INT64);
+        let rec = sctx.must_lookup_type_record(vec![
             Field::new("a", opt.clone()),
             Field::new("b", Type::STRING),
-        ])
+        ]);
+        let v = coerce(
+            sctx,
+            Value::record([("b", Value::String("x".into()))]),
+            &rec,
+        )
         .unwrap();
-        let v = coerce(Value::record([("b", Value::String("x".into()))]), &rec).unwrap();
         assert_eq!(v.to_string(), r#"{a?:none::int64,b:"x"}"#);
-        assert_eq!(v.typ(), rec);
-        let circle = Type::named("Shape_Circle", Type::FLOAT64).unwrap();
-        let empty = Type::named("Shape_Empty", Type::NULL).unwrap();
-        let shape = Type::named("Shape", Type::union([circle, empty]).unwrap()).unwrap();
-        let v = coerce(Value::record([("Circle", Value::Float64(1.5))]), &shape).unwrap();
-        assert_eq!(v.typ(), shape);
-        let v = coerce(Value::String("Empty".into()), &shape).unwrap();
-        assert_eq!(v.typ(), shape);
-        assert!(coerce(Value::String("Square".into()), &shape).is_err());
+        assert_eq!(v.typ(sctx), rec);
+        let circle = sctx
+            .lookup_type_named("Shape_Circle", &Type::FLOAT64)
+            .unwrap();
+        let empty = sctx.lookup_type_named("Shape_Empty", &Type::NULL).unwrap();
+        let shape = sctx
+            .lookup_type_named("Shape", &sctx.must_lookup_type_union(&[circle, empty]))
+            .unwrap();
+        let v = coerce(
+            sctx,
+            Value::record([("Circle", Value::Float64(1.5))]),
+            &shape,
+        )
+        .unwrap();
+        assert_eq!(v.typ(sctx), shape);
+        let v = coerce(sctx, Value::String("Empty".into()), &shape).unwrap();
+        assert_eq!(v.typ(sctx), shape);
+        assert!(coerce(sctx, Value::String("Square".into()), &shape).is_err());
     }
 }

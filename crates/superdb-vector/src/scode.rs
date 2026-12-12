@@ -299,7 +299,7 @@ pub fn encode_float64(v: f64) -> Small {
 /// its length.
 pub fn decode_float(b: &[u8]) -> f64 {
     match b.len() {
-        2 => match superdb::Value::decode(&superdb::Type::FLOAT16, b) {
+        2 => match superdb::Value::decode(&superdb::Context::new(), &superdb::Type::FLOAT16, b) {
             Ok(superdb::Value::Float16(v)) => f64::from(v),
             _ => unreachable!(),
         },
@@ -322,18 +322,11 @@ pub fn encode_ip(a: &Addr) -> Small {
     }
 }
 
-/// Go's `super.DecodeIP`.
-/// Like Go's `netip.Addr.UnmarshalBinary`, an empty body decodes to the
-/// zero `Addr` (`None`).
-pub fn decode_ip(b: &[u8]) -> Addr {
-    match b.len() {
-        0 => None,
-        _ => {
-            Some(ip_from_slice(b).unwrap_or_else(|| {
-                panic!("failure trying to decode IP address: length {}", b.len())
-            }))
-        }
-    }
+/// Go's `super.DecodeIP`.  It fails unless the body is 4 or 16 bytes, as
+/// `superdb` does.  (Go decodes an empty body to its zero `netip.Addr` and
+/// panics on other bad lengths; see port/DIVERGENCES.md.)
+pub fn decode_ip(b: &[u8]) -> superdb::Result<IpAddr> {
+    ip_from_slice(b).ok_or_else(|| superdb::Error::Malformed("bad ip body".into()))
 }
 
 /// Go's `netip.AddrFromSlice`.
@@ -501,21 +494,20 @@ mod tests {
     }
 
     #[test]
-    fn ip_zero_addr() {
-        // Go's DecodeIP returns the zero netip.Addr for an empty body, and
-        // EncodeIP encodes it as an empty body.
-        assert_eq!(decode_ip(&[]), None);
+    fn bad_ip_bodies_are_errors() {
+        // Go decodes an empty body to its zero netip.Addr and panics on
+        // other bad lengths.
+        for body in [&[][..], &[10, 0, 0], &[0; 5], &[0; 17]] {
+            let err = decode_ip(body).unwrap_err();
+            assert_eq!(err.to_string(), "malformed BSUP: bad ip body");
+        }
+        let v4 = decode_ip(&[10, 0, 0, 1]).unwrap();
+        assert_eq!(v4, "10.0.0.1".parse::<IpAddr>().unwrap());
+        assert_eq!(&*encode_ip(&Some(v4)), &[10, 0, 0, 1]);
+        let v6: IpAddr = "::1".parse().unwrap();
+        assert_eq!(decode_ip(&encode_ip(&Some(v6))).unwrap(), v6);
+        // Go's zero netip.Addr still encodes as an empty body.
         assert!(encode_ip(&None).is_empty());
-        let v4 = decode_ip(&[10, 0, 0, 1]);
-        assert_eq!(v4, Some("10.0.0.1".parse().unwrap()));
-        assert_eq!(&*encode_ip(&v4), &[10, 0, 0, 1]);
-        let mut vb = crate::new_value_builder(&superdb::Type::IP);
-        vb.write(&[]);
-        let vec = vb.build(&crate::types::Context::new());
-        let mut b = Builder::new();
-        vec.serialize(&mut b, 0);
-        assert_eq!(b.bytes(), &[0x00]);
-        assert_eq!(crate::format(&vec), "IP type=ip len=1 values=[invalid IP]");
     }
 
     #[test]
