@@ -161,6 +161,52 @@ operator protocol before the work fans out.
 Done when: a chosen set of ~50 basic `runtime/ztests` passes with Go
 compilation.
 
+#### Runtime design
+
+Proposed; needs sign-off from Steve and Noah before P1 starts.
+
+Go's runtime is already pull-based and batched.  An operator is a
+`vio.Puller`, `Pull(done bool) (vector.Any, error)`, and a batch is a
+vector, not a set of records.  Operators run synchronously inside
+`Pull`.  Goroutines appear only at a few boundaries: fan-out
+(`runtime/op/router.go`, for fork and switch), fan-in (`combine.go`,
+`merge.go`) and parallel scans (`filescan.go`).  The port keeps that
+structure:
+
+* **Operators** implement a synchronous `Puller` trait that mirrors
+  Go's: a `done` flag that tells upstream to stop early (how `head`
+  works), and end of stream that isn't final, since subqueries reuse
+  one pipeline for several streams.  No async in operators or
+  expression evaluation.
+* **Concurrency** uses a plain thread where Go starts a goroutine,
+  connected by bounded channels (crossbeam).  There are few such
+  places per query, so one thread each is fine.
+* **I/O** that is truly asynchronous (S3, HTTP, the service) uses
+  tokio at the edges and hands batches to the operators through
+  channels.
+* **Batches** are immutable vectors from `superdb-vector`, shared
+  across fork and switch branches with `Arc` rather than copied.
+* **Buffering, not scheduling, prevents diamond deadlocks.**  When
+  fork feeds two branches that meet again (a join, say) and one side
+  is drained before the other, the other edge needs enough buffering
+  (unbounded or spilling) for the fork to keep going; no scheduler can
+  fix that.  P1 checks what Go does on such DAGs and ports it.
+
+This keeps each operator a straight translation of Go's, which is what
+lets many sessions port operators in parallel.  P1 proves the trait,
+the thread-and-channel plumbing and the EOS/done protocol on simple
+pipelines before the operators fan out in P2.
+
+Considered and deferred: a morsel-driven scheduler, where a fixed pool
+of workers advances operators written as resumable state machines that
+return `Pending` instead of blocking.  It's a reasonable design for a
+mature engine, but not for the port.  Without a waker it busy-polls,
+and with one it is a hand-built async runtime.  Every operator would
+have to keep its progress (a join's build loop, a sort) outside the
+stack, which is hardest for subqueries that run nested pipelines from
+inside expression evaluation.  And it would make the operator code
+differ from Go's, everywhere.  See After parity.
+
 ### P2: Fan-out
 
 After P1, these streams are independent and can run in parallel, with
@@ -215,6 +261,12 @@ exactly:
   rust-peg, so the parser stands on a maintained generator instead of
   a one-off runtime that carries pigeon's quirks.  Expect some error
   positions to differ from Go's.
+* **Morsel-driven parallelism.**  If profiling, or a service running
+  many queries at once, shows too many threads or too little use of
+  the cores, consider a morsel scheduler behind the same `Puller`
+  trait: a fixed worker pool, pipelines split into partitions that
+  run on all cores, and an exchange between them (as in HyPer or
+  DataFusion).
 
 ## How a task runs
 
