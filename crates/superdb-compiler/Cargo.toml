@@ -1,0 +1,12 @@
+[package]
+name = "superdb-compiler"
+version = "0.1.0"
+edition = "2024"
+description = "The SuperSQL compiler: AST (and later the parser, semantic pass and optimizer)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+superdb = { path = "../superdb" }
