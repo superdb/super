@@ -1,0 +1,78 @@
+# A filter that tests the row a ref refers to, as in "where p(deref(r))",
+# is rewritten as a semi-join that searches the ref's table once for the
+# keys of the rows for which p is true and tests each ref's key against
+# them with a hash set (see semantic.semiJoin).  The rewrite is shown by the
+# count of materialized subqueries.  It isn't done for a test that's true for
+# a ref whose key isn't in the table (or for an error), or that depends on
+# the input apart from the ref, and it's undone for a table the query puts
+# rows into since deref sees them but the semi-join's scan doesn't.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k msgs
+  super db create -q -orderby id users
+  super db create -q -orderby id posts
+  M=$(super db -f line -c "from :tables | where name=='msgs' | values id")
+  U=$(super db -f line -c "from :tables | where name=='users' | values id")
+  R="ref($M,string)"
+  echo '{k:"a",text:"hello"} {k:"b",text:"bye"} {k:"c",text:"hello again",n:3}' | super db load -q -use msgs -
+  echo '{id:1,name:"ann"}' | super db load -q -use users -
+  echo "{id:1,m:\"a\"::$R,u:1::ref($U,int64),ms:[\"a\"::$R,\"c\"::$R]}
+  {id:2,m:\"b\"::$R,u:2::ref($U,int64),ms:[\"zz\"::$R]}
+  {id:3,m:\"zz\"::$R,u:1::ref($U,int64),ms:[]::[$R]}
+  {id:4,m:\"c\"::$R,u:1::ref($U,int64),ms:[\"b\"::$R]}" | super db load -q -use posts -
+  q() {
+    n=$(super db compile -dag -C "$1" | grep -c '^let ' || true)
+    echo "$n:" $(super db -s -c "$1")
+  }
+  echo === rewritten
+  q "from posts | where grep('hello', deref(m)?.text) | values id"
+  q "from posts | where deref(m)?.n==3 | values id"
+  q "from posts | where id > 1 and deref(m)?.text=='hello again' | values id"
+  q "from posts | where resolve(m).text=='bye' | values id"
+  q "from posts | unnest x:=ms with id | where deref(x)?.text=='bye' | values id"
+  q "type msgref=$R from posts | values m::msgref | where deref(this)?.text=='bye' | values deref(this)?.k"
+  echo === conjuncts for one ref are one semi-join
+  q "from posts | where grep('hello', deref(m)?.text) and (deref(m)?.k ?? 'c')=='c' | values id"
+  q "from posts | where deref(m)?.text=='hello again' and deref(u)?.name=='ann' | values id"
+  echo === not rewritten
+  q "from posts | where deref(m)?.text!='hello' | values id"
+  q "from posts | where (deref(m)?.text ?? 'none')=='none' | values id"
+  q "from posts | where is_error(resolve(m)) | values id"
+  q "from posts | where deref(m)?.text=='hello' or id==2 | values id"
+  q "from posts | where deref(m)?.k==m | values id"
+  q "from posts | where deref(m)?.text==deref(u)?.name | values id"
+  echo === a ref matches only a key of its key type
+  super db create -q -orderby k t32
+  echo '{k:1::int32,v:"one"}' | super db load -q -use t32 -
+  T=$(super db -f line -c "from :tables | where name=='t32' | values id")
+  q "values 1::ref($T,int64) | where deref(this)?.v=='one' | values typeof(this)==<ref($T,int64)>"
+  q "values 1::ref($T,int32) | where deref(this)?.v=='one' | values typeof(this)==<ref($T,int32)>"
+  echo === undone for a table the query puts rows into
+  super db -s -c "values {k:'d',text:'new'} | values put(msgs, this) | where deref(this)?.text=='new' | values deref(this)"
+
+outputs:
+  - name: stdout
+    data: |
+      === rewritten
+      1: 1 4
+      1: 4
+      1: 4
+      1: 2
+      1: 4
+      1: "b"
+      === conjuncts for one ref are one semi-join
+      1: 4
+      2: 4
+      === not rewritten
+      0: 2 3 4
+      0: 3
+      0: 3
+      0: 1 2
+      0: 1 2 4
+      0:
+      === a ref matches only a key of its key type
+      1:
+      1: true
+      === undone for a table the query puts rows into
+      {k:"d",text:"new"}
