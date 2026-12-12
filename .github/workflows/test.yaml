@@ -103,3 +103,62 @@ jobs:
             "username": "super-rs",
             "text": "super-rs tests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
+
+  # Every crate in the workspace on current stable Rust, which the crates
+  # other than superdb may require, with the same checks as a deep review:
+  # formatting, clippy with warnings as errors, and the tests, with SUPER
+  # set so the tests that run super check something.
+  workspace:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: super-rs
+
+    - name: Check out super
+      uses: actions/checkout@v4
+      with:
+        repository: superdb/super
+        ref: ${{ inputs.super_ref || github.event.client_payload.merge_commit_sha || 'main' }}
+        path: super
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Check formatting
+      working-directory: super-rs
+      run: cargo fmt --all --check
+
+    - name: Clippy
+      working-directory: super-rs
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+    - name: Test
+      working-directory: super-rs
+      run: |
+        cargo --version
+        SUPER="$GITHUB_WORKSPACE/super/dist/super" cargo test --workspace --no-fail-fast
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs tests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
