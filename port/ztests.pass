@@ -1,0 +1,5 @@
+# Ztests the Rust port passes, one per line as <test id>  <hash>, where
+# the hash is of the test's content when it last passed.
+# `cargo xtask ztest --check` fails if any of them fails, is skipped, or
+# has changed, and `cargo xtask ztest --update` adds tests that newly
+# pass and refreshes the hashes of changed tests that pass.

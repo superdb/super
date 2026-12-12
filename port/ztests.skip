@@ -1,0 +1,3 @@
+# Ztests the Rust port deliberately won't pass, one per line as
+#   <test id> # <reason>
+# The team approves every entry.  See PORT.md, "Testing".
