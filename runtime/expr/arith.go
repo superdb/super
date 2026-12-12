@@ -41,6 +41,12 @@ func (a *Arith) eval(vecs ...vector.Any) (out vector.Any) {
 	if errVal != nil {
 		return errVal
 	}
+	if vector.IsDynamic(lhs) || vector.IsDynamic(rhs) {
+		// Some values couldn't be cast to the common type (e.g., a uint64
+		// too large for an int64), leaving errors in their place, so
+		// evaluate each part.
+		return vector.Apply(vector.ApplyRipUnions, a.eval, lhs, rhs)
+	}
 	kind := lhs.Kind()
 	if kind != rhs.Kind() {
 		panic(fmt.Sprintf("vector kind mismatch after coerce (%#v and %#v)", lhs, rhs))
