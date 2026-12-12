@@ -1,0 +1,46 @@
+# A top right after a fork with no combine is copied into the fork's paths and
+# left in place to combine their results.  Lifting it used to overwrite the
+# operator after the top with a head or, if there was none, panic.
+script: |
+  super compile -C -O 'fork (values 1) (values 2) | top 1 this | values this+1'
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | fork
+        (
+          values 1
+          | top 1 this asc nulls last
+        )
+        (
+          values 2
+          | top 1 this asc nulls last
+        )
+      | top 1 this asc nulls last
+      | values this+1
+      | output main
+
+---
+
+script: |
+  super compile -C -O 'let q = materialized (fork (values 3) (values 1) | sort this | head 1) from q'
+
+outputs:
+  - name: stdout
+    data: |
+      let 0/q = materialized (
+        null
+        | fork
+          (
+            values 3
+            | top 1 this asc nulls last
+          )
+          (
+            values 1
+            | top 1 this asc nulls last
+          )
+        | top 1 this asc nulls last
+      )
+      materialized 0
+      | output main
