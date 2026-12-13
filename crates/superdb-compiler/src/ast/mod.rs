@@ -7,13 +7,17 @@
 //! a Rust struct with the same name and fields, a Go interface (`Expr`,
 //! `Op`, `Type`, ...) is an enum with a variant for each Go type that
 //! implements it, a pointer or interface field that may be nil is an
-//! `Option`, and Go's `int` is `i64`.  The enum variants box their nodes,
-//! as Go's interfaces hold pointers to them.  (Which fields may be nil
+//! `Option`, and Go's `int` is `i64`.  The enum variants hold their nodes
+//! in `Arc`s, as Go's interfaces hold pointers to them: a clone shares the
+//! node, as Go's parser shares a pointer to a memoized result, and
+//! `Arc::make_mut` copies a shared node to change it.  (Which fields may be nil
 //! comes from the grammar and from `super compile` output for the test
 //! corpus.)
 //!
 //! Not yet ported: Go's `Node` interface (`Pos`/`End`; see [`Loc`]) and
-//! `Seq.Prepend`.  Go's `Copy` and `CopySeq` are `Clone`.
+//! `Seq.Prepend`.  Go's `Copy` and `CopySeq` are `Clone`, whose copy
+//! shares its nodes until one is changed.  `Drop`, `PartialEq` and `Debug`
+//! handle trees of any depth on any thread (see `deep.rs`).
 //!
 //! Go serializes the AST with each node's `kind` field naming its type
 //! (e.g., `{kind:"BinaryExpr",op:"+",lhs:...,rhs:...,loc:{...}}`), which is
@@ -138,8 +142,8 @@ macro_rules! node {
 }
 
 /// Defines the enum for a Go interface, with a variant for each Go type
-/// that implements it (`Name` for `Name(Box<Name>)` or `Name(Type)` for
-/// `Name(Box<Type>)`).  The variants are boxed as the Go interfaces hold
+/// that implements it (`Name` for `Name(Arc<Name>)` or `Name(Type)` for
+/// `Name(Arc<Type>)`).  The variants hold `Arc`s as the Go interfaces hold
 /// pointers, so a field of an enum type needs no box.  Its
 /// serde `Deserialize` impl chooses the variant named by a record's `kind`
 /// field, and its [`Marshal`] impl writes the variant's value, whose static
@@ -152,17 +156,19 @@ macro_rules! node_enum {
         }
     ) => {
         $(#[$attr])*
-        #[derive(Clone, Debug, PartialEq, ::serde::Deserialize)]
+        #[derive(Clone, ::serde::Deserialize)]
         #[serde(tag = "kind")]
         pub enum $name {
-            $( $(#[doc = $doc])* $variant(Box<variant_type!($variant $(, $ty)?)>), )*
+            $( $(#[doc = $doc])* $variant(std::sync::Arc<variant_type!($variant $(, $ty)?)>), )*
         }
+
+        stack_safe!($name { $($variant),* });
 
         impl $crate::ast::Marshal for $name {
             fn marshal(&self) -> ::superdb::Value {
-                match self {
+                $crate::ast::deep::grow(|| match self {
                     $( Self::$variant(x) => $crate::ast::Marshal::marshal(x), )*
-                }
+                })
             }
             fn static_type() -> ::superdb::Type {
                 ::superdb::Type::NULL
@@ -172,10 +178,50 @@ macro_rules! node_enum {
         $(
             impl From<variant_type!($variant $(, $ty)?)> for $name {
                 fn from(x: variant_type!($variant $(, $ty)?)) -> Self {
-                    Self::$variant(Box::new(x))
+                    Self::$variant(std::sync::Arc::new(x))
                 }
             }
         )*
+    };
+}
+
+/// Defines `Drop`, `PartialEq` and `Debug` for an enum whose variants
+/// hold the AST's nodes in `Arc`s, so that trees of any depth drop,
+/// compare and print without overflowing the stack (see `deep.rs`).  (A
+/// derived `Clone` shares the node, so it doesn't recurse.)
+/// They work as derived ones would.  The enum must implement
+/// `deep::Placeholder`.
+macro_rules! stack_safe {
+    ($name:ident { $($variant:ident),* }) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                $crate::ast::deep::grow(|| match (self, other) {
+                    $( (Self::$variant(a), Self::$variant(b)) => a == b, )*
+                    #[allow(unreachable_patterns)]
+                    _ => false,
+                })
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                $crate::ast::deep::grow(|| match self {
+                    $( Self::$variant(x) => f.debug_tuple(stringify!($variant)).field(x).finish(), )*
+                })
+            }
+        }
+
+        impl Drop for $name {
+            fn drop(&mut self) {
+                if $crate::ast::deep::low() {
+                    let v = std::mem::replace(
+                        self,
+                        <Self as $crate::ast::deep::Placeholder>::placeholder(),
+                    );
+                    $crate::ast::deep::drop_on_new_stack(v);
+                }
+            }
+        }
     };
 }
 
@@ -190,6 +236,7 @@ macro_rules! variant_type {
 
 // The modules follow the macros, which are in scope for them.
 mod decl;
+pub(crate) mod deep;
 mod expr;
 mod loc;
 mod marshal;

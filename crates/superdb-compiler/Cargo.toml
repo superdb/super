@@ -8,5 +8,6 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+stacker = "0.1.25"
 superdb = { path = "../superdb" }
