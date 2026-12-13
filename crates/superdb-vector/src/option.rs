@@ -148,3 +148,10 @@ pub fn under_option(vec: &Any) -> std::sync::Arc<OptionVec> {
         _ => panic!("under_option: not an option vector"),
     }
 }
+
+impl Drop for OptionVec {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| std::mem::replace(&mut self.any, crate::stack::placeholder()));
+    }
+}

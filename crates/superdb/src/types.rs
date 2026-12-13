@@ -435,6 +435,11 @@ pub struct NamedType {
     ctx: u64,
     name: String,
     inner: OnceLock<Type>,
+    /// Set when the type is bound to a type that isn't named, or to a
+    /// named type that's set too, so that a chain of named types needn't
+    /// be followed to its end to see that it ends in a type that isn't
+    /// named (see `named_cycle` in `context.rs`).
+    grounded: OnceLock<()>,
 }
 
 impl NamedType {
@@ -444,6 +449,7 @@ impl NamedType {
             ctx,
             name,
             inner: OnceLock::new(),
+            grounded: OnceLock::new(),
         })
     }
 
@@ -475,7 +481,20 @@ impl NamedType {
 
     /// Binds the named type to `inner`.
     pub(crate) fn bind(&self, inner: Type) {
+        let grounded = match &inner {
+            Type::Named(n) => n.is_grounded(),
+            _ => true,
+        };
+        if grounded {
+            let _ = self.grounded.set(());
+        }
         let _ = self.inner.set(inner);
+    }
+
+    /// True if the type is bound to a chain of named types that ends in a
+    /// type that isn't named (though it may be false for one that does).
+    pub(crate) fn is_grounded(&self) -> bool {
+        self.grounded.get().is_some()
     }
 
     /// Go's `TypeNamed.Wait`, which waits until the named type is bound.

@@ -89,18 +89,26 @@ differences.
 
 ## Nesting is depth-bounded
 
-- What: values and types nest at most `superdb::MAX_DEPTH` (10,000)
-  deep, the bound of Go's BSUP vector decoder (`MaxLocatorDepth`).
-  Deeper SUP fails to parse ("values or types nested more than 10000
-  deep"), and deeper BSUP (row values and vectors) fails to decode.
-  The BSUP writer refuses values, type values, and the types of values
-  nested deeper, and writes a value as a row when its vectors would be
-  too deep.  The fused types in frame and super frame headers can be
-  deeper than the types fused (about twice as deep for arrays of
-  differing element types), so BSUP typedefs and type values may nest
-  `MAX_TYPE_DEPTH` (`4 * MAX_DEPTH + 4`) deep, enough for the fused
-  type of any types nested `MAX_DEPTH` deep.  Go has no bound but its
-  vector decoder's (its goroutine stacks grow to 1 GB).
+- What: values nest at most `superdb::MAX_DEPTH` (10,000) levels
+  deep, the bound of Go's BSUP vector decoder (`MaxLocatorDepth`),
+  counted as the SUP parser counts them: the value is at level 1, a
+  part of a container or the value in an error is a level deeper, and
+  the value an option, union, named, ref or super value wraps is at the
+  wrapper's level.  Deeper SUP fails to parse ("values or types nested
+  more than 10000 deep"), and deeper BSUP (row values and vectors)
+  fails to decode, so a query whose result is deeper fails where Go
+  outputs it.  Types are bounded by their parts, since a value at each
+  level can have several (e.g., a named, record, option and union type
+  in `{a?:n1|string}` where `n1` is `{a?:n0|string}`): the BSUP writer
+  refuses values nested more than `MAX_DEPTH` levels, and types of
+  values and type values nested more than `MAX_TYPE_DEPTH`
+  (`4 * MAX_DEPTH + 4`) deep, and writes a value as a row when its
+  vectors would be too deep.  The fused types in frame and super frame
+  headers can be deeper than the types fused (about twice as deep for
+  arrays of differing element types), so readers take BSUP typedefs and
+  type values nested `MAX_FUSED_TYPE_DEPTH` (`4 * MAX_TYPE_DEPTH + 4`)
+  deep, enough for the fused type of any types a writer writes.  Go has
+  no bound but its vector decoder's (its goroutine stacks grow to 1 GB).
 - Why: a hostile input shouldn't take unbounded stack.  Everything
   that recurses on a value or type grows the stack as it goes
   (`superdb::stack::grow`, on `stacker`), and values, types, and the
@@ -114,8 +122,33 @@ differences.
 - Where: `crates/superdb/src/lib.rs` (`MAX_DEPTH`),
   `crates/superdb/src/sup/parser.rs` (`Parser::nested`),
   `crates/superdb/src/sup/lexer.rs` (`peek_primitive`),
-  `crates/superdb/src/typedefs.rs` (`MAX_TYPE_DEPTH`),
+  `crates/superdb/src/value.rs` (`encode`, `decode`),
+  `crates/superdb/src/typedefs.rs` (`MAX_TYPE_DEPTH`,
+  `MAX_FUSED_TYPE_DEPTH`),
   `crates/superdb/src/bsup/column.rs` (`MAX_DEPTH`).
+
+## TypeDefs loops: shared parts and named types reached twice (Go bug)
+
+- What: Go's `TypeDefs.loops`, which finds the named types in loops
+  before a table's types are mapped into a context, walks a type again
+  each time it's reached, so it takes time exponential in the depth of
+  a type whose parts are shared: `r1={a:r0,b:r0}`, `r2={a:r1,b:r1}`,
+  and so on, under a named type.  Forty levels are a table of a few
+  hundred bytes that Go would take days to read.  It counts a named type
+  reached twice through shared parts as part of a loop, which it isn't.
+  It also walks the whole type under each named type of a chain, which
+  takes time quadratic in the chain's length.
+- Rust: each type is walked once in a walk, a named type is in a loop
+  only if it's reached again while its own inner type is being walked,
+  and the mapper remembers the types found to reach no loop, so reading
+  a table takes time linear in its size.  Likewise `has_any` and
+  `contains_super` walk each part of a type once, binding a named type
+  doesn't follow a chain of named types it knows ends, and the context
+  finds a declared name by its position.
+- Where: `crates/superdb/src/typedefs.rs` (`conncomps`, `loops`),
+  `crates/superdb/src/context.rs` (`has_any`, `contains_super`,
+  `named_cycle`, `declared_at`), `crates/superdb/tests/deep.rs`
+  (`shared_parts`, `long_named_chains`).
 
 ## Rebinding a typedef name returns an error
 
@@ -789,3 +822,37 @@ differences.
   for them.
 - Why: a Rust string must be UTF-8.
 - Where: `File::line_of_pos` in `crates/superdb-compiler/src/srcfiles.rs`.
+
+## runtime: a SUP read error discards its batch's earlier values (Go bug, fixed in Rust)
+
+- What: when a SUP input fails to parse, Go's file scan returns the
+  error and none of the values before it in the same batch of 100
+  (`sbuf.puller.Pull` returns `nil, err`):
+  `printf '{x:1}\n{x:2}\n{x:' | super -s -dynamic -c pass -` prints only
+  `stdio:stdin: EOF`.  The Rust runtime returns `{x:1}` and `{x:2}`,
+  then the error.  (Without `-dynamic`, the static compile reads the
+  input first and fails with the same error, so no values are read.)
+- Why: as for jsonio above: the values before an error are good, and
+  the other readers return them.
+- Where: `ValuesReader` in `crates/superdb-runtime/src/exec.rs`; Go's
+  `sbuf/batch.go`.  Not yet fixed in Go.
+
+## runtime: merge deadlocks on a diamond DAG (Go bug, not yet ported)
+
+- What: when a fork's branches meet again at a merge and the branches
+  carry different values, Go hangs:
+  `seq 1 200000 | sed 's/.*/{x:&}/' | super -s -c 'fork (where x>=150000) (where x<150000) | merge x' -`
+  never returns, nor with the branches swapped.
+  The fork's router sends each batch to its branches in turn over
+  unbuffered channels.  The merge holds one branch's batch while it
+  waits for the other branch's first batch, so that branch's goroutine
+  stops pulling, and the router blocks sending it the next batch before
+  it reaches the other branch, which is waiting for it.
+- Why: a hang is a bug.  Joins don't hang this way: `pullRace` reads
+  both parents concurrently into unbounded buffers until one ends
+  (`fork (pass) (pass) | join on left.x=right.x` completes on 200000
+  records, buffering them all).
+- Where: Go's `runtime/op/merge.go` and `router.go`.  The Rust runtime
+  has no merge or fork yet; whoever ports them must give the merge's
+  inputs (or the fork's branches) the buffering the joins have, and add
+  this repro as a test.  Not yet fixed in Go.

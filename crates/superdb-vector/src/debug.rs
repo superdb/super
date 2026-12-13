@@ -9,21 +9,24 @@ use crate::scode::Builder;
 
 /// Go's `FormatValues`: the SUP of the values of `vec`, separated by commas.
 pub fn format_values(vec: &Any) -> String {
-    crate::to_values(vec)
-        .iter()
-        .map(superdb::sup::format_value)
-        .collect::<Vec<_>>()
-        .join(", ")
+    match crate::to_values(vec) {
+        Ok(vals) => vals
+            .iter()
+            .map(superdb::sup::format_value)
+            .collect::<Vec<_>>()
+            .join(", "),
+        Err(err) => format!("<{err}>"),
+    }
 }
 
 /// Go's `PrintSlot`: prints the SUP of the value at `slot`.
 pub fn print_slot(vec: &Any, slot: u32) {
     let mut b = Builder::new();
     let (typ, body) = crate::value_at(&mut b, vec, slot);
-    println!(
-        "{}",
-        superdb::sup::format_value(&crate::types::decode_value(&typ, body))
-    );
+    match crate::types::decode_value(&typ, body) {
+        Ok(v) => println!("{}", superdb::sup::format_value(&v)),
+        Err(err) => println!("<{err}>"),
+    }
 }
 
 /// Go's `Format`: the structure of `vec`, one vector per line.
@@ -45,7 +48,11 @@ fn slice<T: fmt::Display>(s: &[T]) -> String {
     format!("[{}]", items.join(" "))
 }
 
-fn write(w: &mut String, vec: Option<&Any>, indent: &str, _prefix: &str) {
+fn write(w: &mut String, vec: Option<&Any>, indent: &str, prefix: &str) {
+    crate::stack::grow(|| write_here(w, vec, indent, prefix))
+}
+
+fn write_here(w: &mut String, vec: Option<&Any>, indent: &str, _prefix: &str) {
     let Some(vec) = vec else {
         w.push_str("<nil>");
         return;

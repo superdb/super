@@ -157,14 +157,11 @@ pub fn format_type(t: &Type) -> String {
 }
 
 /// Decodes the body of a value of type `t` into a `superdb` value.  The
-/// types of any type values in it are in a context of their own.
-///
-/// # Panics
-///
-/// Panics if `body` isn't a valid body of `t`.
-pub fn decode_value(t: &Type, body: &[u8]) -> superdb::Value {
+/// types of any type values in it are in a context of their own.  It fails
+/// if `body` isn't a valid body of `t`, or if the value is nested more
+/// deeply than `superdb` decodes (see [`superdb::MAX_DEPTH`]).
+pub fn decode_value(t: &Type, body: &[u8]) -> superdb::Result<superdb::Value> {
     superdb::Value::decode(&Context::new(), t, body)
-        .unwrap_or_else(|err| panic!("bad body of type {t}: {err} ({body:?})"))
 }
 
 /// Returns the body of `v`.

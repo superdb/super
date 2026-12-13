@@ -25,6 +25,7 @@ mod literal;
 mod parser;
 mod unicode_tables;
 
+pub use formatter::quoted_name;
 pub use lexer::{is_identifier, is_type_name};
 
 impl From<lexer::LexError> for Error {

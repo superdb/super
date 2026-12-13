@@ -1,0 +1,17 @@
+[package]
+name = "superdb-runtime"
+version = "0.1.0"
+edition = "2024"
+description = "SuperDB's vectorized query runtime and rungen (port of Go's runtime and compiler/rungen)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+crossbeam-channel = "0.5"
+# Recursive walks of types grow the stack as superdb's do.
+stacker = "0.1.25"
+superdb = { path = "../superdb" }
+superdb-dag = { path = "../superdb-dag" }
+superdb-sio = { path = "../superdb-sio" }
+superdb-vector = { path = "../superdb-vector" }

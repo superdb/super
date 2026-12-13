@@ -62,8 +62,10 @@ impl<V: Visitor> Traverser<'_, V> {
             Json::String(iv, ep) => self.decode_string(iv, ep),
             Json::Double(v) => self.visitor.on_float64(v),
             Json::Integer(v) => self.visitor.on_int64(v),
-            Json::Array => self.decode_array(),
-            Json::Object => self.decode_object(),
+            // Arrays and objects nest up to MAX_RECURSE deep, more than a
+            // thread's stack may hold.
+            Json::Array => stacker::maybe_grow(128 * 1024, 2 << 20, || self.decode_array()),
+            Json::Object => stacker::maybe_grow(128 * 1024, 2 << 20, || self.decode_object()),
             Json::Error(code) => Err(ParsingError::from_code(code).into()),
         }
     }

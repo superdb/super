@@ -132,3 +132,12 @@ fn set_elem_key(elem: &[u8]) -> u64 {
     }
     key << (8 * (8 - elem.len()))
 }
+
+impl Drop for Set {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| {
+            std::mem::replace(&mut self.values, crate::stack::placeholder())
+        });
+    }
+}

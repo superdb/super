@@ -116,3 +116,10 @@ fn pick_list(inner: &Any, index: &[u32], offsets: &[u32]) -> (Any, Vec<u32>) {
     }
     (pick(inner, &inner_index), new_offsets)
 }
+
+impl Drop for View {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| std::mem::replace(&mut self.any, crate::stack::placeholder()));
+    }
+}

@@ -50,6 +50,7 @@ mod record;
 mod recordbuilder;
 pub mod scode;
 mod set;
+pub mod stack;
 mod string;
 mod super_vec;
 mod typeonly;

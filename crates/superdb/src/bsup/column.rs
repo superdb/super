@@ -81,7 +81,7 @@ pub(crate) fn lookup(m: &mut TypeDefsMapper, id: u32) -> Result<Type> {
         Some(name) => Error::Redefined(name.to_string()),
         None if m.too_deep() => Error::malformed(format!(
             "type nested more than {} deep",
-            crate::typedefs::MAX_TYPE_DEPTH
+            crate::typedefs::MAX_FUSED_TYPE_DEPTH
         )),
         None => Error::malformed(format!("bad type ID {id}")),
     })

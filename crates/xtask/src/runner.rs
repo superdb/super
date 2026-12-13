@@ -175,6 +175,9 @@ pub struct Config<'a> {
     pub timeout: Duration,
     /// The value of `ZTEST_TAG`.
     pub ztest_tag: String,
+    /// Why script tests can't run, if they can't (on the Rust runtime,
+    /// until there's a Rust `super` command).  They fail with this.
+    pub no_scripts: Option<String>,
 }
 
 /// Runs one test (Go's `ZTest.Run`, without the skip check).
@@ -188,6 +191,7 @@ pub fn run_case(case: &Case, cfg: &Config) -> Outcome {
     }
     let res = match z.style() {
         Style::Spq => z.run_spq(cfg.spq, cfg.timeout),
+        Style::Script if cfg.no_scripts.is_some() => Err(cfg.no_scripts.clone().unwrap()),
         Style::Script => match crate::cleanup::TempDir::new("ztest") {
             Err(e) => Err(e.to_string()),
             Ok(tmp) => {

@@ -132,6 +132,11 @@ fn same_tags(a: &[u32], b: &[u32]) -> bool {
 /// with `d`'s or because picking from `vec` depends only on the number of
 /// slots picked.
 fn zippable(vec: &Any, d: &Arc<Dynamic>) -> bool {
+    // Recursive through wrappers, which may nest deeply.
+    crate::stack::grow(|| zippable_here(vec, d))
+}
+
+fn zippable_here(vec: &Any, d: &Arc<Dynamic>) -> bool {
     match vec {
         Any::Dynamic(v) => {
             Arc::ptr_eq(v, d) || v.values.len() == d.values.len() && same_tags(&v.tags, &d.tags)
@@ -147,6 +152,11 @@ fn zippable(vec: &Any, d: &Arc<Dynamic>) -> bool {
 /// Returns the part of `vec` that lines up with `d.values[i]`.  `vec` must
 /// be zippable with `d`.
 fn zip(vec: &Any, d: &Dynamic, i: usize) -> Any {
+    // Recursive through wrappers, which may nest deeply.
+    crate::stack::grow(|| zip_here(vec, d, i))
+}
+
+fn zip_here(vec: &Any, d: &Dynamic, i: usize) -> Any {
     let n = d.values[i].len();
     match vec {
         Any::Dynamic(v) => v.values[i].clone(),
@@ -321,4 +331,11 @@ fn find_missing(vecs: &[Any]) -> Option<usize> {
         }
     }
     None
+}
+
+impl Drop for NoRip {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| std::mem::replace(&mut self.any, crate::stack::placeholder()));
+    }
 }

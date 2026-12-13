@@ -57,3 +57,10 @@ pub fn new_combined_error(sctx: &Context, msg: &str, vec: &Any, on: &Any, index:
     let err = Error::new_wrapped(sctx, msg, &pick(on, index));
     combine(vec, index, err.into())
 }
+
+impl Drop for Error {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| std::mem::replace(&mut self.vals, crate::stack::placeholder()));
+    }
+}

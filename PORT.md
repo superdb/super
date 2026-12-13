@@ -161,6 +161,12 @@ operator protocol before the work fans out.
 Done when: a chosen set of ~50 basic `runtime/ztests` passes with Go
 compilation.
 
+Status: in review on branch claude/p1-runtime-bdc59a.  53
+`runtime/ztests` pass (`cargo xtask ztest`, whose default is now the
+Rust runtime), and every other SPQ ztest in the corpus fails with a
+"not yet supported" error rather than wrong output.  The DAG isn't
+cached yet: each test runs `super compile`.
+
 #### Runtime design
 
 Proposed; needs sign-off from Steve and Noah before P1 starts.
@@ -191,6 +197,10 @@ structure:
   is drained before the other, the other edge needs enough buffering
   (unbounded or spilling) for the fork to keep going; no scheduler can
   fix that.  P1 checks what Go does on such DAGs and ports it.
+  Finding: Go's joins read both parents concurrently into unbounded
+  buffers until one ends (`pullRace`), so a fork into a join doesn't
+  hang, but a fork into a merge can (port/DIVERGENCES.md).  Port the
+  joins' buffering, and give merge the same.
 
 This keeps each operator a straight translation of Go's, which is what
 lets many sessions port operators in parallel.  P1 proves the trait,

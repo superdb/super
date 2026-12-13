@@ -134,6 +134,23 @@ impl Any {
     /// Panics for a [`Dynamic`], whose values have different types (see
     /// [`Dynamic::type_of`]), and for an end-of-stream [`Labeled`].
     pub fn typ(&self) -> Type {
+        // A loop, not recursion, through vectors that wrap a vector of
+        // their type, however deeply they nest.
+        let mut vec = self;
+        loop {
+            vec = match vec {
+                Any::Const(v) => &v.any,
+                Any::Dict(v) => &v.any,
+                Any::View(v) => &v.any,
+                Any::NoRip(v) => &v.any,
+                Any::Labeled(v) => v.any.as_ref().expect("end of stream"),
+                Any::Control(v) => &v.any,
+                _ => return vec.typ_here(),
+            }
+        }
+    }
+
+    fn typ_here(&self) -> Type {
         match self {
             Any::Int(v) => v.typ.clone(),
             Any::Uint(v) => v.typ.clone(),
@@ -161,17 +178,35 @@ impl Any {
             Any::Named(v) => v.typ.clone(),
             Any::Super(v) => v.typ.clone(),
             Any::Option(v) => v.typ.clone(),
-            Any::Const(v) => v.any.typ(),
-            Any::Dict(v) => v.any.typ(),
-            Any::View(v) => v.any.typ(),
-            Any::NoRip(v) => v.any.typ(),
-            Any::Labeled(v) => v.any.as_ref().expect("end of stream").typ(),
-            Any::Control(v) => v.any.typ(),
+            Any::Const(_)
+            | Any::Dict(_)
+            | Any::View(_)
+            | Any::NoRip(_)
+            | Any::Labeled(_)
+            | Any::Control(_) => unreachable!("typ unwraps it"),
         }
     }
 
     /// Returns the kind of the vector.
     pub fn kind(&self) -> Kind {
+        // A loop, as in typ.  A named vector embeds its vector in Go, so
+        // its kind is the kind of its vector.
+        let mut vec = self;
+        loop {
+            vec = match vec {
+                Any::Named(v) => &v.any,
+                Any::Const(v) => &v.any,
+                Any::Dict(v) => &v.any,
+                Any::View(v) => &v.any,
+                Any::NoRip(v) => &v.any,
+                Any::Labeled(v) => v.any.as_ref().expect("end of stream"),
+                Any::Control(v) => &v.any,
+                _ => return vec.kind_here(),
+            }
+        }
+    }
+
+    fn kind_here(&self) -> Kind {
         match self {
             Any::Int(_) => Kind::Int,
             Any::Uint(_) => Kind::Uint,
@@ -196,22 +231,35 @@ impl Any {
             Any::Union(_) => Kind::Union,
             Any::Dynamic(_) => Kind::Invalid,
             Any::Error(_) => Kind::Error,
-            // A named vector embeds its vector in Go, so its kind is the
-            // kind of its vector.
-            Any::Named(v) => v.any.kind(),
             Any::Super(_) => Kind::Super,
             Any::Option(_) => Kind::Option,
-            Any::Const(v) => v.any.kind(),
-            Any::Dict(v) => v.any.kind(),
-            Any::View(v) => v.any.kind(),
-            Any::NoRip(v) => v.any.kind(),
-            Any::Labeled(v) => v.any.as_ref().expect("end of stream").kind(),
-            Any::Control(v) => v.any.kind(),
+            Any::Named(_)
+            | Any::Const(_)
+            | Any::Dict(_)
+            | Any::View(_)
+            | Any::NoRip(_)
+            | Any::Labeled(_)
+            | Any::Control(_) => unreachable!("kind unwraps it"),
         }
     }
 
     /// Returns the number of values in the vector.
     pub fn len(&self) -> u32 {
+        // A loop, as in typ.
+        let mut vec = self;
+        loop {
+            vec = match vec {
+                Any::Error(v) => &v.vals,
+                Any::Named(v) => &v.any,
+                Any::Option(v) => &v.any,
+                Any::NoRip(v) => &v.any,
+                Any::Control(v) => &v.any,
+                _ => return vec.len_here(),
+            }
+        }
+    }
+
+    fn len_here(&self) -> u32 {
         match self {
             Any::Int(v) => v.len(),
             Any::Uint(v) => v.len(),
@@ -235,16 +283,14 @@ impl Any {
             Any::Map(v) => v.len(),
             Any::Union(v) => v.len(),
             Any::Dynamic(v) => v.len(),
-            Any::Error(v) => v.vals.len(),
-            Any::Named(v) => v.any.len(),
             Any::Super(v) => v.values.len(),
-            Any::Option(v) => v.any.len(),
             Any::Const(v) => v.len,
             Any::Dict(v) => v.index.len() as u32,
             Any::View(v) => v.index.len() as u32,
-            Any::NoRip(v) => v.any.len(),
             Any::Labeled(v) => v.len(),
-            Any::Control(v) => v.any.len(),
+            Any::Error(_) | Any::Named(_) | Any::Option(_) | Any::NoRip(_) | Any::Control(_) => {
+                unreachable!("len unwraps it")
+            }
         }
     }
 
@@ -255,6 +301,44 @@ impl Any {
 
     /// Appends the value at `slot` to `b` as a tagged value.
     pub fn serialize(&self, b: &mut Builder, slot: u32) {
+        // Vectors with parts serialize through their parts' serialize, so
+        // they grow the stack as they nest, which a primitive vector
+        // needn't.
+        match self {
+            Any::Record(_)
+            | Any::Array(_)
+            | Any::Set(_)
+            | Any::Map(_)
+            | Any::Union(_)
+            | Any::Dynamic(_)
+            | Any::Error(_)
+            | Any::Named(_)
+            | Any::Super(_)
+            | Any::Option(_)
+            | Any::Const(_)
+            | Any::Dict(_)
+            | Any::View(_)
+            | Any::NoRip(_)
+            | Any::Labeled(_)
+            | Any::Control(_) => {
+                // Checking the stack at every level is costly, so it's
+                // checked every STRIDE levels, whose frames fit easily in
+                // grow's red zone.
+                const STRIDE: u32 = 32;
+                b.depth += 1;
+                if b.depth.is_multiple_of(STRIDE) {
+                    crate::stack::grow(|| self.serialize_slot(b, slot))
+                } else {
+                    self.serialize_slot(b, slot)
+                }
+                b.depth -= 1;
+            }
+            _ => self.serialize_slot(b, slot),
+        }
+    }
+
+    #[inline(always)]
+    fn serialize_slot(&self, b: &mut Builder, slot: u32) {
         match self {
             Any::Int(v) => b.append(&scode::encode_int(v.values[slot as usize])),
             Any::Uint(v) => b.append(&scode::encode_uint(v.values[slot as usize])),
@@ -348,15 +432,17 @@ pub fn value_at<'a>(b: &'a mut Builder, vec: &Any, slot: u32) -> (Type, &'a [u8]
     (typ, scode::body(b.bytes()))
 }
 
-/// Returns the value at `slot` in `vec` as a `superdb` value.
-pub fn to_value(vec: &Any, slot: u32) -> superdb::Value {
+/// Returns the value at `slot` in `vec` as a `superdb` value, or the error
+/// of [`decode_value`](crate::types::decode_value).
+pub fn to_value(vec: &Any, slot: u32) -> superdb::Result<superdb::Value> {
     let mut b = Builder::new();
     let (typ, body) = value_at(&mut b, vec, slot);
     crate::types::decode_value(&typ, body)
 }
 
-/// Returns the values of `vec` as `superdb` values.
-pub fn to_values(vec: &Any) -> Vec<superdb::Value> {
+/// Returns the values of `vec` as `superdb` values, or the error of
+/// [`decode_value`](crate::types::decode_value).
+pub fn to_values(vec: &Any) -> superdb::Result<Vec<superdb::Value>> {
     let mut b = Builder::new();
     (0..vec.len())
         .map(|slot| {
