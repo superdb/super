@@ -21,9 +21,8 @@ const KIND_CONST: u8 = 1;
 const KIND_DICT: u8 = 2;
 const KIND_NONE: u8 = 3;
 
-/// Bounds the nesting of vectors.  (SuperDB allows 10,000 but this decoder
-/// is recursive, so it uses a lower bound to stay within the stack.)
-const MAX_DEPTH: usize = 1000;
+/// Bounds the nesting of vectors as SuperDB does (Go's `MaxLocatorDepth`).
+const MAX_DEPTH: usize = crate::MAX_DEPTH;
 
 /// Decodes the values of a column frame, whose types are created in
 /// `sctx`.
@@ -80,6 +79,10 @@ pub(crate) fn decode_column_frame(
 pub(crate) fn lookup(m: &mut TypeDefsMapper, id: u32) -> Result<Type> {
     m.lookup_type(id).ok_or_else(|| match m.redefined() {
         Some(name) => Error::Redefined(name.to_string()),
+        None if m.too_deep() => Error::malformed(format!(
+            "type nested more than {} deep",
+            crate::typedefs::MAX_TYPE_DEPTH
+        )),
         None => Error::malformed(format!("bad type ID {id}")),
     })
 }
@@ -174,61 +177,63 @@ impl<'a> Decoder<'a> {
     }
 
     fn vector1(&mut self, ty: &Type, place: Place) -> Result<Vec<Value>> {
-        let kind = self.loc.byte()?;
-        if (kind == KIND_NONE && place != Place::Option)
-            || (kind != KIND_PLAIN && place == Place::Dict)
-        {
-            return Err(Error::malformed(format!(
-                "vector kind {kind} not allowed here"
-            )));
-        }
-        match kind {
-            KIND_CONST => {
-                let n = self.count()?;
-                let len = self.loc.uvarint()?;
-                let body = match len {
-                    0 => None,
-                    _ => Some(self.loc.bytes((len - 1) as usize)?),
-                };
-                // A const vector of no values, which is how SuperDB writes
-                // some vectors with no values, may have no body or an
-                // empty one, whatever its type.
-                if n == 0 {
-                    return Ok(Vec::new());
+        crate::stack::grow(|| {
+            let kind = self.loc.byte()?;
+            if (kind == KIND_NONE && place != Place::Option)
+                || (kind != KIND_PLAIN && place == Place::Dict)
+            {
+                return Err(Error::malformed(format!(
+                    "vector kind {kind} not allowed here"
+                )));
+            }
+            match kind {
+                KIND_CONST => {
+                    let n = self.count()?;
+                    let len = self.loc.uvarint()?;
+                    let body = match len {
+                        0 => None,
+                        _ => Some(self.loc.bytes((len - 1) as usize)?),
+                    };
+                    // A const vector of no values, which is how SuperDB writes
+                    // some vectors with no values, may have no body or an
+                    // empty one, whatever its type.
+                    if n == 0 {
+                        return Ok(Vec::new());
+                    }
+                    let v = match body {
+                        None => Value::Null,
+                        Some(body) => Value::decode(self.sctx, ty, body)?,
+                    };
+                    Ok(vec![v; n])
                 }
-                let v = match body {
-                    None => Value::Null,
-                    Some(body) => Value::decode(self.sctx, ty, body)?,
-                };
-                Ok(vec![v; n])
-            }
-            KIND_NONE => {
-                let n = self.count()?;
-                Ok(vec![Value::None; n])
-            }
-            KIND_DICT => {
-                if !matches!(ty, Type::Primitive(_)) {
-                    return Err(Error::malformed("dict vector of a complex type"));
+                KIND_NONE => {
+                    let n = self.count()?;
+                    Ok(vec![Value::None; n])
                 }
-                let values = self.vector(ty, Place::Dict)?;
-                let _counts = self.uint32s()?;
-                let index = self.segment()?;
-                index
-                    .iter()
-                    .map(|&k| {
-                        values
-                            .get(usize::from(k))
-                            .cloned()
-                            .ok_or_else(|| Error::malformed("bad dict index"))
-                    })
-                    .collect()
+                KIND_DICT => {
+                    if !matches!(ty, Type::Primitive(_)) {
+                        return Err(Error::malformed("dict vector of a complex type"));
+                    }
+                    let values = self.vector(ty, Place::Dict)?;
+                    let _counts = self.uint32s()?;
+                    let index = self.segment()?;
+                    index
+                        .iter()
+                        .map(|&k| {
+                            values
+                                .get(usize::from(k))
+                                .cloned()
+                                .ok_or_else(|| Error::malformed("bad dict index"))
+                        })
+                        .collect()
+                }
+                KIND_PLAIN => match ty {
+                    Type::Primitive(p) => self.primitive(*p),
+                    _ => self.complex(ty),
+                },
+                _ => Err(Error::malformed(format!("unknown vector kind {kind}"))),
             }
-            KIND_PLAIN => match ty {
-                Type::Primitive(p) => self.primitive(*p),
-                _ => self.complex(ty),
-            },
-            _ => Err(Error::malformed(format!("unknown vector kind {kind}"))),
-        }
+        })
     }
 
     fn primitive(&mut self, p: Primitive) -> Result<Vec<Value>> {
@@ -495,6 +500,11 @@ impl<'a> Decoder<'a> {
                 .into_iter()
                 .map(|v| Value::Named(named.clone(), Box::new(v)))
                 .collect()),
+            Type::Ref(r) => Ok(self
+                .vector(&r.1, Place::Vector)?
+                .into_iter()
+                .map(|v| Value::Ref(r.clone(), Box::new(v)))
+                .collect()),
             Type::Super(sup) => {
                 let values = self.vector(sup, Place::Vector)?;
                 let subtypes = self.uint32s()?;
@@ -509,8 +519,8 @@ impl<'a> Decoder<'a> {
                     .map(|(v, sub)| {
                         let sub = lookup(&mut self.tvtypes, sub)?;
                         let v = if **sup == Type::ALL {
-                            match v {
-                                Value::Bytes(body) => Value::decode(self.sctx, &sub, &body)?,
+                            match &v {
+                                Value::Bytes(body) => Value::decode(self.sctx, &sub, body)?,
                                 _ => return Err(Error::malformed("bad super(all) vector")),
                             }
                         } else {

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 
-use super::colwriter::{encode_column_frame, has_vector_encoding, stats, Column};
+use super::colwriter::{encode_column_frame, has_vector_encoding, stats, vector_depth, Column};
 use super::zonemap::ZoneMaps;
 use super::{
     version_bytes, COLUMN_HEADER_SIZE, COLUMN_MAGIC, CONTROL_MAGIC, ROW_HEADER_SIZE, ROW_MAGIC,
@@ -14,7 +14,6 @@ use crate::error::{Error, Result};
 use crate::fuser::Fuser;
 use crate::typedefs::TypeDefsEncoder;
 use crate::types::Type;
-use crate::typevalue::encode_type_value;
 use crate::value::Value;
 use crate::varint::put_uvarint;
 
@@ -96,7 +95,8 @@ struct Columns {
     /// The index in `roots` of the column of each value.
     tags: Vec<u32>,
     /// The types of the frame's type values and of its values of super
-    /// types.
+    /// types, entered as they're gathered to check that they can be (the
+    /// frame's table is made when it's encoded).
     types: TypeDefsEncoder,
     /// The size of the values as rows, which bounds the frame.
     bytes: usize,
@@ -136,13 +136,24 @@ impl<W: Write> Writer<W> {
     /// Writes `value`.
     pub fn write_value(&mut self, value: &Value) -> Result<()> {
         let ty = value.try_typ(&self.sctx)?;
-        // Encoding the value as a row also checks it.
+        // Encoding the value as a row checks that its parts have the types
+        // their containers give them.
         self.scratch.clear();
-        value.encode_body(&mut self.scratch)?;
-        if self.opts.column_frames && self.gather(value, &ty)? {
+        let depth = value.encode_checked(&mut self.scratch)?;
+        if self.opts.column_frames && self.gather(value, &ty, depth)? {
             self.columns.bytes += self.scratch.len();
         } else {
             let id = self.typedefs.lookup_type(&ty)?;
+            // The type of a value is nested no more than MAX_DEPTH deep,
+            // which bounds the depth of the fused types in frame headers
+            // (see MAX_TYPE_DEPTH).  (A value in a column frame has a type
+            // no deeper than its vectors.)
+            if self.typedefs.depth(id) > crate::MAX_DEPTH {
+                return Err(Error::msg(format!(
+                    "type nested more than {} deep",
+                    crate::MAX_DEPTH
+                )));
+            }
             put_uvarint(&mut self.values, u64::from(id));
             put_uvarint(&mut self.values, self.scratch.len() as u64);
             self.values.extend_from_slice(&self.scratch);
@@ -158,15 +169,19 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
-    /// Adds `value` to the columns of the current frame.  It returns false
-    /// if the type of the value has no vector encoding, in which case the
-    /// value is to be written as a row.
-    fn gather(&mut self, value: &Value, ty: &Type) -> Result<bool> {
+    /// Adds `value`, whose deepest part is at `depth`, to the columns of
+    /// the current frame.  It returns false if the type of the value has
+    /// no vector encoding, or its vectors would be nested more deeply than
+    /// a reader allows, in which case the value is to be written as a row.
+    fn gather(&mut self, value: &Value, ty: &Type, depth: usize) -> Result<bool> {
         if self.columns.failed {
             return Err(Error::msg("BSUP writer failed in a column frame"));
         }
         let slot = self.columns.index.get(ty).copied();
-        let rows = slot.is_none() && !has_vector_encoding(ty);
+        // The vector of a part of a value is one deeper than the part, and
+        // a dict vector has a vector of its values (see vector_depth).
+        let rows = depth + 2 > crate::MAX_DEPTH
+            || slot.is_none() && (!has_vector_encoding(ty) || vector_depth(ty) > crate::MAX_DEPTH);
         // The row frames of values with no vector encoding are in super
         // frames of their own, in order with the rest, so that the zone
         // maps of a super frame cover every frame of values in it.
@@ -217,7 +232,7 @@ impl<W: Write> Writer<W> {
         let ty = value.try_typ(&self.sctx)?;
         let mut typedefs = TypeDefsEncoder::new();
         let mut body = Vec::new();
-        value.encode_body(&mut body)?;
+        value.encode_checked(&mut body)?;
         let mut values = Vec::new();
         put_uvarint(&mut values, u64::from(typedefs.lookup_type(&ty)?));
         put_uvarint(&mut values, body.len() as u64);
@@ -265,7 +280,7 @@ impl<W: Write> Writer<W> {
                 zone_maps.collect(path, min, max)
             });
         }
-        let frame = column_frame(columns.roots, &columns.tags, columns.types, &fused)?;
+        let frame = column_frame(columns.roots, &columns.tags, &fused)?;
         let w = self
             .w
             .as_mut()
@@ -322,7 +337,9 @@ impl<W: Write> Writer<W> {
             return Ok(());
         }
         let fused = match self.super_fuser.fused_type() {
-            Some(t) => encode_type_value(&t)?,
+            // The fused type is deeper than the types of values may be,
+            // but no deeper than a reader allows (see MAX_TYPE_DEPTH).
+            Some(t) => crate::typevalue::encode_type_value(&t)?,
             None => Vec::new(),
         };
         let zone_maps = self.encode_zone_maps()?;
@@ -365,7 +382,7 @@ impl<W: Write> Writer<W> {
         for v in &vals {
             col.append(v, &mut types)?;
         }
-        column_frame(vec![(ty.clone(), col)], &[], types, &ty)
+        column_frame(vec![(ty.clone(), col)], &[], &ty)
     }
 
     /// Ends the super frame, flushes the underlying writer, and returns it.
@@ -385,15 +402,12 @@ impl<W: Write> Writer<W> {
 /// Returns a column frame of the values in `roots` (see
 /// [`encode_column_frame`]), where `types` has the types of the type values
 /// in the columns and `fused` is the fused type of the values.
-fn column_frame(
-    roots: Vec<(Type, Column)>,
-    tags: &[u32],
-    mut types: TypeDefsEncoder,
-    fused: &Type,
-) -> Result<Vec<u8>> {
-    // The fused type is in the table of the types of type values.
+fn column_frame(roots: Vec<(Type, Column)>, tags: &[u32], fused: &Type) -> Result<Vec<u8>> {
+    // The fused type is in the table of the types of type values, after
+    // those of the vectors, as SuperDB enters them.
+    let mut types = TypeDefsEncoder::new();
+    let frame = encode_column_frame(roots, tags, &mut types)?;
     let fused = types.lookup_type(fused)?;
-    let frame = encode_column_frame(roots, tags)?;
     let type_values = types.bytes();
     let sections = [
         &frame.vector_typedefs,
@@ -434,6 +448,46 @@ mod tests {
     #[derive(serde::Serialize, serde::Deserialize)]
     struct S {
         a: i64,
+    }
+
+    #[test]
+    fn parts_must_have_their_containers_types() {
+        // In row frames as in column frames, a value whose parts don't
+        // have the types its containers give them (here, a record with
+        // two fields named "a" or a string in an array of records) can't
+        // be written, since its encoding would be corrupt.
+        let sctx = Context::new();
+        let rt = sctx
+            .lookup_type_record(vec![crate::Field::new("a", Type::INT64)])
+            .unwrap();
+        let dup = Value::Record(vec![
+            ("a".into(), Value::Int64(1)),
+            ("a".into(), Value::Int64(2)),
+        ]);
+        let bad = [
+            dup.clone(),
+            Value::Array(rt.clone(), vec![dup.clone()]),
+            Value::Option(rt.clone(), Some(Box::new(dup.clone()))),
+            Value::Record(vec![(
+                "x".into(),
+                Value::Array(rt.clone(), vec![dup.clone()]),
+            )]),
+            Value::Array(rt.clone(), vec![Value::String("s".into())]),
+            Value::Record(vec![("x".into(), dup.clone())]),
+            // A super(all) value's type isn't checked against its value's,
+            // so only the check for duplicate fields catches this one.
+            Value::Super(Type::ALL, Box::new(dup.clone()), rt.clone()),
+        ];
+        for column_frames in [false, true] {
+            for v in &bad {
+                let opts = WriterOptions {
+                    column_frames,
+                    ..WriterOptions::default()
+                };
+                let mut w = Writer::with_options(Vec::new(), opts);
+                assert!(w.write_value(v).is_err(), "{v:?} in {column_frames}");
+            }
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::types::{
 };
 use crate::typevalue::{
     encode_type_value, TV_ARRAY, TV_DECIMAL, TV_ENUM, TV_ERROR, TV_MAP, TV_NAME_DEF, TV_NAME_REF,
-    TV_OPTION, TV_RECORD, TV_SET, TV_SUPER, TV_UNION,
+    TV_OPTION, TV_RECORD, TV_REF, TV_SET, TV_SUPER, TV_UNION,
 };
 use crate::varint::Cursor;
 
@@ -239,7 +239,7 @@ pub fn check_decimal(precision: u64, scale: u64) -> Result<()> {
 /// Go's `HasAny`: true if `t` contains `any` outside the body of a named
 /// type.
 pub fn has_any(t: &Type) -> bool {
-    match t {
+    crate::stack::grow(|| match t {
         Type::Primitive(p) => *p == Primitive::Any,
         Type::Record(fields) => fields.iter().any(|f| has_any(&f.ty)),
         Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Option(t) | Type::Super(t) => {
@@ -247,22 +247,25 @@ pub fn has_any(t: &Type) -> bool {
         }
         Type::Map(kv) => has_any(&kv.0) || has_any(&kv.1),
         Type::Union(types) => types.iter().any(has_any),
+        Type::Ref(r) => has_any(&r.1),
         Type::Enum(_) | Type::Named(_) | Type::Decimal(_) => false,
-    }
+    })
 }
 
 /// Go's `containsSuper`.
 fn contains_super(t: &Type) -> bool {
-    match t {
-        // super(all) is the any type: each value carries its own type, so
-        // it doesn't describe structure that the named barrier protects.
-        Type::Super(t) => **t != Type::ALL,
-        Type::Record(fields) => fields.iter().any(|f| contains_super(&f.ty)),
-        Type::Union(types) => types.iter().any(contains_super),
-        Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Option(t) => contains_super(t),
-        Type::Map(kv) => contains_super(&kv.0) || contains_super(&kv.1),
-        _ => false,
-    }
+    crate::stack::grow(|| {
+        match t {
+            // super(all) is the any type: each value carries its own type, so
+            // it doesn't describe structure that the named barrier protects.
+            Type::Super(t) => **t != Type::ALL,
+            Type::Record(fields) => fields.iter().any(|f| contains_super(&f.ty)),
+            Type::Union(types) => types.iter().any(contains_super),
+            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Option(t) => contains_super(t),
+            Type::Map(kv) => contains_super(&kv.0) || contains_super(&kv.1),
+            _ => false,
+        }
+    })
 }
 
 /// Go's `namedCycle`: true if binding `named` to `inner` would make a cycle
@@ -609,6 +612,30 @@ impl Context {
         .expect("map type")
     }
 
+    /// Go's `LookupTypeRef`: the type of refs to the rows of the table with
+    /// ID `table`, whose primary key has type `key`.
+    pub fn lookup_type_ref(&self, table: &[u8; 16], key: &Type) -> Type {
+        let (key, mut st) = loop {
+            let key = self.must_local(key);
+            let st = self.write();
+            if self.is_local(&key) {
+                break (key, st);
+            }
+        };
+        let at = st.typedefs.begin(crate::typedefs::TYPEDEF_REF);
+        st.typedefs.append_bytes(table);
+        st.typedefs.append_uvarint(u64::from(key.type_id()));
+        self.intern(&mut st, at, |id, ctx| {
+            let hash = hash_parts(|h| {
+                h.write_u8(Kind::Decimal as u8 + 2);
+                h.write(table);
+                h.write_u64(key.hash_value());
+            });
+            Ok(Type::Ref(Interned::new(id, ctx, hash, (*table, key))))
+        })
+        .expect("ref type")
+    }
+
     /// Go's `LookupTypeUnion`: the union of `types` in canonical order, or
     /// `None` if one of them is a union.  As in Go, the types aren't
     /// deduplicated, and a union may have one type (see
@@ -909,43 +936,45 @@ impl Context {
     /// the result is a type of the data model.  A union with `any` as a
     /// member is replaced by `super(all)`.
     pub fn any_to_super(&self, t: &Type) -> Type {
-        if !has_any(t) {
-            return t.clone();
-        }
-        match t {
-            Type::Primitive(Primitive::Any) => self.super_all(),
-            Type::Record(fields) => self.must_lookup_type_record(
-                fields
-                    .iter()
-                    .map(|f| Field::new(f.name.clone(), self.any_to_super(&f.ty)))
-                    .collect(),
-            ),
-            Type::Array(t) => self.lookup_type_array(&self.any_to_super(t)),
-            Type::Set(t) => self.lookup_type_set(&self.any_to_super(t)),
-            Type::Map(kv) => {
-                self.lookup_type_map(&self.any_to_super(&kv.0), &self.any_to_super(&kv.1))
+        crate::stack::grow(|| {
+            if !has_any(t) {
+                return t.clone();
             }
-            Type::Union(types) => {
-                let mut out = Vec::with_capacity(types.len());
-                for t in types.iter() {
-                    if *t == Type::ANY {
-                        return self.super_all();
+            match t {
+                Type::Primitive(Primitive::Any) => self.super_all(),
+                Type::Record(fields) => self.must_lookup_type_record(
+                    fields
+                        .iter()
+                        .map(|f| Field::new(f.name.clone(), self.any_to_super(&f.ty)))
+                        .collect(),
+                ),
+                Type::Array(t) => self.lookup_type_array(&self.any_to_super(t)),
+                Type::Set(t) => self.lookup_type_set(&self.any_to_super(t)),
+                Type::Map(kv) => {
+                    self.lookup_type_map(&self.any_to_super(&kv.0), &self.any_to_super(&kv.1))
+                }
+                Type::Union(types) => {
+                    let mut out = Vec::with_capacity(types.len());
+                    for t in types.iter() {
+                        if *t == Type::ANY {
+                            return self.super_all();
+                        }
+                        out.push(self.any_to_super(t));
                     }
-                    out.push(self.any_to_super(t));
+                    self.must_lookup_type_union(&out)
                 }
-                self.must_lookup_type_union(&out)
-            }
-            Type::Error(t) => self.lookup_type_error(&self.any_to_super(t)),
-            Type::Option(t) => self.lookup_type_option(&self.any_to_super(t)),
-            Type::Super(t) => {
-                let inner = self.any_to_super(t);
-                if inner.is_super_all() {
-                    return inner;
+                Type::Error(t) => self.lookup_type_error(&self.any_to_super(t)),
+                Type::Option(t) => self.lookup_type_option(&self.any_to_super(t)),
+                Type::Super(t) => {
+                    let inner = self.any_to_super(t);
+                    if inner.is_super_all() {
+                        return inner;
+                    }
+                    self.must_lookup_type_super(&inner)
                 }
-                self.must_lookup_type_super(&inner)
+                t => t.clone(),
             }
-            t => t.clone(),
-        }
+        })
     }
 
     /// Go's `LookupTypeOption`.
@@ -1000,7 +1029,7 @@ impl Context {
         if let Some(t) = self.read().translated.get(&key) {
             return Ok(t.clone());
         }
-        let tv = encode_type_value(ext)?;
+        let tv = crate::typevalue::encode_type_value_checked(ext)?;
         let t = self.lookup_by_value(&tv)?;
         // A translation made while this thread holds the binder isn't
         // cached: it may refer to named types the thread declared, which
@@ -1061,121 +1090,127 @@ impl Context {
         depth: usize,
         scope: &mut Option<BinderScope<'s>>,
     ) -> Result<Type> {
-        let bad = || Error::malformed("bad type value encoding");
-        if depth > MAX_TYPE_DEPTH {
-            return Err(Error::malformed("type value nested too deeply"));
-        }
-        let depth = depth + 1;
-        let code = c.byte()?;
-        let t = match code {
-            TV_NAME_DEF => {
-                let name = c.name()?;
-                if scope.is_none() {
-                    *scope = Some(self.binder_scope());
-                }
-                if let Some(named) = self.lookup_by_name(&name) {
-                    // The name exists in the context, so the inner type must
-                    // be the one it's bound to.  (No other thread is binding
-                    // it, since this thread holds the binder.)
-                    let Type::Named(n) = &named else {
-                        unreachable!()
-                    };
-                    n.wait()?;
-                    let inner = self.decode(c, depth, scope)?;
-                    if inner != *n.inner() {
-                        return Err(Error::Redefined(name));
-                    }
-                    return Ok(named);
-                }
-                let mark = self.declared_mark();
-                let (named, patch) = self.declare_type_named(&name)?;
-                let Some(patch) = patch else {
-                    unreachable!("the name isn't declared")
-                };
-                match self.decode(c, depth, scope) {
-                    Ok(inner) => self.bind_type_named(patch, &inner)?,
-                    Err(err) => {
-                        // Forget this name and those defined in its
-                        // definition (see Context).
-                        self.retract_from(mark);
-                        return Err(err);
-                    }
-                }
-                Type::Named(named)
+        crate::stack::grow(|| {
+            let bad = || Error::malformed("bad type value encoding");
+            if depth > MAX_TYPE_DEPTH {
+                return Err(Error::malformed("type value nested too deeply"));
             }
-            TV_NAME_REF => {
-                let name = c.name()?;
-                if scope.is_none() {
-                    *scope = Some(self.binder_scope());
-                }
-                self.lookup_by_name(&name).ok_or_else(|| {
-                    Error::malformed(format!("reference to undefined type name {name:?}"))
-                })?
-            }
-            TV_RECORD => {
-                let n = c.len()?;
-                if n > MAX_RECORD_FIELDS {
-                    return Err(bad());
-                }
-                let mut fields = Vec::with_capacity(n.min(1024));
-                for _ in 0..n {
+            let depth = depth + 1;
+            let code = c.byte()?;
+            let t = match code {
+                TV_NAME_DEF => {
                     let name = c.name()?;
-                    fields.push(Field::new(name, self.decode(c, depth, scope)?));
+                    if scope.is_none() {
+                        *scope = Some(self.binder_scope());
+                    }
+                    if let Some(named) = self.lookup_by_name(&name) {
+                        // The name exists in the context, so the inner type must
+                        // be the one it's bound to.  (No other thread is binding
+                        // it, since this thread holds the binder.)
+                        let Type::Named(n) = &named else {
+                            unreachable!()
+                        };
+                        n.wait()?;
+                        let inner = self.decode(c, depth, scope)?;
+                        if inner != *n.inner() {
+                            return Err(Error::Redefined(name));
+                        }
+                        return Ok(named);
+                    }
+                    let mark = self.declared_mark();
+                    let (named, patch) = self.declare_type_named(&name)?;
+                    let Some(patch) = patch else {
+                        unreachable!("the name isn't declared")
+                    };
+                    match self.decode(c, depth, scope) {
+                        Ok(inner) => self.bind_type_named(patch, &inner)?,
+                        Err(err) => {
+                            // Forget this name and those defined in its
+                            // definition (see Context).
+                            self.retract_from(mark);
+                            return Err(err);
+                        }
+                    }
+                    Type::Named(named)
                 }
-                self.lookup_type_record(fields)
-                    .map_err(|e| Error::malformed(e.to_string()))?
-            }
-            TV_ARRAY => self.lookup_type_array(&self.decode(c, depth, scope)?),
-            TV_SET => self.lookup_type_set(&self.decode(c, depth, scope)?),
-            TV_MAP => {
-                let key = self.decode(c, depth, scope)?;
-                let val = self.decode(c, depth, scope)?;
-                self.lookup_type_map(&key, &val)
-            }
-            TV_UNION => {
-                let n = c.len()?;
-                if n > MAX_UNION_TYPES {
-                    return Err(bad());
+                TV_NAME_REF => {
+                    let name = c.name()?;
+                    if scope.is_none() {
+                        *scope = Some(self.binder_scope());
+                    }
+                    self.lookup_by_name(&name).ok_or_else(|| {
+                        Error::malformed(format!("reference to undefined type name {name:?}"))
+                    })?
                 }
-                let mut types = Vec::with_capacity(n.min(1024));
-                for _ in 0..n {
-                    types.push(self.decode(c, depth, scope)?);
+                TV_RECORD => {
+                    let n = c.len()?;
+                    if n > MAX_RECORD_FIELDS {
+                        return Err(bad());
+                    }
+                    let mut fields = Vec::with_capacity(n.min(1024));
+                    for _ in 0..n {
+                        let name = c.name()?;
+                        fields.push(Field::new(name, self.decode(c, depth, scope)?));
+                    }
+                    self.lookup_type_record(fields)
+                        .map_err(|e| Error::malformed(e.to_string()))?
                 }
-                self.lookup_type_union(&types)
-                    .ok_or_else(|| Error::malformed("union member is a union"))?
-            }
-            TV_ENUM => {
-                let n = c.len()?;
-                if n > MAX_ENUM_SYMBOLS {
-                    return Err(bad());
+                TV_ARRAY => self.lookup_type_array(&self.decode(c, depth, scope)?),
+                TV_SET => self.lookup_type_set(&self.decode(c, depth, scope)?),
+                TV_MAP => {
+                    let key = self.decode(c, depth, scope)?;
+                    let val = self.decode(c, depth, scope)?;
+                    self.lookup_type_map(&key, &val)
                 }
-                let mut symbols = Vec::new();
-                for _ in 0..n {
-                    symbols.push(c.name()?);
+                TV_UNION => {
+                    let n = c.len()?;
+                    if n > MAX_UNION_TYPES {
+                        return Err(bad());
+                    }
+                    let mut types = Vec::with_capacity(n.min(1024));
+                    for _ in 0..n {
+                        types.push(self.decode(c, depth, scope)?);
+                    }
+                    self.lookup_type_union(&types)
+                        .ok_or_else(|| Error::malformed("union member is a union"))?
                 }
-                self.lookup_type_enum(symbols)
-            }
-            TV_DECIMAL => {
-                let precision = c.uvarint()?;
-                let scale = c.uvarint()?;
-                check_decimal(precision, scale).map_err(|_| bad())?;
-                self.lookup_type_decimal(precision as u32, scale as u32)
-            }
-            TV_ERROR => self.lookup_type_error(&self.decode(c, depth, scope)?),
-            TV_SUPER => self
-                .lookup_type_super(&self.decode(c, depth, scope)?)
-                .map_err(|_| bad())?,
-            // Go's LookupTypeOption panics on a bad inner type; see
-            // port/DIVERGENCES.md.
-            TV_OPTION => self
-                .try_lookup_type_option(&self.decode(c, depth, scope)?)
-                .map_err(|e| Error::malformed(e.to_string()))?,
-            id => Type::Primitive(
-                Primitive::from_id(u32::from(id))
-                    .ok_or_else(|| Error::malformed(format!("bad type value code {id}")))?,
-            ),
-        };
-        Ok(t)
+                TV_ENUM => {
+                    let n = c.len()?;
+                    if n > MAX_ENUM_SYMBOLS {
+                        return Err(bad());
+                    }
+                    let mut symbols = Vec::new();
+                    for _ in 0..n {
+                        symbols.push(c.name()?);
+                    }
+                    self.lookup_type_enum(symbols)
+                }
+                TV_DECIMAL => {
+                    let precision = c.uvarint()?;
+                    let scale = c.uvarint()?;
+                    check_decimal(precision, scale).map_err(|_| bad())?;
+                    self.lookup_type_decimal(precision as u32, scale as u32)
+                }
+                TV_ERROR => self.lookup_type_error(&self.decode(c, depth, scope)?),
+                TV_REF => {
+                    let table: [u8; 16] = c.bytes(16)?.try_into().map_err(|_| bad())?;
+                    self.lookup_type_ref(&table, &self.decode(c, depth, scope)?)
+                }
+                TV_SUPER => self
+                    .lookup_type_super(&self.decode(c, depth, scope)?)
+                    .map_err(|_| bad())?,
+                // Go's LookupTypeOption panics on a bad inner type; see
+                // port/DIVERGENCES.md.
+                TV_OPTION => self
+                    .try_lookup_type_option(&self.decode(c, depth, scope)?)
+                    .map_err(|e| Error::malformed(e.to_string()))?,
+                id => Type::Primitive(
+                    Primitive::from_id(u32::from(id))
+                        .ok_or_else(|| Error::malformed(format!("bad type value code {id}")))?,
+                ),
+            };
+            Ok(t)
+        })
     }
 
     /// Go's `OptionizeMissing`: `t` with every union with a `missing` member

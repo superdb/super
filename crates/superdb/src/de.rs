@@ -40,9 +40,10 @@ impl<'de> Deserializer<'de> {
 fn peel(mut v: &Value, named: bool) -> &Value {
     loop {
         v = match v {
-            Value::Union(_, inner) | Value::Option(_, Some(inner)) | Value::Super(_, inner, _) => {
-                inner
-            }
+            Value::Union(_, inner)
+            | Value::Ref(_, inner)
+            | Value::Option(_, Some(inner))
+            | Value::Super(_, inner, _) => inner,
             Value::Named(_, inner) if named => inner,
             _ => return v,
         };
@@ -113,9 +114,11 @@ impl<'de> de::Deserializer<'de> for Deserializer<'de> {
                 None => Err(Error::msg("bad enum value")),
             },
             Value::Error(inner) => Err(Error::msg(format!("error value: {inner}"))),
-            Value::Union(..) | Value::Named(..) | Value::Option(..) | Value::Super(..) => {
-                unreachable!()
-            }
+            Value::Union(..)
+            | Value::Named(..)
+            | Value::Ref(..)
+            | Value::Option(..)
+            | Value::Super(..) => unreachable!(),
         }
     }
 

@@ -138,7 +138,7 @@ Each phase ends with something that works on its own.
 | Id    | Task | Go source | Rust dest | Done when | Status |
 |-------|------|-----------|-----------|-----------|--------|
 | P0-1  | Convert to a Cargo workspace; move the library into crates/superdb | — | workspace | Existing tests pass; CI green | done (#6) |
-| P0-2  | SUP parser (values and types) | `sup/{lexer,parser*,analyzer,builder}.go` | superdb::sup | Every ztest input and output in SUP parses and re-formats byte-for-byte as Go does | |
+| P0-2  | SUP parser (values and types) | `sup/{lexer,parser*,analyzer,builder}.go` | superdb::sup | Every ztest input and output in SUP parses and re-formats byte-for-byte as Go does | in review: branch claude/p0-2-sup-de6cf3 (3871 inputs: 3134 formatted as Go, 727 rejected as Go, 10 known Go bugs, 0 mismatches) |
 | P0-3  | Match Go's Context type interning and type IDs | root pkg `context.go`, `type.go` | superdb | BSUP output identical to Go's on the tests/data corpus | active: claude |
 | P0-4  | ztest runner, pass/skip lists, report, CI against pinned super | `ztest` | xtask | Runner runs the corpus and reports; negative-control test fails as expected | done (#9) |
 | P0-5  | DAG seam: read `super compile -dag -f bsup` into Rust `dag` types | `compiler/dag` | superdb-dag | Every ztest query's DAG round-trips (Go → Rust → BSUP → equal) | done (#10) |

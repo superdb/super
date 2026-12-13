@@ -112,7 +112,7 @@ fn typed_roundtrip() {
     );
     assert_eq!(
         v.to_string(),
-        r#"{name:"widget",color:"Green",shapes:[1.5::Shape_Circle,{w:2.,h:3.}::Shape_Rect,null::Shape_Empty],at?:{x:1,y:2},tags:map{"a":1,"b":2},when:2023-11-14T22:13:20Z,small:7}::Thing"#
+        r#"{name:"widget",color:"Green",shapes:[1.5::Shape_Circle,{w:2.,h:3.}::Shape_Rect,null::Shape_Empty]::[Shape],at?:{x:1,y:2},tags:map{"a":1,"b":2},when:2023-11-14T22:13:20Z,small:7}::Thing"#
     );
     assert_eq!(from_value::<Thing>(&v).unwrap(), t);
     // Values of the same Rust type have the same type.

@@ -215,10 +215,10 @@ mod tests {
             .into_iter()
             .map(|k| (k.to_string(), true))
             .collect();
-        let Value::Map(_, _, entries) = marshal(&m).unwrap() else {
+        let Value::Map(_, _, entries) = &marshal(&m).unwrap() else {
             panic!()
         };
-        let keys: Vec<Value> = entries.into_iter().map(|(k, _)| k).collect();
+        let keys: Vec<Value> = entries.iter().map(|(k, _)| k.clone()).collect();
         let want: Vec<Value> = ["a", "b", "zz", "mmm"]
             .into_iter()
             .map(|k| Value::String(k.into()))

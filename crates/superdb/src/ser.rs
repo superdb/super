@@ -195,11 +195,18 @@ fn retype_empty(v: Value, t: &Type) -> Value {
             .collect(),
         _ => vals,
     };
-    match (v, t) {
-        (Value::Array(_, vals), Type::Array(e)) => Value::Array((**e).clone(), retype(vals, e)),
-        (Value::Set(_, vals), Type::Set(e)) => Value::Set((**e).clone(), retype(vals, e)),
-        (Value::Map(_, _, vals), Type::Map(kv)) => Value::Map(kv.0.clone(), kv.1.clone(), vals),
-        (v, _) => v,
+    let mut v = v;
+    match (&mut v, t) {
+        (Value::Array(_, vals), Type::Array(e)) => {
+            Value::Array((**e).clone(), retype(std::mem::take(vals), e))
+        }
+        (Value::Set(_, vals), Type::Set(e)) => {
+            Value::Set((**e).clone(), retype(std::mem::take(vals), e))
+        }
+        (Value::Map(_, _, vals), Type::Map(kv)) => {
+            Value::Map(kv.0.clone(), kv.1.clone(), std::mem::take(vals))
+        }
+        _ => v,
     }
 }
 

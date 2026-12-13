@@ -30,10 +30,10 @@ fn absent(t: &Type) -> Option<Value> {
 
 /// Returns the value inside a union value (as produced for the elements of
 /// a container of values of different types).
-fn strip_union(v: Value) -> Value {
-    match v {
-        Value::Union(_, inner) => *inner,
-        v => v,
+fn strip_union(mut v: Value) -> Value {
+    match &mut v {
+        Value::Union(_, inner) => inner.take(),
+        _ => v,
     }
 }
 
@@ -56,21 +56,23 @@ fn tag(v: &Value) -> Option<&str> {
 /// Converts `v` to a value of type `t`, where `enum_name` is the name of the
 /// enum whose variants `t` may be (whose named types are "Enum_Variant").
 fn coerce_in(sctx: &Context, v: Value, t: &Type, enum_name: Option<&str>) -> Result<Value> {
-    let v = match (strip_union(v), t) {
-        // A present option where the static type isn't an option (e.g.,
-        // inside an `Option<Option<T>>`, which is `option(T)`).
-        (
-            Value::Option(_, Some(inner)),
-            Type::Primitive(_)
+    let mut v = strip_union(v);
+    // A present option where the static type isn't an option (e.g., inside
+    // an `Option<Option<T>>`, which is `option(T)`).
+    if matches!(
+        t,
+        Type::Primitive(_)
             | Type::Record(_)
             | Type::Array(_)
             | Type::Set(_)
             | Type::Map(_)
             | Type::Enum(_)
-            | Type::Error(_),
-        ) => *inner,
-        (v, _) => v,
-    };
+            | Type::Error(_)
+    ) {
+        if let Value::Option(_, Some(inner)) = &mut v {
+            v = inner.take();
+        }
+    }
     match t {
         Type::Primitive(_) => {
             if v.has_type(t) {
@@ -94,8 +96,8 @@ fn coerce_in(sctx: &Context, v: Value, t: &Type, enum_name: Option<&str>) -> Res
                 .and_then(|s| s.strip_prefix('_'));
             if let Some(variant) = variant {
                 if tag(&v) == Some(variant) {
-                    let payload = match v {
-                        Value::Record(mut fields) => fields.pop().unwrap().1,
+                    let payload = match &mut v {
+                        Value::Record(fields) => fields.pop().unwrap().1,
                         _ => Value::Null,
                     };
                     return Ok(Value::Named(
@@ -133,8 +135,9 @@ fn coerce_in(sctx: &Context, v: Value, t: &Type, enum_name: Option<&str>) -> Res
             Err(mismatch(&v, t))
         }
         Type::Record(fields) => {
-            let Value::Record(mut vals) = v else {
-                return Err(mismatch(&v, t));
+            let mut vals = match &mut v {
+                Value::Record(vals) => std::mem::take(vals),
+                _ => return Err(mismatch(&v, t)),
             };
             let mut out = Vec::with_capacity(fields.len());
             for f in fields.iter() {
@@ -151,34 +154,36 @@ fn coerce_in(sctx: &Context, v: Value, t: &Type, enum_name: Option<&str>) -> Res
             }
             Ok(Value::Record(out))
         }
-        Type::Array(elem) => match v {
+        Type::Array(elem) => match &mut v {
             Value::Array(_, vals) => Ok(Value::Array(
                 (**elem).clone(),
-                vals.into_iter()
+                std::mem::take(vals)
+                    .into_iter()
                     .map(|v| coerce(sctx, v, elem))
                     .collect::<Result<_>>()?,
             )),
-            v => Err(mismatch(&v, t)),
+            _ => Err(mismatch(&v, t)),
         },
-        Type::Set(elem) => match v {
+        Type::Set(elem) => match &mut v {
             Value::Array(_, vals) | Value::Set(_, vals) => Ok(Value::Set(
                 (**elem).clone(),
-                vals.into_iter()
+                std::mem::take(vals)
+                    .into_iter()
                     .map(|v| coerce(sctx, v, elem))
                     .collect::<Result<_>>()?,
             )),
-            v => Err(mismatch(&v, t)),
+            _ => Err(mismatch(&v, t)),
         },
-        Type::Map(kv) => match v {
+        Type::Map(kv) => match &mut v {
             Value::Map(_, _, entries) => Ok(Value::Map(
                 kv.0.clone(),
                 kv.1.clone(),
-                entries
+                std::mem::take(entries)
                     .into_iter()
                     .map(|(k, v)| Ok((coerce(sctx, k, &kv.0)?, coerce(sctx, v, &kv.1)?)))
                     .collect::<Result<_>>()?,
             )),
-            v => Err(mismatch(&v, t)),
+            _ => Err(mismatch(&v, t)),
         },
         Type::Enum(symbols) => match &v {
             Value::String(s) => match symbols.iter().position(|x| x == s) {
@@ -190,18 +195,18 @@ fn coerce_in(sctx: &Context, v: Value, t: &Type, enum_name: Option<&str>) -> Res
         Type::Option(inner) => {
             let some = |v: Value| Value::Option((**inner).clone(), Some(Box::new(v)));
             let none = || Value::Option((**inner).clone(), None);
-            match v {
+            match &mut v {
                 Value::None | Value::Option(_, None) => Ok(none()),
-                Value::Option(_, Some(v)) => Ok(some(coerce(sctx, *v, inner)?)),
+                Value::Option(_, Some(x)) => Ok(some(coerce(sctx, x.take(), inner)?)),
                 // A null where the option's type has no null is an absent
                 // value from a Serialize impl that writes a unit for None.
                 Value::Null => Ok(coerce(sctx, Value::Null, inner).map_or_else(|_| none(), some)),
-                v => Ok(some(coerce(sctx, v, inner)?)),
+                _ => Ok(some(coerce(sctx, v, inner)?)),
             }
         }
-        Type::Error(inner) => match v {
-            Value::Error(x) => Ok(Value::Error(Box::new(coerce(sctx, *x, inner)?))),
-            v => Err(mismatch(&v, t)),
+        Type::Error(inner) => match &mut v {
+            Value::Error(x) => Ok(Value::Error(Box::new(coerce(sctx, x.take(), inner)?))),
+            _ => Err(mismatch(&v, t)),
         },
         _ => Err(mismatch(&v, t)),
     }

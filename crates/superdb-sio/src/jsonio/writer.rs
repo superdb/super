@@ -184,8 +184,12 @@ impl<W: Write> Writer<W> {
 
     fn write_primitive(&mut self, val: &Value) -> Result<(), Error> {
         let (text, color) = match val {
-            Value::Duration(d) => (marshal_string(&format_duration(*d)), STRING_COLOR),
-            Value::Timestamp(ts) => (marshal_string(&format_timestamp(*ts)), STRING_COLOR),
+            // Go's SUP formats these as its JSON writer does (Go's
+            // nano.Duration.String and RFC 3339 with nanoseconds in UTC).
+            Value::Duration(_) | Value::Timestamp(_) => (
+                marshal_string(&superdb::sup::format_value(val)),
+                STRING_COLOR,
+            ),
             Value::Int8(v) => (v.to_string(), NUMBER_COLOR),
             Value::Int16(v) => (v.to_string(), NUMBER_COLOR),
             Value::Int32(v) => (v.to_string(), NUMBER_COLOR),
@@ -252,7 +256,9 @@ impl<W: Write> Writer<W> {
 /// ignored: Go's writers see defused values).
 fn under(val: &Value) -> &Value {
     match val {
-        Value::Union(_, v) | Value::Named(_, v) | Value::Super(_, v, _) => under(v),
+        Value::Union(_, v) | Value::Named(_, v) | Value::Ref(_, v) | Value::Super(_, v, _) => {
+            under(v)
+        }
         v => v,
     }
 }
@@ -260,7 +266,7 @@ fn under(val: &Value) -> &Value {
 /// Go's `super.IsNone`: whether `val` is an option's none.
 fn is_none(val: &Value) -> bool {
     match val {
-        Value::Named(_, v) => is_none(v),
+        Value::Named(_, v) | Value::Ref(_, v) => is_none(v),
         Value::Option(_, None) => true,
         _ => false,
     }
@@ -281,10 +287,12 @@ fn map_key(key: &Value) -> String {
         // For other named primitives, unions and enums Go panics (in
         // sup.FormatPrimitive or a type assertion); this formats the
         // underlying value.
-        Value::Named(_, v) if !is_complex_kind(v) => map_key(v),
+        // A ref value's kind is its key's, as a named value's is.
+        Value::Named(_, v) | Value::Ref(_, v) if !is_complex_kind(v) => map_key(v),
         Value::Union(_, v) => superdb::sup::format_value(v),
         Value::Enum(..) => convert_enum(key).to_string(),
         Value::Named(..)
+        | Value::Ref(..)
         | Value::Record(_)
         | Value::Array(..)
         | Value::Set(..)
@@ -300,7 +308,7 @@ fn map_key(key: &Value) -> String {
 /// primitive, union or enum.
 fn is_complex_kind(v: &Value) -> bool {
     match v {
-        Value::Named(_, v) => is_complex_kind(v),
+        Value::Named(_, v) | Value::Ref(_, v) => is_complex_kind(v),
         Value::Record(_)
         | Value::Array(..)
         | Value::Set(..)
@@ -315,13 +323,6 @@ fn is_complex_kind(v: &Value) -> bool {
 /// Go's `sup.FormatPrimitive`: the SUP of a primitive value without a type
 /// decorator.
 fn format_primitive(v: &Value) -> String {
-    // Go's SUP formats these as its JSON writer does; superdb's SUP writes
-    // durations as Go's time.Duration does ("5m0s" for 5m).
-    match v {
-        Value::Duration(d) => return format_duration(*d),
-        Value::Timestamp(ts) => return format_timestamp(*ts),
-        _ => {}
-    }
     let s = superdb::sup::format_value(v);
     let name = match v {
         Value::Reserved(t, _) => t.to_string(),
@@ -476,121 +477,6 @@ fn shortest_digits(f: f64) -> (String, i32) {
     shortest
 }
 
-/// Go's `nano.Duration.String`: years (of 365 days), days, hours and
-/// minutes, then seconds (or a smaller unit) with a fraction.
-pub(crate) fn format_duration(d: i64) -> String {
-    if d == i64::MIN {
-        return "-292y171d23h47m16.854775808s".to_string();
-    }
-    if d == 0 {
-        return "0s".to_string();
-    }
-    const SECOND: i64 = 1_000_000_000;
-    const MINUTE: i64 = 60 * SECOND;
-    const HOUR: i64 = 60 * MINUTE;
-    const DAY: i64 = 24 * HOUR;
-    const YEAR: i64 = 365 * DAY;
-    let mut b = String::new();
-    let mut ns = d;
-    if ns < 0 {
-        ns = -ns;
-        b.push('-');
-    }
-    for (name, size) in [("y", YEAR), ("d", DAY), ("h", HOUR), ("m", MINUTE)] {
-        if ns >= size {
-            let nunit = ns / size;
-            ns -= nunit * size;
-            if nunit > 0 {
-                b.push_str(&nunit.to_string());
-                b.push_str(name);
-            }
-            if ns == 0 {
-                return b;
-            }
-        }
-    }
-    if ns % 1_000_000_000 == 0 {
-        b.push_str(&(ns / 1_000_000_000).to_string());
-        b.push('s');
-    } else if ns > 1_000_000_000 {
-        write_fixed_point(&mut b, ns, 1_000_000_000);
-        b.push('s');
-    } else if ns % 1_000_000 == 0 {
-        b.push_str(&(ns / 1_000_000).to_string());
-        b.push_str("ms");
-    } else if ns > 1_000_000 {
-        write_fixed_point(&mut b, ns, 1_000_000);
-        b.push_str("ms");
-    } else if ns % 1_000 == 0 {
-        b.push_str(&(ns / 1_000).to_string());
-        b.push_str("us");
-    } else if ns > 1_000 {
-        write_fixed_point(&mut b, ns, 1_000);
-        b.push_str("us");
-    } else {
-        b.push_str(&ns.to_string());
-        b.push_str("ns");
-    }
-    b
-}
-
-fn write_fixed_point(b: &mut String, mut ns: i64, mut scale: i64) {
-    let v = ns / scale;
-    ns -= v * scale;
-    b.push_str(&v.to_string());
-    b.push('.');
-    scale /= 10;
-    while ns > 0 {
-        let digit = ns / scale;
-        b.push((b'0' + digit as u8) as char);
-        ns -= digit * scale;
-        scale /= 10;
-    }
-}
-
-/// A timestamp in nanoseconds as Go's `time.Time.Format(time.RFC3339Nano)`
-/// in UTC.
-pub(crate) fn format_timestamp(ts: i64) -> String {
-    let secs = ts.div_euclid(1_000_000_000);
-    let nanos = ts.rem_euclid(1_000_000_000);
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (y, m, d) = civil_from_days(days);
-    let mut s = String::new();
-    if y < 0 {
-        s.push_str(&format!("-{:04}", -y));
-    } else {
-        s.push_str(&format!("{y:04}"));
-    }
-    s.push_str(&format!(
-        "-{m:02}-{d:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    ));
-    if nanos != 0 {
-        let f = format!("{nanos:09}");
-        s.push('.');
-        s.push_str(f.trim_end_matches('0'));
-    }
-    s.push('Z');
-    s
-}
-
-/// The civil date of days since 1970-01-01 (Howard Hinnant's algorithm).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,7 +516,7 @@ mod tests {
             (86_400_000_000_000 * 367 + 1, "1y2d1ns"),
             (i64::MIN, "-292y171d23h47m16.854775808s"),
         ] {
-            assert_eq!(format_duration(d), s, "{d}");
+            assert_eq!(superdb::sup::format_value(&Value::Duration(d)), s, "{d}");
         }
     }
 
