@@ -161,7 +161,7 @@ operator protocol before the work fans out.
 Done when: a chosen set of ~50 basic `runtime/ztests` passes with Go
 compilation.
 
-Status: in review on branch claude/p1-runtime-bdc59a.  53
+Status: done (#21).  53
 `runtime/ztests` pass (`cargo xtask ztest`, whose default is now the
 Rust runtime), and every other SPQ ztest in the corpus fails with a
 "not yet supported" error rather than wrong output.  The DAG isn't
@@ -235,9 +235,12 @@ one owner per row:
   rather than rust-peg, because Go's error positions depend on pigeon
   tracking failures inside `&`/`!` predicates, which rust-peg doesn't
   (see After parity).
-* **Compiler, semantic and optimizer:** can start now that the parser
-  is done.  Done when `--diff-dag` and the optimized `--diff-dag` are
-  clean.
+* **Compiler, semantic and optimizer:** done when `--diff-dag` and the
+  optimized `--diff-dag` are clean.  The semantic pass is in review on
+  branch claude/compiler-semantic-055a1b: the unoptimized `--diff-dag`
+  has no unexplained differences (each is pinned in `dag_corpus.rs`
+  and logged in DIVERGENCES.md, and queries whose constants need the
+  runtime are refused).  The optimizer is next.
 * **I/O formats:** csv, parquet, arrow, zeek, line, BSUP/SUP I/O
   wrappers, `anyio` detection.  Done when each `sio/*/ztests` passes.
 

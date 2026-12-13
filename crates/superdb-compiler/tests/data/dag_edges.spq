@@ -1,0 +1,121 @@
+# Queries for dag_corpus.rs that the ztest and book corpus doesn't have:
+# the cases where Go's semantic pass panics (see port/DIVERGENCES.md) and
+# other edges.  One query per line.
+drop this
+select a from (values {a:1}) group by 99999999999999999999
+select a from (values {a:1}) order by 99999999999999999999
+select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)
+select (values 1 | pass) as x from (values {a:1}) group by (values 1 | pass)
+select map{1:2,3:4} as x from (values {a:1}) group by map{1:2}
+select map{1:2} as x from (values {a:1}) group by map{1:2,3:4}
+values (&upper)
+fn f(g): g values f(&upper)
+fn f(g): [g] values f(&upper)
+select (values 1 | put x:=1) as y from (values {a:1})
+select (values 1 | cut x:=1) as y from (values {a:1})
+select (values {a:1} | rename b:=a) as y from (values {a:1})
+select (values 1 | count() by k:=this) as y from (values {a:1})
+select * from (values {a:1}) where exists (values 1 | put x:=1)
+select * from (values {a:1}) order by (values 1 | put x:=1)
+select [values 1 | put x:=1] as y from (values {a:1})
+fn f(x,x): x values f(1,2)
+values (lambda x,x: x)(1,2)
+op f x, x: (values x) f 1, 2
+select * from (values 1) order by 1
+select t.* from (values {a:1,b:2}) order by 1
+const x = (values 1 | pass) values x
+head (values 1 | pass)
+values (a like (a like (a like 'x')))
+const x = null == null values x
+const x = null != null values x
+const x = false and error("x") values x
+const x = error("x") and false values x
+const x = true or error("x") values x
+const x = error("x") or true values x
+const x = missing ?? 1 values x
+const x = null ?? 1 values x
+const x = -(-9223372036854775807-1) values x
+const x = (0.0/0.0)==(0.0/0.0) values x
+const x = [0.0/0.0]==[0.0/0.0] values x
+const x = {a:0.0/0.0}=={a:0.0/0.0} values x
+const x = lower("ΑΣ") values x
+const x = upper("ß") values x
+const x = upper("ﬁ") values x
+const x = cast(1.0,<string>) values x
+const x = cast(100.0,<string>) values x
+const x = cast(0.0,<string>) values x
+const x = 0x0102::string values x
+const x = error("x")::string values x
+const x = cast(null,<string>) values x
+const x = {a:missing} values x
+from f"{1.0}.json"
+from f"{trim(' a ')}.json"
+values grep(trim(" a "), this)
+values {a:1} | values this[trim(" a ")]
+values a | from f"{trim(' a ')}.json"
+values this["a"+"b"]
+select (select 1)
+select exists (select 1)
+values {(values 1)}
+type t = t values <t>
+type t = {a:t,b:u} values <t>
+values -0.0
+fn f(x,x): 1 values 1
+fn f(g,g): g(1) values f(&upper,&lower)
+values map([1], lambda x,x: x)
+select [values 1]
+select 1 in (select 1)
+values {(values 1 | put x:=1)}
+select (select t.a, count(*) as c from (values {a:1}) as t join (values {a:1}) as u on t.a=u.a where t.a>0 group by t.a having count(*)>0 order by t.a limit 1)
+select (select (select (select 1)))
+values {(values 1 | fork (pass) (pass) | sort this | aggregate count() by k:=this | head 1)}
+values {(unnest [1,2] | switch this case 1 (pass) default (pass) | where this>0 | count())}
+values {(fn f(x): (x+1) values f(1))}
+values {[unnest [1] into (values this)]}
+select (with c as (select 1) select * from c union all select 2)
+values {(values 1 | skip 1)}
+values {(values 1 | assert this==1)}
+values {(values 1 | shapes)}
+values {(values 1 | infer)}
+values {(values 1 | count)}
+values {(values 1 | cross join (values 2))}
+values {(from :branches)}
+values {"x\u0000"}
+values {a:1} | put "x\u0000"
+where grep(is_error(this) ? 'a' : 'b', this)
+values {a:1} | values this[is_error(this) ? 'a' : 'b']
+values this[is_error(this) ? 'a' : 'b']
+values 1 | from f"{is_error(this) ? 'a.json' : 'b.json'}"
+from f"{is_error(this) ? 'a.json' : 'b.json'}"
+from f"{is_error(this) ? 'http://a.com/x' : 'http://b.com/y'}"
+from f"{this}.json"
+from f"{coalesce(this.x,'a')}.json"
+from f"{typeof(this)}.json"
+from f"http://a.com/{coalesce(this.x,'a')}"
+from "http://a.com/x" (method f"{is_error(this) ? 'GET' : 'POST'}")
+(type t = t values 1) | (type t = int64 values <t>)
+(type t = t values 1) | (type t = missing values <t>)
+(type t = t, u = int64 values 1) | (type u = string values <u>)
+const x = 1 == "a" values x
+const x = 1 ? 1 : 2 values x
+from f"{'a'+'b'}.json"
+values 'a' | values (this=='a') ? (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'
+values 'a' | values (this=='a') ? (values 1,2 | head len(f"{1.5}{is_error({a:1}.b)}")) : 'z'
+values 'a' | values (this=='a') ? (const x = f"{1.5}{is_error({a:1}.b)}" values x) : 'z'
+values 'a' | where true ? grep(f"{1.5}{is_error({a:1}.b)}", this) : false
+values {a:1} | values (this.a==1) ? this[f"{1.5}{is_error({a:1}.b)}"] : 1
+values (a like (a like (a like 'x')))
+values (from /a/)
+values [from /a/]
+where exists (from /a/)
+values {(from /a/)}
+values {(values {a:1} | cut a)}
+values {(values f"x\ny")}
+with t as (select 1 as a) select * from t join t as u on t.a=u.a
+with t as (select 1 as a), u as (select * from t), v as (select * from u join t on true) select * from v, u
+with t as materialized (select 1 as a) select (select a from t) as x, exists (select * from t) as y
+with t as (values 1 | fork (values 2) (values 3)) select * from t
+with t as (select 1 as a) values (from t), (from t)
+with c as (select * from bad with ordinality) select * from c | select * from (values 1)
+with c as (select * from bad with ordinality) select * from c | select * from 'a.json'
+with c as (select * from bad with ordinality) select * from c | from :branches

@@ -291,6 +291,12 @@ differences.
     `failed_mapping_forgets_its_names` and `stress_concurrent_definitions`
     (8 threads decoding valid and malformed type values of the same
     names, 300 rounds, then sequential lookups).
+    Within a query, the semantic pass keeps Go's errors, since the
+    query fails anyway: it resolves a name whose declaration failed to
+    `missing`, and reports a later declaration of it as another type
+    as a redefinition (`(type t = t values 1) | (type t = int64 values
+    <t>)`), as Go does (`failed_type_names` in
+    `crates/superdb-compiler/src/semantic/`).
 - What: a thread looking up a name it declared and hasn't bound (e.g.,
   the type value `foo={x:foo=int64}`, which defines `foo` inside its own
   definition) fails.  Go returns an error for that type value too.
@@ -679,7 +685,9 @@ differences.
 - Where: `crates/superdb/src/sup/mod.rs` (`format_float`); Go's
   `sup/formatter.go`.  The SUP harness (`crates/xtask/tests/sup.rs`,
   `go_text`) computes Go's output from Rust's for these.  Not yet fixed
-  in Go.
+  in Go.  A DAG's literal shows it too: `values -0.0` compiles to the
+  primitive `-0.` (Go: `0.`), an expected difference in
+  `crates/superdb-compiler/tests/dag_corpus.rs`.
 
 ## parser: queries that panic Go's parser are parse errors (Go bug)
 
@@ -822,6 +830,247 @@ differences.
   for them.
 - Why: a Rust string must be UTF-8.
 - Where: `File::line_of_pos` in `crates/superdb-compiler/src/srcfiles.rs`.
+
+## semantic: comparing expressions panics on some operators (Go bug)
+
+- What: SQL matches a SELECT expression to a GROUP BY key by comparing
+  their semantic trees (`eqOp`, `eqExpr` in Go's
+  `compiler/semantic/compare.go`).  Go panics on the `count` and `pass`
+  operators (and on `infer` and function references, which the
+  translator doesn't make there):
+  `select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)`
+  panics with `(*sem.CountOp)`.  Rust compares them.
+- Why: a panic on any input is a bug.
+- Where: `eq_op`, `eq_expr` in
+  `crates/superdb-compiler/src/semantic/compare.rs`; the queries are in
+  `tests/data/dag_edges.spq`, and `dag_corpus.rs` expects them.
+
+## semantic: comparing map expressions ignores their lengths (Go bug)
+
+- What: Go's `eqExpr` compares two map expressions entry by entry over
+  the first one's entries only.  When the first is longer it indexes
+  past the end of the second and panics
+  (`select map{1:2,3:4} as x from (values {a:1}) group by map{1:2}`);
+  when it's shorter, `map{1:2}` matches the group key `map{1:2,3:4}`,
+  so `select map{1:2} as x ... group by map{1:2,3:4}` gives `x` the
+  key's value, `map{1:2,3:4}`.  Rust compares the lengths first.
+- Why: the map literals differ.
+- Where: `eq_expr` in `crates/superdb-compiler/src/semantic/compare.rs`;
+  the queries are in `tests/data/dag_edges.spq`.
+
+## semantic: `drop this` panics (Go bug)
+
+- What: Go's `drop` checks its arguments with `lvalsToPaths`, which
+  returns no paths for `this`; the checker then asserts the result to a
+  `[]path` and panics.  Rust reports the translator's error, "cannot use
+  'this' as a field reference".
+- Why: a panic on any input is a bug.
+- Where: the `DropOp` case of `ck_op` in
+  `crates/superdb-compiler/src/semantic/checker.rs` and of
+  `sem_op` in `op.rs`; `tests/data/dag_edges.spq`.
+
+## semantic: an out-of-range ordinal panics (Go bug)
+
+- What: Go's `isOrdinal` panics when an integer literal in GROUP BY or
+  ORDER BY doesn't fit an `int`
+  (`select a from (values {a:1}) group by 99999999999999999999`).  Rust
+  treats it as an expression, whose literal reports "invalid integer".
+- Why: a panic on any input is a bug.
+- Where: `is_ordinal` in `crates/superdb-compiler/src/semantic/sql.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: a function reference used as a value panics (Go bug)
+
+- What: Go's dagen panics on a `sem.FuncRef` that reaches an expression
+  position, as in `values (&upper)`, `fn f(g): g values f(&upper)` or
+  `fn f(g): [g] values f(&upper)`.  Rust reports "function reference
+  used as a value".
+- Why: a panic on any input is a bug.
+- Where: `Dagen::expr` in
+  `crates/superdb-compiler/src/semantic/dagen.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: an assignment in a SQL expression's pipe subquery panics (Go bug)
+
+- What: Go's `lval` panics when the SQL scope is set, and a pipe
+  subquery inside a SQL expression inherits it, so any assignment there
+  panics: `select (values 1 | put x:=1) as y from (values {a:1})`, and
+  likewise with `cut`, `rename`, `count() by k:=this`, `where exists
+  (...)`, `order by (...)` and `[values 1 | put x:=1]`.  Rust reports
+  "assignments in a pipe subquery of a SQL expression are not
+  supported", and not also "illegal left-hand side of assignment".
+- Why: a panic on any input is a bug.
+- Where: `lval` in `crates/superdb-compiler/src/semantic/expr.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: duplicate function parameters panic (Go bug)
+
+- What: Go accepts `fn f(x,x): x` and `lambda x,x: x`, and panics with
+  "duplicate field" when one is called (`fn f(x,x): x values f(1,2)`,
+  `values (lambda x,x: x)(1,2)`).  Rust reports "duplicate parameter",
+  as Go does for `op f x, x:`, where the function or lambda is
+  declared, so it also rejects what Go accepts: a function with
+  duplicate parameters that's never called (`fn f(x,x): 1 values 1`)
+  or is called with only function arguments
+  (`fn f(g,g): g(1) values f(&upper,&lower)`).
+- Why: a panic on any input is a bug.
+- Where: `check_lambda_params` in
+  `crates/superdb-compiler/src/semantic/op.rs`, `resolve_call` in
+  `resolver.rs`; `tests/data/dag_edges.spq`.
+
+## semantic: an ORDER BY ordinal over a dynamic select panics (Go bug)
+
+- What: Go dereferences a nil table when an ORDER BY ordinal refers to
+  the output of a select whose columns aren't known
+  (`select t.* from (values {a:1,b:2}) order by 1`).  Rust reports
+  "column 1 is out of range".  (`select * from (values 1) order by 1`
+  panics in Go the same way; Rust reports its earlier error, that `*`
+  can't be used for dynamic inputs.)
+- Why: a panic on any input is a bug.
+- Where: `resolve_ordinal_outer` in
+  `crates/superdb-compiler/src/semantic/sql.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: compile-time evaluation of `pass` or `count` panics (Go bug)
+
+- What: Go's evaluator panics on a `pass` or `count` operator in a
+  constant subquery (`const x = (values 1 | pass) values x`,
+  `head (values 1 | pass)`).  Rust's local interpreter reports that the
+  expression needs the runtime; the runtime's evaluator, when it lands,
+  must not panic either.
+- Why: a panic on any input is a bug.
+- Where: `Interp` in `crates/superdb-compiler/src/semantic/evaluator.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: compile-time evaluation is partial until the runtime lands
+
+- What: Go evaluates constant expressions (`const`, `let`, type query
+  declarations, operator arguments such as `head`'s, f-strings in
+  `from`, LIKE and grep patterns, constant indexes) at compile time by
+  generating a DAG and running it with the runtime
+  (`rungen.EvalAtCompileTime`).  The runtime isn't ported, so Rust's
+  semantic pass uses a minimal local interpreter: literals, records,
+  arrays and sets of one element type, `int64` arithmetic (wrapping, as
+  Go's does), `float64` arithmetic, comparisons of `int64`, `string`,
+  `bool` and type values (null gives null), `and`/`or` where a false or
+  true operand decides them, `??` on a null or non-null left side,
+  conditionals, and `concat`, ASCII `lower`/`upper`, `len`, `error`,
+  `is_error`, and casts of strings, `int64`s and `bool`s to `string`.
+  `this` is the error value Go's runtime evaluates it as, which `cast`
+  and `concat` pass through as Go's do.  It refuses
+  anything else, whose result it can't be sure matches the runtime's:
+  null, missing or error operands it doesn't model, floats compared
+  (NaN) or resulting in NaN or -0, negating the least `int64`, non-ASCII
+  case mapping (Go maps a rune at a time: `lower("ΑΣ")` is "ασ"), other
+  casts (Go formats floats its own way and keeps a cast of null), and
+  missing fields and elements.  A refused expression is an error,
+  "compile-time evaluation of ... requires the runtime (not yet
+  ported)", wherever its value matters, including where Go would only
+  try to evaluate it (an f-string in `from` and the HTTP options of
+  the scan it makes, a grep pattern, an index), since going on would
+  make a different DAG than Go's.  That includes an expression that
+  refers to `this` where there's no input (`from
+  f"{typeof(this)}.json"`): Go evaluates `this` as an error value
+  there, and folds `coalesce(this.x,'a')` to "a".  An expression
+  evaluated for each input value that refers to `this` isn't evaluated
+  at all (see "an expression on each value that refers to `this` is
+  folded").  No refusal is reported for an expression with an error
+  already reported, by the checker, say (`const x = 1 == "a" values
+  x`), where Go reports only that error.  An error the checker still
+  holds may yet be dropped (a conditional's branch, the HAVING and
+  ORDER BY demand pass), so a refusal of an expression with only such
+  an error waits until analysis ends and is reported then unless an
+  error within the expression was: `values 'a' | values (this=='a') ?
+  (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'` is refused, not
+  given a head count of 0.  A failed `mustEval` always leaves an error
+  (a debug assertion checks it).
+- Why: temporary, until the runtime's evaluator replaces it.
+- Where: `Interp` and `maybe_eval` in
+  `crates/superdb-compiler/src/semantic/evaluator.rs`.  `dag_corpus.rs`
+  pins the queries that need the runtime, by their text (16 in the
+  corpus, and the repros in `tests/data/dag_edges.spq`), and checks
+  their other errors are Go's.
+
+## semantic: an expression on each value that refers to `this` is folded (Go bug)
+
+- What: where Go tries to evaluate an expression at compile time but
+  the operator evaluates it for each value (a grep pattern, an index of
+  `this`, an f-string in `from` with a parent, the HTTP options of the
+  scan it makes), Go evaluates an expression that refers to `this` with
+  `this` as an error value and uses the result for every value.  So
+  `echo '"a" "b"' | super -s -c "where grep(is_error(this) ? 'a' : 'b',
+  this)" -` gives "a", where the same test as a comparison, `where
+  (is_error(this) ? 'a' : 'b') == this`, gives "b";
+  `values {a:1} | values this[is_error(this) ? 'a' : 'b']` gives 1; and
+  `values 1 | from f"{is_error(this) ? 'a.json' : 'b.json'}"` is
+  rejected as a constant f-string with a parent.  Rust leaves such an
+  expression for the runtime to evaluate for each value: a `grep` call,
+  an `IndexExpr`, a `RobotScan`.  At the top of a query, where `this`
+  is null, `values this[is_error(this) ? 'a' : 'b']` is then the
+  checker's "indexed entity is not indexable".
+- Why: `this` is each input value there, not an error.
+- Where: `maybe_eval` (its `per_value`) in
+  `crates/superdb-compiler/src/semantic/evaluator.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: column names derived from subqueries are on one line (Go bug)
+
+- What: Go names a column derived from a subquery by formatting the
+  subquery with its multi-line operator formatter, so the name has
+  indentation and newlines: `select (select 1)` names the column
+  "(  select 1\n)", and `select exists (select 1)` names it
+  "exists(  select 1\n)".  Rust writes the name on one line with
+  single spaces, as it would be typed: `(select 1)`, `[values 1]`,
+  `exists (select 1)`, `1 in (select 1)`, `(values 1 | put x:=1)`.
+  Nested and piped bodies collapse the same way, and a multi-line SQL
+  subquery with joins and group by becomes one line.  Repro:
+  `super -f sup -c 'select (select 1)'`.
+- Why: a column name with leading spaces and an embedded newline is a
+  bug, and SQL users expect `select (select 1)` to work without AS.
+  Only the derived name changes: the formatter is a straight port of
+  Go's, and the one-line form replaces each newline or indent with a
+  space, or with nothing after an opening bracket or before a closing
+  one, and spells `exists(` as `exists (`.
+- Where: `ast_expr_one_line` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`, used by
+  `derive_name_from_expr` in `expr.rs`;
+  `tests/data/dag_edges.spq`, whose queries `tests/dag_corpus.rs`
+  checks against Go's DAGs with Go's names put on one line;
+  `tests/subquery_names.rs`.
+- Also: Go's translator rewrites `cut a` to `cut a:=a` in the AST before
+  it names the column, so its name for `values {(values {a:1} | cut a)}`
+  is "(  values {a:1}\n  | cut a:=a\n)".  Rust rewrites a copy, and
+  names the column as typed, "(values {a:1} | cut a)".  The one-line
+  form joins the formatter's lines; a newline decoded in an f-string's
+  text stays in the name, as in Go (`values {(values f"x\ny")}`), so
+  such a name isn't strictly one line.
+
+## semantic: a subquery whose from fails panics (Go bug)
+
+- What: when a subquery's `from` fails (`values (from /a/)`, `values
+  [from /a/]`, `where exists (from /a/)`, `values {(from /a/)}`), its
+  body is empty, and Go's `isCorrelated` indexes the empty body and
+  panics.  Rust reports the from's error, as Go does for `values (from
+  /a/ | values 1)`: "cannot use regular expression with from operator
+  on local file system".
+- Why: a panic on any input is a bug.
+- Where: `is_correlated` in
+  `crates/superdb-compiler/src/semantic/expr.rs`;
+  `tests/data/dag_edges.spq`.
+
+## semantic: formatting some operators in a subquery's column name panics (Go bug)
+
+- What: Go's operator formatter has no case for `skip`, `assert`,
+  `shapes` and `infer` and panics on them, and it panics formatting a
+  bare `count`, whose record is nil.  So naming a column after a
+  subquery that uses one panics: `values {(values 1 | skip 1)}`.  Rust
+  formats them (`(values 1 | skip 1)`, `(values 1 | count)`).  It also
+  formats a pipe join without a condition, and a `:name` metadata
+  source, where Go would panic.
+- Why: a panic on any input is a bug.
+- Where: `Canon::op_inner` and `Canon::fmt_from_item` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`;
+  `tests/data/dag_edges.spq`.
 
 ## runtime: a SUP read error discards its batch's earlier values (Go bug, fixed in Rust)
 

@@ -105,6 +105,20 @@ pub fn parse_type(sctx: &Context, text: &str) -> Result<Type> {
     analyzer::Analyzer::new(sctx).convert_type(&ast)
 }
 
+/// Go's `sup.ParsePrimitive`: the value of the literal `val_text` of the
+/// primitive type named `type_text`.
+pub fn parse_primitive(type_text: &str, val_text: &str) -> Result<Value> {
+    let Some(p) = crate::types::Primitive::from_name(type_text) else {
+        return Err(Error::Message(format!("no such type: {type_text}")));
+    };
+    analyzer::build_primitive(&Type::Primitive(p), val_text)
+}
+
+/// Go's `sup.QuotedString`: `s` as a SUP string literal.
+pub fn quoted_string(s: &str) -> String {
+    formatter::quoted_string(s)
+}
+
 /// Go's `sup.FormatType`: the SUP text of a type, with named types as
 /// their names.
 pub fn format_type(t: &Type) -> String {

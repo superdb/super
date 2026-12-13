@@ -1,0 +1,328 @@
+//! The semantic pass: translates the AST into the sem tree, resolving
+//! names and checking types, and then generates the DAG from it.
+//!
+//! Go: `compiler/semantic` (one Rust file per Go file).  Go's translator
+//! and checker are one [`Translator`] here, with the checker's methods in
+//! `checker.rs` and `narrow.rs`.
+
+mod astloc;
+mod checker;
+mod coerce;
+mod compare;
+mod dagen;
+mod evaluator;
+mod expr;
+mod functions;
+mod literal;
+mod narrow;
+mod nonempty;
+mod op;
+mod projection;
+mod resolver;
+mod schema;
+mod scope;
+pub mod sem;
+mod sfmt;
+mod sql;
+mod typeconv;
+
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+
+use superdb::{Context, Type};
+use superdb_dag as dag;
+
+use crate::compiler::Environment;
+use crate::parser::AST;
+use crate::srcfiles::{ErrorList, List};
+
+pub(crate) use astloc::Located;
+use checker::CheckerState;
+pub(crate) use resolver::FuncDef;
+use resolver::Resolver;
+use scope::{Scope, ScopeRef};
+use sem::Node;
+use sql::SqlCte;
+
+/// Go's `semantic.Analyze`.
+pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main, ErrorList> {
+    let mut owned;
+    let p = if ext_input {
+        owned = p.clone();
+        owned.prepend_file_scan(&["stdio:stdin".to_string()]);
+        &owned
+    } else {
+        p
+    };
+    let mut t = Translator::new(Reporter::new(p.files().clone()), env.clone());
+    t.push_errs();
+    let parsed = p.parsed().clone();
+    let (mut seq, _) = t.seq(&parsed, Type::NULL);
+    let errs = t.pop_errs();
+    t.flush_errs(errs);
+    t.report_pending_refusals();
+    // A failed mustEval that left no error would give a DAG that silently
+    // differs from Go's.
+    debug_assert!(
+        !t.must_eval_failed || t.reporter.check().is_err(),
+        "mustEval failed without an error"
+    );
+    t.reporter.check()?;
+    if !has_source(&seq) {
+        // No database is attached so this is a local query and there's no
+        // external input (i.e., no command-line file args).
+        seq.insert(0, sem::Op::NullScan(sem::NullScan { node: sem::NONE }));
+    }
+    let types = t.get_types();
+    let funcs = std::mem::take(&mut t.resolver.funcs);
+    let mdefs = std::mem::take(&mut t.materialized_defs);
+    let mut main = dagen::Dagen::new(&mut t.reporter).assemble(&seq, types, &funcs, &mdefs);
+    if env.fuse_input {
+        fuse_input_main(&mut main);
+    }
+    t.reporter.check()?;
+    Ok(main)
+}
+
+fn fuse_input_main(main: &mut dag::Main) {
+    fuse_input_seq(&mut main.body);
+    for f in &mut main.funcs {
+        if let Some(e) = &mut f.expr {
+            fuse_input_expr(e);
+        }
+    }
+    for d in &mut main.materialized_defs {
+        fuse_input_seq(&mut d.body);
+    }
+}
+
+/// Go's `fuseInput` applied by `dag.WalkT` to every seq in the DAG.
+fn fuse_input_seq(seq: &mut dag::Seq) {
+    let mut i = 0;
+    while i < seq.len() {
+        fuse_input_op(&mut seq[i]);
+        if matches!(
+            seq[i],
+            dag::Op::FileScan(_)
+                | dag::Op::HTTPScan(_)
+                | dag::Op::TableScan(_)
+                | dag::Op::RobotScan(_)
+        ) {
+            seq.insert(i + 1, dag::FuseOp { complete: true }.into());
+        }
+        i += 1;
+    }
+}
+
+fn fuse_input_op(op: &mut dag::Op) {
+    dagen::visit_op_seqs(op, &mut |s| fuse_input_seq(s));
+    dagen::visit_op_exprs(op, &mut |e| {
+        if let Some(e) = e {
+            fuse_input_expr(e)
+        }
+    });
+}
+
+fn fuse_input_expr(e: &mut dag::Expr) {
+    if let dag::Expr::SubqueryExpr(s) = e {
+        fuse_input_seq(&mut s.body);
+    }
+    dagen::visit_expr_children(e, &mut |c| {
+        if let Some(c) = c {
+            fuse_input_expr(c)
+        }
+    });
+}
+
+/// Go's `HasSource`.
+pub fn has_source(seq: &sem::Seq) -> bool {
+    let Some(first) = sem::first_op(seq) else {
+        return false;
+    };
+    use sem::Op::*;
+    grow(|| match first {
+        FileScan(_) | HTTPScan(_) | TableScan(_) | DBMetaScan(_) | TableMetaScan(_)
+        | CommitMetaScan(_) | DeleteScan(_) | MaterializedScan(_) | NullScan(_) => true,
+        Fork(op) => op.paths.iter().all(has_source),
+        _ => false,
+    })
+}
+
+/// Go's `reporter`: collects errors in the source files' error list.
+pub struct Reporter {
+    files: List,
+}
+
+impl Reporter {
+    pub fn new(files: List) -> Reporter {
+        Reporter { files }
+    }
+
+    pub fn error(&mut self, n: Node, msg: &str) {
+        self.files.add_error(msg, n.pos(), n.end());
+    }
+
+    /// Reports whether an error was reported within node `n`.
+    pub fn has_error_within(&self, n: Node) -> bool {
+        self.files.has_error_within(n.pos(), n.end())
+    }
+
+    pub fn check(&self) -> Result<(), ErrorList> {
+        self.files.error()
+    }
+
+    pub fn files(&self) -> &List {
+        &self.files
+    }
+}
+
+/// Go's `materializedDef`.
+#[derive(Clone, Debug)]
+pub struct MaterializedDef {
+    pub name: String,
+    pub body: sem::Seq,
+    pub typ: Option<Type>,
+    /// Some for a definition hoisted from a subquery expression; the key
+    /// is the subquery's AST node if it's explicitly materialized.
+    pub subquery: Option<Option<Node>>,
+}
+
+/// Go's `opDecl`.
+pub struct OpDecl {
+    pub ast: Option<Arc<crate::ast::OpDecl>>,
+    pub scope: Option<ScopeRef>,
+    pub bad: bool,
+}
+
+/// Go's translator, with the checker's state.
+pub struct Translator {
+    pub reporter: Reporter,
+    pub resolver: Resolver,
+    pub checker: CheckerState,
+    /// Go's `opCnt`, keyed by the address of the op declaration.
+    pub op_cnt: HashMap<usize, i64>,
+    pub op_stack: Vec<String>,
+    pub cte_stack: Vec<Rc<std::cell::RefCell<SqlCte>>>,
+    pub env: Environment,
+    pub scope: ScopeRef,
+    pub sctx: Context,
+    pub defs: Context,
+    pub materialized_defs: Vec<MaterializedDef>,
+    /// Go's `aggArgType`.
+    pub agg_arg_type: Option<Type>,
+    /// The names of type declarations that failed.  Go binds them to
+    /// `missing`, so a later reference resolves; the Rust context forgets
+    /// them (see port/DIVERGENCES.md), so the translator remembers them to
+    /// resolve such a reference without another error.
+    pub failed_type_names: std::collections::HashSet<String>,
+    /// Refusals of the local interpreter (see evaluator.rs) held back
+    /// because the checker holds an error within the expression.  The
+    /// checker may yet drop that error, so when analysis finishes, each
+    /// refusal whose expression has no reported error is reported.
+    pub pending_refusals: Vec<(Node, String)>,
+    /// Whether a mustEval failed, which must leave an error behind (see
+    /// `analyze`).
+    pub must_eval_failed: bool,
+}
+
+impl Translator {
+    pub fn new(reporter: Reporter, env: Environment) -> Translator {
+        Translator {
+            reporter,
+            resolver: Resolver::new(),
+            checker: CheckerState::new(),
+            op_cnt: HashMap::new(),
+            op_stack: Vec::new(),
+            cte_stack: Vec::new(),
+            env,
+            scope: Scope::new(None),
+            sctx: Context::new(),
+            defs: Context::new(),
+            materialized_defs: Vec::new(),
+            agg_arg_type: None,
+            failed_type_names: std::collections::HashSet::new(),
+            pending_refusals: Vec::new(),
+            must_eval_failed: false,
+        }
+    }
+
+    pub fn error(&mut self, n: impl Located, msg: impl AsRef<str>) {
+        let n = n.loc();
+        self.reporter.error(n, msg.as_ref());
+    }
+
+    pub fn has_errors(&self) -> bool {
+        self.reporter.check().is_err()
+    }
+
+    pub fn enter_scope(&mut self) {
+        self.scope = Scope::new(Some(self.scope.clone()));
+    }
+
+    pub fn exit_scope(&mut self) {
+        let parent = self.scope.borrow().parent.clone().expect("scope parent");
+        self.scope = parent;
+    }
+
+    pub fn get_types(&self) -> Vec<u8> {
+        self.defs.type_defs_snapshot().bytes()
+    }
+
+    pub fn unknown(&self) -> Type {
+        Type::ANY
+    }
+}
+
+/// Go's `opCycleError`.
+pub fn op_cycle_error(ops: &[String]) -> String {
+    format!("operator cycle found: {}", ops.join(" -> "))
+}
+
+/// Go's `badType`, a null type distinct from `super.TypeNull` that marks
+/// the type of something that failed to translate.  Here it's a named
+/// type of null in a context of its own, which acts as null in the checks
+/// that look through named types and is identified by [`is_bad_type`].
+pub fn bad_type() -> Type {
+    static BAD: OnceLock<Type> = OnceLock::new();
+    BAD.get_or_init(|| {
+        Context::new()
+            .lookup_type_named("bad", &Type::NULL)
+            .expect("bad type")
+    })
+    .clone()
+}
+
+pub fn is_bad_type(t: &Type) -> bool {
+    match (t, &bad_type()) {
+        (Type::Named(a), Type::Named(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+/// Go's `isUnknown`.
+pub fn is_unknown(t: &Type) -> bool {
+    coerce::is_unknown(t)
+}
+
+pub fn is_url(s: &str) -> bool {
+    s.starts_with("http://") || s.starts_with("https://")
+}
+
+/// When less stack than this remains, recursion moves to a new segment.
+const STACK_RED_ZONE: usize = 128 * 1024;
+/// The size of a new stack segment.
+pub(crate) const STACK_SEGMENT: usize = 4 * 1024 * 1024;
+
+/// Runs `f` on a stack with room to recurse.
+pub fn grow<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, f)
+}
+
+/// Whether less than [`STACK_RED_ZONE`] of stack remains.
+pub(crate) fn stack_low() -> bool {
+    stacker::remaining_stack().is_none_or(|r| r < STACK_RED_ZONE)
+}
+
+/// The funcs map's type (Go's `map[string]*funcDef`).
+pub type Funcs = BTreeMap<String, FuncDef>;
