@@ -129,13 +129,95 @@ macro_rules! go_interface {
         pub enum $name:ident { $($variant:ident),* $(,)? }
     ) => {
         $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-        #[serde(tag = "kind")]
         pub enum $name {
             $(
                 #[allow(missing_docs)]
                 $variant(Box<$variant>),
             )*
+        }
+
+        // A DAG nests through these enums, so these run with stack to
+        // spare (see crate::deep); derived ones would recurse once per
+        // level of a tree and overflow on a deep one.
+
+        // Reads the variant that the record's `kind` field names.  A
+        // derived `#[serde(tag = "kind")]` would buffer the whole subtree
+        // before reading it, recursing outside these impls, so this reads
+        // `kind`, which must come first (as Go and Marshal write it), and
+        // streams the rest of the record into the variant's struct.
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct Visitor;
+                impl<'de> serde::de::Visitor<'de> for Visitor {
+                    type Value = $name;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(f, "a {} record", stringify!($name))
+                    }
+                    fn visit_map<A: serde::de::MapAccess<'de>>(
+                        self,
+                        mut map: A,
+                    ) -> Result<$name, A::Error> {
+                        use serde::de::Error;
+                        if map.next_key::<String>()?.as_deref() != Some("kind") {
+                            return Err(A::Error::custom(format!(
+                                "{} record without a leading kind field",
+                                stringify!($name)
+                            )));
+                        }
+                        let kind: String = map.next_value()?;
+                        let rest = serde::de::value::MapAccessDeserializer::new(map);
+                        match kind.as_str() {
+                            $(
+                                stringify!($variant) => Ok($name::$variant(Box::new(
+                                    <$variant as serde::Deserialize>::deserialize(rest)?,
+                                ))),
+                            )*
+                            _ => Err(A::Error::unknown_variant(
+                                &kind,
+                                &[$(stringify!($variant)),*],
+                            )),
+                        }
+                    }
+                }
+                crate::deep::grow(|| d.deserialize_map(Visitor))
+            }
+        }
+
+        impl Clone for $name {
+            fn clone(&self) -> Self {
+                crate::deep::grow(|| match self {
+                    $( $name::$variant(v) => $name::$variant(v.clone()), )*
+                })
+            }
+        }
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                crate::deep::grow(|| match (self, other) {
+                    $( ($name::$variant(a), $name::$variant(b)) => a == b, )*
+                    #[allow(unreachable_patterns)]
+                    _ => false,
+                })
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                crate::deep::grow(|| match self {
+                    $( $name::$variant(v) => f.debug_tuple(stringify!($variant)).field(v).finish(), )*
+                })
+            }
+        }
+
+        impl Drop for $name {
+            fn drop(&mut self) {
+                if crate::deep::low() {
+                    crate::deep::drop_on_new_stack(std::mem::replace(
+                        self,
+                        crate::deep::Placeholder::placeholder(),
+                    ));
+                }
+            }
         }
 
         impl $name {
@@ -160,9 +242,9 @@ macro_rules! go_interface {
                 Ok(superdb::Type::NULL)
             }
             fn encode_any(&self, m: &superdb::Marshaler) -> superdb::Result<superdb::Value> {
-                match self {
+                crate::deep::grow(|| match self {
                     $( $name::$variant(v) => m.encode_value(&**v), )*
-                }
+                })
             }
         }
     };

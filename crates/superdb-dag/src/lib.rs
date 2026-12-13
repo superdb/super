@@ -30,6 +30,7 @@
 //! `superdb`'s port of Go's marshaler ([`Marshal`]) reproduces it (see
 //! [`marshal`]).
 
+mod deep;
 pub mod expr;
 pub mod field;
 pub mod marshal;

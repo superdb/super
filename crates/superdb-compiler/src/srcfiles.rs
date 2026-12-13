@@ -109,6 +109,12 @@ impl List {
         self.errors.append(&list, msg, pos, end);
     }
 
+    /// Reports whether an error was added at a position from `pos` to
+    /// `end`, inclusive.
+    pub fn has_error_within(&self, pos: i64, end: i64) -> bool {
+        pos >= 0 && self.errors.0.iter().any(|e| e.pos >= pos && e.pos <= end)
+    }
+
     /// Returns the errors added to the list, if any.
     pub fn error(&self) -> Result<(), ErrorList> {
         if self.errors.0.is_empty() {

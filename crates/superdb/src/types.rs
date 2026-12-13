@@ -475,7 +475,7 @@ impl NamedType {
     }
 
     /// Returns the underlying type, or `None` if it isn't bound yet.
-    pub(crate) fn try_inner(&self) -> Option<&Type> {
+    pub fn try_inner(&self) -> Option<&Type> {
         self.inner.get()
     }
 
