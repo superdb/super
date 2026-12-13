@@ -402,7 +402,7 @@ impl Value {
 
     /// Appends the body of the value to `buf`.
     pub fn encode_body(&self, buf: &mut Vec<u8>) -> Result<()> {
-        self.encode(buf, false, 0).map(|_| ())
+        self.encode(buf, false, 0, 1).map(|_| ())
     }
 
     /// Like [`Value::encode_body`], but checks as it encodes that each part
@@ -417,14 +417,17 @@ impl Value {
     /// than [`crate::MAX_DEPTH`] deep, as a reader would when decoding it,
     /// and returns the depth of the value's deepest part.
     pub(crate) fn encode_checked(&self, buf: &mut Vec<u8>) -> Result<usize> {
-        self.encode(buf, true, 0)
+        self.encode(buf, true, 0, 1)
     }
 
     /// Encodes the body of the value, at `depth` in the value being
-    /// encoded, and returns the depth of its deepest part.
-    fn encode(&self, buf: &mut Vec<u8>, check: bool, depth: usize) -> Result<usize> {
-        // A reader's decoding counts each part of a value as a level.
-        if check && depth > crate::MAX_DEPTH {
+    /// encoded, and returns the depth of its deepest part.  `depth` counts
+    /// every part, as a column frame nests their vectors.  `level` counts
+    /// the parts a reader limits to [`crate::MAX_DEPTH`]: as the SUP parser
+    /// counts values, the value is at level 1, and a union, option, named,
+    /// ref or super value is at the level of the value it wraps.
+    fn encode(&self, buf: &mut Vec<u8>, check: bool, depth: usize, level: usize) -> Result<usize> {
+        if check && level > crate::MAX_DEPTH {
             return Err(Error::msg(format!(
                 "value nested more than {} deep",
                 crate::MAX_DEPTH
@@ -432,7 +435,7 @@ impl Value {
         }
         let deepest = std::cell::Cell::new(depth);
         let type_value = |t: &Type| match check {
-            true => crate::typevalue::encode_type_value_checked(t),
+            true => crate::typevalue::encode_type_value_checked(t, crate::typedefs::MAX_TYPE_DEPTH),
             false => encode_type_value(t),
         };
         // A part that isn't a value of the type `t` its container gives it.
@@ -444,13 +447,20 @@ impl Value {
                 "value {v} isn't a value of type {t} of its container"
             )))
         };
+        // A part of a container, a level deeper.
         let put_value = |buf: &mut Vec<u8>, v: &Value| {
-            let d = put_value(buf, v, check, depth + 1)?;
+            let d = self::put_value(buf, v, check, depth + 1, level + 1)?;
             deepest.set(deepest.get().max(d));
             Ok::<(), Error>(())
         };
-        let encode = |buf: &mut Vec<u8>, v: &Value| {
-            let d = v.encode(buf, check, depth + 1)?;
+        // The value a wrapper wraps, at the wrapper's level.
+        let put_wrapped = |buf: &mut Vec<u8>, v: &Value| {
+            let d = self::put_value(buf, v, check, depth + 1, level)?;
+            deepest.set(deepest.get().max(d));
+            Ok::<(), Error>(())
+        };
+        let encode = |buf: &mut Vec<u8>, v: &Value, level: usize| {
+            let d = v.encode(buf, check, depth + 1, level)?;
             deepest.set(deepest.get().max(d));
             Ok::<(), Error>(())
         };
@@ -548,7 +558,7 @@ impl Value {
                     let mut b = Vec::new();
                     put_uint(&mut b, tag as u64);
                     put_body(buf, &b);
-                    put_value(buf, v)?;
+                    put_wrapped(buf, v)?;
                 }
                 Value::Enum(t, k) => {
                     if !matches!(t, Type::Enum(symbols) if (*k as usize) < symbols.len()) {
@@ -556,20 +566,21 @@ impl Value {
                     }
                     put_uint(buf, u64::from(*k));
                 }
-                Value::Error(v) => encode(buf, v)?,
+                // error(v) nests v as the SUP parser counts.
+                Value::Error(v) => encode(buf, v, level + 1)?,
                 Value::Named(n, v) => {
                     fits(v, n.inner())?;
-                    encode(buf, v)?
+                    encode(buf, v, level)?
                 }
                 Value::Ref(r, v) => {
                     fits(v, &r.1)?;
-                    encode(buf, v)?
+                    encode(buf, v, level)?
                 }
                 Value::Option(t, v) => match v {
                     Some(v) => {
                         fits(v, t)?;
                         put_body(buf, &[]);
-                        put_value(buf, v)?;
+                        put_wrapped(buf, v)?;
                     }
                     None => put_body(buf, &[1]),
                 },
@@ -582,7 +593,7 @@ impl Value {
                         // field names.
                         check_field_names(v)?;
                     }
-                    put_value(buf, v)?;
+                    put_wrapped(buf, v)?;
                     put_body(buf, &type_value(sub)?);
                 }
                 Value::Reserved(_, b) => buf.extend_from_slice(b),
@@ -594,7 +605,7 @@ impl Value {
     /// Decodes the body of a value of type `ty`, decoding type values into
     /// `sctx`.
     pub fn decode(sctx: &Context, ty: &Type, body: &[u8]) -> Result<Value> {
-        decode(sctx, ty, body, 0)
+        decode(sctx, ty, body, 1)
     }
 }
 
@@ -964,7 +975,7 @@ fn sort_set(vals: Vec<Value>) -> Vec<Value> {
         .into_iter()
         .map(|v| {
             let mut b = Vec::new();
-            let _ = put_value(&mut b, &v, false, 0);
+            let _ = put_value(&mut b, &v, false, 0, 0);
             // The canonical order of their types (see compare_types): a
             // union's tag, then named types, primitive types by ID, and
             // other types by kind.
@@ -1044,7 +1055,7 @@ pub(crate) fn normalize_set(vals: Vec<Value>) -> Result<Vec<Value>> {
     let mut keyed = Vec::with_capacity(vals.len());
     for v in vals {
         let mut b = Vec::new();
-        put_value(&mut b, &v, false, 0)?;
+        put_value(&mut b, &v, false, 0, 0)?;
         keyed.push((b, v));
     }
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1062,7 +1073,7 @@ pub(crate) fn normalize_map(entries: Vec<(Value, Value)>) -> Result<Vec<(Value, 
     let mut keyed = Vec::with_capacity(entries.len());
     for (k, v) in entries {
         let mut b = Vec::new();
-        put_value(&mut b, &k, false, 0)?;
+        put_value(&mut b, &k, false, 0, 0)?;
         keyed.push((b, (k, v)));
     }
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1072,9 +1083,15 @@ pub(crate) fn normalize_map(entries: Vec<(Value, Value)>) -> Result<Vec<(Value, 
 
 /// Appends the tagged body of `v`, at `depth` in the value being encoded,
 /// and returns the depth of its deepest part.
-fn put_value(buf: &mut Vec<u8>, v: &Value, check: bool, depth: usize) -> Result<usize> {
+fn put_value(
+    buf: &mut Vec<u8>,
+    v: &Value,
+    check: bool,
+    depth: usize,
+    level: usize,
+) -> Result<usize> {
     let mut b = Vec::new();
-    let d = v.encode(&mut b, check, depth)?;
+    let d = v.encode(&mut b, check, depth, level)?;
     put_body(buf, &b);
     Ok(d)
 }
@@ -1137,19 +1154,25 @@ fn net_bytes(ip: &IpAddr, prefix: u8) -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((addr, mask))
 }
 
-fn decode(sctx: &Context, ty: &Type, body: &[u8], depth: usize) -> Result<Value> {
+/// Decodes a value of type `ty` at `level`, which counts levels as the
+/// SUP parser does, so that what decodes is what it parses: the value is at
+/// level 1, a part of a
+/// container (or the value in an error) is a level deeper, and the value a
+/// union, option, named, ref or super value wraps is at the wrapper's level
+/// (see `Value::encode`).
+fn decode(sctx: &Context, ty: &Type, body: &[u8], level: usize) -> Result<Value> {
     crate::stack::grow(|| {
-        if depth > crate::MAX_DEPTH {
+        if level > crate::MAX_DEPTH {
             return Err(Error::malformed("value nested too deeply"));
         }
-        let depth = depth + 1;
+        let part = level + 1;
         Ok(match ty {
             Type::Primitive(p) => decode_primitive(sctx, *p, body)?,
             Type::Record(fields) => {
                 let mut c = Cursor::new(body);
                 let mut out = Vec::with_capacity(fields.len());
                 for f in fields.iter() {
-                    out.push((f.name.clone(), decode(sctx, &f.ty, c.body()?, depth)?));
+                    out.push((f.name.clone(), decode(sctx, &f.ty, c.body()?, part)?));
                 }
                 check_end(&c)?;
                 Value::Record(out)
@@ -1158,7 +1181,7 @@ fn decode(sctx: &Context, ty: &Type, body: &[u8], depth: usize) -> Result<Value>
                 let mut c = Cursor::new(body);
                 let mut out = Vec::new();
                 while !c.is_empty() {
-                    out.push(decode(sctx, elem, c.body()?, depth)?);
+                    out.push(decode(sctx, elem, c.body()?, part)?);
                 }
                 if matches!(ty, Type::Array(_)) {
                     Value::Array((**elem).clone(), out)
@@ -1170,8 +1193,8 @@ fn decode(sctx: &Context, ty: &Type, body: &[u8], depth: usize) -> Result<Value>
                 let mut c = Cursor::new(body);
                 let mut out = Vec::new();
                 while !c.is_empty() {
-                    let k = decode(sctx, &kv.0, c.body()?, depth)?;
-                    let v = decode(sctx, &kv.1, c.body()?, depth)?;
+                    let k = decode(sctx, &kv.0, c.body()?, part)?;
+                    let v = decode(sctx, &kv.1, c.body()?, part)?;
                     out.push((k, v));
                 }
                 Value::Map(kv.0.clone(), kv.1.clone(), out)
@@ -1182,7 +1205,7 @@ fn decode(sctx: &Context, ty: &Type, body: &[u8], depth: usize) -> Result<Value>
                 let member = types
                     .get(tag as usize)
                     .ok_or_else(|| Error::malformed(format!("union tag {tag} out of range")))?;
-                let v = decode(sctx, member, c.body()?, depth)?;
+                let v = decode(sctx, member, c.body()?, level)?;
                 check_end(&c)?;
                 Value::Union(ty.clone(), Box::new(v))
             }
@@ -1193,16 +1216,16 @@ fn decode(sctx: &Context, ty: &Type, body: &[u8], depth: usize) -> Result<Value>
                 }
                 Value::Enum(ty.clone(), k as u32)
             }
-            Type::Error(t) => Value::Error(Box::new(decode(sctx, t, body, depth)?)),
+            Type::Error(t) => Value::Error(Box::new(decode(sctx, t, body, part)?)),
             Type::Named(n) => {
-                Value::Named(n.clone(), Box::new(decode(sctx, n.inner(), body, depth)?))
+                Value::Named(n.clone(), Box::new(decode(sctx, n.inner(), body, level)?))
             }
-            Type::Ref(r) => Value::Ref(r.clone(), Box::new(decode(sctx, &r.1, body, depth)?)),
+            Type::Ref(r) => Value::Ref(r.clone(), Box::new(decode(sctx, &r.1, body, level)?)),
             Type::Option(t) => {
                 let mut c = Cursor::new(body);
                 let tag = decode_uint(c.body()?)?;
                 let v = match tag {
-                    0 => Some(Box::new(decode(sctx, t, c.body()?, depth)?)),
+                    0 => Some(Box::new(decode(sctx, t, c.body()?, level)?)),
                     1 => None,
                     _ => return Err(Error::malformed("bad option tag")),
                 };
@@ -1216,7 +1239,7 @@ fn decode(sctx: &Context, ty: &Type, body: &[u8], depth: usize) -> Result<Value>
                 check_end(&c)?;
                 // A value of super(all) is a value of its subtype.
                 let as_type = if **t == Type::ALL { &sub } else { &**t };
-                let v = decode(sctx, as_type, vbody, depth)?;
+                let v = decode(sctx, as_type, vbody, level)?;
                 Value::Super((**t).clone(), Box::new(v), sub)
             }
             Type::Decimal(..) => Value::Reserved(ty.clone(), body.to_vec()),

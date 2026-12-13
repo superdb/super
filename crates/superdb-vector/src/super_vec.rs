@@ -74,3 +74,12 @@ pub fn fused(vec: &Any) -> Any {
 pub fn is_super_all(vec: &Any) -> bool {
     matches!(vec, Any::Super(s) if *super_inner(&s.typ) == Type::ALL)
 }
+
+impl Drop for Super {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| {
+            std::mem::replace(&mut self.values, crate::stack::placeholder())
+        });
+    }
+}

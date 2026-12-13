@@ -107,3 +107,10 @@ impl Const {
         self.any.serialize(b, 0);
     }
 }
+
+impl Drop for Const {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| std::mem::replace(&mut self.any, crate::stack::placeholder()));
+    }
+}

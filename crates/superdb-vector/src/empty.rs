@@ -58,7 +58,9 @@ pub fn kind_of(typ: &Type) -> Kind {
         TypeView::Error(_) => Kind::Error,
         TypeView::Super(_) => Kind::Super,
         TypeView::Option(_) => Kind::Option,
-        TypeView::Named(_, inner) | TypeView::Ref(_, inner) => kind_of(inner),
+        TypeView::Named(_, inner) | TypeView::Ref(_, inner) => {
+            crate::stack::grow(|| kind_of(inner))
+        }
         TypeView::Decimal => Kind::Bytes,
     }
 }

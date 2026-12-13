@@ -8,4 +8,5 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+stacker = "0.1"
 superdb = { path = "../superdb" }

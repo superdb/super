@@ -22,7 +22,7 @@ fn sup(v: &Value) -> String {
 }
 
 fn sups(vec: &Any) -> Vec<String> {
-    to_values(vec).iter().map(sup).collect()
+    to_values(vec).unwrap().iter().map(sup).collect()
 }
 
 /// Returns the type and body of each value, which is how vectors and values
@@ -323,7 +323,7 @@ fn build_and_read_back_every_kind() {
         // as their encodings are).
         let normalized: Vec<String> = values
             .iter()
-            .map(|v| sup(&crate::types::decode_value(&v.typ(tx()), &encode_value(v))))
+            .map(|v| sup(&crate::types::decode_value(&v.typ(tx()), &encode_value(v)).unwrap()))
             .collect();
         assert_eq!(sups(&vec), normalized, "{what}");
     }
@@ -619,6 +619,7 @@ fn union_value_order_differs_from_type_order() {
     );
     let utyp = vec.typ();
     let tags: Vec<usize> = to_values(&vec)
+        .unwrap()
         .iter()
         .map(|v| match v {
             Value::Union(_, inner) => crate::types::union_tag_of(&utyp, &inner.typ(tx())).unwrap(),
@@ -1234,4 +1235,18 @@ fn debug_format() {
     assert_eq!(format_values(&ints(&[1, 2])), "1, 2");
     let d: Any = Dynamic::new(vec![0], vec![strings(&["a"])]).into();
     assert!(format!("{d:?}").starts_with("Dynamic len=1 tags=[0]"));
+}
+
+/// A value nested more deeply than superdb decodes is an error from
+/// to_values, not a panic.
+#[test]
+fn to_values_too_deep() {
+    let mut v = Value::Int64(1);
+    for _ in 0..superdb::MAX_DEPTH + 1 {
+        v = Value::Record(vec![("a".into(), v)]);
+    }
+    let vec = crate::from_values(tx(), std::slice::from_ref(&v)).unwrap();
+    let err = to_values(&vec).unwrap_err().to_string();
+    assert!(err.contains("nested too deeply"), "{err}");
+    crate::stack::grow(|| drop(v));
 }

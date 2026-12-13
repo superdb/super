@@ -113,3 +113,10 @@ impl Dynamic {
 pub fn is_dynamic(vec: &Any) -> bool {
     matches!(vec, Any::Dynamic(_))
 }
+
+impl Drop for Dynamic {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| std::mem::take(&mut self.values));
+    }
+}

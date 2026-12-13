@@ -11,7 +11,8 @@
 //! `outputs`, `env`).  Either style may set `skip` or `tag`.
 //!
 //! Go runs SPQ-style tests in-process.  Here they run through a
-//! [`SpqRunner`]; the only one so far, [`ExternalSuper`], runs a
+//! [`SpqRunner`]: [`rust::RustRuntime`] runs them in process on the Rust
+//! runtime, with Go compiling each query, and [`ExternalSuper`] runs a
 //! `super` binary out of process in a way that matches Go's in-process
 //! setup (see its docs).
 //!
@@ -27,6 +28,7 @@
 //!   never runs one: its in-process run skips script tests and its script
 //!   run skips SPQ tests.
 
+pub mod rust;
 pub mod shell;
 mod yaml;
 
@@ -285,11 +287,11 @@ pub struct SpqResult {
 
 /// Runs an SPQ-style test's query.
 ///
-/// This is the seam for the execution modes in PORT.md.  Today there is
-/// one implementation, [`ExternalSuper`], which runs a `super` binary.
-/// Later ones will run in-process on the Rust runtime, with the DAG
-/// compiled by Go (`super compile -dag`, cached by query hash) or by the
-/// Rust compiler.
+/// This is the seam for the execution modes in PORT.md:
+/// [`rust::RustRuntime`] runs the query in process on the Rust runtime,
+/// with the DAG compiled by Go (`super compile -dag`), and
+/// [`ExternalSuper`] runs a `super` binary.  A later one will compile
+/// with the Rust compiler.
 pub trait SpqRunner: Sync {
     /// Runs `z`'s query on its input.  An `Err` is a failure to run the
     /// test at all (e.g., a timeout), not a query error.
@@ -351,7 +353,7 @@ impl ExternalSuper {
 /// Whether Go's flag package would leave `-dynamic` set after parsing
 /// `flags`: it takes `-dynamic` or `--dynamic`, or `-dynamic=<bool>`
 /// with the value parsed by `strconv.ParseBool`, and the last one wins.
-fn is_dynamic(flags: &[&str]) -> bool {
+pub(crate) fn is_dynamic(flags: &[&str]) -> bool {
     let mut dynamic = false;
     for f in flags {
         let Some(f) = f.strip_prefix("--").or_else(|| f.strip_prefix('-')) else {

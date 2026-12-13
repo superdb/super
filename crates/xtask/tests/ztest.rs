@@ -30,6 +30,7 @@ fn run_tree(root: &Path, super_bin: &Path) -> Vec<(String, Outcome)> {
         jobs: 4,
         timeout: Duration::from_secs(60),
         ztest_tag: String::new(),
+        no_scripts: None,
     };
     let refs: Vec<_> = cases.iter().collect();
     let outcomes = runner::run_all(&refs, &Default::default(), &cfg, &|_, _| {});
@@ -164,6 +165,8 @@ impl Cli {
             .arg(self.skip_list())
             .arg("--pin")
             .arg(self.dir.path().join("pin"))
+            .arg("--runtime")
+            .arg("go")
             .args(args);
         cmd
     }

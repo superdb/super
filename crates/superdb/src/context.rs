@@ -4,7 +4,7 @@
 //! that look up, translate, and decode types).  The typedefs tables it
 //! builds and maps are in `typedefs.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +13,7 @@ use std::thread::ThreadId;
 
 use crate::error::{Error, Result};
 use crate::typedefs::{
-    CompId, TypeDefs, TypeDefsBuilder, MAX_ENUM_SYMBOLS, MAX_RECORD_FIELDS, MAX_TYPE_DEPTH,
+    CompId, TypeDefs, TypeDefsBuilder, MAX_ENUM_SYMBOLS, MAX_FUSED_TYPE_DEPTH, MAX_RECORD_FIELDS,
     MAX_UNION_TYPES, TYPEDEF_ARRAY, TYPEDEF_ERROR, TYPEDEF_OPTION, TYPEDEF_RECORD, TYPEDEF_SET,
     TYPEDEF_SUPER,
 };
@@ -116,6 +116,9 @@ pub struct NamedPatch {
     sctx: Context,
     named: Arc<NamedType>,
     off: usize,
+    /// The position of the named type among those the thread declared
+    /// (see [`Context::declared_at`]).
+    at: usize,
     _not_send: std::marker::PhantomData<*const ()>,
 }
 
@@ -140,7 +143,7 @@ impl Drop for NamedPatch {
             // Bound, or forgotten already.
             return;
         }
-        if let Some(at) = self.sctx.declared_at(&self.named) {
+        if let Some(at) = self.sctx.declared_at(&self.named, self.at) {
             self.sctx.retract_from(at);
         }
     }
@@ -237,34 +240,57 @@ pub fn check_decimal(precision: u64, scale: u64) -> Result<()> {
 }
 
 /// Go's `HasAny`: true if `t` contains `any` outside the body of a named
-/// type.
+/// type.  Each part of `t` is walked once, since types share their parts
+/// (a type whose parts are shared at each level has exponentially many
+/// paths through it).
 pub fn has_any(t: &Type) -> bool {
-    crate::stack::grow(|| match t {
-        Type::Primitive(p) => *p == Primitive::Any,
-        Type::Record(fields) => fields.iter().any(|f| has_any(&f.ty)),
-        Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Option(t) | Type::Super(t) => {
-            has_any(t)
-        }
-        Type::Map(kv) => has_any(&kv.0) || has_any(&kv.1),
-        Type::Union(types) => types.iter().any(has_any),
-        Type::Ref(r) => has_any(&r.1),
-        Type::Enum(_) | Type::Named(_) | Type::Decimal(_) => false,
+    some_part(t, &mut HashSet::new(), &|t| match t {
+        Type::Primitive(p) => Some(*p == Primitive::Any),
+        Type::Enum(_) | Type::Named(_) | Type::Decimal(_) => Some(false),
+        _ => None,
     })
 }
 
-/// Go's `containsSuper`.
+/// Go's `containsSuper`.  (See [`has_any`].)
 fn contains_super(t: &Type) -> bool {
-    crate::stack::grow(|| {
-        match t {
-            // super(all) is the any type: each value carries its own type, so
-            // it doesn't describe structure that the named barrier protects.
-            Type::Super(t) => **t != Type::ALL,
-            Type::Record(fields) => fields.iter().any(|f| contains_super(&f.ty)),
-            Type::Union(types) => types.iter().any(contains_super),
-            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Option(t) => contains_super(t),
-            Type::Map(kv) => contains_super(&kv.0) || contains_super(&kv.1),
-            _ => false,
+    some_part(t, &mut HashSet::new(), &|t| match t {
+        // super(all) is the any type: each value carries its own type, so
+        // it doesn't describe structure that the named barrier protects.
+        Type::Super(t) => Some(**t != Type::ALL),
+        Type::Record(_)
+        | Type::Union(_)
+        | Type::Array(_)
+        | Type::Set(_)
+        | Type::Error(_)
+        | Type::Option(_)
+        | Type::Map(_) => None,
+        _ => Some(false),
+    })
+}
+
+/// True if `leaf` is true for a part of `t`, walking each part once: `leaf`
+/// returns whether a part is true, or `None` to look at the part's own
+/// parts.  `seen` holds the parts already walked, which weren't true.
+fn some_part(
+    t: &Type,
+    seen: &mut HashSet<(Option<u64>, u32)>,
+    leaf: &dyn Fn(&Type) -> Option<bool>,
+) -> bool {
+    if let Some(b) = leaf(t) {
+        return b;
+    }
+    if !seen.insert((t.ctx(), t.type_id())) {
+        return false;
+    }
+    crate::stack::grow(|| match t {
+        Type::Record(fields) => fields.iter().any(|f| some_part(&f.ty, seen, leaf)),
+        Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Option(t) | Type::Super(t) => {
+            some_part(t, seen, leaf)
         }
+        Type::Map(kv) => some_part(&kv.0, seen, leaf) || some_part(&kv.1, seen, leaf),
+        Type::Union(types) => types.iter().any(|t| some_part(t, seen, leaf)),
+        Type::Ref(r) => some_part(&r.1, seen, leaf),
+        _ => false,
     })
 }
 
@@ -278,6 +304,12 @@ fn named_cycle(named: &NamedType, inner: &Type) -> bool {
         };
         if std::ptr::eq(&**next, named) {
             return true;
+        }
+        // The chain ends in a type that isn't named.  (Following it would
+        // take time quadratic in the length of a chain of named types bound
+        // one by one.)
+        if next.is_grounded() {
+            return false;
         }
         match next.try_inner() {
             None => return false,
@@ -350,16 +382,21 @@ impl Context {
     }
 
     /// Returns the position of `named` among the named types the calling
-    /// thread has declared since it took the binder, or `None` if it isn't
-    /// one of them.
-    fn declared_at(&self, named: &NamedType) -> Option<usize> {
+    /// thread has declared since it took the binder, which is `at` if it's
+    /// one of them, or `None` if it isn't.  (Names are forgotten from the
+    /// end of the list, so `named` is at the position where it was
+    /// declared until it's forgotten.  Searching the list would take time
+    /// quadratic in the number of names declared while the binder is held,
+    /// as when reading a long chain of named types.)
+    fn declared_at(&self, named: &NamedType, at: usize) -> Option<usize> {
         let b = self.binder();
         if b.owner != Some(std::thread::current().id()) {
             return None;
         }
-        b.declared
-            .iter()
-            .position(|(n, _)| std::ptr::eq(&**n, named))
+        match b.declared.get(at) {
+            Some((n, _)) if std::ptr::eq(&**n, named) => Some(at),
+            _ => None,
+        }
     }
 
     /// Returns the number of named types the calling thread, which holds
@@ -817,11 +854,16 @@ impl Context {
         st.put(id, Type::Named(named.clone()));
         st.named.insert(name.to_string(), named.clone());
         drop(st);
-        self.binder().declared.push((named.clone(), patch));
+        let at = {
+            let mut b = self.binder();
+            b.declared.push((named.clone(), patch));
+            b.declared.len() - 1
+        };
         let patch = NamedPatch {
             sctx: self.clone(),
             named: named.clone(),
             off: patch,
+            at,
             _not_send: std::marker::PhantomData,
         };
         Ok((named, Some(patch)))
@@ -868,7 +910,7 @@ impl Context {
                 }
                 Ok(inner)
             });
-        let Some(at) = self.declared_at(&named) else {
+        let Some(at) = self.declared_at(&named, patch.at) else {
             // A failed definition forgot it (and bound it to missing).
             return Err(Error::msg(format!(
                 "named type {:?} was forgotten since its definition failed",
@@ -1029,7 +1071,7 @@ impl Context {
         if let Some(t) = self.read().translated.get(&key) {
             return Ok(t.clone());
         }
-        let tv = crate::typevalue::encode_type_value_checked(ext)?;
+        let tv = crate::typevalue::encode_type_value_checked(ext, MAX_FUSED_TYPE_DEPTH)?;
         let t = self.lookup_by_value(&tv)?;
         // A translation made while this thread holds the binder isn't
         // cached: it may refer to named types the thread declared, which
@@ -1092,7 +1134,7 @@ impl Context {
     ) -> Result<Type> {
         crate::stack::grow(|| {
             let bad = || Error::malformed("bad type value encoding");
-            if depth > MAX_TYPE_DEPTH {
+            if depth > MAX_FUSED_TYPE_DEPTH {
                 return Err(Error::malformed("type value nested too deeply"));
             }
             let depth = depth + 1;

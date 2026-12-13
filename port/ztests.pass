@@ -3,3 +3,58 @@
 # `cargo xtask ztest --check` fails if any of them fails, is skipped, or
 # has changed, and `cargo xtask ztest --update` adds tests that newly
 # pass and refreshes the hashes of changed tests that pass.
+
+# P1: runtime/ztests that run on the Rust runtime (Go compiles them).
+runtime/ztests/expr/compare-incompatible.yaml  e0f94c16
+runtime/ztests/expr/compare-issue-6277.yaml  2d2cee01
+runtime/ztests/expr/compare-nan.yaml/2  fb319110
+runtime/ztests/expr/compare-option.yaml/6  018347e8
+runtime/ztests/expr/compare-string.yaml  c6729fa0
+runtime/ztests/expr/compare-union.yaml  ffce8656
+runtime/ztests/expr/cut-to-root.yaml  ad817f7f
+runtime/ztests/expr/dot-const.yaml  4c3b6463
+runtime/ztests/expr/dot-named-rec.yaml  0a9796ba
+runtime/ztests/expr/dot-union-missing.yaml/1  210e158c
+runtime/ztests/expr/dot-union-missing.yaml/2  a7d30635
+runtime/ztests/expr/dot-union-missing.yaml/4  ef4bbeb6
+runtime/ztests/expr/dot.yaml/1  1d14dcb8
+runtime/ztests/expr/empty-record.yaml  7f6451fd
+runtime/ztests/expr/logical-not.yaml/1  17c71b30
+runtime/ztests/expr/logical-not.yaml/2  0a3b384d
+runtime/ztests/expr/logical-or.yaml/2  b21c834f
+runtime/ztests/expr/optional-fields.yaml/1  6420e980
+runtime/ztests/expr/optional-fields.yaml/10  2b49142c
+runtime/ztests/expr/optional-fields.yaml/14  69d656e1
+runtime/ztests/expr/optional-fields.yaml/15  4a712af3
+runtime/ztests/expr/optional-fields.yaml/16  84b699c4
+runtime/ztests/expr/optional-fields.yaml/7  16970c1f
+runtime/ztests/expr/optional-fields.yaml/8  6213ca09
+runtime/ztests/expr/optional-fields.yaml/9  e2971c2e
+runtime/ztests/expr/rec-expr-opt.yaml/9  e7b9306d
+runtime/ztests/expr/record-spread-dups.yaml  55c5bcde
+runtime/ztests/expr/record-spread-nested.yaml  d39c59ca
+runtime/ztests/expr/recursive-types.yaml/2  5e16dd49
+runtime/ztests/expr/recursive-types.yaml/5  02f2d787
+runtime/ztests/op/cut-both-foo-bar.yaml  c1a9945d
+runtime/ztests/op/cut-empty-record.yaml  0209a54a
+runtime/ztests/op/cut-foo-bar-only.yaml  ea825f05
+runtime/ztests/op/cut-foo-bar.yaml  cfb2c1fc
+runtime/ztests/op/cut-foo-mixed.yaml  692bb417
+runtime/ztests/op/cut-foo.yaml  f10bb896
+runtime/ztests/op/cut-none.yaml  7c389290
+runtime/ztests/op/cut.yaml  d4752f7b
+runtime/ztests/op/head-zero.yaml  715cf3c4
+runtime/ztests/op/pass.yaml  313fd2e7
+runtime/ztests/op/put-root.yaml  db09d3a1
+runtime/ztests/op/tail-just-right.yaml  5ecc9b87
+runtime/ztests/op/tail-too-little.yaml  5c46a60f
+runtime/ztests/op/tail-too-much.yaml  2b3e6e3b
+runtime/ztests/op/tail-zero.yaml  ceb1077e
+runtime/ztests/op/user-no-params.yaml  e7757241
+runtime/ztests/op/user.yaml  6566de37
+runtime/ztests/op/values/drop-none.yaml/2  f10cb861
+runtime/ztests/op/values/values.yaml  bd6ec223
+runtime/ztests/op/where.yaml/1  b5598039
+runtime/ztests/op/where.yaml/2  af3f7503
+runtime/ztests/types/reserved.yaml/3  fd02eb62
+runtime/ztests/types/uuid.yaml/4  f56dadb9

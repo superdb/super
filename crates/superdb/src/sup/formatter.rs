@@ -210,8 +210,8 @@ fn is_short(t: &Type) -> bool {
     })
 }
 
-/// Go's `QuotedName`.
-pub(crate) fn quoted_name(name: &str) -> String {
+/// Go's `QuotedName`: `name` as is if it's an identifier, else quoted.
+pub fn quoted_name(name: &str) -> String {
     if lexer::is_identifier(name) {
         name.to_string()
     } else {

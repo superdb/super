@@ -396,6 +396,13 @@ pub fn flatten_unions(d: &Arc<Dynamic>) -> Arc<Dynamic> {
     Arc::new(Dynamic::new(new_tags, new_values))
 }
 
+impl Drop for Union {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| (std::mem::take(&mut self.values), self.dynamic.take()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +563,7 @@ mod tests {
         assert_eq!(u.tags(), &[1, 0, 0, 1, 0]);
         assert_eq!(u.tags_rle(), vec![1, 2, 1, 1]);
         let got: Vec<String> = to_values(&Any::Union(Arc::new(u)))
+            .unwrap()
             .iter()
             .map(superdb::sup::format_value)
             .collect();

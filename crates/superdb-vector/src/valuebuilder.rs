@@ -81,6 +81,42 @@ impl DynamicValueBuilder {
 /// Panics if no vector has type `typ` (e.g., `any`), or if `typ` is a ref
 /// type, whose vector (Go's `Ref`) isn't ported yet.
 pub fn new_value_builder(typ: &Type) -> Box<dyn ValueBuilder> {
+    crate::stack::grow(|| {
+        let b = new_builder(typ);
+        match view(typ) {
+            TypeView::Primitive(_) | TypeView::Enum(_) => b,
+            // A builder of a complex type writes and builds its values
+            // through the builders of its parts, recursively.
+            _ => Box::new(Grow(Some(b))),
+        }
+    })
+}
+
+/// A builder whose `write`, `build` and drop, which recurse through the
+/// builders of nested types, grow the stack as needed.
+struct Grow(Option<Box<dyn ValueBuilder>>);
+
+impl ValueBuilder for Grow {
+    fn write(&mut self, bytes: &[u8]) {
+        let b = self.0.as_mut().expect("not built");
+        crate::stack::grow(|| b.write(bytes))
+    }
+
+    fn build(mut self: Box<Self>, sctx: &Context) -> Any {
+        let b = self.0.take().expect("not built");
+        crate::stack::grow(|| b.build(sctx))
+    }
+}
+
+impl Drop for Grow {
+    fn drop(&mut self) {
+        if let Some(b) = self.0.take() {
+            crate::stack::grow(|| drop(b))
+        }
+    }
+}
+
+fn new_builder(typ: &Type) -> Box<dyn ValueBuilder> {
     if is_unimplemented(typ) && !matches!(view(typ), TypeView::Named(..)) {
         return Box::new(UnimplementedValueBuilder {
             typ: typ.clone(),

@@ -52,3 +52,15 @@ impl Map {
         b.end_container();
     }
 }
+
+impl Drop for Map {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| {
+            (
+                std::mem::replace(&mut self.keys, crate::stack::placeholder()),
+                std::mem::replace(&mut self.values, crate::stack::placeholder()),
+            )
+        });
+    }
+}

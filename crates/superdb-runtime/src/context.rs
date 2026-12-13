@@ -1,0 +1,86 @@
+//! The context a query runs in (Go's `runtime.Context`).
+
+use std::sync::{Arc, Mutex};
+
+use crossbeam_channel::{Receiver, Sender, TryRecvError};
+
+use crate::error::{Error, Result};
+
+/// The state shared by a query's operators: its type context and its
+/// cancellation (Go's `runtime.Context`, which embeds a Go
+/// `context.Context`).
+///
+/// Cancellation is a channel that nothing is ever sent on: canceling
+/// drops its sender, so a receiver sees it disconnected.  That lets a
+/// thread blocked in a crossbeam `select!` wake on cancellation as a
+/// goroutine selects on `ctx.Done()`.
+pub struct Context {
+    /// The query's type context (Go's `Sctx`).
+    pub sctx: superdb::Context,
+    cancel_tx: Mutex<Option<Sender<()>>>,
+    cancel_rx: Receiver<()>,
+    unsupported: Mutex<Option<String>>,
+}
+
+impl Context {
+    /// Returns a new context for a query whose types are in `sctx` (Go's
+    /// `NewContext`).
+    pub fn new(sctx: superdb::Context) -> Arc<Context> {
+        let (tx, rx) = crossbeam_channel::bounded(0);
+        Arc::new(Context {
+            sctx,
+            cancel_tx: Mutex::new(Some(tx)),
+            cancel_rx: rx,
+            unsupported: Mutex::new(None),
+        })
+    }
+
+    /// Cancels the query (Go's `Cancel`).  Canceling again does nothing.
+    pub fn cancel(&self) {
+        self.cancel_tx.lock().unwrap().take();
+    }
+
+    /// A channel that becomes disconnected when the query is canceled (Go's
+    /// `Done`), for use in `select!`.
+    pub fn done(&self) -> &Receiver<()> {
+        &self.cancel_rx
+    }
+
+    /// Returns an error if the query has been canceled (Go's `Err`).
+    pub fn err(&self) -> Result<()> {
+        match self.cancel_rx.try_recv() {
+            Err(TryRecvError::Disconnected) => Err(canceled()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Records that the query needs `what`, a part of Go's runtime that
+    /// isn't ported yet.  An evaluator that reaches such a code path calls
+    /// this and returns an error vector in place of the result, and
+    /// [`Context::check_unsupported`] then fails the query, so an
+    /// unported path never yields output that merely looks right.
+    pub fn unsupported(&self, what: &str) {
+        let mut u = self.unsupported.lock().unwrap();
+        if u.is_none() {
+            *u = Some(what.to_string());
+        }
+    }
+
+    /// Returns an error if [`Context::unsupported`] has been called.
+    pub fn check_unsupported(&self) -> Result<()> {
+        match &*self.unsupported.lock().unwrap() {
+            Some(what) => Err(unsupported_error(what)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The error of a canceled query (Go's `context.Canceled`).
+pub fn canceled() -> Error {
+    Error::new("context canceled")
+}
+
+/// The error for a part of Go's runtime that isn't ported yet.
+pub fn unsupported_error(what: &str) -> Error {
+    Error::new(format!("not yet supported by the Rust runtime: {what}"))
+}

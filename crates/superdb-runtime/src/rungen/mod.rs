@@ -1,0 +1,337 @@
+//! rungen, which builds the runtime's operators from a compiled DAG (Go's
+//! `compiler/rungen`, the vector runtime's half: `vop.go` and
+//! `vexpr.go`).
+//!
+//! Only the operators and expressions of PORT.md's P1 slice are here.
+//! Anything else is rejected with an error that names it, so a query
+//! never runs with part of its DAG ignored.
+
+use std::sync::Arc;
+
+use superdb_dag as dag;
+use superdb_vector::{Any, Error as ErrorVec, Null, to_value};
+
+use crate::context::{Context, unsupported_error};
+use crate::error::{Error, Result};
+use crate::exec::Environment;
+use crate::expr::compare::Compare;
+use crate::expr::dot::{DotEntity, DotExpr, new_dotted_expr};
+use crate::expr::literal::Literal;
+use crate::expr::logic::{And, Not, Or};
+use crate::expr::recordexpr::{RecordElem, RecordExpr};
+use crate::expr::{BoxEval, Grow};
+use crate::op::{Count, FileScan, Filter, Head, Output, Outputs, Tail, Values};
+use crate::vio::{BoxPuller, VecPuller};
+
+/// Builds a query's operators (Go's `rungen.Builder`).
+pub struct Builder {
+    rctx: Arc<Context>,
+    env: Arc<Environment>,
+    outputs: Arc<Outputs>,
+}
+
+impl Builder {
+    /// Go's `NewBuilder`.
+    pub fn new(rctx: &Arc<Context>, env: Arc<Environment>, outputs: Arc<Outputs>) -> Builder {
+        Builder {
+            rctx: rctx.clone(),
+            env,
+            outputs,
+        }
+    }
+
+    fn sctx(&self) -> &superdb::Context {
+        &self.rctx.sctx
+    }
+
+    /// Builds `main` and returns the leaves of its flowgraph, each ending
+    /// in an output operator, for the mux to pull (Go's `Build`).
+    pub fn build(&mut self, main: &dag::Main) -> Result<Vec<BoxPuller>> {
+        if !is_entry(&main.body, true) {
+            return Err(Error::new(
+                "internal error: DAG entry point is not a data source",
+            ));
+        }
+        // Go's init: type definitions are only used by expressions that
+        // aren't ported yet (type values), and functions and materialized
+        // queries aren't ported yet.
+        if !main.funcs.is_empty() {
+            return Err(unsupported_error("user-defined functions"));
+        }
+        if !main.materialized_defs.is_empty() {
+            return Err(unsupported_error("materialized queries"));
+        }
+        // A leaf is missing when an output operator has no parent.
+        self.compile_seq(&main.body, Vec::new())
+    }
+
+    /// Go's `compileVamSeq`.
+    fn compile_seq(
+        &mut self,
+        seq: &dag::Seq,
+        mut parents: Vec<BoxPuller>,
+    ) -> Result<Vec<BoxPuller>> {
+        for o in seq {
+            parents = self.compile(o, parents)?;
+        }
+        Ok(parents)
+    }
+
+    /// Go's `compileVam`.  An empty result stands for Go's nil leaf.
+    fn compile(&mut self, o: &dag::Op, parents: Vec<BoxPuller>) -> Result<Vec<BoxPuller>> {
+        let parent = combine(parents)?;
+        Ok(self.compile_leaf(o, parent)?.into_iter().collect())
+    }
+
+    /// Go's `compileVamLeaf`.
+    fn compile_leaf(
+        &mut self,
+        o: &dag::Op,
+        parent: Option<BoxPuller>,
+    ) -> Result<Option<BoxPuller>> {
+        use dag::Op;
+        let p: BoxPuller = match o {
+            Op::CountOp(o) => {
+                let e = match &o.expr {
+                    Some(e) => Some(self.compile_expr(e)?),
+                    None => None,
+                };
+                Box::new(Count::new(&self.rctx, need(parent)?, &o.alias, e))
+            }
+            Op::FileScan(o) => {
+                let parent = parent.unwrap_or_else(null_puller);
+                Box::new(FileScan::new(
+                    &self.rctx,
+                    self.env.clone(),
+                    parent,
+                    o.paths.clone(),
+                    o.formats.clone(),
+                ))
+            }
+            Op::FilterOp(o) => {
+                let e = self.compile_expr_opt(&o.expr)?;
+                Box::new(Filter::new(need(parent)?, e))
+            }
+            Op::HeadOp(o) => Box::new(Head::new(need(parent)?, o.count)),
+            Op::NullScan(_) => null_puller(),
+            Op::OutputOp(o) => match parent {
+                None => return Ok(None),
+                Some(parent) => Box::new(Output::new(
+                    &self.rctx,
+                    parent,
+                    Some(self.outputs.clone()),
+                    &o.name,
+                )),
+            },
+            Op::PassOp(_) => return Ok(parent),
+            Op::TailOp(o) => Box::new(Tail::new(need(parent)?, o.count)),
+            Op::ValuesOp(o) => {
+                let exprs = o
+                    .exprs
+                    .iter()
+                    .map(|e| self.compile_expr(e))
+                    .collect::<Result<Vec<_>>>()?;
+                Box::new(Values::new(need(parent)?, exprs))
+            }
+            o => return Err(unsupported_error(&format!("DAG operator {}", o.kind()))),
+        };
+        Ok(Some(p))
+    }
+
+    fn compile_expr_opt(&mut self, e: &Option<dag::Expr>) -> Result<BoxEval> {
+        match e {
+            Some(e) => self.compile_expr(e),
+            None => Err(Error::new("null expression not allowed")),
+        }
+    }
+
+    /// Go's `compileVamExpr`.
+    pub fn compile_expr(&mut self, e: &dag::Expr) -> Result<BoxEval> {
+        use dag::Expr;
+        // Expressions nest as deeply as the parser allows, and so do
+        // their evaluators (see Grow).
+        superdb_vector::stack::grow(|| {
+            let evaluator = self.compile_expr_of(e)?;
+            Ok(match e {
+                Expr::BinaryExpr(_)
+                | Expr::UnaryExpr(_)
+                | Expr::DotExpr(_)
+                | Expr::RecordExpr(_) => Grow::boxed(evaluator),
+                _ => evaluator,
+            })
+        })
+    }
+
+    fn compile_expr_of(&mut self, e: &dag::Expr) -> Result<BoxEval> {
+        use dag::Expr;
+        match e {
+            Expr::BinaryExpr(e) => self.compile_binary(e),
+            Expr::DotExpr(e) => self.compile_dot_expr(e),
+            Expr::PrimitiveExpr(e) => {
+                let val = superdb::sup::parse_value(self.sctx(), &e.value)?;
+                Ok(Box::new(Literal::new(self.sctx(), val)))
+            }
+            Expr::RecordExpr(re) => {
+                let evaluator = self.compile_record_expr(re);
+                self.literal_if_const(e, evaluator)
+            }
+            Expr::ThisExpr(e) => Ok(new_dotted_expr(&self.rctx, &e.chain)),
+            Expr::UnaryExpr(e) => self.compile_unary(e),
+            e => Err(unsupported_error(&format!(
+                "vector expression type {}",
+                e.kind()
+            ))),
+        }
+    }
+
+    /// Go's `literalIfConst`: a constant expression is evaluated now and
+    /// becomes a literal.
+    fn literal_if_const(&mut self, e: &dag::Expr, evaluator: Result<BoxEval>) -> Result<BoxEval> {
+        let mut evaluator = evaluator?;
+        if !is_const(e) {
+            return Ok(evaluator);
+        }
+        let val = self.eval_at_compile_time(&mut evaluator)?;
+        Ok(Box::new(Literal::new(self.sctx(), val)))
+    }
+
+    /// Go's `evalEvaluatorAtCompileTime`.  Go recovers from a panic here
+    /// and returns an error value; a panic in this runtime is a bug, so it
+    /// isn't caught.
+    fn eval_at_compile_time(&mut self, e: &mut BoxEval) -> Result<superdb::Value> {
+        let this: Any = ErrorVec::new_string(self.sctx(), "evalAtCompileTime", 1).into();
+        let vec = e.eval(&this);
+        if vec.len() != 1 {
+            return Err(Error::new(format!(
+                "internal error: constant expression has {} values",
+                vec.len()
+            )));
+        }
+        Ok(to_value(&vec, 0)?)
+    }
+
+    /// Go's `compileVamBinary`.
+    fn compile_binary(&mut self, e: &dag::BinaryExpr) -> Result<BoxEval> {
+        let lhs = self.compile_expr_opt(&e.lhs)?;
+        let rhs = self.compile_expr_opt(&e.rhs)?;
+        match e.op.as_str() {
+            "and" => Ok(Box::new(And::new(&self.rctx, lhs, rhs))),
+            "or" => Ok(Box::new(Or::new(&self.rctx, lhs, rhs))),
+            "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+                Ok(Box::new(Compare::new(&self.rctx, &e.op, lhs, rhs)))
+            }
+            "in" | "+" | "-" | "*" | "/" | "%" | "??" => {
+                Err(unsupported_error(&format!("binary operator {}", e.op)))
+            }
+            op => Err(Error::new(format!("invalid binary operator {op}"))),
+        }
+    }
+
+    /// Go's `compileVamUnary`.
+    fn compile_unary(&mut self, e: &dag::UnaryExpr) -> Result<BoxEval> {
+        let operand = self.compile_expr_opt(&e.operand)?;
+        match e.op.as_str() {
+            "!" => Ok(Box::new(Not::new(&self.rctx, operand))),
+            "-" => Err(unsupported_error("unary minus")),
+            op => Err(Error::new(format!("unknown unary operator {op}"))),
+        }
+    }
+
+    /// Go's `compileVamDotExpr`.
+    fn compile_dot_expr(&mut self, dot: &dag::DotExpr) -> Result<BoxEval> {
+        let record = self.compile_expr_opt(&dot.lhs)?;
+        Ok(Box::new(DotExpr::new(
+            &self.rctx,
+            DotEntity::Other(record),
+            &dot.rhs,
+            dot.noneish,
+            dot.nullish,
+        )))
+    }
+
+    /// Go's `compileVamRecordExpr` (`compileVamRecordExprOf` without put).
+    fn compile_record_expr(&mut self, e: &dag::RecordExpr) -> Result<BoxEval> {
+        let mut elems = Vec::with_capacity(e.elems.len());
+        for elem in &e.elems {
+            match elem {
+                dag::RecordElem::Field(f) => {
+                    let e = self.compile_expr_opt(&f.value)?;
+                    elems.push(RecordElem::Field(f.name.clone(), e));
+                }
+                dag::RecordElem::Spread(s) => {
+                    let e = self.compile_expr_opt(&s.expr)?;
+                    elems.push(RecordElem::Spread(e));
+                }
+            }
+        }
+        Ok(Box::new(RecordExpr::new(&self.rctx, elems)))
+    }
+}
+
+/// Go's `combineVam`.
+fn combine(mut parents: Vec<BoxPuller>) -> Result<Option<BoxPuller>> {
+    match parents.len() {
+        0 => Ok(None),
+        1 => Ok(parents.pop()),
+        _ => Err(unsupported_error("combining parallel paths")),
+    }
+}
+
+/// Go's `vio.NewPuller(vector.NewNull(1))`.
+fn null_puller() -> BoxPuller {
+    Box::new(VecPuller::new(vec![Null::new(1).into()]))
+}
+
+/// Returns the parent of an operator that must have one.  (Go passes a
+/// nil parent along and the operator crashes when it pulls it.)
+fn need(parent: Option<BoxPuller>) -> Result<BoxPuller> {
+    parent.ok_or_else(|| Error::new("internal error: operator has no parent"))
+}
+
+/// Go's `isEntry`.
+fn is_entry(seq: &dag::Seq, file_scan_is_entry: bool) -> bool {
+    use dag::Op;
+    match seq.first() {
+        None => false,
+        Some(
+            Op::ListerScan(_)
+            | Op::HTTPScan(_)
+            | Op::TableScan(_)
+            | Op::DBMetaScan(_)
+            | Op::TableMetaScan(_)
+            | Op::CommitMetaScan(_)
+            | Op::NullScan(_)
+            | Op::MaterializedScan(_),
+        ) => true,
+        Some(Op::FileScan(_)) => file_scan_is_entry,
+        Some(Op::ForkOp(f)) => {
+            !f.paths.is_empty() && f.paths.iter().all(|s| is_entry(s, file_scan_is_entry))
+        }
+        _ => false,
+    }
+}
+
+/// Go's `dag.IsConst`.
+fn is_const(e: &dag::Expr) -> bool {
+    use dag::Expr;
+    superdb_vector::stack::grow(|| match e {
+        Expr::PrimitiveExpr(_) => true,
+        Expr::RecordExpr(e) => e.elems.iter().all(|elem| match elem {
+            dag::RecordElem::Field(f) => f.value.as_ref().is_some_and(is_const),
+            dag::RecordElem::Spread(_) => false,
+        }),
+        Expr::ArrayExpr(e) => is_const_vector_elems(&e.elems),
+        Expr::SetExpr(e) => is_const_vector_elems(&e.elems),
+        Expr::MapExpr(e) => e.entries.iter().all(|entry| {
+            entry.key.as_ref().is_some_and(is_const) && entry.value.as_ref().is_some_and(is_const)
+        }),
+        _ => false,
+    })
+}
+
+fn is_const_vector_elems(elems: &[dag::VectorElem]) -> bool {
+    elems.iter().all(|elem| match elem {
+        dag::VectorElem::VectorValue(v) => v.expr.as_ref().is_some_and(is_const),
+        dag::VectorElem::Spread(_) => false,
+    })
+}

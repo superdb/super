@@ -50,3 +50,10 @@ pub struct Control {
     /// The message.
     pub any: Any,
 }
+
+impl Drop for Labeled {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| self.any.take());
+    }
+}

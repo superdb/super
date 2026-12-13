@@ -24,6 +24,9 @@ pub struct Builder {
     bytes: Vec<u8>,
     /// The stack of open containers as body offsets within `bytes`.
     containers: Vec<usize>,
+    /// How deeply nested the vector serializing into the builder is (see
+    /// `Any::serialize`).
+    pub(crate) depth: u32,
 }
 
 impl Builder {

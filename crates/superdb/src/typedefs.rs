@@ -5,7 +5,7 @@
 //! `TypeDefsMapper`, and `TypeIDMap` parts of `context.go` in the root
 //! package.  (Go's `TypeDefsMerger` isn't ported yet; nothing here uses it.)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -34,15 +34,21 @@ pub const MAX_RECORD_FIELDS: usize = 100_000;
 /// Go's `MaxUnionTypes`.
 pub const MAX_UNION_TYPES: usize = 100_000;
 
-/// Bounds the nesting of types in typedef tables and type values so
-/// malformed input can't take unbounded stack.  (Go has no bound.)  The
-/// type of a value is nested at most `MAX_DEPTH` deep, as writers ensure,
-/// but the fused types in the headers of frames and super frames can be
-/// deeper: fusing adds at most a union for each level of the types fused,
-/// and merging adds at most a super type for each level of that, so the
-/// fused type of types nested `MAX_DEPTH` deep is nested at most
-/// `4 * MAX_DEPTH + 2` deep.  (Go writes such headers too.)
+/// Bounds the nesting of the type of a value (or of a type value), as
+/// writers ensure.  (Go has no bound.)  A value nested `MAX_DEPTH` deep, as
+/// readers count it, can have a named, record, option and union type at
+/// each level, as in `{a?:n1|string}` where `n1` is `{a?:n0|string}`.
 pub(crate) const MAX_TYPE_DEPTH: usize = 4 * crate::MAX_DEPTH + 4;
+
+/// Bounds the nesting of types in typedef tables and type values that
+/// readers accept, so malformed input can't take unbounded stack.  The
+/// fused types in the headers of frames and super frames can be deeper
+/// than the types of values (e.g., the union of a chain of named types
+/// `MAX_TYPE_DEPTH` deep and another type): fusing adds at most a union for each level of
+/// the types fused, and merging adds at most a super type for each level of
+/// that, so the fused type of types nested `MAX_TYPE_DEPTH` deep is nested
+/// at most `4 * MAX_TYPE_DEPTH + 2` deep.  (Go writes such headers too.)
+pub(crate) const MAX_FUSED_TYPE_DEPTH: usize = 4 * MAX_TYPE_DEPTH + 4;
 
 /// Go's `unboundID`: the inner type ID of a named type declared but not yet
 /// bound.
@@ -161,48 +167,71 @@ impl TypeDefs {
 
     /// Go's `conncomps`: the named types of the connected components of a
     /// possibly mutually recursive type, or `None` if the table is
-    /// malformed.
-    fn conncomps(&self, id: u32) -> Option<Vec<CompId>> {
-        let mut scoreboard: HashMap<String, Comp> = HashMap::new();
-        if !self.loops(id, &mut scoreboard, 0) {
+    /// malformed.  `acyclic` holds the IDs of types that earlier walks of
+    /// the table found reach no loop, which aren't walked again; if the
+    /// type with ID `id` reaches none, the IDs this walk reached are added.
+    fn conncomps(&self, id: u32, acyclic: &mut HashSet<u32>) -> Option<Vec<CompId>> {
+        let mut w = Walk {
+            scoreboard: HashMap::new(),
+            done: HashSet::new(),
+            acyclic,
+        };
+        if !self.loops(id, &mut w, 0) {
             return None;
         }
-        Some(
-            scoreboard
-                .into_iter()
-                .filter(|(_, c)| c.count > 1)
-                .map(|(name, c)| CompId {
-                    name,
-                    inner: c.inner,
-                })
-                .collect(),
-        )
+        let comps: Vec<CompId> = w
+            .scoreboard
+            .into_iter()
+            .filter(|(_, c)| c.count > 1)
+            .map(|(name, c)| CompId {
+                name,
+                inner: c.inner,
+            })
+            .collect();
+        if comps.is_empty() {
+            acyclic.extend(w.done);
+        }
+        Some(comps)
     }
 
-    /// Go's `loops`: updates `scoreboard` with the named types reachable
-    /// from `id` and returns false if the table is malformed.  Each type but
-    /// a named type must refer only to types that precede it, so a malformed
-    /// table can't cause unbounded recursion.  (Rust also bounds the depth,
-    /// since a chain of named types can still recurse deeply.)
-    fn loops(&self, id: u32, scoreboard: &mut HashMap<String, Comp>, depth: usize) -> bool {
+    /// Go's `loops`: updates the walk's scoreboard with the named types
+    /// reachable from `id` and returns false if the table is malformed.
+    /// Each type but a named type must refer only to types that precede
+    /// it, so a malformed table can't cause unbounded recursion.  (Rust
+    /// also bounds the depth, since a chain of named types can still
+    /// recurse deeply.)
+    ///
+    /// Each type is walked once, so the walk takes time linear in the size
+    /// of the table: Go walks a type again each time it's reached, which
+    /// takes time exponential in the depth of a type whose parts are
+    /// shared (e.g., `{a:t,b:t}` where `t` is `{a:u,b:u}`, and so on).  A
+    /// type reached again after its walk is done isn't walked, so a named
+    /// type is counted again only if it's reached while its own inner type
+    /// is being walked: a loop (which goes through a type being walked)
+    /// still counts, but a named type reached twice through shared parts
+    /// doesn't (Go counts it).
+    fn loops(&self, id: u32, w: &mut Walk, depth: usize) -> bool {
         crate::stack::grow(|| {
             if id < FIRST_COMPLEX_ID {
                 return true;
             }
-            if depth > MAX_TYPE_DEPTH {
+            if depth > MAX_FUSED_TYPE_DEPTH {
                 return false;
+            }
+            if w.done.contains(&id) || w.acyclic.contains(&id) {
+                return true;
             }
             let Some(b) = self.serialization(id) else {
                 return false;
             };
             let mut c = Cursor::new(&b[1..]);
-            let child = |c: &mut Cursor, scoreboard: &mut HashMap<String, Comp>| -> bool {
+            let child = |c: &mut Cursor, w: &mut Walk| -> bool {
                 match c.uvarint_u32() {
-                    Ok(cid) => cid < id && self.loops(cid, scoreboard, depth + 1),
+                    Ok(cid) => cid < id && self.loops(cid, w, depth + 1),
                     Err(_) => false,
                 }
             };
-            match b[0] {
+            let ok = match b[0] {
                 TYPEDEF_NAMED => {
                     let Ok(name) = c.name() else {
                         return false;
@@ -210,15 +239,15 @@ impl TypeDefs {
                     let Some((inner, _)) = decode_fixed_id(c.buf) else {
                         return false;
                     };
-                    if let Some(comp) = scoreboard.get_mut(&name) {
+                    if let Some(comp) = w.scoreboard.get_mut(&name) {
                         if comp.inner != inner {
                             return false;
                         }
                         comp.count += 1;
                         return true;
                     }
-                    scoreboard.insert(name, Comp { inner, count: 1 });
-                    self.loops(inner, scoreboard, depth + 1)
+                    w.scoreboard.insert(name, Comp { inner, count: 1 });
+                    self.loops(inner, w, depth + 1)
                 }
                 TYPEDEF_RECORD => {
                     let Ok(n) = c.len() else {
@@ -227,18 +256,13 @@ impl TypeDefs {
                     if n > MAX_RECORD_FIELDS {
                         return false;
                     }
-                    for _ in 0..n {
-                        if c.name().is_err() || !child(&mut c, scoreboard) {
-                            return false;
-                        }
-                    }
-                    true
+                    (0..n).all(|_| c.name().is_ok() && child(&mut c, w))
                 }
                 TYPEDEF_ARRAY | TYPEDEF_SET | TYPEDEF_ERROR | TYPEDEF_SUPER | TYPEDEF_OPTION => {
-                    child(&mut c, scoreboard)
+                    child(&mut c, w)
                 }
-                TYPEDEF_REF => c.bytes(16).is_ok() && child(&mut c, scoreboard),
-                TYPEDEF_MAP => child(&mut c, scoreboard) && child(&mut c, scoreboard),
+                TYPEDEF_REF => c.bytes(16).is_ok() && child(&mut c, w),
+                TYPEDEF_MAP => child(&mut c, w) && child(&mut c, w),
                 TYPEDEF_UNION => {
                     let Ok(n) = c.len() else {
                         return false;
@@ -246,18 +270,26 @@ impl TypeDefs {
                     if n > MAX_UNION_TYPES {
                         return false;
                     }
-                    for _ in 0..n {
-                        if !child(&mut c, scoreboard) {
-                            return false;
-                        }
-                    }
-                    true
+                    (0..n).all(|_| child(&mut c, w))
                 }
                 TYPEDEF_ENUM | TYPEDEF_DECIMAL => true,
                 _ => false,
+            };
+            if ok {
+                w.done.insert(id);
             }
+            ok
         })
     }
+}
+
+/// The state of a walk of [`TypeDefs::loops`].
+struct Walk<'a> {
+    scoreboard: HashMap<String, Comp>,
+    /// The IDs of the types walked.
+    done: HashSet<u32>,
+    /// The IDs of types earlier walks found reach no loop.
+    acyclic: &'a HashSet<u32>,
 }
 
 struct Comp {
@@ -540,8 +572,8 @@ impl TypeDefsEncoder {
 
     /// Go's `TypeDefsEncoder.LookupType`: the ID of `ty` in the table,
     /// entering it if needed.  It fails if a name is bound to two types
-    /// (Go panics), or if the type is nested more than [`crate::MAX_DEPTH`]
-    /// deep, which a reader would reject.  If it fails, the table and the
+    /// (Go panics), or if the type is nested more than
+    /// [`MAX_FUSED_TYPE_DEPTH`] deep, which a reader would reject.  If it fails, the table and the
     /// encoder are as they were.
     pub fn lookup_type(&mut self, ty: &Type) -> Result<u32> {
         let n = self.builder.n_types();
@@ -651,9 +683,9 @@ impl TypeDefsEncoder {
             .map(|id| self.depths.get(id).copied().unwrap_or(0))
             .max()
             .unwrap_or(0);
-        if depth > MAX_TYPE_DEPTH {
+        if depth > MAX_FUSED_TYPE_DEPTH {
             return Err(Error::msg(format!(
-                "type nested more than {MAX_TYPE_DEPTH} deep"
+                "type nested more than {MAX_FUSED_TYPE_DEPTH} deep"
             )));
         }
         Ok(depth)
@@ -704,6 +736,10 @@ pub struct TypeDefsMapper {
     redefined: Option<String>,
     /// Whether a lookup failed for a type nested too deeply.
     too_deep: bool,
+    /// The IDs of types found to reach no loop of named types (see
+    /// [`TypeDefs::conncomps`]), so that a chain of named types is walked
+    /// once rather than once for each name.
+    acyclic: HashSet<u32>,
 }
 
 impl TypeDefsMapper {
@@ -717,11 +753,12 @@ impl TypeDefsMapper {
             depth: 0,
             redefined: None,
             too_deep: false,
+            acyclic: HashSet::new(),
         }
     }
 
     /// Returns true if a lookup failed for a type nested more than
-    /// [`crate::MAX_DEPTH`] deep.
+    /// [`MAX_FUSED_TYPE_DEPTH`] deep.
     pub fn too_deep(&self) -> bool {
         self.too_deep
     }
@@ -754,7 +791,7 @@ impl TypeDefsMapper {
             }
             // Rust bounds the depth, since a chain of named types can recurse
             // deeply.
-            if self.depth > MAX_TYPE_DEPTH {
+            if self.depth > MAX_FUSED_TYPE_DEPTH {
                 self.too_deep = true;
                 return None;
             }
@@ -909,7 +946,7 @@ impl TypeDefsMapper {
         }
         // The name isn't declared and isn't in a loop being resolved, so see
         // whether it starts a loop and otherwise just resolve it.
-        let mut comps = self.defs.conncomps(id)?;
+        let mut comps = self.defs.conncomps(id, &mut self.acyclic)?;
         if comps.is_empty() {
             let inner = self.lookup_type(inner_id)?;
             return match self.sctx.lookup_type_named(&name, &inner) {
@@ -1101,13 +1138,13 @@ mod tests {
     fn types_nested_too_deeply() {
         let sctx = Context::new();
         let mut t = Type::INT64;
-        for _ in 0..MAX_TYPE_DEPTH {
+        for _ in 0..MAX_FUSED_TYPE_DEPTH {
             t = sctx.lookup_type_array(&t);
         }
         let mut enc = TypeDefsEncoder::new();
         let id = enc.lookup_type(&t).unwrap();
         let err = enc.lookup_type(&sctx.lookup_type_array(&t)).unwrap_err();
-        assert_eq!(err.to_string(), "type nested more than 40004 deep");
+        assert_eq!(err.to_string(), "type nested more than 160020 deep");
         let defs = Arc::new(enc.builder().type_defs().clone());
         let mut m = TypeDefsMapper::new(&Context::new(), defs);
         assert!(m.lookup_type(id).is_some());
@@ -1115,7 +1152,7 @@ mod tests {
         // One level more, in a table built without the encoder.
         let mut b = TypeDefsBuilder::new();
         let mut id = Primitive::Int64.id();
-        for _ in 0..=MAX_TYPE_DEPTH {
+        for _ in 0..=MAX_FUSED_TYPE_DEPTH {
             id = b.bind_type_wrapped(TYPEDEF_ARRAY, id);
         }
         let mut m = TypeDefsMapper::new(&Context::new(), Arc::new(b.type_defs().clone()));
@@ -1130,7 +1167,7 @@ mod tests {
     fn failed_lookups_change_nothing() {
         let sctx = Context::new();
         let mut t = Type::INT64;
-        for _ in 0..=MAX_TYPE_DEPTH {
+        for _ in 0..=MAX_FUSED_TYPE_DEPTH {
             t = sctx.lookup_type_array(&t);
         }
         let named = sctx.lookup_type_named("T", &t).unwrap();

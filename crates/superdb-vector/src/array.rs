@@ -73,3 +73,12 @@ pub fn inner(val: &Any) -> &Any {
         _ => panic!("inner: {}", format(val)),
     }
 }
+
+impl Drop for Array {
+    /// Drops a deeply nested vector without overflowing the stack.
+    fn drop(&mut self) {
+        crate::stack::drop_parts(|| {
+            std::mem::replace(&mut self.values, crate::stack::placeholder())
+        });
+    }
+}

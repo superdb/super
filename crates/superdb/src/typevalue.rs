@@ -36,10 +36,12 @@ pub fn encode_type_value(ty: &Type) -> Result<Vec<u8>> {
 }
 
 /// Like [`encode_type_value`], but fails if the type is nested more than
-/// `MAX_DEPTH` deep, as a reader would when decoding it (for writers).
-pub(crate) fn encode_type_value_checked(ty: &Type) -> Result<Vec<u8>> {
+/// `max` deep: [`crate::typedefs::MAX_TYPE_DEPTH`] for writers, and
+/// [`crate::typedefs::MAX_FUSED_TYPE_DEPTH`], as much as a reader decodes,
+/// otherwise.
+pub(crate) fn encode_type_value_checked(ty: &Type, max: usize) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    append(&mut buf, ty, &mut HashMap::new(), Some(0))?;
+    append(&mut buf, ty, &mut HashMap::new(), Some((0, max)))?;
     Ok(buf)
 }
 
@@ -55,20 +57,21 @@ pub(crate) fn encode_named(named: &NamedType) -> Result<Vec<u8>> {
 }
 
 /// Appends the type value of `ty`.  If `depth` is given, it's that of
-/// `ty` in the type value, which a reader's decoding limits.
+/// `ty` in the type value and the most it may be.
 fn append(
     buf: &mut Vec<u8>,
     ty: &Type,
     defs: &mut HashMap<String, Type>,
-    depth: Option<usize>,
+    depth: Option<(usize, usize)>,
 ) -> Result<()> {
-    if depth.is_some_and(|d| d > crate::MAX_DEPTH) {
-        return Err(Error::msg(format!(
-            "type value nested more than {} deep",
-            crate::MAX_DEPTH
-        )));
+    if let Some((d, max)) = depth {
+        if d > max {
+            return Err(Error::msg(format!(
+                "type value nested more than {max} deep"
+            )));
+        }
     }
-    let depth = depth.map(|d| d + 1);
+    let depth = depth.map(|(d, max)| (d + 1, max));
     crate::stack::grow(|| {
         match ty {
             Type::Primitive(p) => buf.push(p.id() as u8),

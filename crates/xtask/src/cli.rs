@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::runner::{self, Case, Config, Outcome};
-use crate::ztest::ExternalSuper;
+use crate::ztest::rust::RustRuntime;
+use crate::ztest::{ExternalSuper, SpqRunner};
 
 #[derive(Parser)]
 #[command(name = "cargo xtask", about = "Developer tasks for the super port")]
@@ -20,7 +21,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the ztests of a super tree against a super binary.
+    /// Run the ztests of a super tree on the Rust runtime or a super
+    /// binary.
     Ztest(ZtestArgs),
 }
 
@@ -34,11 +36,18 @@ struct ZtestArgs {
     /// ~/repo/super-pin]
     #[arg(long, value_name = "DIR")]
     super_src: Option<PathBuf>,
-    /// The super binary to test.  Script tests run with its directory,
+    /// The Go super binary: it compiles queries for the Rust runtime, and
+    /// with --runtime go it runs them.  Script tests run with its directory,
     /// as given (symlinks not resolved), first on PATH, so that directory
     /// must hold it as `super`.  [default: $SUPER]
     #[arg(long = "super", value_name = "PATH")]
     super_bin: Option<PathBuf>,
+    /// What runs SPQ tests: the Rust runtime, with Go `super compile`
+    /// (the --super binary) compiling each query to a DAG, or the --super
+    /// binary itself.  On the Rust runtime, script tests fail, since
+    /// there's no Rust `super` command yet.
+    #[arg(long, value_enum, default_value_t = Runtime::Rust)]
+    runtime: Runtime,
     /// More directories for script tests' PATH, after the super binary's
     /// (e.g. one holding rustfs), separated by ':'.
     #[arg(long, value_name = "DIRS")]
@@ -84,6 +93,14 @@ struct ZtestArgs {
     /// port/SUPER_PIN]
     #[arg(long, value_name = "FILE")]
     pin: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Runtime {
+    /// The Rust runtime, on DAGs compiled by Go.
+    Rust,
+    /// The --super binary.
+    Go,
 }
 
 pub fn main() -> ExitCode {
@@ -187,16 +204,29 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         script_path.push(':');
         script_path.push_str(p);
     }
-    let spq = ExternalSuper {
-        super_path: super_bin,
-        env: if args.fuse_input {
-            vec![("SUPER_FUSEINPUT".into(), "1".into())]
-        } else {
-            vec![]
-        },
+    let spq: Box<dyn SpqRunner> = match args.runtime {
+        Runtime::Go => Box::new(ExternalSuper {
+            super_path: super_bin,
+            env: if args.fuse_input {
+                vec![("SUPER_FUSEINPUT".into(), "1".into())]
+            } else {
+                vec![]
+            },
+        }),
+        Runtime::Rust => {
+            if args.fuse_input {
+                return Err("--fuse-input needs --runtime go".into());
+            }
+            Box::new(RustRuntime {
+                go_super: super_bin,
+            })
+        }
     };
     let cfg = Config {
-        spq: &spq,
+        spq: spq.as_ref(),
+        no_scripts: (args.runtime == Runtime::Rust).then(|| {
+            "not yet supported by the Rust runtime: script tests (use --runtime go)".to_string()
+        }),
         script_path,
         jobs: args
             .jobs
