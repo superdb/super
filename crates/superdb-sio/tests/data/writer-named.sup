@@ -1,0 +1,16 @@
+type myint=int64
+type point={x:int64,y:int64}
+type mystr=string
+type col=enum(red,green)
+1::myint
+{x:1,y:2}::point
+[{x:1,y:2}::point]
+{p:{x:1,y:2}::point,q:2::myint}
+<point>
+<[point]>
+<{a:point}>
+map{"a"::mystr:1}
+map{{x:1,y:2}::point:1}
+"green"::col
+[1::myint,"a"]
+error({x:1,y:2}::point)

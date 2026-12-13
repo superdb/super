@@ -1,0 +1,446 @@
+# JSON reader edge cases for tests/interop.rs.  Each case is the text
+# between lines of "#---", with an optional first line "#flags: ..." of
+# reader flags.  <0xHH> stands for the byte HH and <nl> at the end of a
+# line means no newline follows it.  Lines starting with "# " before the
+# first "#---" are comments.
+#--- numbers
+0
+-0
+0.0
+-0.0
+1e3
+1E3
+1e+3
+1e-3
+1.5e300
+1e308
+1.7976931348623157e308
+1e-400
+5e-324
+2.2250738585072011e-308
+4.9406564584124654e-324
+9223372036854775807
+9223372036854775808
+-9223372036854775808
+-9223372036854775809
+9999999999999999999
+18446744073709551615
+18446744073709551616
+12345678901234567890123456789
+0.1
+0.30000000000000004
+123456789012345678901234567890.123e-10
+3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798214808651328230664709384460955058223172535940812848111745028410270193852110555964462294895493038196
+0.000000000000000000000000000000000000000000000000000000000000000000001
+100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+1e0000000000000000000000000000000003
+1e-0000000000000000000000000000000003
+#--- number overflow positive
+1
+1.7976931348623159e308
+#--- number overflow 1e309
+1e309
+#--- number overflow negative
+[1, -1e999]
+#--- number overflow in object
+{"a":1,"b":{"c":[1e400]}}
+#--- leading zeros split
+01
+#--- negative leading zero split
+-01
+#--- double zero
+00
+#--- zero then e
+0e1
+#--- zero then E
+[0E-1, -0e+5, 0.0e0]
+#--- dot no digits
+1.
+#--- dot then exponent
+1.e5
+#--- leading dot
+.5
+#--- plus sign
++1
+#--- minus alone
+-
+#--- double minus
+--1
+#--- e no digits
+1e
+#--- e plus no digits
+1e+
+#--- hex
+0x10
+#--- infinity literal
+Infinity
+#--- nan literal
+NaN
+#--- underscore
+1_000
+#--- numbers separated by space
+1 2 3
+#--- top level comma
+1,2
+#--- number then letter
+1x
+#--- number then string
+1"a"
+#--- number exponent dot
+1e5.5
+#--- two dots
+1.2.3
+#--- minus in middle
+1-2
+#--- number then bracket
+1[2]
+#--- strings
+""
+"a"
+"a\"b\\c\/d\be\ff\ng\rh\ti"
+"\u0000\u001f\u007f\u0080ÿĀ߿ࠀ￿"
+"é€😀"
+"\uD800"
+"\uDC00"
+"\uD800x"
+"\uD800A"
+"\uD800𐀀"
+"􏿿"
+"\uDC00\uD800"
+"\ud800\\"
+"é€😀"
+"<>&"
+"  "
+"\\\""
+"a/b"
+#--- raw control chars
+"a<0x01>b<0x1f>c<0x7f>"
+#--- raw tab in string
+"a	b"
+#--- raw newline in string
+"a
+b"
+#--- raw nul in string
+"a<0x00>b"
+#--- invalid escape
+"\x"
+#--- invalid escape quote
+"\'"
+#--- short unicode escape
+"\u12"
+#--- bad hex unicode escape
+"\u12g4"
+#--- bad hex after high surrogate
+"\uD800\u12g4"
+#--- short after high surrogate
+"\uD800\u12"
+#--- escape at end
+"\
+#--- unterminated string
+"abc
+#--- invalid utf8
+"a<0xff>b"
+#--- invalid utf8 run
+"a<0xff><0xfe>b"
+#--- invalid utf8 with escape
+"a<0xff>\nb"
+#--- overlong
+"<0xc0><0x80>"
+#--- encoded surrogate
+"<0xed><0xa0><0x80>"
+#--- beyond max code point
+"<0xf4><0x90><0x80><0x80>"
+#--- truncated sequence
+"<0xe2><0x82>"
+#--- invalid utf8 key
+{"<0xff>":1}
+#--- invalid utf8 key dup
+{"<0xff>":1,"<0xff>":2}
+#--- literals
+true
+false
+null
+#--- tru
+tru
+#--- nul
+nul
+#--- nulll
+nulll
+#--- True
+True
+#--- NULL
+NULL
+#--- truefalse
+truefalse
+#--- truenull
+[true,null,false]truenull
+#--- containers
+{}
+[]
+[[]]
+[{}]
+{"a":{}}
+{"a":[]}
+{"":1}
+{"a b":1,"c\"d":2,"ef":3,"é":4,"\u0000":5}
+[[[[[[[[[[1]]]]]]]]]]
+{"a":{"b":{"c":{"d":{"e":null}}}}}
+#--- trailing comma object
+{"a":1,}
+#--- trailing comma array
+[1,]
+#--- lone comma object
+{,}
+#--- missing colon
+{"a" 1}
+#--- missing comma
+{"a":1 "b":2}
+#--- unquoted key
+{a:1}
+#--- single quoted key
+{'a':1}
+#--- extra close brace
+{"a":1}}
+#--- extra close bracket
+[1]]
+#--- close bracket
+]
+#--- close brace
+}
+#--- colon
+:
+#--- number key
+{1:2}
+#--- missing value
+{"a":}
+#--- missing value array
+[1,,2]
+#--- duplicate keys
+{"a":1,"a":2}
+#--- duplicate keys nested
+{"x":[{"b":1},{"b":2,"c":3,"b":4}]}
+#--- duplicate keys escaped
+{"a":1,"a":2}
+#--- duplicate keys different types
+{"a":1,"b":2,"a":"x"}
+#--- duplicate key after inf
+{"a":1e999,"a":2}
+#--- inf after duplicate key
+{"a":1,"a":1e999}
+#--- duplicate key with quote
+{"a\"\n\té​":1,"a\"\n\té​":2}
+#--- not duplicate
+{"a":1,"b":{"a":1},"c":[{"a":1},{"a":2}]}
+#--- many keys duplicate
+{"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17,"k3":3}
+#--- mixed arrays
+[1,"a",null,true,1.5,{},[],{"a":1},{"b":1},{"a":"x"},[1],["a"],[],{}]
+[null]
+[null,null]
+[[],[1],[[]],[[1]],[1,"a"]]
+[1,1.0]
+[1,-1,1.5,-0.0]
+[{"a":1},{"a":1.5}]
+[{"a":1,"b":2},{"b":1,"a":2},{"a":3}]
+[{"a":1},{"a":1,"b":2},{}]
+[[{"a":1}],[{"b":1}]]
+[{"a":[1]},{"a":["x"]},{"a":[]}]
+[true,false,"true",1,0]
+[{"a":{"b":1}},{"a":{"b":"x"}},{"a":{"c":1}},{"a":null}]
+#--- whitespace
+  1  	
+ 
+2
+	3
+#--- crlf
+{"a":1}
+{"b":2}
+#--- form feed between values
+1<0x0c>2
+#--- form feed at end
+1
+<0x0c>
+#--- vertical tab at end
+1<0x0b>
+#--- nbsp at end
+1<0xc2><0xa0>
+#--- nbsp in middle
+1<0xc2><0xa0>2
+#--- line separator at end
+[1]<0xe2><0x80><0xa8>
+#--- bom
+<0xef><0xbb><0xbf>{"a":1}
+#--- nul byte
+1<0x00>
+#--- nul byte between
+1<0x00>2
+#--- empty input
+<nl>
+#--- only whitespace
+   
+	
+
+#--- concatenated
+{"a":1}{"b":2}[1][2]"a""b"1"x"true[]{}null
+#--- concatenated numbers and strings
+"a"1"b"2
+#--- pretty objects
+{
+  "a": 1,
+  "b": [
+    1,
+    2
+  ],
+  "c": {
+    "d": "e"
+  }
+}
+{
+  "a": 2
+}
+#--- top level array of records
+[{"a":1,"b":"x"},{"a":2,"b":"y"},{"a":3}]
+#--- error on later line
+{"a":1}
+{"a":2}
+
+{"a":
+#--- error after blank lines
+1
+
+
+   {"a":}
+#--- dup after blank lines
+1
+
+
+   {"a":1,"a":2}
+#--- dup at start after blank lines
+<nl>
+
+{"a":1,"a":2}
+#--- inf after blank lines
+<nl>
+
+1e999
+#--- error in pretty value
+{
+  "a": 1,
+  "b": [
+    1,
+    2,
+  ]
+}
+#--- dup in pretty value
+{
+  "a": 1,
+  "b": {
+    "c": 1,
+    "c": 2
+  }
+}
+#--- error after valid batch values
+{"a":1}
+{"a":2}
+{"a":1,"a":2}
+{"a":3}
+#--- invalid then valid
+{"a":
+1
+#--- string with escaped quote at end
+"abc\"
+#--- unicode nfc
+"e<0xcc><0x81>"
+"<0xc3><0xa9>"
+#--- keys with dots and hyphens
+{"a.b":1,"a-b":2,"@timestamp":"x","_path":"y","1":3}
+#--- emoji keys
+{"😀":1,"😀x":2}
+#--- empty key twice
+{"":1,"":2}
+#--- deep nesting mixed
+[{"a":[{"b":[{"c":[null,1,"x"]}]}]}]
+#--- number boundaries
+9223372036854775807
+9223372036854775806
+9223372036854775808
+-9223372036854775808
+-9223372036854775807
+-9223372036854775809
+-9223372036854775806
+9223372036854775807.0
+9223372036854775807e0
+-9223372036854775808.0
+-9223372036854775808e0
+1e18
+1e19
+-1e19
+100000000000000000
+999999999999999999
+-999999999999999999
+1000000000000000000
+9999999999999999999
+-9999999999999999999
+10000000000000000000
+-10000000000000000000
+99999999999999999999
+-99999999999999999999
+18446744073709551616
+[9223372036854775807,9223372036854775808,-9223372036854775808,-9223372036854775809]
+{"a":9223372036854775808,"b":-9223372036854775808,"c":999999999999999999}
+#--- minus zero forms
+-0
+-0.0
+-0e0
+-0E+0
+-0.0e-0
+-0e5
+0e0
+-0.000
+[-0,0,-0.0]
+{"a":-0,"b":-0.0}
+#--- escapes in values
+"\""
+"\\"
+"\/"
+"\b"
+"\f"
+"\n"
+"\r"
+"\t"
+"\u0008"
+"\u000c"
+"\u000b"
+"\u000a"
+"\u0022"
+"\u005c"
+"\u002f"
+"a\fb\bc"
+"\"\\\/\b\f\n\r\t"
+#--- escapes in keys
+{"\"":1}
+{"\\":1}
+{"\/":1}
+{"\b":1}
+{"\f":1}
+{"\n":1}
+{"\r":1}
+{"\t":1}
+{"\u0008":1}
+{"\u000c":1}
+{"\u000b":1}
+{"\u000a":1}
+{"\u0022":1}
+{"\u005c":1}
+{"\u002f":1}
+{"\"":0,"\\":1,"\/":2,"\b":3,"\f":4,"\n":5,"\r":6,"\t":7}
+#--- escaped key dup form feed
+{"\f":1,"\u000c":2}
+#--- escaped key dup backspace
+{"\b":1,"\u0008":2}
+#--- escaped key not dup vertical tab
+{"\f":1,"\u000b":2}
+#--- escaped key dup slash
+{"/":1,"\/":2}
+#--- invalid utf8 keys collide
+{"<0xff>":1,"<0xfe>":2}

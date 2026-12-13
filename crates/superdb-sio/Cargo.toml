@@ -1,0 +1,17 @@
+[package]
+name = "superdb-sio"
+version = "0.1.0"
+edition = "2024"
+description = "Readers and writers of SuperDB's I/O formats (port of Go's sio packages)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+superdb = { path = "../superdb" }
+# Go's reader puts string values in NFC (golang.org/x/text/unicode/norm).
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+# For the interop test's ztest extraction (tests/interop.rs).
+xtask = { path = "../xtask" }
