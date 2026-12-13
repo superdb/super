@@ -94,7 +94,7 @@ fn zone_maps(bytes: &[u8]) -> Vec<Vec<String>> {
 /// by tests/data/gen.sh.)
 #[test]
 fn same_zone_maps() {
-    for stem in ["types", "mixed", "zones"] {
+    for stem in ["types", "mixed", "zones", "refs"] {
         let name = format!("{stem}.cols.bsup");
         let go = fs::read(data(&name)).unwrap();
         let (vals, _) = read(&name);
@@ -139,6 +139,35 @@ fn mixed() {
     check("mixed");
 }
 
+/// Values of ref types (typedef code 11, type value code 60), including in
+/// a union, an option and a type value, and empty vectors of a ref type
+/// and of a named type, which SuperDB writes as empty consts.
+#[test]
+fn refs() {
+    check("refs");
+}
+
+/// Values of super types decode and defuse to SuperDB's values, e.g., an
+/// array of records of fused types defuses to one of a union of the
+/// records' types.
+#[test]
+fn fused() {
+    check("fused");
+    let expected = fs::read_to_string(data("fused.expected.sup")).unwrap();
+    for name in ["fused.rows.bsup", "fused.cols.bsup"] {
+        let (vals, r) = read(name);
+        let sctx = r.context();
+        let defused: Vec<Value> = vals.iter().map(|v| v.defuse(sctx).unwrap()).collect();
+        assert_eq!(sup(&defused), expected, "{name}");
+    }
+}
+
+/// Type values in plain, dict, and const vectors.
+#[test]
+fn type_values() {
+    check("typevals");
+}
+
 #[test]
 fn recursive() {
     check("rec");
@@ -153,18 +182,15 @@ fn recursive() {
 
 /// Writing the values of each file in tests/data, as SuperDB decodes
 /// them, reproduces the file byte for byte, in row frames and in column
-/// frames.  (Not yet rec.cols.bsup: SuperDB writes a vector of type values
-/// as a dictionary or constant when it can, and collects the zone map of a
-/// constant one, which the writer doesn't do yet.)
+/// frames.
 #[test]
 fn same_bytes() {
     let mut identical = 0;
-    for stem in ["types", "mixed", "zones", "bools", "rec"] {
+    for stem in [
+        "types", "mixed", "zones", "bools", "rec", "refs", "fused", "typevals",
+    ] {
         for (kind, column_frames) in [("rows", false), ("cols", true)] {
             let name = format!("{stem}.{kind}.bsup");
-            if name == "rec.cols.bsup" {
-                continue;
-            }
             let Ok(go) = fs::read(data(&name)) else {
                 continue;
             };
@@ -187,5 +213,5 @@ fn same_bytes() {
             identical += 1;
         }
     }
-    assert_eq!(identical, 7);
+    assert_eq!(identical, 14);
 }

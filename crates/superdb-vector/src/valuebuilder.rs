@@ -78,7 +78,8 @@ impl DynamicValueBuilder {
 ///
 /// # Panics
 ///
-/// Panics if no vector has type `typ` (e.g., `any`).
+/// Panics if no vector has type `typ` (e.g., `any`), or if `typ` is a ref
+/// type, whose vector (Go's `Ref`) isn't ported yet.
 pub fn new_value_builder(typ: &Type) -> Box<dyn ValueBuilder> {
     if is_unimplemented(typ) && !matches!(view(typ), TypeView::Named(..)) {
         return Box::new(UnimplementedValueBuilder {
@@ -166,6 +167,7 @@ pub fn new_value_builder(typ: &Type) -> Box<dyn ValueBuilder> {
             builder: None,
         }),
         TypeView::Decimal => unreachable!("decimal is unimplemented"),
+        TypeView::Ref(..) => panic!("no value builder for ref type {typ}"),
     }
 }
 

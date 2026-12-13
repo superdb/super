@@ -16,8 +16,9 @@
 //! frame.  A path's type is the type of its bounds, or the union of their
 //! types if they differ between frames, with `missing` for the frames that
 //! have no bounds for the path.  Bounds are kept for numbers, strings,
-//! bytes, UUIDs, addresses, and enums (as the indexes of their symbols),
-//! inside records, unions, options, named types, errors, and super types,
+//! bytes, UUIDs, addresses, enums (as the indexes of their symbols), and
+//! type values (only where a frame has more than one at the path, all the
+//! same type, which SuperDB writes as a const vector), inside records, unions, options, named types, errors, and super types,
 //! but not inside arrays, sets, or maps.  If the values themselves have
 //! bounds (e.g., some are numbers), `min` and `max` are those bounds
 //! instead of records, and if nothing has bounds, they're `missing`.
@@ -42,6 +43,17 @@ const MAX_BYTES: usize = 32;
 struct Node {
     bounds: Option<(Value, Value)>,
     children: Vec<(String, Node)>,
+}
+
+/// Nodes are dropped iteratively, so the nodes of deeply nested paths
+/// don't overflow the stack.
+impl Drop for Node {
+    fn drop(&mut self) {
+        let mut nodes = std::mem::take(&mut self.children);
+        while let Some((_, mut node)) = nodes.pop() {
+            nodes.append(&mut node.children);
+        }
+    }
 }
 
 /// The bounds at a path in each frame that has them.
@@ -110,9 +122,13 @@ impl ZoneMaps {
         self.offsets.push(offset);
     }
 
-    fn end_node(&mut self, node: Node, path: &mut Vec<String>, frame: usize) {
+    fn end_node(&mut self, mut node: Node, path: &mut Vec<String>, frame: usize) {
+        crate::stack::grow(|| self.end_node1(&mut node, path, frame))
+    }
+
+    fn end_node1(&mut self, node: &mut Node, path: &mut Vec<String>, frame: usize) {
         // A path with bounds is a column, and what's below it is dropped.
-        if let Some((min, max)) = node.bounds {
+        if let Some((min, max)) = node.bounds.take() {
             let k = match self.index.get(path) {
                 Some(&k) => k,
                 None => {
@@ -127,7 +143,7 @@ impl ZoneMaps {
             bounds.maxs.push(truncate_max(max));
             return;
         }
-        for (name, child) in node.children {
+        for (name, child) in std::mem::take(&mut node.children) {
             path.push(name);
             self.end_node(child, path, frame);
             path.pop();
@@ -210,21 +226,23 @@ fn column(sctx: &Context, frames: &[usize], vals: Vec<Value>, n: usize) -> Vec<V
 /// Returns the record of the values `vals` at the sorted `paths`, from
 /// the names at `depth` of the paths on down.
 fn nest(paths: &[&[String]], vals: &[&Value], depth: usize) -> Value {
-    let mut fields = Vec::new();
-    let mut k = 0;
-    while k < paths.len() {
-        let name = &paths[k][depth];
-        if paths[k].len() == depth + 1 {
-            fields.push((name.clone(), vals[k].clone()));
-            k += 1;
-            continue;
+    crate::stack::grow(|| {
+        let mut fields = Vec::new();
+        let mut k = 0;
+        while k < paths.len() {
+            let name = &paths[k][depth];
+            if paths[k].len() == depth + 1 {
+                fields.push((name.clone(), vals[k].clone()));
+                k += 1;
+                continue;
+            }
+            // The paths with this name are together since they're sorted.
+            let end = k + paths[k..].iter().take_while(|p| p[depth] == *name).count();
+            fields.push((name.clone(), nest(&paths[k..end], &vals[k..end], depth + 1)));
+            k = end;
         }
-        // The paths with this name are together since they're sorted.
-        let end = k + paths[k..].iter().take_while(|p| p[depth] == *name).count();
-        fields.push((name.clone(), nest(&paths[k..end], &vals[k..end], depth + 1)));
-        k = end;
-    }
-    Value::Record(fields)
+        Value::Record(fields)
+    })
 }
 
 /// A number as SuperDB compares numbers of different types.
@@ -300,12 +318,12 @@ fn char_boundary(s: &str, mut k: usize) -> usize {
 
 /// Returns a lower bound of `v` that's no longer than a zone map allows.
 fn truncate_min(v: Value) -> Value {
-    match v {
+    match &v {
         Value::String(s) if s.len() > MAX_BYTES => {
-            Value::String(s[..char_boundary(&s, MAX_BYTES)].to_string())
+            Value::String(s[..char_boundary(s, MAX_BYTES)].to_string())
         }
         Value::Bytes(b) if b.len() > MAX_BYTES => Value::Bytes(b[..MAX_BYTES].to_vec()),
-        v => v,
+        _ => v,
     }
 }
 
@@ -313,9 +331,9 @@ fn truncate_min(v: Value) -> Value {
 /// what's cut off is made up for by incrementing the last character or
 /// byte that can be incremented.  If none can be, the bound is `v`.
 fn truncate_max(v: Value) -> Value {
-    match v {
+    match &v {
         Value::String(s) if s.len() > MAX_BYTES => {
-            let prefix = &s[..char_boundary(&s, MAX_BYTES)];
+            let prefix = &s[..char_boundary(s, MAX_BYTES)];
             for (k, c) in prefix.char_indices().rev() {
                 // The character after the last one before the surrogates
                 // is the first one after them.
@@ -329,7 +347,7 @@ fn truncate_max(v: Value) -> Value {
                     return Value::String(out);
                 }
             }
-            Value::String(s)
+            v
         }
         Value::Bytes(b) if b.len() > MAX_BYTES => {
             match b[..MAX_BYTES].iter().rposition(|&x| x != 0xff) {
@@ -338,10 +356,10 @@ fn truncate_max(v: Value) -> Value {
                     out[k] += 1;
                     Value::Bytes(out)
                 }
-                None => Value::Bytes(b),
+                None => v,
             }
         }
-        v => v,
+        _ => v,
     }
 }
 

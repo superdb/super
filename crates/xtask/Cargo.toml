@@ -17,3 +17,6 @@ sha2 = "0.10"
 signal-hook = "0.3"
 similar = "2"
 tempfile = "3"
+
+[dev-dependencies]
+superdb = { path = "../superdb" }

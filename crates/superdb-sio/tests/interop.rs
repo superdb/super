@@ -559,11 +559,9 @@ fn generated_cases() -> Vec<Input> {
 fn decode_bsup(b: &[u8]) -> Result<Vec<Value>, String> {
     let sctx = Context::new();
     let vals = decode_bsup_in(b, &sctx)?;
-    Ok(vals.iter().map(|v| v.defuse(&sctx)).collect())
-}
-
-fn decode_bsup_raw(b: &[u8]) -> Result<Vec<Value>, String> {
-    decode_bsup_in(b, &Context::new())
+    vals.iter()
+        .map(|v| v.defuse(&sctx).map_err(|e| e.to_string()))
+        .collect()
 }
 
 /// Decodes BSUP `b` with its types in `sctx`.
@@ -793,12 +791,11 @@ enum ReadOutcome {
 /// (usually the same), with the values equal in one of these
 /// representations of Go's:
 ///
-/// * Go's BSUP (`-f bsup -rows`) decoded and defused by superdb.  superdb's
-///   `Value::defuse` doesn't defuse as Go does (it keeps a field of subtype
-///   `missing` as a `missing` value, and picks the wrong member of some
-///   unions), so this misses some values that match.
-/// * Go's SUP (`-s`), which Go's writer defuses, read back by Go as BSUP.
-///   Go's SUP loses the sign of -0.0, so this misses others.
+/// * Go's BSUP (`-f bsup -rows`) decoded and defused by superdb.
+/// * Go's SUP (`-s`), which Go's writer defuses, read back by Go as BSUP,
+///   for when superdb can't decode Go's BSUP: Go writes strings and field
+///   names of invalid UTF-8 into BSUP, which superdb rejects.  (Go's SUP
+///   loses the sign of -0.0, so this misses some values that match.)
 /// * When superdb can't decode either (e.g., values nested too deeply),
 ///   Go's `-j` output compared with the Rust writer's for the Rust values.
 fn compare_read(env: &Env, input: &Input) -> ReadOutcome {
@@ -1025,34 +1022,12 @@ fn compare_write(env: &Env, input: &Input) -> WriteOutcome {
     if !out.ok {
         return WriteOutcome::NotRead;
     }
-    let mut values = match decode_bsup_raw(&out.stdout) {
+    // Go's writer sees defused values (Go's anyio puts a defuser in front
+    // of it).
+    let values = match decode_bsup(&out.stdout) {
         Ok(v) => v,
         Err(e) => return WriteOutcome::Undecodable(e),
     };
-    if values.iter().any(has_super) {
-        // Go's writer sees defused values.  superdb's `Value::defuse`
-        // doesn't defuse as Go does (it keeps a field of subtype `missing`
-        // as `null`), so Go writes SUP, which its writer defuses, and reads
-        // that back.  (Go's SUP loses the sign of -0.0.)
-        let mut args = in_flags.clone();
-        args.extend(["-s", "-"]);
-        let sup = run(&env.sup, &args, &input.data);
-        let bsup = run(
-            &env.sup,
-            &["-i", "sup", "-f", "bsup", "-rows", "-"],
-            &sup.stdout,
-        );
-        values = match decode_bsup_raw(&bsup.stdout) {
-            Ok(v) if bsup.ok => v,
-            Ok(_) => return WriteOutcome::Undecodable(bsup.stderr),
-            Err(e) => return WriteOutcome::Undecodable(e),
-        };
-        assert!(
-            !values.iter().any(has_super),
-            "{}: super value in SUP",
-            input.name
-        );
-    }
     let mut results = Vec::new();
     for (mode, pretty) in MODES {
         let mut args = in_flags.clone();
@@ -1224,16 +1199,61 @@ fn cut(s: &str, n: usize) -> String {
     format!("{}...", &s[..end])
 }
 
-/// Whether `v` holds a value of a super type.
-fn has_super(v: &Value) -> bool {
-    match v {
-        Value::Super(..) => true,
-        Value::Record(fields) => fields.iter().any(|(_, v)| has_super(v)),
-        Value::Array(_, vals) | Value::Set(_, vals) => vals.iter().any(has_super),
-        Value::Map(_, _, entries) => entries.iter().any(|(k, v)| has_super(k) || has_super(v)),
-        Value::Union(_, v) | Value::Error(v) | Value::Named(_, v) | Value::Option(_, Some(v)) => {
-            has_super(v)
-        }
-        _ => false,
-    }
+/// superdb reads the BSUP Go writes from values nested up to `MAX_DEPTH`
+/// deep, in rows and in column frames, though the fused types in its
+/// frame headers are nested about twice as deep, and superdb writes the
+/// same values.
+#[test]
+fn deep_fused_types() {
+    let Some(env) = env("deep_fused_types") else {
+        return;
+    };
+    let nest = |leaf: &str, n: usize| "[".repeat(n) + leaf + &"]".repeat(n);
+    let inputs = [
+        vec![nest("1", 5000), nest("\"s\"", 5000)],
+        vec![nest("1", superdb::MAX_DEPTH - 1), "2".to_string()],
+    ];
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            for lines in inputs {
+                let sctx = Context::new();
+                let vals: Vec<Value> = lines
+                    .iter()
+                    .map(|l| superdb::sup::parse_value(&sctx, l).unwrap())
+                    .collect();
+                let text = lines.join("\n") + "\n";
+                let what = format!("{} values {} deep", lines.len(), lines[0].len() / 2);
+                for rows in [true, false] {
+                    let mut args = vec!["-i", "sup", "-f", "bsup"];
+                    if rows {
+                        args.push("-rows");
+                    }
+                    args.push("-");
+                    let out = run(&env.sup, &args, text.as_bytes());
+                    assert!(out.ok, "Go failed: {}", out.stderr);
+                    let got = decode_bsup(&out.stdout)
+                        .unwrap_or_else(|e| panic!("{what}, rows {rows}: {e}"));
+                    let got: Vec<String> = got.iter().map(superdb::sup::format_value).collect();
+                    assert!(got == lines, "{what}, rows {rows}: Go's values differ");
+                    let opts = superdb::bsup::WriterOptions {
+                        column_frames: !rows,
+                        ..Default::default()
+                    };
+                    let mut w = superdb::bsup::Writer::with_options(Vec::new(), opts);
+                    for v in &vals {
+                        w.write_value(v).unwrap();
+                    }
+                    let b = w
+                        .finish()
+                        .unwrap_or_else(|e| panic!("{what}, rows {rows}: {e}"));
+                    let got = decode_bsup(&b).unwrap();
+                    let got: Vec<String> = got.iter().map(superdb::sup::format_value).collect();
+                    assert!(got == lines, "{what}, rows {rows}: Rust's values differ");
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

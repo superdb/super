@@ -1,7 +1,7 @@
 //! Vectors of named types.
 //!
 //! Go source: `vector/named.go`.  (Go's `vector/ref.go`, the vector of a
-//! ref type, isn't ported: `superdb` has no ref type yet.)
+//! ref type, isn't ported yet.)
 
 use crate::Any;
 use crate::types::Type;

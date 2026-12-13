@@ -25,6 +25,7 @@ pub(crate) const TYPEDEF_NAMED: u8 = 7;
 pub(crate) const TYPEDEF_SUPER: u8 = 8;
 pub(crate) const TYPEDEF_OPTION: u8 = 9;
 pub(crate) const TYPEDEF_DECIMAL: u8 = 10;
+pub(crate) const TYPEDEF_REF: u8 = 11;
 
 /// Go's `MaxEnumSymbols`.
 pub const MAX_ENUM_SYMBOLS: usize = 100_000;
@@ -33,9 +34,15 @@ pub const MAX_RECORD_FIELDS: usize = 100_000;
 /// Go's `MaxUnionTypes`.
 pub const MAX_UNION_TYPES: usize = 100_000;
 
-/// Bounds the nesting of type values so malformed input can't exhaust the
-/// stack.  (Go has no bound.)
-pub(crate) const MAX_TYPE_DEPTH: usize = 2000;
+/// Bounds the nesting of types in typedef tables and type values so
+/// malformed input can't take unbounded stack.  (Go has no bound.)  The
+/// type of a value is nested at most `MAX_DEPTH` deep, as writers ensure,
+/// but the fused types in the headers of frames and super frames can be
+/// deeper: fusing adds at most a union for each level of the types fused,
+/// and merging adds at most a super type for each level of that, so the
+/// fused type of types nested `MAX_DEPTH` deep is nested at most
+/// `4 * MAX_DEPTH + 2` deep.  (Go writes such headers too.)
+pub(crate) const MAX_TYPE_DEPTH: usize = 4 * crate::MAX_DEPTH + 4;
 
 /// Go's `unboundID`: the inner type ID of a named type declared but not yet
 /// bound.
@@ -178,75 +185,78 @@ impl TypeDefs {
     /// table can't cause unbounded recursion.  (Rust also bounds the depth,
     /// since a chain of named types can still recurse deeply.)
     fn loops(&self, id: u32, scoreboard: &mut HashMap<String, Comp>, depth: usize) -> bool {
-        if id < FIRST_COMPLEX_ID {
-            return true;
-        }
-        if depth > MAX_TYPE_DEPTH {
-            return false;
-        }
-        let Some(b) = self.serialization(id) else {
-            return false;
-        };
-        let mut c = Cursor::new(&b[1..]);
-        let child = |c: &mut Cursor, scoreboard: &mut HashMap<String, Comp>| -> bool {
-            match c.uvarint_u32() {
-                Ok(cid) => cid < id && self.loops(cid, scoreboard, depth + 1),
-                Err(_) => false,
+        crate::stack::grow(|| {
+            if id < FIRST_COMPLEX_ID {
+                return true;
             }
-        };
-        match b[0] {
-            TYPEDEF_NAMED => {
-                let Ok(name) = c.name() else {
-                    return false;
-                };
-                let Some((inner, _)) = decode_fixed_id(c.buf) else {
-                    return false;
-                };
-                if let Some(comp) = scoreboard.get_mut(&name) {
-                    if comp.inner != inner {
+            if depth > MAX_TYPE_DEPTH {
+                return false;
+            }
+            let Some(b) = self.serialization(id) else {
+                return false;
+            };
+            let mut c = Cursor::new(&b[1..]);
+            let child = |c: &mut Cursor, scoreboard: &mut HashMap<String, Comp>| -> bool {
+                match c.uvarint_u32() {
+                    Ok(cid) => cid < id && self.loops(cid, scoreboard, depth + 1),
+                    Err(_) => false,
+                }
+            };
+            match b[0] {
+                TYPEDEF_NAMED => {
+                    let Ok(name) = c.name() else {
+                        return false;
+                    };
+                    let Some((inner, _)) = decode_fixed_id(c.buf) else {
+                        return false;
+                    };
+                    if let Some(comp) = scoreboard.get_mut(&name) {
+                        if comp.inner != inner {
+                            return false;
+                        }
+                        comp.count += 1;
+                        return true;
+                    }
+                    scoreboard.insert(name, Comp { inner, count: 1 });
+                    self.loops(inner, scoreboard, depth + 1)
+                }
+                TYPEDEF_RECORD => {
+                    let Ok(n) = c.len() else {
+                        return false;
+                    };
+                    if n > MAX_RECORD_FIELDS {
                         return false;
                     }
-                    comp.count += 1;
-                    return true;
+                    for _ in 0..n {
+                        if c.name().is_err() || !child(&mut c, scoreboard) {
+                            return false;
+                        }
+                    }
+                    true
                 }
-                scoreboard.insert(name, Comp { inner, count: 1 });
-                self.loops(inner, scoreboard, depth + 1)
-            }
-            TYPEDEF_RECORD => {
-                let Ok(n) = c.len() else {
-                    return false;
-                };
-                if n > MAX_RECORD_FIELDS {
-                    return false;
+                TYPEDEF_ARRAY | TYPEDEF_SET | TYPEDEF_ERROR | TYPEDEF_SUPER | TYPEDEF_OPTION => {
+                    child(&mut c, scoreboard)
                 }
-                for _ in 0..n {
-                    if c.name().is_err() || !child(&mut c, scoreboard) {
+                TYPEDEF_REF => c.bytes(16).is_ok() && child(&mut c, scoreboard),
+                TYPEDEF_MAP => child(&mut c, scoreboard) && child(&mut c, scoreboard),
+                TYPEDEF_UNION => {
+                    let Ok(n) = c.len() else {
+                        return false;
+                    };
+                    if n > MAX_UNION_TYPES {
                         return false;
                     }
-                }
-                true
-            }
-            TYPEDEF_ARRAY | TYPEDEF_SET | TYPEDEF_ERROR | TYPEDEF_SUPER | TYPEDEF_OPTION => {
-                child(&mut c, scoreboard)
-            }
-            TYPEDEF_MAP => child(&mut c, scoreboard) && child(&mut c, scoreboard),
-            TYPEDEF_UNION => {
-                let Ok(n) = c.len() else {
-                    return false;
-                };
-                if n > MAX_UNION_TYPES {
-                    return false;
-                }
-                for _ in 0..n {
-                    if !child(&mut c, scoreboard) {
-                        return false;
+                    for _ in 0..n {
+                        if !child(&mut c, scoreboard) {
+                            return false;
+                        }
                     }
+                    true
                 }
-                true
+                TYPEDEF_ENUM | TYPEDEF_DECIMAL => true,
+                _ => false,
             }
-            TYPEDEF_ENUM | TYPEDEF_DECIMAL => true,
-            _ => false,
-        }
+        })
     }
 }
 
@@ -314,6 +324,18 @@ impl TypeDefsBuilder {
         self.defs.n_types()
     }
 
+    /// Removes the typedefs after the first `n`, as if they'd never been
+    /// entered.
+    pub(crate) fn truncate(&mut self, n: usize) {
+        if n >= self.n_types() {
+            return;
+        }
+        let end = FIRST_COMPLEX_ID + n as u32;
+        self.lut.retain(|_, id| *id < end);
+        self.defs.bytes.truncate(self.defs.offsets[n] as usize);
+        self.defs.offsets.truncate(n + 1);
+    }
+
     fn append_in_place(&mut self) -> u32 {
         let slot = (self.defs.offsets.len() - 1) as u32;
         self.defs.offsets.push(self.defs.bytes.len() as u32);
@@ -346,6 +368,10 @@ impl TypeDefsBuilder {
         let at = self.defs.bytes.len();
         self.defs.bytes.push(typedef);
         at
+    }
+
+    pub(crate) fn append_bytes(&mut self, b: &[u8]) {
+        self.defs.bytes.extend_from_slice(b);
     }
 
     pub(crate) fn append_uvarint(&mut self, v: u64) {
@@ -412,6 +438,15 @@ impl TypeDefsBuilder {
         self.lookup(at)
     }
 
+    /// Go's `BindTypeRef`: the ID of the ref type for the table with ID
+    /// `table` whose key type has ID `key`.
+    pub fn bind_type_ref(&mut self, table: &[u8; 16], key: u32) -> u32 {
+        let at = self.begin(TYPEDEF_REF);
+        self.append_bytes(table);
+        self.append_uvarint(u64::from(key));
+        self.lookup(at)
+    }
+
     /// Go's `checkBinding`: fails if the named type with ID `id` is bound to
     /// a type other than the one with ID `inner`.
     fn check_binding(&self, name: &str, id: u32, inner: u32) -> Result<()> {
@@ -470,6 +505,13 @@ pub struct TypeDefsEncoder {
     /// The ID in the table of each type encoded, by its context's serial
     /// number and its ID in its context.  (Go keys on the type's pointer.)
     to_id: HashMap<(u64, u32), u32>,
+    /// The depth of each type in the table, by its ID: one more than the
+    /// deepest type it refers to (a primitive type's is zero, as is that
+    /// of a named type that refers to itself).
+    depths: HashMap<u32, usize>,
+    /// The keys entered in `to_id` by the current lookup, which are
+    /// removed if it fails.
+    log: Vec<(u64, u32)>,
 }
 
 impl TypeDefsEncoder {
@@ -482,6 +524,8 @@ impl TypeDefsEncoder {
     pub fn reset(&mut self) {
         self.builder.reset();
         self.to_id.clear();
+        self.depths.clear();
+        self.log.clear();
     }
 
     /// Returns the table built so far.
@@ -496,55 +540,123 @@ impl TypeDefsEncoder {
 
     /// Go's `TypeDefsEncoder.LookupType`: the ID of `ty` in the table,
     /// entering it if needed.  It fails if a name is bound to two types
-    /// (Go panics).
+    /// (Go panics), or if the type is nested more than [`crate::MAX_DEPTH`]
+    /// deep, which a reader would reject.  If it fails, the table and the
+    /// encoder are as they were.
     pub fn lookup_type(&mut self, ty: &Type) -> Result<u32> {
-        let ctx = match ty.ctx() {
-            None => return Ok(ty.type_id()),
-            Some(ctx) => ctx,
-        };
-        let key = (ctx, ty.type_id());
-        if let Some(&id) = self.to_id.get(&key) {
-            return Ok(id);
+        let n = self.builder.n_types();
+        self.log.clear();
+        let res = self.lookup(ty);
+        if res.is_err() {
+            for key in self.log.drain(..) {
+                self.to_id.remove(&key);
+            }
+            self.builder.truncate(n);
+            let end = FIRST_COMPLEX_ID + n as u32;
+            self.depths.retain(|id, _| *id < end);
         }
-        let id = match ty {
-            Type::Primitive(_) => unreachable!(),
-            Type::Record(fields) => {
-                let mut ids = Vec::with_capacity(fields.len());
-                for f in fields.iter() {
-                    ids.push(self.lookup_type(&f.ty)?);
-                }
-                let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
-                self.builder.bind_type_record(&names, &ids)
-            }
-            Type::Array(t) => self.wrapped(TYPEDEF_ARRAY, t)?,
-            Type::Set(t) => self.wrapped(TYPEDEF_SET, t)?,
-            Type::Error(t) => self.wrapped(TYPEDEF_ERROR, t)?,
-            Type::Super(t) => self.wrapped(TYPEDEF_SUPER, t)?,
-            Type::Option(t) => self.wrapped(TYPEDEF_OPTION, t)?,
-            Type::Map(kv) => {
-                let k = self.lookup_type(&kv.0)?;
-                let v = self.lookup_type(&kv.1)?;
-                self.builder.bind_type_map(k, v)
-            }
-            Type::Union(types) => {
-                // The members of an interned union are in canonical order.
-                let mut ids = Vec::with_capacity(types.len());
-                for t in types.iter() {
-                    ids.push(self.lookup_type(t)?);
-                }
-                self.builder.bind_type_union(&ids)
-            }
-            Type::Enum(symbols) => self.builder.bind_type_enum(symbols),
-            Type::Decimal(d) => self.builder.bind_type_decimal(d.0, d.1),
-            Type::Named(named) => return self.lookup_type_named(key, named),
-        };
+        self.log.clear();
+        res
+    }
+
+    /// Returns the depth of the type with ID `id` in the table: zero for a
+    /// primitive type, and one more than the deepest type it refers to for
+    /// any other (except a named type that refers to itself).
+    pub(crate) fn depth(&self, id: u32) -> usize {
+        self.depths.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Remembers that the type keyed by `key` has ID `id`.
+    fn remember(&mut self, key: (u64, u32), id: u32) {
         self.to_id.insert(key, id);
-        Ok(id)
+        self.log.push(key);
+    }
+
+    fn lookup(&mut self, ty: &Type) -> Result<u32> {
+        crate::stack::grow(|| {
+            let ctx = match ty.ctx() {
+                None => return Ok(ty.type_id()),
+                Some(ctx) => ctx,
+            };
+            let key = (ctx, ty.type_id());
+            if let Some(&id) = self.to_id.get(&key) {
+                return Ok(id);
+            }
+            let id = match ty {
+                Type::Primitive(_) => unreachable!(),
+                Type::Record(fields) => {
+                    let mut ids = Vec::with_capacity(fields.len());
+                    for f in fields.iter() {
+                        ids.push(self.lookup(&f.ty)?);
+                    }
+                    let depth = self.check_depth(&ids)?;
+                    let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+                    let id = self.builder.bind_type_record(&names, &ids);
+                    self.depths.insert(id, depth);
+                    id
+                }
+                Type::Array(t) => self.wrapped(TYPEDEF_ARRAY, t)?,
+                Type::Set(t) => self.wrapped(TYPEDEF_SET, t)?,
+                Type::Error(t) => self.wrapped(TYPEDEF_ERROR, t)?,
+                Type::Super(t) => self.wrapped(TYPEDEF_SUPER, t)?,
+                Type::Option(t) => self.wrapped(TYPEDEF_OPTION, t)?,
+                Type::Map(kv) => {
+                    let k = self.lookup(&kv.0)?;
+                    let v = self.lookup(&kv.1)?;
+                    let depth = self.check_depth(&[k, v])?;
+                    let id = self.builder.bind_type_map(k, v);
+                    self.depths.insert(id, depth);
+                    id
+                }
+                Type::Union(types) => {
+                    // The members of an interned union are in canonical order.
+                    let mut ids = Vec::with_capacity(types.len());
+                    for t in types.iter() {
+                        ids.push(self.lookup(t)?);
+                    }
+                    let depth = self.check_depth(&ids)?;
+                    let id = self.builder.bind_type_union(&ids);
+                    self.depths.insert(id, depth);
+                    id
+                }
+                Type::Enum(symbols) => self.builder.bind_type_enum(symbols),
+                Type::Decimal(d) => self.builder.bind_type_decimal(d.0, d.1),
+                Type::Ref(r) => {
+                    let k = self.lookup(&r.1)?;
+                    let depth = self.check_depth(&[k])?;
+                    let id = self.builder.bind_type_ref(&r.0, k);
+                    self.depths.insert(id, depth);
+                    id
+                }
+                Type::Named(named) => return self.lookup_type_named(key, named),
+            };
+            self.remember(key, id);
+            Ok(id)
+        })
     }
 
     fn wrapped(&mut self, typedef: u8, inner: &Type) -> Result<u32> {
-        let inner = self.lookup_type(inner)?;
-        Ok(self.builder.bind_type_wrapped(typedef, inner))
+        let inner = self.lookup(inner)?;
+        let depth = self.check_depth(&[inner])?;
+        let id = self.builder.bind_type_wrapped(typedef, inner);
+        self.depths.insert(id, depth);
+        Ok(id)
+    }
+
+    /// The depth of a type that refers to the types `ids`, which fails if
+    /// it's more than a reader allows.
+    fn check_depth(&self, ids: &[u32]) -> Result<usize> {
+        let depth = 1 + ids
+            .iter()
+            .map(|id| self.depths.get(id).copied().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        if depth > MAX_TYPE_DEPTH {
+            return Err(Error::msg(format!(
+                "type nested more than {MAX_TYPE_DEPTH} deep"
+            )));
+        }
+        Ok(depth)
     }
 
     fn lookup_type_named(&mut self, key: (u64, u32), named: &NamedType) -> Result<u32> {
@@ -553,8 +665,8 @@ impl TypeDefsEncoder {
         if let Some(id) = self.builder.lookup_name(named.name()) {
             // The name is already bound (e.g., by a type from another
             // context), so it must be bound to the same type here.
-            self.to_id.insert(key, id);
-            let inner = self.lookup_type(named.inner())?;
+            self.remember(key, id);
+            let inner = self.lookup(named.inner())?;
             self.builder.check_binding(named.name(), id, inner)?;
             return Ok(id);
         }
@@ -562,9 +674,11 @@ impl TypeDefsEncoder {
             .builder
             .declare_type_named(named.name())
             .expect("name isn't declared");
-        self.to_id.insert(key, id);
-        let inner = self.lookup_type(named.inner())?;
+        self.remember(key, id);
+        let inner = self.lookup(named.inner())?;
+        let depth = self.check_depth(&[inner])?;
         self.builder.bind_type_named(patch, inner);
+        self.depths.insert(id, depth);
         Ok(id)
     }
 }
@@ -588,6 +702,8 @@ pub struct TypeDefsMapper {
     /// A name the table binds to a type other than the context's, if a
     /// lookup failed for that reason (for errors; Go has none).
     redefined: Option<String>,
+    /// Whether a lookup failed for a type nested too deeply.
+    too_deep: bool,
 }
 
 impl TypeDefsMapper {
@@ -600,7 +716,14 @@ impl TypeDefsMapper {
             patches: HashMap::new(),
             depth: 0,
             redefined: None,
+            too_deep: false,
         }
+    }
+
+    /// Returns true if a lookup failed for a type nested more than
+    /// [`crate::MAX_DEPTH`] deep.
+    pub fn too_deep(&self) -> bool {
+        self.too_deep
     }
 
     /// Returns a name the table binds to a type other than the context's,
@@ -625,19 +748,22 @@ impl TypeDefsMapper {
     /// or the type can't be created in the context (e.g., it binds a name
     /// the context binds to another type).
     pub fn lookup_type(&mut self, id: u32) -> Option<Type> {
-        if let Some(t) = self.cache.get(&id) {
-            return t.clone();
-        }
-        // Rust bounds the depth, since a chain of named types can recurse
-        // deeply.
-        if self.depth > MAX_TYPE_DEPTH {
-            return None;
-        }
-        self.depth += 1;
-        let t = self.lookup_type_uncached(id);
-        self.depth -= 1;
-        self.cache.insert(id, t.clone());
-        t
+        crate::stack::grow(|| {
+            if let Some(t) = self.cache.get(&id) {
+                return t.clone();
+            }
+            // Rust bounds the depth, since a chain of named types can recurse
+            // deeply.
+            if self.depth > MAX_TYPE_DEPTH {
+                self.too_deep = true;
+                return None;
+            }
+            self.depth += 1;
+            let t = self.lookup_type_uncached(id);
+            self.depth -= 1;
+            self.cache.insert(id, t.clone());
+            t
+        })
     }
 
     fn child(&mut self, id: u32, cid: u32) -> Option<Type> {
@@ -721,6 +847,11 @@ impl TypeDefsMapper {
             TYPEDEF_ERROR => {
                 let inner = self.child(id, c.uvarint_u32().ok()?)?;
                 Some(self.sctx.lookup_type_error(&inner))
+            }
+            TYPEDEF_REF => {
+                let table: [u8; 16] = c.bytes(16).ok()?.try_into().ok()?;
+                let key = self.child(id, c.uvarint_u32().ok()?)?;
+                Some(self.sctx.lookup_type_ref(&table, &key))
             }
             TYPEDEF_SUPER => {
                 let inner = self.child(id, c.uvarint_u32().ok()?)?;
@@ -962,6 +1093,68 @@ mod tests {
             .unwrap();
         assert_eq!(x, y);
         assert_eq!(enc.builder().n_types(), 1);
+    }
+
+    /// The encoder refuses a type nested more deeply than the mapper
+    /// allows, and the mapper says why it fails on one.
+    #[test]
+    fn types_nested_too_deeply() {
+        let sctx = Context::new();
+        let mut t = Type::INT64;
+        for _ in 0..MAX_TYPE_DEPTH {
+            t = sctx.lookup_type_array(&t);
+        }
+        let mut enc = TypeDefsEncoder::new();
+        let id = enc.lookup_type(&t).unwrap();
+        let err = enc.lookup_type(&sctx.lookup_type_array(&t)).unwrap_err();
+        assert_eq!(err.to_string(), "type nested more than 40004 deep");
+        let defs = Arc::new(enc.builder().type_defs().clone());
+        let mut m = TypeDefsMapper::new(&Context::new(), defs);
+        assert!(m.lookup_type(id).is_some());
+        assert!(!m.too_deep());
+        // One level more, in a table built without the encoder.
+        let mut b = TypeDefsBuilder::new();
+        let mut id = Primitive::Int64.id();
+        for _ in 0..=MAX_TYPE_DEPTH {
+            id = b.bind_type_wrapped(TYPEDEF_ARRAY, id);
+        }
+        let mut m = TypeDefsMapper::new(&Context::new(), Arc::new(b.type_defs().clone()));
+        assert!(m.lookup_type(id).is_none());
+        assert!(m.too_deep());
+        assert_eq!(m.redefined(), None);
+    }
+
+    /// A lookup that fails leaves the encoder as it was, so a named type
+    /// it declared isn't left in the table unbound, or remembered.
+    #[test]
+    fn failed_lookups_change_nothing() {
+        let sctx = Context::new();
+        let mut t = Type::INT64;
+        for _ in 0..=MAX_TYPE_DEPTH {
+            t = sctx.lookup_type_array(&t);
+        }
+        let named = sctx.lookup_type_named("T", &t).unwrap();
+        let rec = sctx
+            .lookup_type_record(vec![crate::Field::new("a", named.clone())])
+            .unwrap();
+        let mut enc = TypeDefsEncoder::new();
+        let id = enc.lookup_type(&Type::INT64).unwrap();
+        assert_eq!(id, Primitive::Int64.id());
+        for ty in [&rec, &named, &rec] {
+            assert!(enc.lookup_type(ty).is_err());
+            assert_eq!(enc.builder().n_types(), 0);
+        }
+        // T binds to another type in another context.
+        let c = Context::new();
+        let other = c.lookup_type_named("T", &Type::STRING).unwrap();
+        let id = enc.lookup_type(&other).unwrap();
+        assert_eq!(enc.builder().n_types(), 1);
+        let defs = Arc::new(enc.builder().type_defs().clone());
+        let got = TypeDefsMapper::new(&Context::new(), defs).lookup_type(id);
+        assert_eq!(
+            got.unwrap(),
+            c.lookup_type_named("T", &Type::STRING).unwrap()
+        );
     }
 
     fn table(typedefs: &[Vec<u8>]) -> Vec<u8> {

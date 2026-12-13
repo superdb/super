@@ -12,6 +12,12 @@ categories = ["encoding"]
 
 [dependencies]
 serde = "1.0"
+stacker = "0.1"
+# Not used directly: this caps stacker's psm so the crate builds on its
+# rust-version (1.75).  psm 0.1.32 declares rust-version 1.88, and 0.1.28
+# through 0.1.31 depend on ar_archive_writer 0.5, which declares 1.88.
+psm = ">=0.1.7, <0.1.28"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 serde = { version = "1.0", features = ["derive"] }

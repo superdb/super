@@ -44,6 +44,8 @@ pub enum TypeView<'a> {
     Error(&'a Type),
     /// A named type, its name and its underlying type.
     Named(&'a str, &'a Type),
+    /// A ref type, its table ID and its key type.
+    Ref(&'a [u8; 16], &'a Type),
     /// A super type and its fused type.
     Super(&'a Type),
     /// An option type and the type of its values.
@@ -64,16 +66,15 @@ pub fn view(t: &Type) -> TypeView<'_> {
         Type::Enum(symbols) => TypeView::Enum(symbols),
         Type::Error(t) => TypeView::Error(t),
         Type::Named(n) => TypeView::Named(n.name(), n.inner()),
+        Type::Ref(r) => TypeView::Ref(&r.0, &r.1),
         Type::Super(t) => TypeView::Super(t),
         Type::Option(t) => TypeView::Option(t),
         Type::Decimal(_) => TypeView::Decimal,
     }
 }
 
-/// Go's `super.TypeUnder`: `t` with any named types around it removed.
-///
-/// Go also removes ref types (`super.TypeRef`), which `superdb` doesn't have
-/// yet (see the crate docs).
+/// Go's `super.TypeUnder`: `t` with any named and ref types around it
+/// removed.
 pub fn type_under(t: &Type) -> &Type {
     t.under()
 }
