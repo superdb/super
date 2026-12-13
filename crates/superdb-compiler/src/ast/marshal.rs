@@ -66,7 +66,7 @@ impl Marshal for i64 {
     }
 }
 
-impl<T: Marshal> Marshal for Box<T> {
+impl<T: Marshal> Marshal for std::sync::Arc<T> {
     fn marshal(&self) -> Value {
         (**self).marshal()
     }
