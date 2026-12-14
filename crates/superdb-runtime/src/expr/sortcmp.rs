@@ -2,7 +2,6 @@
 //! `runtime/expr/sortcmp.go`).
 
 use std::cmp::Ordering;
-use std::sync::Arc;
 
 use superdb_dag::{Nulls, Which};
 use superdb_vector::scode::Builder;
@@ -12,7 +11,6 @@ use superdb_vector::{
     value_at,
 };
 
-use crate::context::Context;
 use crate::expr::coerce::{compare_floats, is_float, is_signed, is_unsigned};
 use crate::expr::function::math::compare::compare_values;
 use crate::expr::{BoxEval, apply_all};
@@ -45,7 +43,6 @@ impl SortExpr {
 /// evaluates the sort keys a vector at a time and compares the common
 /// types natively, so it reads only the sort keys of each row.
 pub struct Comparator {
-    rctx: Arc<Context>,
     exprs: Vec<SortExpr>,
 }
 
@@ -54,13 +51,18 @@ pub struct SortKeys {
     cols: Vec<SortCol>,
 }
 
+impl SortKeys {
+    /// The bytes of memory taken by the copies of the keys that the sort
+    /// keys hold (not by the vectors of keys they refer to).
+    pub fn mem_size(&self) -> usize {
+        self.cols.iter().map(SortCol::mem_size).sum()
+    }
+}
+
 impl Comparator {
     /// Go's `NewComparator`.
-    pub fn new(rctx: &Arc<Context>, exprs: Vec<SortExpr>) -> Comparator {
-        Comparator {
-            rctx: rctx.clone(),
-            exprs,
-        }
+    pub fn new(exprs: Vec<SortExpr>) -> Comparator {
+        Comparator { exprs }
     }
 
     /// Evaluates the sort keys of the rows of `vec` (Go's `Eval`).
@@ -120,7 +122,7 @@ impl Comparator {
             Class::Bool => return a.bools[i as usize].cmp(&b.bools[j as usize]),
             // Go compares bytes with bytes.Compare and strings with
             // cmp.Compare, both bytewise.
-            Class::Body => return a.bodies[i as usize].cmp(&b.bodies[j as usize]),
+            Class::Body => return a.body(i).cmp(b.body(j)),
             _ => {}
         }
         // Other types, and 128-bit integers compared with other numbers,
@@ -128,14 +130,7 @@ impl Comparator {
         let (mut ba, mut bb) = (Builder::new(), Builder::new());
         let (ta, va) = value_at(&mut ba, &a.vec, i);
         let (tb, vb) = value_at(&mut bb, &b.vec, j);
-        match compare_values((&ta, va), (&tb, vb), nulls_max) {
-            Some(c) => c.cmp(&0),
-            None => {
-                self.rctx
-                    .unsupported("sorting values with super values in them");
-                Ordering::Equal
-            }
-        }
+        compare_values((&ta, va), (&tb, vb), nulls_max).cmp(&0)
     }
 }
 
@@ -173,6 +168,11 @@ impl SortCol {
         }
     }
 
+    fn mem_size(&self) -> usize {
+        (self.tags.capacity() + self.forward.capacity()) * 4
+            + self.parts.iter().map(SortPart::mem_size).sum::<usize>()
+    }
+
     fn lookup(&self, i: u32) -> (&SortPart, u32) {
         if self.tags.is_empty() {
             return (&self.parts[0], i);
@@ -207,7 +207,10 @@ struct SortPart {
     uints: Vec<u64>,
     floats: Vec<f64>,
     bools: Vec<bool>,
-    bodies: Vec<Vec<u8>>,
+    /// The bodies of bytes and strings, one after another, and where each
+    /// ends.
+    bodies: Vec<u8>,
+    ends: Vec<usize>,
 }
 
 impl SortPart {
@@ -225,6 +228,7 @@ impl SortPart {
             floats: Vec::new(),
             bools: Vec::new(),
             bodies: Vec::new(),
+            ends: Vec::new(),
         };
         let vec = &p.vec;
         if id == Type::NULL.id() {
@@ -244,11 +248,29 @@ impl SortPart {
         } else if id == Type::BYTES.id() || id == Type::STRING.id() {
             p.class = Class::Body;
             let mut b = Builder::new();
-            p.bodies = (0..n)
-                .map(|i| value_at(&mut b, vec, i).1.to_vec())
-                .collect();
+            p.ends.reserve(n as usize);
+            for i in 0..n {
+                p.bodies.extend_from_slice(value_at(&mut b, vec, i).1);
+                p.ends.push(p.bodies.len());
+            }
         }
         p
+    }
+
+    fn body(&self, slot: u32) -> &[u8] {
+        let slot = slot as usize;
+        let start = if slot == 0 { 0 } else { self.ends[slot - 1] };
+        &self.bodies[start..self.ends[slot]]
+    }
+
+    /// The bytes of memory the part's own copies of keys take.
+    fn mem_size(&self) -> usize {
+        self.ints.capacity() * 8
+            + self.uints.capacity() * 8
+            + self.floats.capacity() * 8
+            + self.bools.capacity()
+            + self.bodies.capacity()
+            + self.ends.capacity() * size_of::<usize>()
     }
 
     fn is_number(&self) -> bool {

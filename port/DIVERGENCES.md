@@ -1782,3 +1782,105 @@ differences.
   nulls string states).  Found by running partial aggregates on chunks
   of the input; a small input on Go's command line goes to one path, so
   it doesn't show there.  Not yet fixed in Go.
+
+## sort: a guessed sort key orders as top's does (Go inconsistency)
+
+- What: with no sort keys, `sort` and `top` guess a key from the first
+  value (e.g., its first integer field).  Go's `sort` evaluates the
+  guessed key with the sam runtime's `DottedExpr`, which gives
+  `error("missing")` both for a record without the field and for a
+  value that isn't a record.  Go's `top` evaluates it with the vector
+  runtime's dot, which gives a value that isn't a record an error of its
+  own (`cannot access field ...`), and the two orders differ:
+  `printf '{x:1}\n{y:0}\n{x:0}\n3\n' | super -s -c 'sort' -` gives
+  `{x:0} {x:1} {y:0} 3` and `... -c 'top 10' -` gives
+  `{x:0} {x:1} 3 {y:0}`.  Rust's `sort` gives top's order.
+- Why: `sort` and `top` should agree, so that `sort | head` and `top`
+  give the same values, and the vector runtime is Go's direction (its
+  sort is a wrapper of the sam sort).
+- Where: `new_comparator` in `crates/superdb-runtime/src/op/sort.rs`;
+  `NewComparator` in Go's `runtime/sam/op/sort/sort.go`;
+  `tests/sort.rs` (`guessed_key`).
+
+## sort: values of super(all) order by value, as top's do (Go bug)
+
+- What: Go's `sort` compares values of `super(all)` (e.g., `::any`)
+  with the sam comparator, which compares their bodies byte by byte, so
+  they come out in an order that isn't the ADM order and that differs
+  from `top`'s, which compares the values under them:
+  `echo '1::any "a"::any 0::any {x:1}::any null::any 2' | super -s -c
+  'sort this' -` gives `2 0 null {x:1} 1 "a"`, and `... -c 'top 10
+  this' -` gives `0 1 2 "a" {x:1} null`.  Rust's `sort` gives top's
+  order.
+- Why: `sort` and `top` should agree, and byte order of super bodies
+  isn't an order of values.
+- Where: `SortCol::new` (which rips super values) in
+  `crates/superdb-runtime/src/expr/sortcmp.rs`; Go's
+  `runtime/sam/expr/sort.go`; `tests/sort.rs` (`super_all_values`).
+
+## sort: JSON keys fused into super values order by encoding (Go bug)
+
+- What: Go's JSON reader fuses each batch into super values, and its
+  sort and top compare the fused encodings of a key of mixed records or
+  arrays, so the order depends on the input format and on what else is
+  in the batch.  `printf '{"a":[1]}\n{"a":[true]}\n{"a":[]}\n' |
+  super -s -c 'sort a' -` gives `[] [1] [true]` in Go; the same data as
+  SUP gives `[1] [true] []` in Go, and Rust gives that for both.
+  Records too: `{"s":0,"a":{"y":1}} {"s":1,"a":{"x":2}}
+  {"s":2,"a":{"x":1,"y":0}} {"s":3,"a":{"x":0}}` sorted by `a` gives
+  s=2,0,3,1 in Go from JSON and s=3,1,0,2 in Go from SUP and in Rust.
+  `top` behaves the same.
+- Why: the order of values shouldn't depend on the format they were
+  read from or how they were batched.
+- Where: Rust's JSON reader (`crates/superdb-sio/src/jsonio`) builds
+  plain values, not super values; Go's `sio/jsonio` and
+  `runtime/sam/expr/sort.go`.
+
+## top: a limit near the int64 maximum compacts after every vector (Go bug)
+
+- What: Go's `Top` compacts the rows it keeps when they pin more than
+  `4*limit` rows, and `4*limit` overflows for a limit above 2^61, after
+  which it copies every row it keeps after every vector it receives
+  (`top 9223372036854775807 x` is quadratic in its input).  Rust
+  saturates the product, so a huge limit never compacts.
+- Why: performance; the output is the same.
+- Where: `Top::consume` in `crates/superdb-runtime/src/op/top.rs`.
+
+## sort: done passes upstream, and runs spill without BSUP
+
+- What: Go's sort runs on a goroutine and, told done, reads the rest of
+  its input and discards it; Rust's runs on the puller's thread and
+  passes done to its parent, which stops it sooner with the same
+  output.  Go writes the runs it spills to disk as BSUP; Rust writes each
+  value's body with the index of its type in a table held in memory
+  (the files are private to the process), which needs no type encoding
+  and so holds values of any depth.  A sort spills when the memory it
+  holds reaches `MEM_MAX_BYTES` (Go's `MemMaxBytes`, 128 MiB; Go's
+  `super` sets it from `-sortmem`).  Go counts only the bodies of the
+  values; Rust also counts its copies of the sort keys and its index of
+  rows, which for short string keys can take more memory than the
+  values, so it spills sooner than Go.
+  Like Go's, a merge keeps a file open per run.
+- Why: simpler, with no thread per sort, and memory bounded by the
+  limit.
+- Where: `crates/superdb-runtime/src/op/sort.rs`, `op/spill.rs`,
+  `SortKeys::mem_size` in `expr/sortcmp.rs`.
+
+## optimizer: `sort | tail` becomes a `top` that returns other values (Go bug)
+
+- What: Go's `replaceSortAndHeadOrTailWithTop` turns `sort k | tail n`
+  into `top n` with each key's order reversed, but it keeps each key's
+  nulls where they were and `top` returns its values in the reversed
+  order and takes the first of equal values, not the last.  So
+  `values 1,2,null,3 | sort this desc | tail 2` gives `1 2` (the tail
+  of `3 2 1 null` is `1 null`), and
+  `values {a:1,s:1},{a:1,s:2},{a:2,s:3} | sort a | tail 2` gives
+  `{a:2,s:3} {a:1,s:1}` (should be `{a:1,s:2} {a:2,s:3}`).  No `top`
+  gives a stable sort's tail in order, so the fix is to not replace
+  `sort | tail`.
+- Why: the query returns the wrong values.
+- Where: Go's `compiler/optimizer/optimizer.go`.  NOT YET FIXED in Rust:
+  `replace_sort_and_head_or_tail_with_top` in
+  `crates/superdb-compiler/src/optimizer/mod.rs` copies the rewrite.
+  The runtime's tests run DAGs that Go compiles, so `tests/sort.rs`
+  avoids `sort | tail`.

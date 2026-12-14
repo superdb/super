@@ -65,7 +65,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub use any::{Any, from_values, to_value, to_values, value_at};
+pub use any::{Any, from_values, to_value, to_values, type_at, value_at};
 pub(crate) use apply::stitch;
 pub use apply::{
     APPLY_DEFUSE_MISSINGS, APPLY_NONE, APPLY_RIP_OPTIONS, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS,

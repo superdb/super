@@ -422,14 +422,31 @@ impl Any {
 
 /// Go's `ValueAt`: the type and body of the value at `slot` in `vec`, built
 /// in `b`, which is truncated first.  The body borrows `b`.
+///
+/// Unlike Go's, it finds the type of a value of a [`Dynamic`] under a view,
+/// constant, dict or other wrapper, whose `Type` Go can't give.
 pub fn value_at<'a>(b: &'a mut Builder, vec: &Any, slot: u32) -> (Type, &'a [u8]) {
-    let typ = match vec {
-        Any::Dynamic(d) => d.type_of(slot),
-        _ => vec.typ(),
-    };
+    let typ = type_at(vec, slot);
     b.truncate();
     vec.serialize(b, slot);
     (typ, scode::body(b.bytes()))
+}
+
+/// The type of the value at `slot` in `vec`, which may be a [`Dynamic`] or
+/// a wrapper of one.
+pub fn type_at(mut vec: &Any, mut slot: u32) -> Type {
+    loop {
+        (vec, slot) = match vec {
+            Any::Dynamic(d) => return d.type_of(slot),
+            Any::Const(v) => (&v.any, 0),
+            Any::Dict(v) => (&v.any, u32::from(v.index[slot as usize])),
+            Any::View(v) => (&v.any, v.index[slot as usize]),
+            Any::NoRip(v) => (&v.any, slot),
+            Any::Labeled(v) => (v.any.as_ref().expect("end of stream"), slot),
+            Any::Control(v) => (&v.any, slot),
+            _ => return vec.typ(),
+        }
+    }
 }
 
 /// Returns the value at `slot` in `vec` as a `superdb` value, or the error
