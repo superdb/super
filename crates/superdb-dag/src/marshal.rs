@@ -105,13 +105,23 @@ macro_rules! go_struct {
                 m.lookup_type_record(fields)
             }
             fn encode_any(&self, m: &superdb::Marshaler) -> superdb::Result<superdb::Value> {
+                Ok(self.encode_typed(m)?.0)
+            }
+            fn encode_typed(
+                &self,
+                m: &superdb::Marshaler,
+            ) -> superdb::Result<(superdb::Value, superdb::Type)> {
                 #[allow(unused_mut)]
-                let mut fields: Vec<(&str, superdb::Value)> = Vec::new();
+                let mut fields: Vec<(&str, superdb::Value, superdb::Type)> = Vec::new();
                 if let Some(kind) = Self::KIND {
-                    fields.push(("kind", m.encode_value(kind)?));
+                    let (v, t) = m.encode_value_typed(kind)?;
+                    fields.push(("kind", v, t));
                 }
-                $( fields.push(($go, m.encode_value(&self.$field)?)); )*
-                m.encode_record(fields)
+                $(
+                    let (v, t) = m.encode_value_typed(&self.$field)?;
+                    fields.push(($go, v, t));
+                )*
+                m.encode_record_typed(fields)
             }
         }
     };
@@ -242,8 +252,14 @@ macro_rules! go_interface {
                 Ok(superdb::Type::NULL)
             }
             fn encode_any(&self, m: &superdb::Marshaler) -> superdb::Result<superdb::Value> {
+                Ok(self.encode_typed(m)?.0)
+            }
+            fn encode_typed(
+                &self,
+                m: &superdb::Marshaler,
+            ) -> superdb::Result<(superdb::Value, superdb::Type)> {
                 crate::deep::grow(|| match self {
-                    $( $name::$variant(v) => m.encode_value(&**v), )*
+                    $( $name::$variant(v) => m.encode_value_typed(&**v), )*
                 })
             }
         }

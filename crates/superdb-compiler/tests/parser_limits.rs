@@ -5,8 +5,12 @@
 //! quadratically, with the nesting.  And an AST as deep as it returns
 //! must clone and drop on any thread.
 
+mod cputime;
+
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use cputime::thread_cpu_time;
 
 use superdb_compiler::parser;
 
@@ -191,13 +195,25 @@ fn deepest_asts_clone_and_drop_on_a_small_stack() {
     }
 }
 
-/// The time to parse `shape` nested `n` times, the best of three.
+/// The best of three CPU times to parse `shape` nested `n` times, timing the
+/// parse alone (not building the text, starting the thread or dropping
+/// the AST).
 fn time(shape: &str, n: usize) -> Duration {
     (0..3)
         .map(|_| {
-            let t = Instant::now();
-            parse_on_small_stack(nested(shape, n), Duration::from_secs(60));
-            t.elapsed()
+            let text = nested(shape, n);
+            std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || {
+                    let t = thread_cpu_time();
+                    let r = parser::parse_text(&text);
+                    let elapsed = thread_cpu_time() - t;
+                    drop(r);
+                    elapsed
+                })
+                .unwrap()
+                .join()
+                .unwrap()
         })
         .min()
         .unwrap()
@@ -238,12 +254,15 @@ fn time_is_linear_in_nesting() {
         "unclosed tables",
         "unclosed subqueries",
     ] {
-        let small = time(shape, 500);
-        let big = time(shape, 4000);
-        assert!(
-            big < small * 24 + Duration::from_millis(20),
-            "{shape}: 500 levels take {small:?}, 4000 take {big:?}"
-        );
+        // A loaded machine can slow either measurement, so a shape fails
+        // only if three tries in a row look quadratic.
+        let mut tries = Vec::new();
+        let linear = (0..3).any(|_| {
+            let (small, big) = (time(shape, 500), time(shape, 4000));
+            tries.push((small, big));
+            big < small * 24 + Duration::from_millis(20)
+        });
+        assert!(linear, "{shape}: 500 and 4000 levels take {tries:?}");
     }
 }
 

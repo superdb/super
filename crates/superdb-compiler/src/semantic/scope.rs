@@ -30,6 +30,21 @@ pub struct Scope {
     pub sql: Option<RelScope>,
 }
 
+/// Drops the chain of parents iteratively: a scope per level of nesting
+/// would otherwise drop recursively and overflow the stack on deep queries.
+impl Drop for Scope {
+    fn drop(&mut self) {
+        let mut next = self.parent.take();
+        while let Some(rc) = next {
+            match Rc::try_unwrap(rc) {
+                Ok(cell) => next = cell.into_inner().parent.take(),
+                // Someone else holds the parent, which drops it later.
+                Err(_) => break,
+            }
+        }
+    }
+}
+
 /// What a symbol is bound to (Go's `entry.ref`).
 #[derive(Clone)]
 pub enum Entry {
