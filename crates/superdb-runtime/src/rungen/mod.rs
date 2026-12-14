@@ -6,6 +6,8 @@
 //! Anything else is rejected with an error that names it, so a query
 //! never runs with part of its DAG ignored.
 
+mod aggregate;
+
 use std::sync::Arc;
 
 use superdb_dag as dag;
@@ -91,6 +93,7 @@ impl Builder {
     ) -> Result<Option<BoxPuller>> {
         use dag::Op;
         let p: BoxPuller = match o {
+            Op::AggregateOp(o) => self.compile_aggregate(o, need(parent)?)?,
             Op::CountOp(o) => {
                 let e = match &o.expr {
                     Some(e) => Some(self.compile_expr(e)?),

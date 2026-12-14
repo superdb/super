@@ -2,6 +2,7 @@
 //!
 //! | Module       | Go source                       |
 //! |--------------|---------------------------------|
+//! | [`aggregate`]| `aggregate/`                    |
 //! | [`count`]    | `count.go`                      |
 //! | [`filescan`] | `filescan.go`                   |
 //! | [`filter`]   | `filter.go`                     |
@@ -12,6 +13,7 @@
 //! | [`tail`]     | `tail.go`                       |
 //! | [`values`]   | `values.go`                     |
 
+pub mod aggregate;
 pub mod count;
 pub mod filescan;
 pub mod filter;

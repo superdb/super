@@ -3,6 +3,8 @@
 //! | Module         | Go source                                        |
 //! |----------------|--------------------------------------------------|
 //! | this module    | `eval.go` (`Evaluator`, `Catch*`), `This` in `dot.go` |
+//! | [`agg`]        | `agg/` (aggregate functions)                     |
+//! | [`aggregator`] | `aggregator.go`                                  |
 //! | [`compare`]    | `compare.go`, `gencomparefuncs.go` (generated), and the parts of `runtime/sam/expr/coerce` it uses |
 //! | [`dot`]        | `dot.go`                                         |
 //! | [`literal`]    | `literal.go`                                     |
@@ -10,6 +12,8 @@
 //! | [`recordexpr`] | `recordexpr.go`                                  |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
 
+pub mod agg;
+pub mod aggregator;
 pub mod coerce;
 pub mod compare;
 pub mod dot;

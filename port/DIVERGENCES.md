@@ -1105,3 +1105,133 @@ differences.
   has no merge or fork yet; whoever ports them must give the merge's
   inputs (or the fork's branches) the buffering the joins have, and add
   this repro as a test.  Not yet fixed in Go.
+
+## aggregate: groups of different key types in first-seen order
+
+- What: Go's aggregate keeps a table per tuple of key types in a Go
+  map and returns the tables in map order, which varies from run to
+  run: `echo '{k:1} {k:"a"} {k:2.5}' | super -s -c 'count() by k' -`
+  prints its three groups in any order.  The Rust aggregate returns the
+  tables in the order their key types first appear (groups within a
+  table were already in first-seen order in Go).
+- Why: deterministic output.  Any order is one Go could give.
+- Where: `crates/superdb-runtime/src/op/aggregate.rs`; Go's
+  `runtime/op/aggregate/aggregate.go`.  Go's distinct modifier keeps its
+  per-type tables in a slice, so it was already deterministic.
+
+## aggregate: sum, min and max of signed and unsigned values (Go bug)
+
+- What: once a group has values of different numeric types, Go's slow
+  path (`slowMath`) promotes its state as each value arrives and skips a
+  value it can't promote (a uint64 above the int64 range with a signed
+  state, or the reverse), so the first type seen wins and the result
+  depends on the order of the input and on how parallel paths split it:
+  `echo '{x:-1} {x:18446744073709551615}' | super -s -c 'max(x)' -` gives
+  -1, and `min(x)` with the input reversed gives
+  18446744073709551615::uint64.
+  In the port:
+  - min and max compare values by their numeric values (exactly between
+    integers) and return the extreme converted to the promoted type,
+    except that a uint64 too large for int64 stays a uint64: those give
+    18446744073709551615::uint64 and -1, in any order and however the
+    input is split.
+  - a sum of integers adds signed and unsigned ones apart with wrapping
+    arithmetic and, when they promote to a signed type, adds the two in
+    two's complement: `{x:1} {x:18446744073709551615}` sums to 0 in any
+    order and however the input is split.  Go's binary + would give an
+    error for an unsigned value too large for int64 (and panics; see
+    below), but an error for a group can't be independent of plan shape
+    without carrying the unsigned sum in partial results, and wrapping is
+    what + does on overflow of one type.
+  - a sum with floats adds its values in order of arrival, as Go's does
+    (e.g., `{x:120.89} {x:341} {x:918}` sums to 1379.8899999999999 in
+    both), converting the integer sum so far (as above) to a float when
+    the first float arrives.  It depends on the order of the values and
+    on how parallel paths split them, as float rounding already makes
+    any float sum do, and also because integers wrap before they're
+    converted: `{x:-1} {x:18446744073709551615} {x:0.}` sums to -2.
+    in one aggregate (the integers wrap to -2 before the float arrives;
+    Go gives -1., skipping the uint64), but with one partial per chunk,
+    `{x:-1}` then `{x:18446744073709551615} {x:0.}` sums to
+    1.8446744073709552e+19 (the second partial converts the uint64 to a
+    float on its own, and the first partial's -1 is added to that).
+    Making that independent of the split
+    would mean carrying unbounded integer sums in partial results, for
+    inputs whose float sums depend on the split anyway.
+- Overflow of a sum of one type wraps, in Go and in the port, as the
+  binary + operator does: `9223372036854775807 + 1` is
+  -9223372036854775808, and so is the sum of those two values.
+- Where: `crates/superdb-runtime/src/expr/agg/slow.rs`; Go's
+  `runtime/expr/agg/slow.go`.  Not yet fixed in Go.  (Go's vector +
+  panics on these values:
+  `echo '{a:-1,b:18446744073709551615}' | super -s -c 'values a+b' -`
+  fails with "vector kind mismatch after coerce".)
+
+## aggregate: quantile and float sums on arm64 (Go machine dependence)
+
+- What: Go's compiler fuses a multiply and an add into one instruction
+  (FMA) on arm64 but not on amd64, so float results that round once there
+  and twice here differ in the last place.  quantile and median compute
+  `vals[lo] + (pos-float64(lo))*(vals[hi]-vals[lo])`:
+  `echo '{x:0} {x:1} {x:11} {x:12}' | super -s -c 'quantile(x,0.34)' -`
+  gives 1.2000000000000006 on arm64 and 1.2000000000000002 on amd64.
+  sum and avg have the same form where a vector is a constant
+  (`sum + v*len`) or a dict (`sum += v*count`).  The port rounds twice on
+  every machine, as Go on amd64 does.
+- Where: `crates/superdb-runtime/src/expr/agg/quantile.rs` and
+  `sum_vec` in `expr/agg/mod.rs`; Go's `runtime/expr/agg/quantile.go`
+  and `sum.go`.
+
+## aggregate: NaNs inside containers make different groups (Go bug)
+
+- What: Go's group keys (vhash) treat every NaN as one value at the top
+  level, in record fields and under named types, but compare values in
+  arrays, sets, maps, unions and options by their encodings, so NaNs with
+  different bits make different groups there:
+  `super -s -c 'values {k:[NaN]}, {k:[0./0.]}, {k:[NaN]} | count() by k'`
+  gives two `[NaN]` groups.  The port normalizes NaNs at every depth
+  (and renormalizes sets and maps after), giving one group of 3.
+- Where: `normalize` in `crates/superdb-runtime/src/vhash.rs`; Go's
+  `vector/vhash`.  Not yet fixed in Go.
+
+## aggregate: union of more than 1 GiB of values (Go bug)
+
+- What: when a group's union holds more than 1 GiB of values, Go
+  silently discards values, chosen by Go's random map order, to stay
+  under the limit (Go issue #1813), giving a wrong set that varies from
+  run to run.  The port's result for the group is the error
+  `union: set of values larger than 1 GiB`.  The set's size depends only
+  on its distinct values, so whether a group exceeds the limit doesn't
+  depend on their order or on how partial results split them (a partial
+  that exceeds it is the error, which makes the combined result one).
+- Where: `crates/superdb-runtime/src/expr/agg/union.rs`; Go's
+  `runtime/sam/expr/agg/union.go`.  Not yet fixed in Go.
+
+## aggregate: any with a filter that fails on some values (Go bug)
+
+- What: when an aggregate's filter evaluates to an error for some
+  values, Go's any ignores the values the filter keeps:
+  `echo '{k:2,x:"a"} {k:2,x:1}' | super -s -c 'aggregate r:=any(x) filter (x != 2) by k' -`
+  gives `{k:2,r:null}` (collect gives `[1]`).  The port gives
+  `{k:2,r:1}`.
+- Where: `crates/superdb-runtime/src/expr/agg/any.rs`; Go's
+  `runtime/expr/agg/any.go` (on the Dynamic the filter makes).  Not yet
+  fixed in Go.
+
+## aggregate: sum's partial result loses strings (Go bug)
+
+- What: a sum over strings and numbers is the error "mixture of string
+  and numeric values", but Go's partial result for a group whose values
+  are all strings is null, so when parallel paths split a group's
+  strings from its numbers, the combined sum ignores the strings and
+  gives the sum of the numbers.  The result then depends on how the
+  input is split: `{k:1,x:1} {k:1,x:"a"}` sums to the error in one
+  aggregate but to 1 when "a" is in a partial of its own.  The port's
+  partial result for such a group is a string, so the combined sum is
+  the error however the input is split.
+- Where: `result_as_partial` in
+  `crates/superdb-runtime/src/expr/agg/sum.rs`; Go's
+  `runtime/expr/agg/sum.go` (`ResultAsPartial` calls `Result`, which
+  nulls string states).  Found by running partial aggregates on chunks
+  of the input; a small input on Go's command line goes to one path, so
+  it doesn't show there.  Not yet fixed in Go.
