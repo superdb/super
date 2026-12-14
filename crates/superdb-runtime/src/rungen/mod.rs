@@ -108,7 +108,7 @@ impl Builder {
             }
             Op::MergeOp(m) => {
                 let exprs = self.compile_sort_exprs(&m.exprs)?;
-                let cmp = Comparator::new(&self.rctx, exprs);
+                let cmp = Comparator::new(exprs);
                 Ok(vec![Box::new(Merge::new(&self.rctx, parents, cmp))])
             }
             Op::SwitchOp(s) => {
@@ -253,7 +253,31 @@ impl Builder {
                 )),
             },
             Op::PassOp(_) => return Ok(parent),
+            Op::SortOp(o) => {
+                let exprs = self.compile_sort_exprs(&o.exprs)?;
+                Box::new(crate::op::Sort::new(
+                    &self.rctx,
+                    need(parent)?,
+                    exprs,
+                    o.reverse,
+                ))
+            }
             Op::TailOp(o) => Box::new(Tail::new(need(parent)?, o.count)),
+            Op::TopOp(o) => {
+                // The compiler allows only a positive limit.
+                let limit = usize::try_from(o.limit)
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| Error::new("top: limit must be greater than 0"))?;
+                let exprs = self.compile_sort_exprs(&o.exprs)?;
+                Box::new(crate::op::Top::new(
+                    &self.rctx,
+                    need(parent)?,
+                    limit,
+                    exprs,
+                    o.reverse,
+                ))
+            }
             Op::ValuesOp(o) => {
                 let exprs = o
                     .exprs

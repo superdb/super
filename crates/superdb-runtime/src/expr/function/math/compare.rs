@@ -16,7 +16,6 @@ use superdb_vector::{Any, Error as ErrorVec, Int, Kind, bool_value, under, value
 use crate::context::Context;
 use crate::expr::coerce::{is_float, is_number, is_signed, is_unsigned};
 use crate::expr::function::Function;
-use crate::expr::unsupported;
 
 /// Go's `Compare`.
 pub struct Compare {
@@ -51,10 +50,7 @@ impl Function for Compare {
             let nulls_max = args.get(2).is_none_or(|v| bool_value(v, i));
             let (ta, a) = value_at(&mut ba, &args[0], i);
             let (tb, b) = value_at(&mut bb, &args[1], i);
-            let Some(c) = compare_values((&ta, a), (&tb, b), nulls_max) else {
-                return unsupported(&self.rctx, "compare of super values", args[0].len());
-            };
-            vals.push(c as i64);
+            vals.push(compare_values((&ta, a), (&tb, b), nulls_max) as i64);
         }
         Int::new(Type::INT64, vals).into()
     }
@@ -63,9 +59,10 @@ impl Function for Compare {
 /// A value: its type and body.
 pub(crate) type Val<'a> = (&'a Type, &'a [u8]);
 
-/// Go's `Value.Under`: `v` with its named, ref and union types removed,
-/// or `None` for a value of a super type, which isn't ported here.
-fn under_value<'a>(mut v: Val<'a>) -> Option<Val<'a>> {
+/// Go's `Value.Under`: `v` with its named, ref, union and super types
+/// removed.  A value of a super type is its value in the fused type (Go's
+/// `DerefSuper`).
+fn under_value(mut v: Val<'_>) -> Val<'_> {
     loop {
         let typ = v.0.under();
         match view(typ) {
@@ -73,41 +70,41 @@ fn under_value<'a>(mut v: Val<'a>) -> Option<Val<'a>> {
                 let (tag, body) = untag(v.1);
                 v = (&types[tag], body);
             }
-            TypeView::Super(_) => return None,
-            _ => return Some((typ, v.1)),
+            TypeView::Super(fused) => v = (fused, Iter::new(v.1).next_body()),
+            _ => return (typ, v.1),
         }
     }
 }
 
-/// Go's `CompareValues`, or `None` for values of super types.
-pub(crate) fn compare_values(a: Val, b: Val, nulls_max: bool) -> Option<i32> {
+/// Go's `CompareValues`.
+pub(crate) fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
     // Recursive through the elements of arrays and sets, which may nest
     // deeply.
     superdb_vector::stack::grow(|| {
-        let a = under_value(a)?;
-        let b = under_value(b)?;
+        let a = under_value(a);
+        let b = under_value(b);
         let (aid, bid) = (a.0.id(), b.0.id());
         let null = Type::NULL.id();
         match (aid == null, bid == null) {
-            (true, true) => return Some(0),
-            (true, false) => return Some(if nulls_max { 1 } else { -1 }),
-            (false, true) => return Some(if nulls_max { -1 } else { 1 }),
+            (true, true) => return 0,
+            (true, false) => return if nulls_max { 1 } else { -1 },
+            (false, true) => return if nulls_max { -1 } else { 1 },
             (false, false) => {}
         }
         if is_number(aid) && is_number(bid) {
-            return Some(compare_numbers(a, b));
+            return compare_numbers(a, b);
         }
         if aid != bid {
-            return Some(ord(superdb::compare_types(a.0, b.0)));
+            return ord(superdb::compare_types(a.0, b.0));
         }
         if aid == Type::BOOL.id() {
-            return Some(ord(decode_bool(a.1).cmp(&decode_bool(b.1))));
+            return ord(decode_bool(a.1).cmp(&decode_bool(b.1)));
         }
         if aid == Type::BYTES.id() || aid == Type::STRING.id() {
-            return Some(ord(a.1.cmp(b.1)));
+            return ord(a.1.cmp(b.1));
         }
         if aid == Type::IP.id() {
-            return Some(ord(ip_key(a.1).cmp(&ip_key(b.1))));
+            return ord(ip_key(a.1).cmp(&ip_key(b.1)));
         }
         if aid == Type::TYPE.id() {
             // Go decodes the type values into a new context.
@@ -115,27 +112,27 @@ pub(crate) fn compare_values(a: Val, b: Val, nulls_max: bool) -> Option<i32> {
             let ta = superdb::decode_type_value(&tctx, a.1);
             let tb = superdb::decode_type_value(&tctx, b.1);
             if let (Ok(ta), Ok(tb)) = (ta, tb) {
-                return Some(ord(superdb::compare_types(&ta, &tb)));
+                return ord(superdb::compare_types(&ta, &tb));
             }
-            return Some(ord(a.1.cmp(b.1)));
+            return ord(a.1.cmp(b.1));
         }
         if let TypeView::Array(inner) | TypeView::Set(inner) = view(a.0) {
             let (mut ait, mut bit) = (Iter::new(a.1), Iter::new(b.1));
             loop {
                 if ait.done() {
-                    return Some(if bit.done() { 0 } else { -1 });
+                    return if bit.done() { 0 } else { -1 };
                 }
                 if bit.done() {
-                    return Some(1);
+                    return 1;
                 }
                 let (aa, bb) = ((inner, ait.next_body()), (inner, bit.next_body()));
-                let v = compare_values(aa, bb, nulls_max)?;
+                let v = compare_values(aa, bb, nulls_max);
                 if v != 0 {
-                    return Some(v);
+                    return v;
                 }
             }
         }
-        Some(ord(a.1.cmp(b.1)))
+        ord(a.1.cmp(b.1))
     })
 }
 
