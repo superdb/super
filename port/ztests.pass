@@ -87,6 +87,7 @@ compiler/semantic/ztests/const-from-err.yaml  54819f09
 compiler/semantic/ztests/const-join.yaml  4198dc7f
 compiler/semantic/ztests/const-subquery-backward.yaml  cd983f24
 compiler/semantic/ztests/const-to-func.yaml/2  53293692
+compiler/semantic/ztests/deep-cross-join.yaml  8b11994b
 compiler/semantic/ztests/from-query-decl.yaml  d8c1d72e
 compiler/semantic/ztests/from-subquery.yaml  39bd62aa
 compiler/semantic/ztests/func-arg-missing.yaml/1  304e4a16
@@ -122,6 +123,7 @@ compiler/semantic/ztests/ok-no-such-field.yaml/5  d36b9bd8
 compiler/semantic/ztests/ok-no-such-field.yaml/6  39fdc538
 compiler/semantic/ztests/ok-no-such-field.yaml/8  6e480640
 compiler/semantic/ztests/ok-no-such-field.yaml/9  fa74d3bf
+compiler/semantic/ztests/pipe-schema-values.yaml  02849e33
 compiler/semantic/ztests/pragma-pg-type.yaml  a9f95688
 compiler/semantic/ztests/scope-order-by.yaml/1  d64c36b6
 compiler/semantic/ztests/scope-order-by.yaml/2  8f44ffa6
@@ -161,10 +163,15 @@ compiler/ztests/merge-error.yaml  7c0062f2
 compiler/ztests/record-dup-field.yaml  58e68460
 compiler/ztests/sql/agg-all.yaml  f02987ea
 compiler/ztests/sql/agg-distinct.yaml  690ff93e
+compiler/ztests/sql/cross-join-comma.yaml  15bc81cb
 compiler/ztests/sql/cross-join-with-parent.yaml  58b91692
+compiler/ztests/sql/cross-join.yaml  4a59e0a4
 compiler/ztests/sql/cte-columns.yaml/1  cb2bb48a
 compiler/ztests/sql/cte-columns.yaml/2  626848d9
 compiler/ztests/sql/cte-recursive.yaml  97f45725
+compiler/ztests/sql/cte.yaml/4  b66de81e
+compiler/ztests/sql/deep-star-cross-join.yaml/1  271bb33f
+compiler/ztests/sql/deep-star-cross-join.yaml/2  228bf573
 compiler/ztests/sql/filter-where.yaml  919d7732
 compiler/ztests/sql/group-by-not-ordinal.yaml  f66b0a4c
 compiler/ztests/sql/having-implied-agg.yaml  28b59535
@@ -564,6 +571,14 @@ runtime/ztests/op/fork-multi-head.yaml  16e83f91
 runtime/ztests/op/fork-one-branch.yaml  0ab34ece
 runtime/ztests/op/fork.yaml  89bf29dc
 runtime/ztests/op/head-zero.yaml  715cf3c4
+runtime/ztests/op/join-expr.yaml/2  92db3b6c
+runtime/ztests/op/join-first-key-is-null.yaml  e611070d
+runtime/ztests/op/join-first-key-is-zero.yaml  f19de0c7
+runtime/ztests/op/join-option-key.yaml/1  62d2853a
+runtime/ztests/op/join-option-key.yaml/2  f4cd95e8
+runtime/ztests/op/join-option-key.yaml/3  c92c9fd7
+runtime/ztests/op/join-option-key.yaml/4  7b62d8bc
+runtime/ztests/op/join-option-key.yaml/5  d1bbb2a6
 runtime/ztests/op/merge-multiple.yaml  9ee2eb54
 runtime/ztests/op/merge-order-asc-nulls-default.yaml  689cfa23
 runtime/ztests/op/merge-order-asc-nulls-first.yaml  76e144c6
@@ -657,6 +672,7 @@ runtime/ztests/op/user.yaml  6566de37
 runtime/ztests/op/values/drop-none.yaml/1  a8b5200d
 runtime/ztests/op/values/drop-none.yaml/2  f10cb861
 runtime/ztests/op/values/mixed-types.yaml/1  a40ffd0f
+runtime/ztests/op/values/mixed-types.yaml/2  674ba55c
 runtime/ztests/op/values/values.yaml  bd6ec223
 runtime/ztests/op/where.yaml/1  b5598039
 runtime/ztests/op/where.yaml/2  af3f7503

@@ -30,6 +30,10 @@ use crate::error::{Error, Result};
 /// Go's `math.Float64bits(math.NaN())`, the NaN that keys every NaN.
 const NAN_BITS: u64 = 0x7FF8000000000001;
 
+/// The key ID that [`Table::find`] reports for a key not in the table
+/// (Go's `Miss`).  No key has it, since a table holds fewer keys.
+pub const MISS: u32 = u32::MAX;
+
 /// A table of distinct key tuples (Go's `vhash.Table`).
 pub struct Table {
     types: Vec<Type>,
@@ -73,6 +77,48 @@ impl Table {
     /// type, inserting the keys not already present.  Returns the key ID
     /// of each row and the number of keys created (Go's `FindOrInsert`).
     pub fn find_or_insert(&mut self, vecs: &[Any]) -> Result<(Vec<u32>, usize)> {
+        let n = self.check(vecs)?;
+        let before = self.len();
+        let mut ids = Vec::with_capacity(n as usize);
+        for row in 0..n {
+            self.load_tuple(vecs, row);
+            let id = match self.ids.get(&self.tuple) {
+                Some(&id) => id,
+                None => {
+                    let id = self.len();
+                    if id == MISS {
+                        return Err(Error::new("vhash: too many keys"));
+                    }
+                    self.ids.insert(self.tuple.clone(), id);
+                    // Split the tuple back into its bodies.
+                    let mut it = scode::Iter::new(&self.tuple);
+                    for k in self.keys.iter_mut() {
+                        k.push(it.next_body().to_vec());
+                    }
+                    id
+                }
+            };
+            ids.push(id);
+        }
+        Ok((ids, (self.len() - before) as usize))
+    }
+
+    /// Looks up each row of `vecs`, as for [`Table::find_or_insert`], and
+    /// returns its key ID, or [`MISS`] if the key isn't in the table (Go's
+    /// `Find`).
+    pub fn find(&mut self, vecs: &[Any]) -> Result<Vec<u32>> {
+        let n = self.check(vecs)?;
+        let mut ids = Vec::with_capacity(n as usize);
+        for row in 0..n {
+            self.load_tuple(vecs, row);
+            ids.push(self.ids.get(&self.tuple).copied().unwrap_or(MISS));
+        }
+        Ok(ids)
+    }
+
+    /// Checks that `vecs` fit the table's key types and returns their
+    /// length.
+    fn check(&self, vecs: &[Any]) -> Result<u32> {
         if vecs.len() != self.types.len() {
             return Err(Error::new(format!(
                 "internal error: vhash: got {} key vectors, table expects {}",
@@ -94,33 +140,16 @@ impl Table {
                 )));
             }
         }
-        let before = self.len();
-        let mut ids = Vec::with_capacity(n as usize);
-        for row in 0..n {
-            self.tuple.clear();
-            for (vec, plan) in vecs.iter().zip(&self.plans) {
-                let (_, body) = value_at(&mut self.b, vec, row);
-                append_normalized(plan, body, &mut self.tuple);
-            }
-            let id = match self.ids.get(&self.tuple) {
-                Some(&id) => id,
-                None => {
-                    let id = self.len();
-                    if id == u32::MAX {
-                        return Err(Error::new("vhash: too many keys"));
-                    }
-                    self.ids.insert(self.tuple.clone(), id);
-                    // Split the tuple back into its bodies.
-                    let mut it = scode::Iter::new(&self.tuple);
-                    for k in self.keys.iter_mut() {
-                        k.push(it.next_body().to_vec());
-                    }
-                    id
-                }
-            };
-            ids.push(id);
+        Ok(n)
+    }
+
+    /// Sets `self.tuple` to the normalized, serialized key of `row`.
+    fn load_tuple(&mut self, vecs: &[Any], row: u32) {
+        self.tuple.clear();
+        for (vec, plan) in vecs.iter().zip(&self.plans) {
+            let (_, body) = value_at(&mut self.b, vec, row);
+            append_normalized(plan, body, &mut self.tuple);
         }
-        Ok((ids, (self.len() - before) as usize))
     }
 
     /// Returns a vector of the stored keys at each key position, in key ID

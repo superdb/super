@@ -12,6 +12,7 @@
 //! | [`defuse`]     | `defuse.go`                                      |
 //! | [`dot`]        | `dot.go`                                         |
 //! | [`downcast`]   | `downcast.go`                                    |
+//! | [`hashkey`]    | `NewHashKey` in `compare.go`                     |
 //! | [`literal`]    | `literal.go`                                     |
 //! | [`literalcast`]| `cast.go`                                        |
 //! | [`logic`]      | `logic.go` (`And`, `Or`, `Not`)                  |
@@ -33,6 +34,7 @@ pub mod defuse;
 pub mod dot;
 pub mod downcast;
 pub mod function;
+pub mod hashkey;
 pub mod literal;
 pub mod literalcast;
 pub mod logic;
