@@ -20,6 +20,7 @@
 //! | [`exec`]        | `runtime/exec` (`Environment`, `Query`)           |
 //! | [`expr`]        | `runtime/expr`                                    |
 //! | [`op`]          | `runtime/op`                                      |
+//! | [`vhash`]      | `vector/vhash`                                    |
 //! | [`rungen`]      | `compiler/rungen`                                 |
 //!
 //! # What's ported
@@ -41,6 +42,7 @@ pub mod exec;
 pub mod expr;
 pub mod op;
 pub mod rungen;
+pub mod vhash;
 pub mod vio;
 
 pub use context::Context;
