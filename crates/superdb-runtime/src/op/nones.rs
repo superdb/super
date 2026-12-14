@@ -136,7 +136,7 @@ fn mark_slots(n: u32, slots: &[u32]) -> Vec<bool> {
 
 /// Go's `isNoneVec`: whether `vec` is a plain none.  (A none of a named
 /// type is a value.)
-fn is_none_vec(vec: &Any) -> bool {
+pub(crate) fn is_none_vec(vec: &Any) -> bool {
     match vec {
         Any::Dynamic(_) => false,
         vec => vec.typ() == Type::NONE,

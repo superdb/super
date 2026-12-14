@@ -1946,7 +1946,114 @@ differences.
 - Where: `crates/superdb-runtime/src/op/router.rs`,
   `op/hashjoin.rs` (`HashJoin::pull` and `pull_race`) and
   `op/nestedloopjoin.rs`; Go's `runtime/op/router.go`, `hashjoin.go`
-  and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.
+  and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.  The same
+  done handling hangs subquery bodies: see "subquery: done after a fork
+  or switch merges hangs (shared with Go, not yet fixed)".
+
+## subquery: a body that passes done before it pulls its value hangs (Go bug, fixed in Rust)
+
+- What: with input `{a:[1]} {a:[2]} {a:[3]}`, each of these hangs in
+  Go:
+  - `values (head 0)` (Rust: no output)
+  - `values {x:(unnest a | head 0)}` (Rust: `{}` three times)
+  - `values (unnest a | head 0 | count())` (Rust: `0` three times)
+  - `unnest a into (head 0)` (Rust: no output)
+
+  Go's `Subquery.Eval` sends each value to its body on a channel with
+  a buffer of one.  `head 0` passes done without pulling, so the value
+  stays in the channel, and sending the next value blocks forever.
+  With one input value, nothing more is sent, so Go doesn't hang.  The
+  outputs are those of the same queries with `where false` for
+  `head 0`, which Go runs.
+- Why: a hang is a bug.
+- How: before it sends a value, the Rust subquery takes out any value
+  its body didn't pull for the last one.  (A body whose fork branch has
+  `head 0`, e.g., `values (unnest a | fork (head 0) (pass) | count())`,
+  also hangs in Go, for the reasons in "runtime: done after EOS or head
+  0 in a branch hangs a fork or switch"; each value is a new stream for
+  the body, and the router's fix covers these.  It doesn't cover done
+  that arrives after the branches merge: see "subquery: done after a
+  fork or switch merges hangs (shared with Go, not yet fixed)".)
+- Where: `Subquery::eval` in `crates/superdb-runtime/src/op/subquery.rs`;
+  tests `done_before_pull` and `head_zero_in_branch_go_hangs` in
+  `crates/superdb-runtime/tests/unnest.rs`.  Go's
+  `runtime/op/subquery.go`.  Not yet fixed in Go.
+
+## subquery: empty vectors from the body are skipped
+
+- What: Go takes the first vector its subquery's body returns as the
+  value, even if it's empty, which would make the subquery's result
+  shorter than its input and misalign every later value.  The Rust
+  subquery skips empty vectors.  No Go operator was found to return an
+  empty vector here, so there's no repro.
+- Why: an empty vector holds no values, so it can't be one.
+- Where: `subquery_body_pull` in
+  `crates/superdb-runtime/src/op/subquery.rs`; Go's
+  `subqueryBodyPull` in `runtime/op/subquery.go`.
+
+## unnest: an error for a non-array value goes in a record only among fused arrays (Go bug, fixed in Rust)
+
+- What: `unnest a with id` outputs an error, as it is, for a record
+  whose `a` isn't an array, but Go puts the error in the record when
+  `a` is a fused (super) value whose batch also has arrays:
+  `printf '{"id":6,"a":"notarray"}\n{"id":7,"a":[{"x":1},{"y":"s"}]}\n' | super -i json -s -c 'unnest a with id' -`
+  gives `{a:error({message:"unnest: encountered non-array value",on:"notarray"}),id:6}`,
+  but with the first line alone, or the same values in SUP, it gives
+  `error({message:"unnest: encountered non-array value",on:"notarray"})`.
+  So the output for one value depends on its neighbors.  Go's
+  `flattenRecord` gets the unnested values of the field with their
+  offsets, and once `flattenDynamic` has merged the errors for
+  non-array values with the elements of arrays, it can't tell them
+  apart, so it puts both in records.  An error that is an element of an
+  array (`[error("e")]`) rightly goes in a record.
+- Why: a value's output shouldn't depend on the other values in its
+  batch.  The Rust runtime outputs the error as it is, as Go does
+  without fusion.
+- How: `flatten` also returns the positions of errors for non-array
+  values among the elements, and `flatten_record` outputs those as
+  they are and puts only elements in records.  (Rust's record
+  expression splits records of different types, so JSON input doesn't
+  reach this path; SUP super values do.)
+- Where: `crates/superdb-runtime/src/op/unnest.rs` (`Flat::errs`,
+  `flatten_dynamic`, `flatten_record`); tests `json_inputs` (whose Go
+  references take the error out of the record) and
+  `nonarray_error_in_fused_record` in
+  `crates/superdb-runtime/tests/unnest.rs`.  Go's
+  `runtime/op/unnest.go`.  Not yet fixed in Go.
+
+## subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)
+
+- What: a subquery body that passes done after its fork or switch
+  branches merge can hang, in Go always and in Rust sometimes.  On 30
+  rows of `{a:[i,i+1]}` (i = 0 to 29):
+
+  | query                                              | Go     | Rust (this branch) | Rust (review) |
+  |----------------------------------------------------|--------|--------------------|---------------|
+  | `values (fork (pass) (pass) \| head 1)`            | 5 of 5 | 16 of 40           | 15 of 40      |
+  | `values (unnest a \| fork (pass) (pass) \| head 1)` | 5 of 5 | 11 of 40           | 11 of 40      |
+  | `unnest a into (fork (pass) (pass) \| head 1)`      | 5 of 5 | 10 of 40           | about 1 in 35 |
+
+  and on `{a:[1,2,3]} {a:[4,5]} {a:[]} {a:[6]}`,
+  `values (unnest a | switch this case 1 (count()) case 2 (count()) default (count()) | head 1 | count())`
+  hangs Rust 8 of 200 runs (Go: every run).  (Go killed after 3s, Rust
+  after 3s, on the in-process runtime, M-series Mac.)  Each value is a
+  new stream for the body.  In Rust, a route that has returned EOS for
+  stream i treats done as a no-op (its `at_eos` shortcut in
+  `Route::pull`), but the combine has already resumed it for stream
+  i+1, so `head`'s done for stream i+1 hits the stale shortcut and
+  never reaches the router, which then waits on a route no one pulls.
+- Why: a hang is a bug, but this is the router's done handling, the
+  design bug shared with Go behind "joins: hangs on a fork into a join
+  (shared with Go, not yet fixed)", so it's fixed with that, after
+  parity (PORT.md, "After parity"), not patched here.  A reviewer's
+  suggested design: tag done with a stream number, so the router
+  applies a done for its current stream and drops a stale one.
+- Where: `Route::pull` in `crates/superdb-runtime/src/op/router.rs` and
+  `op/combine.rs`; Go's `runtime/op/router.go` and `combine.go`.  No
+  test runs these queries (they would hang CI), and
+  `crates/superdb-runtime/tests/unnest.rs` keeps every fork or switch in
+  a subquery body free of done after the merge.  Not yet fixed in Go or
+  Rust.
 
 ## slice: a start past the end panics (Go bug, fixed in Rust)
 

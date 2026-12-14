@@ -20,9 +20,11 @@
 //! | [`router`]   | `router.go`                     |
 //! | [`sort`]     | `sort.go`, `sam/op/sort`        |
 //! | [`spill`]    | `sam/op/spill`                  |
+//! | [`subquery`] | `subquery.go`, `cachedsubquery.go` |
 //! | [`switch`]   | `swtich.go`                     |
 //! | [`tail`]     | `tail.go`                       |
 //! | [`top`]      | `top.go`                        |
+//! | [`unnest`]   | `unnest.go`                     |
 //! | [`values`]   | `values.go`                     |
 
 pub mod aggregate;
@@ -45,11 +47,13 @@ pub mod output;
 pub mod router;
 pub mod sort;
 pub(crate) mod spill;
+pub mod subquery;
 pub mod switch;
 pub mod tail;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod top;
+pub mod unnest;
 pub mod values;
 
 pub use combine::Combine;
@@ -66,7 +70,9 @@ pub use nestedloopjoin::NestedLoopJoin;
 pub use output::Output;
 pub use router::Route;
 pub use sort::Sort;
+pub use subquery::{CachedSubquery, Subquery};
 pub use switch::Switch;
 pub use tail::Tail;
 pub use top::Top;
+pub use unnest::Unnest;
 pub use values::Values;
