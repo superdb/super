@@ -221,8 +221,14 @@ func (o *Optimizer) liftIntoParPaths(seq dag.Seq) {
 		if len(op.Exprs) == 0 {
 			return
 		}
-		seq[1] = &dag.MergeOp{Kind: "MergeOp", Exprs: op.Exprs}
-		seq[2] = &dag.HeadOp{Kind: "HeadOp", Count: op.Limit}
+		if egress == 2 {
+			// A merge or combine follows the parallel op.  Use its slot and
+			// the top's for a merge on the top's keys and a head.
+			seq[1] = &dag.MergeOp{Kind: "MergeOp", Exprs: op.Exprs}
+			seq[2] = &dag.HeadOp{Kind: "HeadOp", Count: op.Limit}
+		}
+		// With no merge or combine, leave the top in place to combine the
+		// paths' tops, as with head and tail.
 		for k := range paths {
 			paths[k].Append(dag.CopyOp(op))
 		}
