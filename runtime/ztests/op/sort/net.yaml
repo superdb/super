@@ -1,0 +1,16 @@
+# Nets are sorted as comparisons order them, IPv4 before IPv6.
+spq: sort
+
+input: |
+  2001:db8::/32
+  192.168.0.0/16
+  ::/0
+  10.0.0.0/16
+  10.0.0.0/8
+
+output: |
+  10.0.0.0/8
+  10.0.0.0/16
+  192.168.0.0/16
+  ::/0
+  2001:db8::/32

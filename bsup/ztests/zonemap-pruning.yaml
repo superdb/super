@@ -245,3 +245,52 @@ outputs:
     regexp: |
       === x < 15.
       .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+
+---
+
+# A frame's zone map orders nets as comparisons do, IPv4 before IPv6, also
+# when it's merged from more than one column at a path (here, of the IPv4 and
+# IPv6 nets, which are in different record types).
+script: |
+  super -o t.bsup -
+  super dev bsup -headers=false -zonemaps t.bsup | super -s -c 'values {min:min.n,max:max.n}' -
+  for q in 'n == 192.168.0.0/16' 'n in [::/0, ::1/128]' 'n < ::1/128' 'n > 255.0.0.0/8'; do
+    echo "// $q"
+    super -s -c "from t.bsup | where $q | values id"
+  done
+  echo "=== n < 10.0.0.0/8" >&2
+  super -s -stats -c "from t.bsup | where n < 10.0.0.0/8 | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {id:1,n:10.0.0.0/8}
+      {id:2,n:::/0,x:1}
+      {id:3,n:2001:db8::/32,x:1}
+      {id:4,n:255.0.0.0/8}
+      {id:5,n:::1/128,x:1}
+      {id:6,n:192.168.0.0/16}
+
+outputs:
+  - name: stdout
+    data: |
+      {min:10.0.0.0/8,max:2001:db8::/32}
+      // n == 192.168.0.0/16
+      6
+      // n in [::/0, ::1/128]
+      2
+      5
+      // n < ::1/128
+      1
+      2
+      4
+      6
+      // n > 255.0.0.0/8
+      2
+      3
+      5
+      0
+  - name: stderr
+    regexp: |
+      === n < 10.0.0.0/8
+      .*frames_scanned:0,.*frames_skipped_meta_filter:1,.*
