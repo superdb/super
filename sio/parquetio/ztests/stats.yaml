@@ -1,0 +1,12 @@
+# The statistics of FIXED_LEN_BYTE_ARRAY columns, which hold UUIDs and
+# fixed-size binary values, aren't decoded.
+script: |
+  super -o t.parquet -c "type arrow_fixed_size_binary_3=bytes values {id:1,u:123e4567-e89b-12d3-a456-426614174000,b:0x010203::arrow_fixed_size_binary_3},{id:2,u:123e4567-e89b-12d3-a456-426614174001,b:0x040506::arrow_fixed_size_binary_3}"
+  super -s -c "from t.parquet | where u == 123e4567-e89b-12d3-a456-426614174001 | values id"
+  super -s -c "from t.parquet | where b == 0x040506 | values id"
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      2
