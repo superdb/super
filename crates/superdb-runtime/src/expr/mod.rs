@@ -5,22 +5,42 @@
 //! | this module    | `eval.go` (`Evaluator`, `Catch*`), `This` in `dot.go` |
 //! | [`agg`]        | `agg/` (aggregate functions)                     |
 //! | [`aggregator`] | `aggregator.go`                                  |
+//! | [`call`]       | `Call` in `eval.go`                              |
+//! | [`cast`]       | the `cast` package                               |
+//! | [`function`]   | the `function` package                           |
 //! | [`compare`]    | `compare.go`, `gencomparefuncs.go` (generated), and the parts of `runtime/sam/expr/coerce` it uses |
+//! | [`defuse`]     | `defuse.go`                                      |
 //! | [`dot`]        | `dot.go`                                         |
+//! | [`downcast`]   | `downcast.go`                                    |
 //! | [`literal`]    | `literal.go`                                     |
+//! | [`literalcast`]| `cast.go`                                        |
 //! | [`logic`]      | `logic.go` (`And`, `Or`, `Not`)                  |
+//! | [`merge`]      | `vector/vbuild/merge.go`                         |
+//! | [`predicatewalk`] | `PredicateWalk` in `logic.go`                 |
 //! | [`recordexpr`] | `recordexpr.go`                                  |
+//! | [`search`]     | `search.go`, the regexp matcher in `matcher.go`  |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
+//! | [`typeassert`] | `IsType` in `typeassert.go`                      |
 
 pub mod agg;
 pub mod aggregator;
+pub mod call;
+pub mod cast;
 pub mod coerce;
 pub mod compare;
+pub mod defuse;
 pub mod dot;
+pub mod downcast;
+pub mod function;
 pub mod literal;
+pub mod literalcast;
 pub mod logic;
+pub mod merge;
+pub mod predicatewalk;
 pub mod recordexpr;
+pub mod search;
 pub mod superdefuse;
+pub mod typeassert;
 
 use superdb_vector::{Any, ApplyOpt, Error as ErrorVec, Kind, apply};
 
@@ -42,6 +62,12 @@ pub use superdefuse::{SuperChecker, SuperDefuse};
 pub trait Evaluator: Send {
     /// Evaluates the expression on `this`.
     fn eval(&mut self, this: &Any) -> Any;
+
+    /// The value of a [`Literal`], for rungen to see (Go's type assertion
+    /// to `*Literal`).
+    fn literal(&self) -> Option<&superdb::Value> {
+        None
+    }
 }
 
 /// A boxed evaluator.

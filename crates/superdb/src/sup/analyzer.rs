@@ -863,10 +863,7 @@ pub(crate) fn build_primitive(typ: &Type, text: &str) -> Result<Value> {
                 Err(e) => return err(format!("invalid bytes: {text} ({e})")),
             }
         }
-        P::String => {
-            use unicode_normalization::UnicodeNormalization;
-            Value::String(text.nfc().collect())
-        }
+        P::String => Value::String(crate::nfc(text).into_owned()),
         P::Uuid => match literal::parse_uuid(text.as_bytes()) {
             Some(u) => Value::Uuid(u),
             None => return err(format!("invalid uuid: {text}")),

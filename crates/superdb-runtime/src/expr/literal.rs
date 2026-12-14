@@ -33,4 +33,8 @@ impl Evaluator for Literal {
         }
         Const::from_super_value(&self.sctx, &self.val, this.len()).into()
     }
+
+    fn literal(&self) -> Option<&Value> {
+        Some(&self.val)
+    }
 }

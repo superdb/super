@@ -143,7 +143,9 @@ fn is_json_stream(bytes: &[u8], want: usize) -> bool {
 }
 
 fn read_sup(rctx: &Arc<Context>, bytes: &[u8]) -> BoxPuller {
-    let sctx = superdb::Context::new();
+    // Read in the query's context, as Go does, so the named types the
+    // input defines are bound there (e.g., for typename).
+    let sctx = rctx.sctx.clone();
     let mut values = Vec::new();
     let mut err = None;
     for v in superdb::sup::Reader::new(&sctx, bytes) {

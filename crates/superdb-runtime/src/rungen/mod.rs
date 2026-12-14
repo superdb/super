@@ -16,8 +16,10 @@ use superdb_vector::{Any, Error as ErrorVec, Null, to_value};
 use crate::context::{Context, unsupported_error};
 use crate::error::{Error, Result};
 use crate::exec::Environment;
+use crate::expr::call::Call;
 use crate::expr::compare::Compare;
 use crate::expr::dot::{DotEntity, DotExpr, new_dotted_expr};
+use crate::expr::function;
 use crate::expr::literal::Literal;
 use crate::expr::logic::{And, Not, Or};
 use crate::expr::recordexpr::{RecordElem, RecordExpr};
@@ -30,6 +32,7 @@ pub struct Builder {
     rctx: Arc<Context>,
     env: Arc<Environment>,
     outputs: Arc<Outputs>,
+    mapper: Option<superdb::TypeDefsMapper>,
 }
 
 impl Builder {
@@ -39,6 +42,7 @@ impl Builder {
             rctx: rctx.clone(),
             env,
             outputs,
+            mapper: None,
         }
     }
 
@@ -54,9 +58,15 @@ impl Builder {
                 "internal error: DAG entry point is not a data source",
             ));
         }
-        // Go's init: type definitions are only used by expressions that
-        // aren't ported yet (type values), and functions and materialized
-        // queries aren't ported yet.
+        // Go's init.  Functions and materialized queries aren't ported
+        // yet.
+        let types = &main.types.0;
+        if !types.is_empty() {
+            let Some(defs) = superdb::TypeDefs::from_bytes(types) else {
+                return Err(Error::new(format!("bad typedefs: {types:?}")));
+            };
+            self.mapper = Some(superdb::TypeDefsMapper::new(self.sctx(), Arc::new(defs)));
+        }
         if !main.funcs.is_empty() {
             return Err(unsupported_error("user-defined functions"));
         }
@@ -159,7 +169,8 @@ impl Builder {
                 Expr::BinaryExpr(_)
                 | Expr::UnaryExpr(_)
                 | Expr::DotExpr(_)
-                | Expr::RecordExpr(_) => Grow::boxed(evaluator),
+                | Expr::RecordExpr(_)
+                | Expr::CallExpr(_) => Grow::boxed(evaluator),
                 _ => evaluator,
             })
         })
@@ -169,6 +180,7 @@ impl Builder {
         use dag::Expr;
         match e {
             Expr::BinaryExpr(e) => self.compile_binary(e),
+            Expr::CallExpr(e) => self.compile_call(e),
             Expr::DotExpr(e) => self.compile_dot_expr(e),
             Expr::PrimitiveExpr(e) => {
                 let val = superdb::sup::parse_value(self.sctx(), &e.value)?;
@@ -179,6 +191,11 @@ impl Builder {
                 self.literal_if_const(e, evaluator)
             }
             Expr::ThisExpr(e) => Ok(new_dotted_expr(&self.rctx, &e.chain)),
+            Expr::TypeExpr(e) => {
+                let typ = self.lookup_type(e.id)?;
+                let val = superdb::Value::Type(typ);
+                Ok(Box::new(Literal::new(self.sctx(), val)))
+            }
             Expr::UnaryExpr(e) => self.compile_unary(e),
             e => Err(unsupported_error(&format!(
                 "vector expression type {}",
@@ -211,6 +228,56 @@ impl Builder {
             )));
         }
         Ok(to_value(&vec, 0)?)
+    }
+
+    /// Go's `lookupType`.
+    fn lookup_type(&mut self, id: i64) -> Result<superdb::Type> {
+        if let Some(p) = u32::try_from(id).ok().and_then(superdb::Primitive::from_id) {
+            return Ok(superdb::Type::Primitive(p));
+        }
+        let Some(mapper) = &mut self.mapper else {
+            return Err(Error::new(format!(
+                "internal error: type ID {id} not resolved due to missing types table"
+            )));
+        };
+        u32::try_from(id)
+            .ok()
+            .and_then(|id| mapper.lookup_type(id))
+            .ok_or_else(|| {
+                Error::new(format!(
+                    "internal error: type ID {id} not found in types table"
+                ))
+            })
+    }
+
+    /// Go's `compileVamCall`.
+    fn compile_call(&mut self, call: &dag::CallExpr) -> Result<BoxEval> {
+        if matches!(call.tag.as_str(), "get" | "put" | "deref") {
+            return Err(unsupported_error(&format!("function {}", call.tag)));
+        }
+        let func = function::new(&self.rctx, &call.tag, call.args.len())
+            .map_err(|e| e.prefixed(&call.tag))?;
+        let mut exprs = call
+            .args
+            .iter()
+            .map(|e| self.compile_expr(e))
+            .collect::<Result<Vec<_>>>()?;
+        if call.tag == "cast"
+            && exprs.len() == 2
+            && let Some(typ) = exprs[1].literal().cloned()
+        {
+            let e = exprs.remove(0);
+            match function::cast::new_literal_cast(&self.rctx, e, &typ) {
+                Ok(cast) => return Ok(cast),
+                Err(e) => exprs.insert(0, e),
+            }
+        }
+        // A function that takes no arguments takes this, which gives the
+        // length of its result.
+        if func.needs_input() || exprs.is_empty() {
+            exprs.insert(0, new_dotted_expr(&self.rctx, &Vec::new()));
+        }
+        Ok(Box::new(Call::new(&self.rctx, func, exprs)))
     }
 
     /// Go's `compileVamBinary`.

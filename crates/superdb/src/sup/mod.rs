@@ -222,6 +222,22 @@ pub(crate) fn format_float(v: f64, single: bool) -> String {
     if (-TWO_63..TWO_63).contains(&f) && f.trunc() == f {
         return format!("{}.", f as i64);
     }
+    format_float_g(v, single)
+}
+
+/// Go's `strconv.FormatFloat(v, 'g', -1, bits)` where `bits` is 32 if
+/// `single` (and `v` is then rounded to an `f32`) and 64 otherwise.
+pub fn format_float_g(v: f64, single: bool) -> String {
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 {
+            "+Inf".into()
+        } else {
+            "-Inf".into()
+        };
+    }
     // The shortest digits that round-trip and the decimal exponent.
     let e = if single {
         format!("{:e}", v as f32)
@@ -367,6 +383,16 @@ mod tests {
     use super::*;
     use crate::context::Context;
     use crate::types::Field;
+
+    /// String values are put in stream-safe NFC, as Go's reader does with
+    /// golang.org/x/text: a CGJ follows each 30 non-starters.
+    #[test]
+    fn strings_stream_safe_nfc() {
+        let c = Context::new();
+        let text = format!("\"a{}\"", "\u{301}".repeat(31));
+        let want = format!("\u{e1}{}\u{34f}\u{301}", "\u{301}".repeat(29));
+        assert_eq!(parse_value(&c, &text).unwrap(), Value::String(want));
+    }
 
     #[test]
     fn container_decorations_match_go() {

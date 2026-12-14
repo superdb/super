@@ -16,14 +16,14 @@ use std::sync::Arc;
 use superdb_vector::types::{Primitive, Type};
 use superdb_vector::{
     APPLY_RIP_OPTIONS, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Bool, COMP_EQ, COMP_GE, COMP_GT,
-    COMP_LE, COMP_LT, COMP_NE, Const, Error as ErrorVec, Float, Int, Kind, Uint, bool_value,
-    compare_op_from_string, float_value, form_of, fused, int_value, uint_value, under,
-    under_option,
+    COMP_LE, COMP_LT, COMP_NE, Const, Error as ErrorVec, Kind, bool_value, compare_op_from_string,
+    float_value, form_of, fused, int_value, uint_value, under, under_option,
 };
 
+use super::cast;
 use super::coerce::{
-    ERR_INCOMPATIBLE_TYPES, compare_floats, comparison_type, int_bits, is_float, is_signed,
-    is_unknown, is_unsigned, type_mismatch, uint_bits,
+    ERR_INCOMPATIBLE_TYPES, compare_floats, comparison_type, int_bits, is_unknown, type_mismatch,
+    uint_bits,
 };
 use super::{
     BoxEval, CATCH_BASIC, CATCH_OPTION, Evaluator, SuperChecker, SuperDefuse, apply_all,
@@ -330,42 +330,22 @@ impl Compare {
             }
             return Coerced::Incomparable(lhs);
         }
-        if !matches!(typ, Type::Primitive(_)) {
-            return Coerced::Unsupported(unsupported(
-                &self.rctx,
-                "casts to complex types",
-                lhs.len(),
-            ));
-        }
+        let to = if matches!(typ, Type::Primitive(_)) {
+            cast::to
+        } else {
+            cast::cast
+        };
         let lhs = if ltyp != typ {
-            match cast_number(&lhs, &typ) {
-                Some(v) => v,
-                None => return Coerced::Unsupported(self.unsupported_cast(&lhs, &typ)),
-            }
+            to(&self.rctx, &lhs, &typ)
         } else {
             lhs
         };
         let rhs = if rtyp != typ {
-            match cast_number(&rhs, &typ) {
-                Some(v) => v,
-                None => return Coerced::Unsupported(self.unsupported_cast(&rhs, &typ)),
-            }
+            to(&self.rctx, &rhs, &typ)
         } else {
             rhs
         };
         Coerced::Ok(typ, under(&lhs).clone(), under(&rhs).clone())
-    }
-
-    fn unsupported_cast(&self, vec: &Any, typ: &Type) -> Any {
-        unsupported(
-            &self.rctx,
-            &format!(
-                "cast of {} to {}",
-                superdb::sup::format_type(&vec.typ()),
-                superdb::sup::format_type(typ)
-            ),
-            vec.len(),
-        )
     }
 
     /// Go's `compareBool`: false orders before true.
@@ -437,49 +417,4 @@ fn bytes_of(vec: &Any, slot: u32) -> &[u8] {
         Any::Named(n) => bytes_of(&n.any, slot),
         _ => &[],
     }
-}
-
-/// The part of Go's `cast.To` that comparisons use: a vector of numbers
-/// cast to the number type `typ`, which holds all of its values (since
-/// it's their promoted comparison type).  `None` if the cast isn't ported
-/// (e.g., to float16).
-fn cast_number(vec: &Any, typ: &Type) -> Option<Any> {
-    let (from, to) = (vec.typ().id(), typ.id());
-    let n = vec.len();
-    let value_kind = vec.kind();
-    if !matches!(value_kind, Kind::Int | Kind::Uint | Kind::Float) {
-        return None;
-    }
-    if is_float(to) {
-        if to == Primitive::Float16.id() {
-            return None;
-        }
-        let mut vals: Vec<f64> = (0..n)
-            .map(|i| match value_kind {
-                Kind::Int => int_value(vec, i) as f64,
-                Kind::Uint => uint_value(vec, i) as f64,
-                _ => float_value(vec, i),
-            })
-            .collect();
-        if to == Primitive::Float32.id() {
-            for v in &mut vals {
-                *v = f64::from(*v as f32);
-            }
-        }
-        return Some(Float::new(typ.clone(), vals).into());
-    }
-    if is_signed(to) && !is_float(from) {
-        let vals = (0..n)
-            .map(|i| match value_kind {
-                Kind::Int => Some(int_value(vec, i)),
-                _ => i64::try_from(uint_value(vec, i)).ok(),
-            })
-            .collect::<Option<Vec<i64>>>()?;
-        return Some(Int::new(typ.clone(), vals).into());
-    }
-    if is_unsigned(to) && value_kind == Kind::Uint {
-        let vals = (0..n).map(|i| uint_value(vec, i)).collect();
-        return Some(Uint::new(typ.clone(), vals).into());
-    }
-    None
 }

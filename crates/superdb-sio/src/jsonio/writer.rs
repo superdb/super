@@ -74,6 +74,12 @@ impl<W: Write> Writer<W> {
     }
 
     fn write_any(&mut self, tab: usize, val: &Value) -> Result<(), Error> {
+        // Values may be nested more deeply (superdb::MAX_DEPTH) than a
+        // thread's stack may hold.
+        stacker::maybe_grow(128 * 1024, 2 << 20, || self.write_any_grown(tab, val))
+    }
+
+    fn write_any_grown(&mut self, tab: usize, val: &Value) -> Result<(), Error> {
         match under(val) {
             Value::Null => {
                 self.write_color(b"null", NULL_COLOR);
@@ -254,22 +260,21 @@ impl<W: Write> Writer<W> {
 /// Go's `Value.Under`: the value inside union and named values, and for a
 /// super value, the value as a value of the fused type (its subtype is
 /// ignored: Go's writers see defused values).
-fn under(val: &Value) -> &Value {
-    match val {
-        Value::Union(_, v) | Value::Named(_, v) | Value::Ref(_, v) | Value::Super(_, v, _) => {
-            under(v)
-        }
-        v => v,
+fn under(mut val: &Value) -> &Value {
+    while let Value::Union(_, v) | Value::Named(_, v) | Value::Ref(_, v) | Value::Super(_, v, _) =
+        val
+    {
+        val = v;
     }
+    val
 }
 
 /// Go's `super.IsNone`: whether `val` is an option's none.
-fn is_none(val: &Value) -> bool {
-    match val {
-        Value::Named(_, v) | Value::Ref(_, v) => is_none(v),
-        Value::Option(_, None) => true,
-        _ => false,
+fn is_none(mut val: &Value) -> bool {
+    while let Value::Named(_, v) | Value::Ref(_, v) = val {
+        val = v;
     }
+    matches!(val, Value::Option(_, None))
 }
 
 /// The symbol of enum value `v`.

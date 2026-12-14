@@ -653,14 +653,42 @@ differences.
 - What: Go's reader normalizes string values to NFC with
   golang.org/x/text, and quotes field names in `duplicate field`
   errors with `strconv.Quote`, which escapes what `unicode.IsPrint`
-  rejects.  Rust uses the `unicode-normalization` crate, whose Unicode
-  version can differ from Go's, and approximates `IsPrint` (control,
-  non-ASCII space and listed format characters are escaped).  Output
-  differs only for code points new in one Unicode version or rare
-  format characters.
+  rejects.  Rust uses the `unicode-normalization` crate, stream-safe
+  (UAX #15: a CGJ breaks each run of more than 30 non-starters), whose
+  Unicode version can differ from Go's, and approximates `IsPrint`
+  (control, non-ASCII space and listed format characters are escaped).
+  Output differs for code points new in one Unicode version, rare
+  format characters, and the two Go bugs below.  The SUP reader and
+  grep's pattern use the same NFC.
 - Why: the standard library has neither NFC nor Unicode categories.
-- Where: `crates/superdb-sio/src/jsonio/builder.rs`,
+- Where: `crates/superdb/src/nfc.rs`,
+  `crates/superdb-sio/src/jsonio/builder.rs`,
   `crates/superdb-sio/src/jsonio/mod.rs` (`go_quote`).
+
+## NFC: Go counts Hangul vowel and trailing jamo as non-starters (Go bug)
+
+- What: x/text's stream-safe check counts the conjoining jamo U+1161
+  to U+1175 and U+11A8 to U+11C2 as non-starters, but they're starters
+  (combining class 0) in Unicode and UAX #15.  So Go inserts a CGJ
+  (U+034F) into "a" followed by 31 U+1161 (33 code points; Python's
+  `unicodedata` and Rust leave its 32), into U+AC00 followed by 30
+  U+11A8, and into U+1100, 30 U+0300 and U+1161.  `echo '{"s":"a` then
+  31 U+1161 `"}' | super -s -c 'values grep("\u034f", s)' -` gives
+  `true`.
+- Why: Rust follows the standard (the crate's `stream_safe`).
+- Where: `crates/superdb/src/nfc.rs`; golang.org/x/text/unicode/norm.
+  Not yet fixed in Go.
+
+## NFC: Go composes across the starter U+FF9E (Go bug)
+
+- What: x/text composes "e" U+FF9E U+0316 U+0301 to U+00E9 U+FF9E
+  U+0316, composing the U+0301 with the "e" across U+FF9E (HALFWIDTH
+  KATAKANA VOICED SOUND MARK, a starter), which blocks it in Unicode.
+  Python's `unicodedata` and Rust leave the string unchanged; likewise
+  for "a" and "α" in place of "e".
+- Why: Rust follows the standard.
+- Where: `crates/superdb/src/nfc.rs`; golang.org/x/text/unicode/norm.
+  Not yet fixed in Go.
 
 ## jsonio: named map keys panic in Go's JSON writer (Go bug, fixed in Rust)
 
@@ -1193,6 +1221,312 @@ differences.
   has no merge or fork yet; whoever ports them must give the merge's
   inputs (or the fork's branches) the buffering the joins have, and add
   this repro as a test.  Not yet fixed in Go.
+
+## functions: panics on arguments of named types (Go bug)
+
+- What: several functions read their arguments with `vector.IntValue`,
+  `StringValue`, `TypeValueValue` or `NetValue`, which panic on a
+  vector of a named type, or assert a vector type a named one hides.
+  - `super -s -c "type t=type values is(1, <int64>::t)"` panics; Rust
+    gives `true`.
+  - `super -s -c 'type s=string values named_type("x"::s, <int64>)'`
+    panics; Rust gives `<x>`.
+  - grok on `{p:"%{INT:i}"::n, s:"1"::n}` with `type n=string` panics;
+    Rust gives `{i:"1"}`.
+  - cidr_match on a net of a named type (`type nt=net`) panics; Rust
+    gives the match.
+  - defuse of `{a:[1::(int64|string)]::foo}` with
+    `type foo=[int64|string]` panics ("interface conversion:
+    vector.Any is *vector.Named, not *vector.Array"); Rust treats a
+    named record, array, set or map as a barrier and returns the value.
+    A named union is defused as in Go, which drops the name: on
+    `{a:1::nu}` with `type nu=int64|string`, both give `{a:1}`.
+- Why: a panic is a bug.  Rust reads these through helpers that look
+  through named vectors.
+- Where: `crates/superdb-runtime/src/expr/function/` (`types.rs`
+  `type_at`/`str_at`, `grok.rs`, `math/network.rs`) and
+  `expr/defuse.rs`; Go's `runtime/expr/function` and
+  `runtime/expr/defuse.go`.  Not yet fixed in Go.
+
+## functions: other panics and stack overflows (Go bug)
+
+- What, each fixed in Rust:
+  - `super -s -c 'values regexp("", "abc")'` and
+    `values regexp_replace("abc", "", "-")` panic (the cached pattern
+    starts as "" with no compiled regexp).  Rust gives `[""]` and
+    `"-a-b-c-"`.
+  - `super -s -c 'values network_of(10.1.2.3, 8::uint8)'` panics in
+    `vector.IntValue`.  Rust gives `10.0.0.0/8`.
+  - `super -s -c 'values cast(none, <missing>)'` panics.  Rust gives
+    `error({message:"cannot cast to missing",on:none})`.
+  - `super -s -c 'values defuse([]::[int64|string])'` overflows the
+    stack (read from a file, it panics with index out of range [-1]).
+    Rust gives `[]`.
+  - Casting to a recursive type recurses forever in `HasError`:
+    `echo '[{a:1,next:null},1]' | super -s -c 'type list={a:int64,next:list|null} values cast(this,<option([list])>)' -`.
+    Rust gives the list with an error element.
+  - upcast recurses forever on a nested named union: with
+    `type u=int64|{a:int64}` and input `{x:{a:1}::u}`,
+    `values upcast(this, <{x:{a:int64,b?:int64}}>)`.  Rust returns the
+    "upcast: value not a subtype of ..." error.
+  - unflatten panics when array elements are options and an index is
+    missing: `values unflatten([{path:[1],value:some(1)}])`.  Rust
+    gives `[none::int64,some(1)]`.
+  - grok patterns that refer to each other expand exponentially (48
+    definitions each `%{Pi-1}%{Pi-1}` exhaust memory).  Rust memoizes
+    the expansion and caps it at 4 MB with grok's "expression too
+    large" error.
+  - sum_type panics where `MustLookupTypeUnion` fails; Rust returns a
+    wrapped error.
+  - keys and values on an empty map view assert a `*vector.Map` that
+    `PushViewOrConst` returned as Empty (found by reading; no query
+    repro).
+- Why: a panic or a hang is a bug.
+- Where: `crates/superdb-runtime/src/expr/function/` and
+  `expr/cast/`, `expr/defuse.rs`; Go's `runtime/expr/function`,
+  `runtime/expr/cast`, `runtime/expr/defuse.go`.  Not yet fixed in Go.
+
+## functions: wrong results (Go bug)
+
+- What, each fixed in Rust:
+  - Casts to ip, net and type ignore a view's index, giving the whole
+    underlying vector:
+    `printf '{k:1,a:1.1.1.1}\n{k:2,a:2.2.2.2}\n{k:3,a:3.3.3.3}\n' | super -s -c 'where k!=1 | values a::ip' -`
+    prints three values.  Rust prints the two selected.
+  - strftime merges adjacent conversions and text into one Go layout:
+    `values strftime('_%e', 2024-03-05T00:00:00Z)` gives `" 65"`
+    (the year-day); Rust gives `"_ 5"`.  Also `'%Y_%e'` and `'_%v'`.
+  - `values abs(-128::int8)` gives `128::int8`, which is out of range
+    (its BSUP doesn't read back).  Rust returns the value unchanged, as
+    Go does for int64's minimum.
+  - parse_sup reuses one reader, keeping text buffered from earlier
+    strings: inputs `"1 2"`, `"3"`, `""` give `1`, an "unexpected EOF"
+    error on `"3"`, and `23`.  Rust gives `1`, `3`, `null`.
+  - defuse and superdefuse drop every map entry when the keys have one
+    type and the values several (`SubsetOfList` leaves the offsets
+    zero): on `map{"a":1::(int64|string),"b":"x"::(int64|string)}`,
+    `values defuse(this)` gives `map{}`.  Rust keeps the entries.
+  - downcast gives one result per element instead of per list when
+    every element fails: on rows `[1::(int64|string),2::(int64|string)]`
+    (twice) and `[]::[int64|string]`, `values downcast(this, <[string]>)`
+    gives four errors for three rows.  Rust gives one error per list
+    and `[]` for the empty one.
+  - downcast puts an error inside an option: on `{x?:"a"::(int64|string)}`,
+    `values downcast(this, <{x?:int64}>)` prints a garbage integer.
+    Rust returns the error.
+  - search skips a view's index on error and option vectors, which
+    would give a result of the wrong length (found by reading).
+- Where: `crates/superdb-runtime/src/expr/cast/`,
+  `expr/function/math/strftime.rs`, `expr/function/math.rs`,
+  `expr/function/string.rs`, `expr/defuse.rs`, `expr/downcast.rs`,
+  `expr/search.rs`.  Not yet fixed in Go.
+
+## defuse: union members of one type stay apart (Go bug)
+
+- What: when members of a union defuse to the same type, Go keeps them
+  as separate pieces, so the type it builds from them is a union with
+  duplicate members, and the values of the second piece are replaced by
+  the first's.
+  `echo '[{a:1}::({a:int64}|string),{a:5::(int64|string)}]' | super -s -c 'values defuse(this)' -`
+  gives `[{a:1},{a:1}]::[{a:int64}|{a:int64}]`; Rust gives
+  `[{a:1},{a:5}]`.  The same happens for arrays
+  (`[[1]::([int64]|string),[5::(int64|[int64])]]`), sets and maps (Go
+  drops the map's entries).  Casting or downcasting such a value to
+  `typeof(defuse(this))` then panics in Go ("NewUnion: multiple vectors
+  with the same type").
+- Why: values are lost, and a union type with duplicate members breaks
+  every vector built on it.  Rust merges the pieces of one type (as Go's
+  `MergeSameTypesInDynamic` does elsewhere), and the other places that
+  build a union from computed member types deduplicate them, so no union
+  with duplicate members is built from parsed or computed types.
+- Where: `crates/superdb-runtime/src/expr/defuse.rs` (the union case of
+  `defuse`, `type_of_range`); Go's
+  `runtime/expr/defuse.go`.  Not yet fixed in Go.
+
+## defuse and superdefuse: types of empty containers (Go bug)
+
+- What: Go gives an empty container whose type has a union (an empty
+  array of `[{a:int64|string}]`) the element type of other rows' lists
+  in the same vector, or panics.  `values typeof(defuse(this))` on
+  `[{a:1::(int64|string)}]` then `[]::[{a:int64|string}]` gives
+  `<[{a:int64}]>` for the empty row; with `[{a:"x"::(int64|string)}]`
+  first, `<[{a:string}]>`; with both, `<[none]>`; and the result
+  changes again under a `where` that drops rows.  On
+  `[]::[{a:int64|string}]` alone, `echo '[]::[{a:int64|string}]' |
+  super -s -c 'values typeof(defuse(this))' -` panics ("index out of
+  range [-1]"), as do sets, maps and records holding such containers.
+  Rust gives none for the element (or key and value) types of every
+  empty container whose type had a union, whatever the other rows,
+  filters or batches: `<[none]>`, `<set[none]>`, `<map{none:none}>`,
+  `<{x:[none]}>`.  An empty list among non-empty ones in one value
+  becomes a list of none as in the literal `[[],[1]]`
+  (`<[[int64]|[none]]>`), as Go also gives when it splits the lists.
+  Superdefuse is the same in Go: `values typeof(superdefuse(this))`
+  on `[]::[super(bool|float64|int64)]` alone gives `<[none]>`, but
+  after `[super(1::(bool|float64|int64),<int64>)]` gives `<[int64]>`,
+  and `map{}::map{string:super(bool|int64)}` gives `<map{string:none}>`
+  alone but `<map{string:int64}>` after
+  `map{"a":super(1::(bool|int64),<int64>)}`.  Rust gives every empty
+  container the type superdefuse gives it alone (`<[none]>`,
+  `<map{string:none}>`): its super types become none and its other
+  types are kept.  In one value, `[[super(1::(bool|int64),<int64>)],
+  []::[super(bool|int64)]]` gives `<[[int64]|[none]]>` (Go
+  `<[[int64]]>`).  Non-empty containers come out as in Go.
+- Why: a function's result for a value mustn't depend on its
+  neighbors, and it mustn't panic.  A union with no values defuses to
+  none, as an empty union does elsewhere in defuse.
+- Where: `crates/superdb-runtime/src/expr/defuse.rs` (`defuse1`,
+  `split_list_by_types` and `split_map` with `split_empty`,
+  `has_union`) and `expr/superdefuse.rs` (`apart_empties`); Go's
+  `runtime/expr/defuse.go` and `superdefuse.go`.  Not yet fixed in
+  Go.
+
+## superdefuse: union subtypes among other values (Go bug)
+
+- What: when superdefuse downcasts super values to union subtypes in
+  lists, maps or records alongside other values, Go panics:
+  `[super(1::(int64|string|bool),<int64|string>)]` then
+  `[super(2::(int64|string|bool),<int64>)]` with `values
+  superdefuse(this)` (read from a file) panics with "index out of
+  range [-1]" in `SubsetOfList`, and with both in one array it panics
+  in `MustLookupTypeUnion` (`panic: [0x... 0x...]`).  Rust gives
+  `[1]::[int64|string]` and `[2]`, and `[1,2]::[int64|string]` for
+  the one array (the element
+  type is the union of the subtypes' members).  Map values downcast
+  from different unions to one type, as in `map{"k":super(map{2.::
+  (bool|float64):false}::(map{bool|float64:bool}|map{float64:bool}),
+  <map{float64:bool}>),"j":super(map{1.:true}::(...),<map{float64:
+  bool}>)}`, are kept apart (Rust gives `"k":map{2.:false}`); Go drops
+  the entries (see "defuse and superdefuse drop every map entry" in
+  "functions: wrong results").
+- Why: superdefuse legitimately produces elements whose type is a
+  union subtype (`int64|string`) next to elements of other types, so
+  one piece of the elements' Dynamic has a union type.  Go's
+  `SplitListByTypes` doesn't flatten such pieces.  For the one array,
+  `typeOfRange` (via `SlotTypesInList`) asks for a union of the
+  element types, one of which is the union, `LookupTypeUnion` refuses
+  a union member (`badUnion` in `context.go`), and
+  `MustLookupTypeUnion` panics.  For the two rows, the first row's
+  slot type is the union itself, and `SubsetOfList` looks for a piece
+  of each of its member types, finds none of type `string` (the piece
+  has type `int64|string`) and indexes with -1.  No nested union is
+  ever built, in Go or Rust (Rust's `Context::lookup_type_union` has
+  the same check).  Rust flattens union pieces into their members and
+  merges pieces of one type before it splits lists and maps, so each
+  type is one piece.
+- Where: `crates/superdb-runtime/src/expr/defuse.rs`
+  (`flatten_pieces`, `type_of_range`), shared by superdefuse; Go's
+  `runtime/expr/defuse.go` (`SubsetOfList`, `typeOfRange`).  Not yet
+  fixed in Go.
+
+## cast: a type name may not be empty (Go bug)
+
+- What: `echo 1 | super -s -c 'values cast(this, "")' -` makes a named
+  type with an empty name and prints `type ""=int64` and `1`, which
+  doesn't read back.  So do
+  `named_type("", <int64>)` and `sum_type` of a map with an empty key.
+  Rust returns an error: `error("empty type name")` from cast (as Go's
+  `CastToNamed` reports other bad names) and
+  `error({message:"named_type: empty type name",on:<int64>})` from
+  named_type, and likewise from sum_type.
+- Why: a type that can't be written and read back is a bug.
+- Where: `crates/superdb-runtime/src/expr/literalcast.rs`
+  (`lookup_type_named`), used by cast, named_type and sum_type; Go's
+  `runtime/expr/cast.go` and `runtime/expr/function/typecons.go`.  Not
+  yet fixed in Go.
+
+## downcast: downcasts to map types panic (Go bug)
+
+- What: Go's `toMap` tests `keys == nil` where it means `vals == nil`,
+  so a downcast to a map type whose values fail while its keys succeed
+  (or the reverse) panics or crashes.  Each of these
+  `values downcast(this, <...>)` panics in Go:
+  - `map{"a":"x"::(int64|string)}` to `<map{string:int64}>`
+  - rows `map{}::map{int64|string:int64|string}` and
+    `map{"x"::(int64|string):1::(int64|string)}` to `<map{int64:int64}>`
+  - `map{"z":{a:1}}` to `<map{string:{a:int64|string}|[none]}>`
+  Rust returns the downcast errors (and `map{}::map{int64:int64}` for
+  the empty map).
+- Why: a panic is a bug.
+- Where: `crates/superdb-runtime/src/expr/downcast.rs`; Go's
+  `runtime/expr/downcast.go`.  Not yet fixed in Go.
+
+## cast: out-of-range numbers are errors (Go bug)
+
+- What: Go converts out-of-range floats to integers, durations and
+  timestamps with the platform's conversion (saturating on arm64,
+  wrapping on amd64), and reads out-of-range duration and time strings
+  the same way.  `values 9223372036854775808.::int64` gives
+  9223372036854775807, `"NaN"::float64::int64` gives 0, `"300y"::duration`
+  wraps negative, and `"1e30"::time` gives 2262-04-11T23:47:16.854775807Z.
+  Rust makes each a cast error.  One consequence:
+  `"9223372036854775807"::duration`, which Go reads as the float 2^63
+  and saturates, is an error in Rust.
+- Why: a platform-dependent result is a bug, and a value the input
+  doesn't hold is wrong.
+- Where: `crates/superdb-runtime/src/expr/cast/number.rs`,
+  `cast/string.rs`; Go's `runtime/expr/cast`.  Not yet fixed in Go.
+
+## math: results match Go on arm64
+
+- What: Go's math results depend on the platform (amd64 uses assembly
+  for exp and log; arm64 fuses multiply-adds), so the last bit of some
+  results differs between them.  Rust ports Go's math routines and
+  matches Go on arm64 bit for bit, on every platform; about 1% of
+  arguments may differ in the last bit from Go on amd64.
+- Why: one result on every platform.  Rust's libm differs from both.
+- Where: `crates/superdb-runtime/src/expr/function/math/gomath.rs`.
+
+## functions: regexp "expression too large" comes sooner
+
+- What: Rust checks Go's own limits as Go's parser does (runes in the
+  parse tree, and the estimated program size once nodes times repeat
+  counts gets big), and these agree with Go 1.27 exactly on the shapes
+  measured.  But Rust's regexp engine (regex-automata's meta regex)
+  compiles to an NFA over bytes with a 256 MB limit, so some patterns
+  Go accepts are too large in Rust.  The largest N that each accepts
+  for the pattern repeated N times:
+    pattern    Go 1.27    Rust
+    \pL        24528      6194
+    (?i)\pL    24492      6190
+    .          3355443    268435
+    \w         3355443    2796200
+    a|         16777216   7456531
+    a          11184810   8388601
+    é          11184810   4194300
+    𝄞          11184810   2097150
+    a{1000}    3355       3355
+    ab*        1118480    1118480
+    ()         1677720    1677720
+  Go also factors common prefixes out of alternations before measuring
+  them, which Rust doesn't, so a large alternation with common prefixes
+  can be too large in Rust only.
+- Why: a Unicode class is one instruction to Go and hundreds of NFA
+  states (about ten for `.`) to the byte-based NFA; raising the limit
+  to accept all Go does would cost many GB to compile.
+- Where: `crates/superdb-runtime/src/expr/function/goregexp.rs`
+  (`NFA_SIZE_LIMIT`, `Parser::check_size`, `collapse`).
+
+## functions: not yet ported
+
+- What: parse_uri (Go wraps `net/url.Parse`), date strings in layouts
+  `dateparse` accepts beyond those `cast/dateparse.rs` lists, and
+  compare on values of super types are refused as not yet supported.
+- Where: `crates/superdb-runtime/src/expr/function/string.rs`,
+  `expr/cast/dateparse.rs`, `expr/function/math/compare.rs`.
+
+## SUP: deeply nested errors and maps fail to read (Go bug)
+
+- What: Go's SUP reader fails with "short buffer" on `error(...)` (and
+  `map{1:...}`) values nested about 4700 or more deep, under the depth
+  limit; 4600 deep reads.
+  `python3 -c "n=4700; print('error('*n+'1'+')'*n)" > e.sup; super -i sup -s -c 'values kind(this)' e.sup`
+  fails; Rust reads it and prints `"error"`.
+- Why: values within the depth limit must read.
+- Where: Go's `sup` reader; Rust's `crates/superdb/src/sup`.  Found by
+  the function port's deep-value tests
+  (`crates/superdb-runtime/tests/deep_functions.rs`).  Not yet fixed in
+  Go.
 
 ## aggregate: groups of different key types in first-seen order
 

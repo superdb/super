@@ -247,9 +247,12 @@ pub fn encode_int(v: i64) -> Small {
 }
 
 /// Go's `super.DecodeUint`.
+///
+/// As in Go, a body longer than 8 bytes (e.g., of an int128) gives its low
+/// 64 bits: Go's loop shifts the higher bytes out.
 pub fn decode_uint(b: &[u8]) -> u64 {
     let mut v = 0u64;
-    for (i, &c) in b.iter().enumerate() {
+    for (i, &c) in b.iter().take(8).enumerate() {
         v |= u64::from(c) << (8 * i);
     }
     v
@@ -466,6 +469,18 @@ pub fn normalize_set(b: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A body longer than 8 bytes gives its low 64 bits, as in Go, rather
+    /// than overflowing the shift.
+    #[test]
+    fn decode_long_body() {
+        let mut b = vec![0x01, 0, 0, 0, 0, 0, 0, 0x80];
+        assert_eq!(decode_uint(&b), 0x8000_0000_0000_0001);
+        b.extend([0xff; 8]);
+        assert_eq!(decode_uint(&b), 0x8000_0000_0000_0001);
+        assert_eq!(decode_int(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0xff]), 2);
+    }
+
     use super::*;
 
     #[test]
