@@ -50,6 +50,16 @@ pub trait Marshal {
     /// the Go type.  Its types are in `m`'s context.
     fn encode_any(&self, m: &Marshaler) -> Result<Value>;
 
+    /// [`Marshal::encode_any`] and the value's type.  A type whose values
+    /// nest other values implements it from its parts' types, so that
+    /// marshaling a deep value types each part once, as Go's values carry
+    /// their types, rather than once per level above it.
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        let v = self.encode_any(m)?;
+        let t = v.try_typ(&m.sctx)?;
+        Ok((v, t))
+    }
+
     /// The name and package path of the Go type, from which the marshaler
     /// derives a named type if it decorates or binds names (see
     /// [`Marshaler::decorate`]).  It's `None` for a type with no name, an
@@ -173,15 +183,19 @@ impl Marshaler {
     /// Go's `encodeValue`: the value of `v`, with the named type of its Go
     /// type if the marshaler names it.
     pub fn encode_value<T: Marshal + ?Sized>(&self, v: &T) -> Result<Value> {
-        let val = v.encode_any(self)?;
+        Ok(self.encode_value_typed(v)?.0)
+    }
+
+    /// [`Marshaler::encode_value`] and the value's type.
+    pub fn encode_value_typed<T: Marshal + ?Sized>(&self, v: &T) -> Result<(Value, Type)> {
+        let (val, typ) = v.encode_typed(self)?;
         if matches!(val, Value::Named(..)) {
             // We already have a named type.
-            return Ok(val);
+            return Ok((val, typ));
         }
-        let typ = val.try_typ(&self.sctx)?;
         match self.lookup_type_named(T::go_type(), &typ)? {
-            Type::Named(n) => Ok(Value::Named(n, Box::new(val))),
-            _ => Ok(val),
+            Type::Named(n) => Ok((Value::Named(n.clone(), Box::new(val)), Type::Named(n))),
+            _ => Ok((val, typ)),
         }
     }
 
@@ -197,18 +211,32 @@ impl Marshaler {
     /// named `-` (see [`field_name`]).  The values are typically
     /// [`Marshaler::encode_value`]'s.
     pub fn encode_record(&self, fields: Vec<(&str, Value)>) -> Result<Value> {
+        let fields = fields
+            .into_iter()
+            .map(|(n, v)| {
+                let t = v.try_typ(&self.sctx)?;
+                Ok((n, v, t))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self.encode_record_typed(fields)?.0)
+    }
+
+    /// [`Marshaler::encode_record`] of `(name, value, type)` triples, where
+    /// each type is its value's, and the record's type.
+    pub fn encode_record_typed(&self, fields: Vec<(&str, Value, Type)>) -> Result<(Value, Type)> {
         let types = fields
             .iter()
-            .map(|(n, v)| Ok(Field::new(*n, v.try_typ(&self.sctx)?)))
-            .collect::<Result<Vec<_>>>()?;
+            .map(|(n, _, t)| Field::new(*n, t.clone()))
+            .collect();
         // Fail as Go does on duplicate field names.
-        self.sctx.lookup_type_record(types)?;
-        Ok(Value::Record(
+        let typ = self.sctx.lookup_type_record(types)?;
+        let val = Value::Record(
             fields
                 .into_iter()
-                .map(|(n, v)| (n.to_string(), v))
+                .map(|(n, v, _)| (n.to_string(), v))
                 .collect(),
-        ))
+        );
+        Ok((val, typ))
     }
 
     /// Go's `lookupTypeRecord`: the record type of a Go struct from the
@@ -223,28 +251,33 @@ impl Marshaler {
     /// element type is `T`.  If they have different types, the array's
     /// type is the union of them and each element is a union value.
     pub fn encode_array<T: Marshal>(&self, vals: &[T]) -> Result<Value> {
-        let vals = vals
+        Ok(self.encode_array_typed(vals)?.0)
+    }
+
+    /// [`Marshaler::encode_array`] and the array's type.
+    pub fn encode_array_typed<T: Marshal>(&self, vals: &[T]) -> Result<(Value, Type)> {
+        let (vals, types): (Vec<Value>, Vec<Type>) = vals
             .iter()
-            .map(|v| self.encode_value(v))
-            .collect::<Result<Vec<_>>>()?;
-        let types = vals
-            .iter()
-            .map(|v| v.try_typ(&self.sctx))
-            .collect::<Result<Vec<_>>>()?;
+            .map(|v| self.encode_value_typed(v))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .unzip();
         let unique = unique_types(types.clone());
-        match unique.len() {
+        let (elem, vals) = match unique.len() {
             // If the slice was empty, look up the type without a value.
-            0 => Ok(Value::Array(self.lookup_type::<T>()?, vals)),
-            1 => Ok(Value::Array(types[0].clone(), vals)),
+            0 => (self.lookup_type::<T>()?, vals),
+            1 => (types[0].clone(), vals),
             _ => {
                 let union = self.sctx.must_lookup_type_union(&unique);
                 let vals = vals
                     .into_iter()
                     .map(|v| Value::Union(union.clone(), Box::new(v)))
                     .collect();
-                Ok(Value::Array(union, vals))
+                (union, vals)
             }
-        }
+        };
+        let typ = self.sctx.lookup_type_array(&elem);
+        Ok((Value::Array(elem, vals), typ))
     }
 
     /// Go's `encodeMap`: a map of the entries of `entries`, whose Go key
@@ -258,17 +291,27 @@ impl Marshaler {
         K: Marshal + 'a,
         V: Marshal + 'a,
     {
+        Ok(self.encode_map_typed(entries)?.0)
+    }
+
+    /// [`Marshaler::encode_map`] and the map's type.
+    pub fn encode_map_typed<'a, K, V>(
+        &self,
+        entries: impl IntoIterator<Item = (&'a K, &'a V)>,
+    ) -> Result<(Value, Type)>
+    where
+        K: Marshal + 'a,
+        V: Marshal + 'a,
+    {
         let (mut last_key, mut last_val): (Option<Type>, Option<Type>) = (None, None);
         let mut out = Vec::new();
         for (k, v) in entries {
-            let k = self.encode_value(k)?;
-            let kt = k.try_typ(&self.sctx)?;
+            let (k, kt) = self.encode_value_typed(k)?;
             if last_key.as_ref().is_some_and(|t| *t != kt) {
                 return Err(Error::msg("map has mixed key types"));
             }
             last_key = Some(kt);
-            let v = self.encode_value(v)?;
-            let vt = v.try_typ(&self.sctx)?;
+            let (v, vt) = self.encode_value_typed(v)?;
             if last_val.as_ref().is_some_and(|t| *t != vt) {
                 return Err(Error::msg("map has mixed value types"));
             }
@@ -282,11 +325,9 @@ impl Marshaler {
             // The map is empty, so look up its types.
             _ => (self.lookup_type::<K>()?, self.lookup_type::<V>()?),
         };
-        Ok(Value::Map(
-            kt,
-            vt,
-            out.into_iter().map(|(_, k, v)| (k, v)).collect(),
-        ))
+        let typ = self.sctx.lookup_type_map(&kt, &vt);
+        let val = Value::Map(kt, vt, out.into_iter().map(|(_, k, v)| (k, v)).collect());
+        Ok((val, typ))
     }
 
     /// Go's `lookupTypeNamed`: the named type for `typ` with a name derived
@@ -421,9 +462,12 @@ impl<T: Marshal> Marshal for Option<T> {
         m.lookup_type::<T>()
     }
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
+        Ok(self.encode_typed(m)?.0)
+    }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
         match self {
-            None => Ok(Value::Null),
-            Some(v) => m.encode_value(v),
+            None => Ok((Value::Null, Type::NULL)),
+            Some(v) => m.encode_value_typed(v),
         }
     }
 }
@@ -435,6 +479,9 @@ impl<T: Marshal + ?Sized> Marshal for Box<T> {
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_value(&**self)
     }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_value_typed(&**self)
+    }
 }
 
 impl<T: Marshal + ?Sized> Marshal for &T {
@@ -443,6 +490,9 @@ impl<T: Marshal + ?Sized> Marshal for &T {
     }
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_value(&**self)
+    }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_value_typed(&**self)
     }
 }
 
@@ -456,6 +506,9 @@ impl<T: Marshal> Marshal for [T] {
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_array(self)
     }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_array_typed(self)
+    }
 }
 
 impl<T: Marshal> Marshal for Vec<T> {
@@ -465,6 +518,9 @@ impl<T: Marshal> Marshal for Vec<T> {
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_array(self)
     }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_array_typed(self)
+    }
 }
 
 impl<T: Marshal, const N: usize> Marshal for [T; N] {
@@ -473,6 +529,9 @@ impl<T: Marshal, const N: usize> Marshal for [T; N] {
     }
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_array(self)
+    }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_array_typed(self)
     }
 }
 
@@ -486,6 +545,9 @@ impl<K: Marshal, V: Marshal> Marshal for BTreeMap<K, V> {
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_map(self)
     }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_map_typed(self)
+    }
 }
 
 impl<K: Marshal, V: Marshal, S> Marshal for HashMap<K, V, S> {
@@ -495,6 +557,9 @@ impl<K: Marshal, V: Marshal, S> Marshal for HashMap<K, V, S> {
     }
     fn encode_any(&self, m: &Marshaler) -> Result<Value> {
         m.encode_map(self)
+    }
+    fn encode_typed(&self, m: &Marshaler) -> Result<(Value, Type)> {
+        m.encode_map_typed(self)
     }
 }
 

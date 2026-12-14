@@ -217,35 +217,12 @@ pub fn like_to_regexp(pat: &str, escape: char, escape_itself: bool) -> String {
     ret
 }
 
-/// Go's `expr.CompileRegexp`, for its error only.  Go's error is a
-/// `regexp/syntax` error, whose code we approximate from the regex crate's.
+/// Go's `expr.CompileRegexp`, for its error only: Go's `regexp.Compile`
+/// fails only where `syntax.Parse` does, and its error quotes the whole
+/// pattern.
 pub fn compile_regexp(pattern: &str) -> Result<(), String> {
-    match regex::Regex::new(pattern) {
-        Ok(_) => Ok(()),
-        Err(err) => {
-            let msg = err.to_string();
-            let code = if msg.contains("unclosed group") {
-                "missing closing )"
-            } else if msg.contains("unopened group") {
-                "unexpected )"
-            } else if msg.contains("unclosed character class") {
-                "missing closing ]"
-            } else if msg.contains("repetition operator missing expression") {
-                "missing argument to repetition operator"
-            } else if msg.contains("invalid character class range") {
-                "invalid character class range"
-            } else if msg.contains("unrecognized escape") || msg.contains("incomplete escape") {
-                "invalid escape sequence"
-            } else if msg.contains("repetition quantifier") || msg.contains("decimal") {
-                "invalid repeat count"
-            } else if msg.contains("capture group name") {
-                "invalid named capture"
-            } else {
-                "invalid or unsupported Perl syntax"
-            };
-            Err(format!("error parsing regexp: {code}: `{pattern}`"))
-        }
-    }
+    crate::goregexp::check(pattern)
+        .map_err(|code| format!("error parsing regexp: {}: `{pattern}`", code.as_str()))
 }
 
 /// Go's `dateparse.ParseAny`, for the layouts the corpus uses: a date, a

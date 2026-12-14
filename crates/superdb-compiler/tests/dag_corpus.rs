@@ -4,7 +4,7 @@
 //! `data/extra.spq`.
 //!
 //! For each query, `$SUPER compile -dag -dynamic -f bsup` (and with `-O`
-//! for the optimized DAG) must agree with the Rust compiler: the same DAG,
+//! for the optimized DAG and `-P 2` for the parallelized one) must agree with the Rust compiler: the same DAG,
 //! compared as `superdb::Value`s through `superdb_dag::Marshal`, or the
 //! same error message (which includes its position).  `-dynamic` keeps Go
 //! from reading the files a query names to type them, so the comparison
@@ -56,20 +56,26 @@ enum Outcome {
 
 #[test]
 fn dag_matches_go() {
-    run(false);
+    run(false, 0);
 }
 
 #[test]
-#[ignore = "the optimizer isn't ported yet"]
 fn optimized_dag_matches_go() {
-    run(true);
+    run(true, 0);
 }
 
-fn run(optimize: bool) {
-    let name = if optimize {
-        "optimized_dag_matches_go"
-    } else {
-        "dag_matches_go"
+#[test]
+fn parallelized_dag_matches_go() {
+    run(true, 2);
+}
+
+/// Compares the DAGs, optimized if `optimize` and parallelized over
+/// `parallel` paths if it's more than 1.
+fn run(optimize: bool, parallel: usize) {
+    let name = match (optimize, parallel) {
+        (_, 2..) => "parallelized_dag_matches_go",
+        (true, _) => "optimized_dag_matches_go",
+        _ => "dag_matches_go",
     };
     let Some(sup) = std::env::var_os("SUPER") else {
         report!("SKIPPED dag_corpus::{name}: SUPER is not set");
@@ -104,12 +110,19 @@ fn run(optimize: bool) {
     queries.retain(|q| !q.text.starts_with('-'));
     let texts: Vec<&str> = queries.iter().map(|q| q.text.as_str()).collect();
     let sources: Vec<&str> = queries.iter().map(|q| q.source.as_str()).collect();
-    check(&sup, &texts, &sources, name, optimize);
+    check(&sup, &texts, &sources, name, optimize, parallel);
 }
 
 /// Compares the Rust compiler with Go's on each of `texts` and fails if any
 /// differ.
-fn check(sup: &std::ffi::OsStr, texts: &[&str], sources: &[&str], name: &str, optimize: bool) {
+fn check(
+    sup: &std::ffi::OsStr,
+    texts: &[&str],
+    sources: &[&str],
+    name: &str,
+    optimize: bool,
+    parallel: usize,
+) {
     let results = Mutex::new(vec![None; texts.len()]);
     let next = Mutex::new(0);
     let nthreads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
@@ -126,7 +139,7 @@ fn check(sup: &std::ffi::OsStr, texts: &[&str], sources: &[&str], name: &str, op
                             *next - 1
                         };
                         let Some(q) = texts.get(i) else { break };
-                        let r = compare(sup, q, sources[i], optimize);
+                        let r = compare(sup, q, sources[i], optimize, parallel);
                         results.lock().unwrap()[i] = Some(r);
                     }
                 })
@@ -140,10 +153,12 @@ fn check(sup: &std::ffi::OsStr, texts: &[&str], sources: &[&str], name: &str, op
         .flatten()
         .zip(texts)
         .map(|(r, text)| match r {
-            Outcome::SameDag | Outcome::SameError if is_pinned(text) => Outcome::Mismatch(
-                "a pinned query now matches Go (remove its pin)".into(),
-                String::new(),
-            ),
+            Outcome::SameDag | Outcome::SameError if is_pinned(text, optimize, parallel) => {
+                Outcome::Mismatch(
+                    "a pinned query now matches Go (remove its pin)".into(),
+                    String::new(),
+                )
+            }
             r => r,
         })
         .collect();
@@ -213,10 +228,18 @@ fn check(sup: &std::ffi::OsStr, texts: &[&str], sources: &[&str], name: &str, op
     );
 }
 
-fn compare(sup: &std::ffi::OsStr, query: &str, source: &str, optimize: bool) -> Outcome {
+fn compare(
+    sup: &std::ffi::OsStr,
+    query: &str,
+    source: &str,
+    optimize: bool,
+    parallel: usize,
+) -> Outcome {
     let mut cmd = Command::new(sup);
     cmd.args(["compile", "-dag", "-dynamic", "-f", "bsup"]);
-    if optimize {
+    if parallel > 1 {
+        cmd.args(["-P", &parallel.to_string()]);
+    } else if optimize {
         cmd.arg("-O");
     }
     // Run where no file a query names exists.
@@ -225,7 +248,7 @@ fn compare(sup: &std::ffi::OsStr, query: &str, source: &str, optimize: bool) -> 
         .current_dir(std::env::temp_dir())
         .output()
         .expect("running $SUPER");
-    let rust = std::panic::catch_unwind(|| rust_dag(query, optimize))
+    let rust = std::panic::catch_unwind(|| rust_dag(query, optimize, parallel))
         .unwrap_or_else(|e| Err(RustErr::Panic(panic_message(&e))));
     if let Err(RustErr::Panic(msg)) = &rust {
         return Outcome::Mismatch("Rust panics".into(), msg.clone());
@@ -233,23 +256,23 @@ fn compare(sup: &std::ffi::OsStr, query: &str, source: &str, optimize: bool) -> 
     if let Err(RustErr::Compile(msg)) = &rust
         && let Some(line) = msg.lines().find(|l| is_unported(l))
     {
-        return needs_runtime(query, source, msg, line, &out);
+        return needs_runtime(optimize, parallel, query, source, msg, line, &out);
     }
     if !out.status.success() {
         let go_err = String::from_utf8_lossy(&out.stderr).into_owned();
         return match rust {
-            Ok(v) if go_err.starts_with("panic:") => match expected(query) {
+            Ok(v) if go_err.starts_with("panic:") => match expected(query, optimize, parallel) {
                 Some(pin) => pin.check_holds(&v),
                 None => Outcome::Mismatch(
                     "Go panics, Rust accepts".into(),
                     go_err.lines().next().unwrap().to_string(),
                 ),
             },
-            Ok(v) => match expected(query) {
+            Ok(v) => match expected(query, optimize, parallel) {
                 Some(pin) => pin.check_holds(&v),
                 None => Outcome::Mismatch("Go rejects, Rust accepts".into(), go_err),
             },
-            Err(e) if go_err.starts_with("panic:") => match expected(query) {
+            Err(e) if go_err.starts_with("panic:") => match expected(query, optimize, parallel) {
                 Some(pin) => match pin.check_errors(&e.to_string()) {
                     Outcome::Expected(_) => {
                         Outcome::GoPanics(go_err.lines().next().unwrap().to_string())
@@ -265,7 +288,7 @@ fn compare(sup: &std::ffi::OsStr, query: &str, source: &str, optimize: bool) -> 
                 let rust_err = format!("{e}\n");
                 if rust_err == go_err {
                     Outcome::SameError
-                } else if let Some(pin) = expected(query) {
+                } else if let Some(pin) = expected(query, optimize, parallel) {
                     pin.check_errors(&rust_err)
                 } else {
                     Outcome::Mismatch(
@@ -277,13 +300,19 @@ fn compare(sup: &std::ffi::OsStr, query: &str, source: &str, optimize: bool) -> 
         };
     }
     let go_val = match superdb::bsup::Reader::new(&out.stdout[..]).next_value() {
-        Ok(Some(v)) => v,
+        Ok(Some(mut v)) => {
+            sort_projections(&mut v);
+            v
+        }
         _ => return Outcome::Mismatch("harness".into(), "reading Go's BSUP".into()),
     };
     let rust_val = match rust {
-        Ok(v) => v,
+        Ok(mut v) => {
+            sort_projections(&mut v);
+            v
+        }
         Err(e) => {
-            if let Some(pin) = expected(query) {
+            if let Some(pin) = expected(query, optimize, parallel) {
                 return pin.check_errors(&e.to_string());
             }
             let e = e.to_string();
@@ -299,10 +328,12 @@ fn compare(sup: &std::ffi::OsStr, query: &str, source: &str, optimize: bool) -> 
     if let Some(name) = subquery_name(query) {
         return one_line_names(&go_val, &rust_val, name);
     }
-    let (path, g, r) = first_difference(&go_val, &rust_val, String::new());
-    if let Some(pin) = expected(query) {
-        return pin.check_dag(&path, &g, &r);
+    if let Some(pin) = expected(query, optimize, parallel) {
+        let mut diffs = Vec::new();
+        differences(&go_val, &rust_val, String::new(), &mut diffs);
+        return pin.check_dag(&diffs);
     }
+    let (path, g, r) = first_difference(&go_val, &rust_val, String::new());
     Outcome::Mismatch(
         format!("different DAGs at {}", path_category(&path)),
         format!("at {path}:\n  go:   {g}\n  rust: {r}"),
@@ -371,6 +402,8 @@ const NEEDS_RUNTIME_QUERIES: &[&str] = &[
 /// says it needs the runtime: the query must be pinned, and Rust's other
 /// errors must be among Go's, if Go rejects it.
 fn needs_runtime(
+    optimize: bool,
+    parallel: usize,
     query: &str,
     source: &str,
     msg: &str,
@@ -386,7 +419,7 @@ fn needs_runtime(
     if !go.status.success() {
         let go_err = String::from_utf8_lossy(&go.stderr).into_owned();
         if go_err.starts_with("panic:") {
-            match expected(query).map(|pin| pin.check_errors(msg)) {
+            match expected(query, optimize, parallel).map(|pin| pin.check_errors(msg)) {
                 None => {
                     return Outcome::Mismatch(
                         "Go panics on a query DIVERGENCES.md doesn't list".into(),
@@ -446,7 +479,7 @@ impl std::fmt::Display for RustErr {
     }
 }
 
-fn rust_dag(query: &str, optimize: bool) -> Result<Value, RustErr> {
+fn rust_dag(query: &str, optimize: bool, parallel: usize) -> Result<Value, RustErr> {
     let ast = parser::parse_text(query).map_err(|e| RustErr::Compile(e.to_string()))?;
     let env = compiler::Environment {
         dynamic: true,
@@ -455,10 +488,34 @@ fn rust_dag(query: &str, optimize: bool) -> Result<Value, RustErr> {
     let mut main =
         compiler::analyze(&ast, &env, false).map_err(|e| RustErr::Compile(e.to_string()))?;
     if optimize {
-        compiler::optimize(&mut main, &env, 0).map_err(|e| RustErr::Compile(e.to_string()))?;
+        compiler::optimize(&mut main, &env, parallel)
+            .map_err(|e| RustErr::Compile(e.to_string()))?;
     }
     main.to_value()
         .map_err(|e| RustErr::Compile(format!("marshaling the DAG: {e}")))
+}
+
+/// Sorts the projections in `v`, which Go builds from a map and so emits
+/// in random order (the Rust optimizer emits them sorted).
+fn sort_projections(v: &mut Value) {
+    match v {
+        Value::Record(fields) => {
+            for (name, f) in fields.iter_mut() {
+                if let (
+                    "projection" | "type_projection" | "assert_projection",
+                    Value::Array(_, vals),
+                ) = (name.as_str(), &mut *f)
+                {
+                    vals.sort_by_cached_key(|v| v.to_string());
+                } else {
+                    sort_projections(f);
+                }
+            }
+        }
+        Value::Array(_, vals) | Value::Set(_, vals) => vals.iter_mut().for_each(sort_projections),
+        Value::Union(_, x) => sort_projections(x),
+        _ => {}
+    }
 }
 
 fn panic_message(e: &Box<dyn std::any::Any + Send>) -> String {
@@ -770,6 +827,105 @@ const EXPECTED: &[Pin] = &[
     },
 ];
 
+/// Pins for the parallelized DAG that differ from those in
+/// [`EXPECTED_OPTIMIZED`]: the same Go bugs, seen in a parallel path.
+const EXPECTED_PARALLELIZED: &[Pin] = &[Pin {
+    query: "from 'x.json' | sort a | tail 2000000",
+    why: "optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)",
+    rust: Rust::Dags(&[
+        (".body[1].paths[0][0].exprs[0].order", "\"desc\"", "\"asc\""),
+        (".body[1].paths[1][0].exprs[0].order", "\"desc\"", "\"asc\""),
+        (".body[2].exprs[0].order", "\"desc\"", "\"asc\""),
+    ]),
+}];
+
+/// Pins for the optimized DAG that differ from those in [`EXPECTED`]: the
+/// same Go bugs, seen after the optimizer has moved things around.
+const EXPECTED_OPTIMIZED: &[Pin] = &[
+    Pin {
+        query: "select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)",
+        why: "semantic: comparing expressions panics on some operators",
+        rust: Rust::Sup("name:\"x\",value:{kind:\"ThisExpr\",chain:[{ID:\"k0\""),
+    },
+    Pin {
+        query: "select (values 1 | pass) as x from (values {a:1}) group by (values 1 | pass)",
+        why: "semantic: comparing expressions panics on some operators",
+        rust: Rust::Sup("name:\"x\",value:{kind:\"ThisExpr\",chain:[{ID:\"k0\""),
+    },
+    Pin {
+        query: "select map{1:2} as x from (values {a:1}) group by map{1:2,3:4}",
+        why: "semantic: comparing map expressions ignores their lengths",
+        rust: Rust::Dag(
+            ".body[3].exprs[0].elems[0].value.kind",
+            "ThisExpr",
+            "MapExpr",
+        ),
+    },
+    Pin {
+        query: "values {a:1} | values this[is_error(this) ? 'a' : 'b']",
+        why: "semantic: an expression on each value that refers to `this` is folded (Go bug)",
+        rust: Rust::Dags(&[
+            (".body[1].exprs[0].kind", "PrimitiveExpr", "RecordExpr"),
+            (".body[2].kind", "OutputOp", "ValuesOp"),
+            (".body.len", "3", "4"),
+        ]),
+    },
+    Pin {
+        query: "from 'x.json' | sort a | tail 2000000",
+        why: "optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)",
+        rust: Rust::Dag(".body[1].exprs[0].order", "\"desc\"", "\"asc\""),
+    },
+    Pin {
+        query: "values 1 | sort this | tail 2000000",
+        why: "optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)",
+        rust: Rust::Dag(".body[2].exprs[0].order", "\"desc\"", "\"asc\""),
+    },
+    Pin {
+        query: "values 1 | fork (values 2) (values 3) | sort this | head 1 | values 5",
+        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
+        rust: Rust::Dags(&[
+            (".body[5].kind", "OutputOp", "ValuesOp"),
+            (".body.len", "6", "7"),
+        ]),
+    },
+    Pin {
+        query: "values 1 | fork (values 2) (values 3) | sort this | head 1",
+        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
+        rust: Rust::Dag(".body.len", "5", "6"),
+    },
+    Pin {
+        query: "values 1 | fork (values 2) (values 3) | sort this | tail 1",
+        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
+        rust: Rust::Dag(".body.len", "5", "6"),
+    },
+    Pin {
+        query: "fork ( values 1 | fork (values 2) (values 3) | sort this | head 1 ) (values 4)",
+        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
+        rust: Rust::Dag(".body[1].paths[0].len", "4", "5"),
+    },
+    Pin {
+        query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y",
+        why: "optimizer: a filter on a join input of one operator panics (Go bug)",
+        rust: Rust::Sup(
+            "tuple:false},{kind:\"FilterOp\",expr:{kind:\"BinaryExpr\",op:\"==\",lhs:{kind:\"ThisExpr\",chain:[{ID:\"left\"",
+        ),
+    },
+    Pin {
+        query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where right.x==right.y",
+        why: "optimizer: a filter on a join input of one operator panics (Go bug)",
+        rust: Rust::Sup(
+            "tuple:false},{kind:\"FilterOp\",expr:{kind:\"BinaryExpr\",op:\"==\",lhs:{kind:\"ThisExpr\",chain:[{ID:\"right\"",
+        ),
+    },
+    Pin {
+        query: "from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where this==this",
+        why: "optimizer: a filter on `this` after a join panics (Go bug)",
+        rust: Rust::Sup(
+            "tuple:false},{kind:\"FilterOp\",expr:{kind:\"BinaryExpr\",op:\"==\",lhs:{kind:\"ThisExpr\",chain:[]::",
+        ),
+    },
+];
+
 /// The queries with a column name derived from a subquery, which Rust
 /// writes on one line where Go writes it on several (port/DIVERGENCES.md,
 /// "column names derived from subqueries are on one line"), and that name.
@@ -901,17 +1057,28 @@ fn holds_string(v: &Value, s: &str) -> bool {
 fn pinned_queries() -> impl Iterator<Item = &'static str> {
     EXPECTED
         .iter()
+        .chain(EXPECTED_OPTIMIZED)
+        .chain(EXPECTED_PARALLELIZED)
         .map(|p| p.query)
         .chain(NEEDS_RUNTIME_QUERIES.iter().copied())
         .chain(SUBQUERY_NAMES.iter().map(|(q, _)| *q))
 }
 
-fn is_pinned(query: &str) -> bool {
-    pinned_queries().any(|q| q == query)
+/// Whether `query` is pinned for the DAG compared: an optimized-only pin
+/// doesn't apply to the unoptimized DAG.
+fn is_pinned(query: &str, optimize: bool, parallel: usize) -> bool {
+    expected(query, optimize, parallel).is_some()
+        || NEEDS_RUNTIME_QUERIES.contains(&query)
+        || SUBQUERY_NAMES.iter().any(|(q, _)| *q == query)
 }
 
-fn expected(query: &str) -> Option<&'static Pin> {
-    EXPECTED.iter().find(|p| p.query == query)
+/// The pin for `query`: in [`EXPECTED_PARALLELIZED`] for the
+/// parallelized DAG or in [`EXPECTED_OPTIMIZED`] for the optimized (or
+/// parallelized) DAG, if it's there, and otherwise in [`EXPECTED`].
+fn expected(query: &str, optimize: bool, parallel: usize) -> Option<&'static Pin> {
+    let par = EXPECTED_PARALLELIZED.iter().filter(|_| parallel > 1);
+    let opt = EXPECTED_OPTIMIZED.iter().filter(|_| optimize);
+    par.chain(opt).chain(EXPECTED).find(|p| p.query == query)
 }
 
 /// A query whose result differs from Go's because of a Go bug that
@@ -928,9 +1095,12 @@ enum Rust {
     /// It rejects it with these errors: the first line of each, joined by
     /// newlines.
     Errors(&'static str),
-    /// It makes a DAG that differs from Go's first at a path, where Go has
+    /// It makes a DAG that differs from Go's only at a path, where Go has
     /// one value and Rust another.
     Dag(&'static str, &'static str, &'static str),
+    /// It makes a DAG that differs from Go's only at these paths (see
+    /// [`differences`]).
+    Dags(&'static [(&'static str, &'static str, &'static str)]),
     /// Go panics or rejects it, and Rust makes a DAG whose SUP text
     /// holds this string.
     Sup(&'static str),
@@ -952,11 +1122,27 @@ impl Pin {
         }
     }
 
-    fn check_dag(&self, path: &str, go: &str, rust: &str) -> Outcome {
-        match self.rust {
-            Rust::Dag(p, g, r) if p == path && g == go && r == rust => Outcome::Expected(self.why),
-            _ => self.mismatch(format!("Rust::Dag({path:?}, {go:?}, {rust:?})")),
+    /// Checks that `diffs`, all of the differences between Go's DAG and
+    /// Rust's, are the pinned ones.
+    fn check_dag(&self, diffs: &[(String, String, String)]) -> Outcome {
+        let pinned: &[(&str, &str, &str)] = match &self.rust {
+            Rust::Dag(p, g, r) => &[(*p, *g, *r)],
+            Rust::Dags(d) => d,
+            _ => &[],
+        };
+        let same = pinned.len() == diffs.len()
+            && pinned
+                .iter()
+                .zip(diffs)
+                .all(|(p, d)| p.0 == d.0 && p.1 == d.1 && p.2 == d.2);
+        if same {
+            return Outcome::Expected(self.why);
         }
+        let got = match diffs {
+            [(p, g, r)] => format!("Rust::Dag({p:?}, {g:?}, {r:?})"),
+            _ => format!("Rust::Dags(&{diffs:?})"),
+        };
+        self.mismatch(got)
     }
 
     fn check_holds(&self, dag: &Value) -> Outcome {
@@ -995,6 +1181,44 @@ fn same_values(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
+}
+
+/// Appends every difference between `a` and `b` to `out`, as
+/// [`first_difference`] finds the first: the paths where they differ, with
+/// a value from each.  Where arrays differ in length, it lists their
+/// elements' differences up to the shorter length, then the lengths.
+fn differences(a: &Value, b: &Value, path: String, out: &mut Vec<(String, String, String)>) {
+    match (a, b) {
+        (Value::Record(fa), Value::Record(fb))
+            if fa.len() == fb.len() && fa.iter().zip(fb).all(|(x, y)| x.0 == y.0) =>
+        {
+            for ((name, x), (_, y)) in fa.iter().zip(fb) {
+                if !same_values(x, y) {
+                    differences(x, y, format!("{path}.{name}"), out);
+                }
+            }
+            return;
+        }
+        (Value::Array(_, xa), Value::Array(_, xb)) => {
+            for (i, (x, y)) in xa.iter().zip(xb).enumerate() {
+                if !same_values(x, y) {
+                    differences(x, y, format!("{path}[{i}]"), out);
+                }
+            }
+            if xa.len() != xb.len() {
+                out.push((
+                    format!("{path}.len"),
+                    xa.len().to_string(),
+                    xb.len().to_string(),
+                ));
+            }
+            return;
+        }
+        (Value::Union(_, x), Value::Union(_, y)) => return differences(x, y, path, out),
+        _ => {}
+    }
+    let (p, x, y) = first_difference(a, b, path);
+    out.push((p, x, y));
 }
 
 /// Returns the path to the first place where `a` and `b` differ and the

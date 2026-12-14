@@ -7,6 +7,7 @@
 
 pub mod ast;
 pub mod compiler;
+pub mod goregexp;
 pub mod optimizer;
 pub mod parser;
 pub mod semantic;

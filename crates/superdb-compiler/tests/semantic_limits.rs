@@ -1,11 +1,14 @@
 //! The semantic pass on the deepest queries the parser accepts: it must
 //! not overflow the stack on a thread with a 2 MB stack, and the DAG it
-//! returns must clone, compare and drop there too, and marshal.  (Marshaling
-//! is tested less deep: the marshaled DAG's type nests as deep as the DAG,
-//! so typing it takes time quadratic in the depth.)
+//! returns must clone, compare, marshal and drop there too.
+
+mod cputime;
+mod depth;
 
 use std::sync::mpsc;
 use std::time::Duration;
+
+use cputime::thread_cpu_time;
 
 use superdb_compiler::{compiler, parser};
 
@@ -49,6 +52,8 @@ fn shape_parts(shape: &str) -> (&'static str, &'static str, &'static str) {
         "conds" => ("b ? x : (", "x", ")"),
         "subqueries" => ("(values ", "x", ")"),
         "fstrings" => ("f\"{", "x", "}\""),
+        // Not in SHAPES: quadratic (see deepest_lambdas_compile_on_a_tiny_stack).
+        "lambdas" => ("map([1], lambda y:", "y", ")"),
         _ => panic!("unknown shape {shape}"),
     }
 }
@@ -112,41 +117,89 @@ fn compile_on_stack(text: String, marshal: bool, size: usize) -> bool {
         .expect("compiling took too long")
 }
 
+/// The shapes whose semantic pass takes time quadratic in their depth, in
+/// Go as in Rust: each level of an SQL subquery or a join looks names up
+/// through the scopes of the levels around it.
+const QUADRATIC: &[&str] = &[
+    "sql subqueries",
+    "exists",
+    "in subqueries",
+    "correlated subqueries",
+    "joins",
+    "cross joins",
+    "comma joins",
+    "using joins",
+];
+
 #[test]
 fn deepest_queries_compile_on_a_small_stack() {
-    for shape in SHAPES {
-        // The deepest nesting the parser accepts for the shape, within a
-        // factor of two.
-        let mut n = parser::MAX_DEPTH;
-        while !compile_on_small_stack(nested(shape, n), false) {
-            n /= 2;
-            assert!(n > 0, "{shape}: no depth parses");
-        }
+    for shape in SHAPES.iter().filter(|s| !QUADRATIC.contains(s)) {
+        // The deepest nesting the parser accepts for the shape: dropping
+        // a scope chain (lambdas) recursively overflows only near it.
+        let n = depth::deepest(|n| nested(shape, n));
         assert!(n >= parser::MAX_DEPTH / 8, "{shape}: only {n} levels parse");
+        assert!(compile_on_small_stack(nested(shape, n), true));
     }
 }
 
-/// A chain of joins nests its scopes and forks two levels a join, which a
-/// release build's small frames recurse through on 2 MB, so they're
-/// compiled on a stack small enough to overflow in either build.
+/// The quadratic shapes are too slow to compile at the deepest nesting, so
+/// they're compiled less deep on a stack just bigger than the semantic
+/// pass's red zone, which they overflow without its stack growth.  (A
+/// chain of joins nests its scopes and forks two levels a join.)
 #[test]
-fn join_chains_compile_on_a_tiny_stack() {
-    for shape in ["joins", "cross joins", "comma joins", "using joins"] {
-        let mut n = parser::MAX_DEPTH;
-        while !compile_on_stack(nested(shape, n), false, 256 << 10) {
-            n /= 2;
-            assert!(n > 0, "{shape}: no depth parses");
-        }
-        assert!(n >= parser::MAX_DEPTH / 2, "{shape}: only {n} levels parse");
-    }
-}
-
-#[test]
-fn deep_dags_marshal_on_a_small_stack() {
-    for shape in SHAPES {
+fn quadratic_queries_compile_on_a_tiny_stack() {
+    for shape in QUADRATIC {
         assert!(
-            compile_on_small_stack(nested(shape, 1000), true),
+            compile_on_stack(nested(shape, 400), true, 256 << 10),
             "{shape}: doesn't parse"
         );
+    }
+}
+
+/// Each lambda nests a scope in the one around it.  Looking names up
+/// through them makes the semantic pass quadratic in their depth (in Go
+/// too), so they're tested apart, at the deepest nesting the parser
+/// accepts on a stack just bigger than the semantic pass's red zone,
+/// where dropping the chain of scopes recursively would overflow.
+#[test]
+fn deepest_lambdas_compile_on_a_tiny_stack() {
+    let n = depth::deepest(|n| nested("lambdas", n));
+    assert!(n >= parser::MAX_DEPTH / 2, "lambdas: only {n} levels parse");
+    assert!(compile_on_stack(nested("lambdas", n), true, 256 << 10));
+}
+
+/// The best of three CPU times to marshal the DAG of `shape` nested `n` times.
+fn marshal_time(shape: &str, n: usize) -> Duration {
+    let ast = parser::parse_text(&nested(shape, n)).unwrap();
+    let env = compiler::Environment {
+        dynamic: true,
+        ..Default::default()
+    };
+    let main = compiler::analyze(&ast, &env, false).unwrap();
+    (0..3)
+        .map(|_| {
+            let t = thread_cpu_time();
+            main.to_value().unwrap();
+            thread_cpu_time() - t
+        })
+        .min()
+        .unwrap()
+}
+
+/// Marshaling a DAG eight times as deep takes about eight times as long,
+/// not 64: each level's type is computed once, not once per level above
+/// it.
+#[test]
+fn marshal_time_is_linear() {
+    for shape in ["not", "arrays", "subqueries"] {
+        // A loaded machine can slow either measurement, so a shape fails
+        // only if three tries in a row look quadratic.
+        let mut tries = Vec::new();
+        let linear = (0..3).any(|_| {
+            let (small, big) = (marshal_time(shape, 250), marshal_time(shape, 2000));
+            tries.push((small, big));
+            big < small * 24 + Duration::from_millis(20)
+        });
+        assert!(linear, "{shape}: 250 and 2000 levels take {tries:?}");
     }
 }

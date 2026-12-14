@@ -1,0 +1,230 @@
+//! The optimizer on the deepest and longest queries the parser accepts:
+//! it must not overflow the stack on a thread with a 2 MB stack, and its
+//! time must grow no faster than the query (see semantic_limits.rs for
+//! the semantic pass alone).
+
+mod cputime;
+mod depth;
+
+use std::sync::mpsc;
+use std::time::Duration;
+
+use cputime::thread_cpu_time;
+
+use superdb_compiler::{compiler, parser};
+
+/// A query nesting `shape` `n` times.  The innermost text refers to the
+/// input, so constant evaluation doesn't fold it.
+fn nested(shape: &str, n: usize) -> String {
+    const PIPE: &str = "from 'x.json' | values ";
+    const SCAN: &str = "from 'x.json' | where ";
+    let (prefix, open, mid, close, suffix) = match shape {
+        "sql subqueries" => ("select ", "(select ", "1", ")", ""),
+        "joins" => (
+            "select * from (values {a:1}) as t0 ",
+            "join (values {a:1}) as t on true ",
+            "",
+            "",
+            "",
+        ),
+        "file joins" => (
+            "from 'a.json' ",
+            "| join (from 'b.json') on left.x=right.y | values {x:left.x} ",
+            "",
+            "",
+            "| where x==1",
+        ),
+        "pipeline" => ("from 'x.json' ", "| where a==1 ", "", "", "| values b"),
+        "values pipeline" => ("from 'x.json' ", "| values {a:a.b,b:a} ", "", "", ""),
+        "sorts" => ("from 'x.json' ", "| sort a | head 1 ", "", "", ""),
+        "forks" => (
+            "from 'x.json' | ",
+            "fork (",
+            "where a==1",
+            ") (where b==2)",
+            "",
+        ),
+        "subquery pipes" => ("values ", "(values 1 | values ", "this", ")", ""),
+        "scan ands" => (SCAN, "", "a==1", " and b.c>2", ""),
+        "scan ors" => (SCAN, "", "a==1", " or a<2", ""),
+        "scan parens" => (SCAN, "(", "a like 'x%'", ")", ""),
+        "scan nots" => (SCAN, "!", "a==1", "", ""),
+        "scan derefs" => (SCAN, "", "a", ".r", "==1"),
+        "scan records" => ("from 'x.json' | values ", "{a:", "a", "}", ""),
+        "scan calls" => (SCAN, "upper(", "s", ")=='A'", ""),
+        _ => {
+            let (open, mid, close) = shape_parts(shape);
+            (PIPE, open, mid, close, "")
+        }
+    };
+    format!("{prefix}{}{mid}{}{suffix}", open.repeat(n), close.repeat(n))
+}
+
+/// The parts of a pipe query nesting `shape`: the opening text of each
+/// level, the innermost text and the closing text of each level.
+fn shape_parts(shape: &str) -> (&'static str, &'static str, &'static str) {
+    match shape {
+        "arrays" => ("[", "x", "]"),
+        "records" => ("{a:", "x", "}"),
+        "spreads" => ("{...", "r", "}"),
+        "calls" => ("upper(", "s", ")"),
+        "not" => ("!", "b", ""),
+        "derefs" => ("", "r", ".r"),
+        "sums" => ("", "x", "+x"),
+        "ors" => ("", "b", " or b"),
+        "conds" => ("b ? x : (", "x", ")"),
+        "subqueries" => ("(values ", "x", ")"),
+        "lambdas" => ("map([1], lambda y:", "y", ")"),
+        _ => panic!("unknown shape {shape}"),
+    }
+}
+
+const SHAPES: &[&str] = &[
+    "arrays",
+    "records",
+    "spreads",
+    "calls",
+    "not",
+    "derefs",
+    "sums",
+    "ors",
+    "conds",
+    "subqueries",
+    "lambdas",
+    "sql subqueries",
+    "joins",
+    "file joins",
+    "pipeline",
+    "values pipeline",
+    "sorts",
+    "forks",
+    "subquery pipes",
+    "scan ands",
+    "scan ors",
+    "scan parens",
+    "scan nots",
+    "scan derefs",
+    "scan records",
+    "scan calls",
+];
+
+/// The shapes whose optimization takes time quadratic in their depth, in
+/// Go as in Rust: the dead-field pass runs once per level of nested SQL
+/// subqueries, the demand for a chain of joins nests a level per join
+/// and merging a chain of values operators composes their expressions.
+const QUADRATIC: &[&str] = &["sql subqueries", "joins", "file joins", "values pipeline"];
+
+/// Compiles and optimizes `text` on a thread with a 2 MB stack, with
+/// `parallel` paths if it's more than 1, and drops the DAG there.
+/// Returns the CPU time optimizing took, or None if `text` doesn't parse or
+/// analyze.
+fn optimize_on_small_stack(text: String, parallel: usize) -> Option<Duration> {
+    optimize_on_stack(text, parallel, 2 << 20)
+}
+
+/// optimize_on_small_stack on a stack of `size` bytes.
+fn optimize_on_stack(text: String, parallel: usize, size: usize) -> Option<Duration> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(size)
+        .spawn(move || {
+            let Ok(ast) = parser::parse_text(&text) else {
+                tx.send(None).unwrap();
+                return;
+            };
+            let env = compiler::Environment {
+                dynamic: true,
+                ..Default::default()
+            };
+            let Ok(mut main) = compiler::analyze(&ast, &env, false) else {
+                tx.send(None).unwrap();
+                return;
+            };
+            let start = thread_cpu_time();
+            // An error is fine: no panic and no overflow is the test.
+            let _ = compiler::optimize(&mut main, &env, parallel);
+            let elapsed = thread_cpu_time() - start;
+            drop(main);
+            tx.send(Some(elapsed)).unwrap();
+        })
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(300))
+        .expect("optimizing took too long")
+}
+
+#[test]
+fn deepest_queries_optimize_on_a_small_stack() {
+    for shape in SHAPES.iter().filter(|s| !QUADRATIC.contains(s)) {
+        // The deepest nesting the parser accepts for the shape.
+        let n = depth::deepest(|n| nested(shape, n));
+        assert!(
+            n >= parser::MAX_DEPTH / 16,
+            "{shape}: only {n} levels parse"
+        );
+        assert!(
+            optimize_on_small_stack(nested(shape, n), 1).is_some(),
+            "{shape}: {n} levels don't analyze"
+        );
+    }
+}
+
+/// The quadratic shapes are too slow to optimize at the deepest nesting,
+/// so they're optimized less deep on a stack small enough to overflow
+/// without the optimizer's stack growth.
+#[test]
+fn quadratic_queries_optimize_on_a_tiny_stack() {
+    for shape in QUADRATIC {
+        assert!(
+            optimize_on_stack(nested(shape, 500), 1, 128 << 10).is_some(),
+            "{shape}: doesn't analyze"
+        );
+    }
+}
+
+#[test]
+fn deep_queries_parallelize_on_a_small_stack() {
+    for shape in [
+        "pipeline",
+        "values pipeline",
+        "sorts",
+        "forks",
+        "file joins",
+    ] {
+        assert!(
+            optimize_on_small_stack(nested(shape, 1000), 4).is_some(),
+            "{shape}: doesn't analyze"
+        );
+    }
+}
+
+/// Optimizing a query eight times as deep takes about eight times as long,
+/// not 64, except for the shapes that are quadratic in Go too.
+#[test]
+fn optimizer_time_is_linear() {
+    let best = |shape: &str, n| {
+        (0..3)
+            .map(|_| optimize_on_small_stack(nested(shape, n), 1))
+            .min()
+            .flatten()
+    };
+    for shape in SHAPES.iter().filter(|s| !QUADRATIC.contains(s)) {
+        // As deep as the shape analyzes (a pipeline isn't limited by the
+        // parser's nesting limit), so that a quadratic term shows over the
+        // fixed costs.  A linear shape takes at most about 12x the time for
+        // 8x the depth (memory grows faster than the caches).
+        let large = [16000, 8000, 4000]
+            .into_iter()
+            .find(|&n| best(shape, n).is_some())
+            .unwrap_or_else(|| panic!("{shape}: doesn't analyze"));
+        let small = large / 8;
+        // A loaded machine can slow either measurement, so a shape fails
+        // only if three tries in a row look quadratic.
+        let mut tries = Vec::new();
+        let linear = (0..3).any(|_| {
+            let (s, l) = (best(shape, small).unwrap(), best(shape, large).unwrap());
+            tries.push((s, l));
+            l <= s * 16 + Duration::from_millis(1)
+        });
+        assert!(linear, "{shape}: {small} and {large} levels take {tries:?}");
+    }
+}

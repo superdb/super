@@ -99,19 +99,21 @@ fn fuse_input_main(main: &mut dag::Main) {
 
 /// Go's `fuseInput` applied by `dag.WalkT` to every seq in the DAG.
 fn fuse_input_seq(seq: &mut dag::Seq) {
-    let mut i = 0;
-    while i < seq.len() {
-        fuse_input_op(&mut seq[i]);
-        if matches!(
-            seq[i],
+    // Rebuild the seq in one pass (inserting into it is quadratic in a
+    // long seq).
+    for mut op in std::mem::take(seq) {
+        fuse_input_op(&mut op);
+        let scan = matches!(
+            op,
             dag::Op::FileScan(_)
                 | dag::Op::HTTPScan(_)
                 | dag::Op::TableScan(_)
                 | dag::Op::RobotScan(_)
-        ) {
-            seq.insert(i + 1, dag::FuseOp { complete: true }.into());
+        );
+        seq.push(op);
+        if scan {
+            seq.push(dag::FuseOp { complete: true }.into());
         }
-        i += 1;
     }
 }
 

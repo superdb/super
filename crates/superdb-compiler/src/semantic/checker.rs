@@ -1409,6 +1409,8 @@ impl Translator {
 
     fn ck_strip_super(&mut self, typ: &Type) -> Type {
         super::grow(|| match typ {
+            // Go's badType is a null type, which formats as null.
+            _ if super::is_bad_type(typ) => Type::NULL,
             Type::Super(s) => {
                 if *s.wrapped() == Type::ALL {
                     return typ.clone();

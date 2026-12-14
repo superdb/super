@@ -36,11 +36,12 @@ pub fn analyze(ast: &AST, env: &Environment, ext_input: bool) -> Result<dag::Mai
     semantic::analyze(ast, env, ext_input)
 }
 
-/// Go's `compiler.Optimize`.  Parallelizing (`parallel > 1`) isn't ported.
+/// Go's `compiler.Optimize`.
 pub fn optimize(main: &mut dag::Main, env: &Environment, parallel: usize) -> Result<(), String> {
-    optimizer::Optimizer::new(env).optimize(main)?;
+    let mut o = optimizer::Optimizer::new(env);
+    o.optimize(main)?;
     if parallel > 1 {
-        return Err("parallelizing isn't ported".into());
+        o.parallelize(main, parallel)?;
     }
     Ok(())
 }
