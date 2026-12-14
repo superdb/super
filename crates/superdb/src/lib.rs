@@ -58,6 +58,7 @@ pub mod de;
 mod error;
 mod fuser;
 pub mod marshal;
+mod nfc;
 pub mod schema;
 pub mod ser;
 mod stack;
@@ -72,6 +73,7 @@ pub use context::{check_decimal, has_any, Context, NamedPatch, TypeCache, MAX_DE
 pub use error::{Error, Result};
 pub use fuser::Fuser;
 pub use marshal::{marshal, Marshal, Marshaler};
+pub use nfc::nfc;
 pub use schema::type_of;
 pub use ser::{Duration, Timestamp};
 pub use typedefs::{

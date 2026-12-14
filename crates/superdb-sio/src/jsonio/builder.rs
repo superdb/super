@@ -22,7 +22,6 @@
 use std::collections::HashSet;
 
 use superdb::{Context, Type, Value};
-use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 use super::mappaths::{MapPaths, PathNode, Stats};
 use super::{Error, go_quote};
@@ -145,9 +144,9 @@ impl Visitor for Builder<'_> {
     fn on_string(&mut self, v: &[u8]) -> Result<(), Error> {
         // Go's jsonvec.String.OnString puts strings (but not keys) in NFC.
         let s = to_string(v);
-        let s = match is_nfc_quick(s.chars()) {
-            IsNormalized::Yes => s,
-            _ => s.nfc().collect(),
+        let s = match superdb::nfc(&s) {
+            std::borrow::Cow::Borrowed(_) => s,
+            std::borrow::Cow::Owned(n) => n,
         };
         self.attach(Value::String(s));
         Ok(())

@@ -42,8 +42,30 @@ const THREADS: usize = 6;
 /// reads, after the line-oriented SUP of `-s`.
 const PRETTY: [usize; 2] = [4, 1];
 
-/// How long a Go run may take before it's killed and counted as hung.
+/// How long a Go run may take before it's killed and retried.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a Go run on an input Go is known to hang on may take.
+const KNOWN_HANG_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a Go run that exceeded [`TIMEOUT`] may take when it's run
+/// again before it's counted as hung.  Runs take well under a second, but
+/// `cargo test` runs other tests alongside this one's parallel runs, and a
+/// loaded machine can stretch a run past [`TIMEOUT`].
+const RETRY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The total time all retries may take, so that several real hangs don't
+/// each add [`RETRY_TIMEOUT`]: once it's spent, a run that exceeds
+/// [`TIMEOUT`] counts as hung.
+const RETRY_BUDGET: Duration = Duration::from_secs(300);
+
+/// Held for reading by each run and for writing by a retry, so a retry
+/// runs with none of this test's other Go runs (other tests' processes
+/// still run).
+static GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// What's left of [`RETRY_BUDGET`].
+static BUDGET: Mutex<Duration> = Mutex::new(RETRY_BUDGET);
 
 /// Cases where Go is wrong, by the name of the case in
 /// `tests/data/sup-cases.txt` and the DIVERGENCES.md entry that explains
@@ -209,8 +231,32 @@ struct Output {
     hung: bool,
 }
 
-/// Runs `sup` with `args` on `stdin`, killing it after [`TIMEOUT`].
+/// Runs `sup` with `args` on `stdin`, killing it after [`TIMEOUT`] and
+/// then, while [`RETRY_BUDGET`] lasts, running it again with none of this
+/// test's other runs (see [`GATE`]), killing it after [`RETRY_TIMEOUT`] or
+/// when the budget runs out.
 fn run(sup: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    let out = {
+        let _run = GATE.read().unwrap_or_else(|e| e.into_inner());
+        run_for(sup, args, stdin, TIMEOUT)
+    };
+    if !out.hung {
+        return out;
+    }
+    let _alone = GATE.write().unwrap_or_else(|e| e.into_inner());
+    let mut budget = BUDGET.lock().unwrap_or_else(|e| e.into_inner());
+    let timeout = RETRY_TIMEOUT.min(*budget);
+    if timeout.is_zero() {
+        return out;
+    }
+    let start = Instant::now();
+    let out = run_for(sup, args, stdin, timeout);
+    *budget = budget.saturating_sub(start.elapsed());
+    out
+}
+
+/// Runs `sup` with `args` on `stdin`, killing it after `timeout`.
+fn run_for(sup: &Path, args: &[&str], stdin: &[u8], timeout: Duration) -> Output {
     let mut child = Command::new(sup)
         .args(args)
         .stdin(Stdio::piped())
@@ -241,7 +287,7 @@ fn run(sup: &Path, args: &[&str], stdin: &[u8]) -> Output {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        if start.elapsed() > TIMEOUT {
+        if start.elapsed() > timeout {
             let _ = child.kill();
             hung = true;
             break child.wait().unwrap();
@@ -616,8 +662,23 @@ enum Outcome {
     Mismatch(String),
 }
 
+/// Whether Go is known to hang on the input named `name`.
+fn known_hang(name: &str) -> bool {
+    EXPECTED
+        .iter()
+        .any(|(n, why)| *n == name && why.ends_with(" hangs"))
+}
+
 fn compare(env: &Env, input: &Input) -> Outcome {
-    let text = run(&env.sup, &["-i", "sup", "-s", "-"], &input.data);
+    let args = ["-i", "sup", "-s", "-"];
+    let text = if known_hang(&input.name) {
+        // Not retried, which would hold off every other run, and given
+        // less time: Go's runs take well under a second, so this still
+        // sees a fix.
+        run_for(&env.sup, &args, &input.data, KNOWN_HANG_TIMEOUT)
+    } else {
+        run(&env.sup, &args, &input.data)
+    };
     // Go's anyio, not its SUP reader, skips a byte order mark.
     let data = input
         .data

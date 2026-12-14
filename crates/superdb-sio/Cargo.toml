@@ -10,8 +10,6 @@ publish = false
 [dependencies]
 stacker = "0.1"
 superdb = { path = "../superdb" }
-# Go's reader puts string values in NFC (golang.org/x/text/unicode/norm).
-unicode-normalization = "0.1"
 
 [dev-dependencies]
 # For the interop test's ztest extraction (tests/interop.rs).

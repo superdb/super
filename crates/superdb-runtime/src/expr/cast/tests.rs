@@ -1,0 +1,583 @@
+//! Tests of casting vectors, including a port of Go's `complex_test.go`.
+
+use std::sync::Arc;
+
+use superdb::Type;
+use superdb::sup::{format_value, parse_type, parse_value};
+use superdb_vector::{
+    APPLY_RIP_UNIONS, Any, Const, Dict, DynamicValueBuilder, Kind, Record, Union,
+    new_value_builder, pick, to_value, types::encode_value,
+};
+
+use super::{cast, has_ref, to};
+use crate::context::Context;
+use crate::expr::apply_all;
+use crate::expr::literalcast::cast_to_named;
+
+fn rctx() -> Arc<Context> {
+    Context::new(superdb::Context::new())
+}
+
+/// Go's `singleton`: a vector of `val`.
+fn singleton(rctx: &Context, s: &str) -> Any {
+    let sctx = &rctx.sctx;
+    let val = parse_value(sctx, s).unwrap();
+    let mut b = new_value_builder(&val.typ(sctx));
+    b.write(&encode_value(&val));
+    b.build(sctx)
+}
+
+/// Go's `castVec`.
+fn cast_vec(rctx: &Context, vec: &Any, typ: &Type) -> Any {
+    apply_all(
+        APPLY_RIP_UNIONS,
+        |vecs| {
+            if vecs[0].kind() == Kind::Error {
+                return vecs[0].clone();
+            }
+            cast(rctx, &vecs[0], typ)
+        },
+        vec![vec.clone()],
+    )
+}
+
+fn format_at(vec: &Any, slot: u32) -> String {
+    format_value(&to_value(vec, slot).unwrap())
+}
+
+fn format_all(vec: &Any) -> Vec<String> {
+    (0..vec.len()).map(|i| format_at(vec, i)).collect()
+}
+
+/// Casts the value `val` to `typ` with [`cast`].
+fn cast1(val: &str, typ: &str) -> String {
+    let rctx = rctx();
+    let typ = parse_type(&rctx.sctx, typ).unwrap();
+    format_at(&cast_vec(&rctx, &singleton(&rctx, val), &typ), 0)
+}
+
+/// Casts the value `val` to `typ` with [`to`], the primitive caster.
+fn to1(val: &str, typ: &str) -> String {
+    let rctx = rctx();
+    let typ = parse_type(&rctx.sctx, typ).unwrap();
+    format_at(&to(&rctx, &singleton(&rctx, val), &typ), 0)
+}
+
+/// Go's `checkConsts`: checks that every const in `vec` has a primitive
+/// type.
+fn check_consts(vec: &Any) {
+    match vec {
+        Any::Const(c) => {
+            assert!(
+                c.any.typ().id() < superdb::FIRST_COMPLEX_ID,
+                "const of complex type {}",
+                c.any.typ()
+            );
+            check_consts(&c.any);
+        }
+        Any::View(v) => check_consts(&v.any),
+        Any::Dynamic(d) => d.values.iter().for_each(check_consts),
+        Any::Union(u) => u.values().iter().for_each(check_consts),
+        Any::Record(r) => r.fields.iter().for_each(check_consts),
+        Any::Array(a) => check_consts(&a.values),
+        Any::Set(s) => check_consts(&s.values),
+        Any::Map(m) => {
+            check_consts(&m.keys);
+            check_consts(&m.values);
+        }
+        Any::Named(n) => check_consts(&n.any),
+        Any::Error(e) => check_consts(&e.vals),
+        Any::Option(o) => check_consts(&o.any),
+        Any::Super(s) => check_consts(&s.values),
+        _ => {}
+    }
+}
+
+/// Go's `TestCastVectorShapes`: the cast of a value doesn't depend on how
+/// the value is represented, i.e., casting a vector of a single value
+/// gives the same result as casting that value within a dynamic vector, a
+/// view, a const, or a record field.
+#[test]
+fn vector_shapes() {
+    let values = [
+        r#"null"#,
+        r#"none"#,
+        r#"1"#,
+        r#""2""#,
+        r#""x""#,
+        r#""a""#,
+        r#"1.5"#,
+        r#"true"#,
+        r#"10.0.0.1"#,
+        r#"<int64>"#,
+        r#"{a:1}"#,
+        r#"{a:"1"}"#,
+        r#"{a:"x"}"#,
+        r#"{a:null}"#,
+        r#"{a:1,b:"x"}"#,
+        r#"{b:"y",c:3}"#,
+        r#"{a:{b:1}}"#,
+        r#"{a:[1,2]}"#,
+        r#"{a:[1,"x"]}"#,
+        r#"{}"#,
+        r#"{a:1,b:none::int64}"#,
+        r#"{a:some(1)::option(int64)}"#,
+        r#"{a:missing::(int64|missing)}"#,
+        r#"{a:"1"::(string|missing)}"#,
+        r#"{type:"push",ref:"main"}"#,
+        r#"{type:"star",action:"x"}"#,
+        r#"{type:"pr",num:1,ref:"r"}"#,
+        r#"{type:"pr",num:2}"#,
+        r#"{foo:1}"#,
+        r#"[]"#,
+        r#"[1]"#,
+        r#"[1,2]"#,
+        r#"["1","2"]"#,
+        r#"[1,"a",2]"#,
+        r#"[1,1.5]"#,
+        r#"[1,"x",null]"#,
+        r#"[{a:1},{a:"2"}]"#,
+        r#"[[1],["2"]]"#,
+        r#"[none]"#,
+        r#"[1,none]"#,
+        r#"set[1,2]"#,
+        r#"set["1",1]"#,
+        r#"set[]"#,
+        r#"map{"a":1}"#,
+        r#"map{"a":1,"b":"2","c":"x"}"#,
+        r#"map{}"#,
+        r#"map{1:"a"}"#,
+        r#""a"::foo"#,
+        r#"{a:1}::rec"#,
+        r#"["a"::foo]"#,
+        r#"error("e")"#,
+        r#"error({a:1})"#,
+        r#"1::(int64|string)"#,
+        r#""s"::(int64|string)"#,
+        r#"{a:1}::({a:int64}|string)"#,
+    ];
+    let types = [
+        "int64",
+        "string",
+        "float64",
+        "bool",
+        "ip",
+        "null",
+        "type",
+        "option(int64)",
+        "option(string)",
+        "option({a:int64})",
+        "option([int64])",
+        "{a:int64}",
+        "{a:string}",
+        "{a:option(int64)}",
+        "{a:int64,b:option(string)}",
+        "{a:{b:string}}",
+        "{a:[string]}",
+        "{}",
+        "{b:string,a:int64}",
+        "[int64]",
+        "[string]",
+        "[option(int64)]",
+        "[{a:int64}]",
+        "[[string]]",
+        "set[int64]",
+        "set[string]",
+        "map{string:int64}",
+        "map{string:string}",
+        "int64|string",
+        "string|int64",
+        "int64|missing",
+        "{a:int64}|missing",
+        "int64|none",
+        "{a:int64}|string",
+        "{a:int64|missing}",
+        "{a:string|missing}",
+        "foo",
+        "rec2",
+        "rec3",
+        "error(string)",
+        "error({a:string})",
+        "{type:string,ref:string}|{type:string,action:string,repo:option(string)}|{type:string,num:int64,ref:option(string)}",
+        "{a:int64}|{a:string}",
+        "{a:int64}|{b:string,c:int64}",
+        "[int64]|[string]",
+        "super(all)",
+        "enum(x,a)",
+        "[enum(x,a)]",
+    ];
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    // Declare the named types of the values.
+    let rec_a = |t: &str| parse_type(sctx, &format!("{{a:{t}}}")).unwrap();
+    sctx.lookup_type_named("foo", &Type::STRING).unwrap();
+    sctx.lookup_type_named("rec", &rec_a("int64")).unwrap();
+    sctx.lookup_type_named("rec2", &rec_a("string")).unwrap();
+    sctx.lookup_type_named("rec3", &rec_a("int64")).unwrap();
+    let vals: Vec<_> = values
+        .iter()
+        .map(|s| parse_value(sctx, s).unwrap_or_else(|e| panic!("{s}: {e}")))
+        .collect();
+    let mut b = DynamicValueBuilder::new();
+    for v in &vals {
+        b.write_value(sctx, v);
+    }
+    let vec = b.build(sctx);
+    let n = vals.len() as u32;
+    let reverse: Vec<u32> = (0..n).rev().collect();
+    let view = pick(&vec, &reverse);
+    // The record field test uses the values that can be members of a
+    // union.
+    let mut rec_index = Vec::new();
+    let mut rb = DynamicValueBuilder::new();
+    for (i, v) in vals.iter().enumerate() {
+        let typ = v.typ(sctx);
+        if !matches!(typ, Type::Union(_)) && !matches!(typ, Type::Error(_)) && typ != Type::MISSING
+        {
+            rec_index.push(i);
+            rb.write_value(sctx, v);
+        }
+    }
+    let Any::Dynamic(d) = rb.build(sctx) else {
+        panic!("not a dynamic")
+    };
+    let field: Any = Union::from_dynamic(sctx, d).into();
+    let rec_type = sctx.must_lookup_type_record(vec![superdb::Field::new("x", field.typ())]);
+    let rec: Any = Record::new(rec_type, vec![field.clone()], field.len()).into();
+    for s in types {
+        let typ = parse_type(sctx, s).unwrap();
+        let expected: Vec<String> = values
+            .iter()
+            .map(|v| format_at(&cast_vec(&rctx, &singleton(&rctx, v), &typ), 0))
+            .collect();
+        let check = |what: &str, out: &Any, slot: &dyn Fn(u32) -> u32| {
+            assert_eq!(out.len(), n, "{s}");
+            check_consts(out);
+            for i in 0..n {
+                let actual = format_at(out, i);
+                let k = slot(i) as usize;
+                assert_eq!(expected[k], actual, "cast({}, <{s}>) ({what})", values[k]);
+            }
+        };
+        check("dynamic", &cast_vec(&rctx, &vec, &typ), &|i| i);
+        check("view", &cast_vec(&rctx, &view, &typ), &|i| n - 1 - i);
+        for (i, v) in values.iter().enumerate() {
+            let single = singleton(&rctx, v);
+            if single.typ().id() >= superdb::FIRST_COMPLEX_ID {
+                // Only primitive values may be consts.
+                continue;
+            }
+            let out = cast_vec(&rctx, &Const::new(single, 3).into(), &typ);
+            check_consts(&out);
+            for k in 0..3 {
+                assert_eq!(expected[i], format_at(&out, k), "cast({v}, <{s}>) (const)");
+            }
+        }
+        // Cast {x:val} to {x:typ} and check field x.
+        if let Type::Option(_) = typ {
+            continue;
+        }
+        let to_rec = sctx.must_lookup_type_record(vec![superdb::Field::new("x", typ.clone())]);
+        let out = cast_vec(&rctx, &rec, &to_rec);
+        for (k, &i) in rec_index.iter().enumerate() {
+            let v = to_value(&out, k as u32).unwrap();
+            let superdb::Value::Record(fields) = &v else {
+                // An error.
+                continue;
+            };
+            let val = &vals[i];
+            let vt = val.typ(sctx);
+            if *vt.under() == Type::NULL || *vt.under() == Type::NONE {
+                // These cast differently inside a union.
+                continue;
+            }
+            let field = format_value(&fields[0].1);
+            assert_eq!(expected[i], field, "cast({{x:{}}}, <{{x:{s}}}>)", values[i]);
+        }
+    }
+}
+
+#[test]
+fn primitives() {
+    assert_eq!(to1(r#""12""#, "int8"), "12::int8");
+    assert_eq!(
+        to1(r#""128""#, "int8"),
+        r#"error({message:"cannot cast to int8",on:"128"})"#
+    );
+    assert_eq!(
+        to1("-1", "uint64"),
+        r#"error({message:"cannot cast to uint64",on:-1})"#
+    );
+    assert_eq!(
+        to1("300::uint16", "uint8"),
+        r#"error({message:"cannot cast to uint8",on:300::uint16})"#
+    );
+    assert_eq!(to1("1.5", "int64"), "1");
+    assert_eq!(to1("true", "float32"), "1.::float32");
+    assert_eq!(to1("3.14159", "float16"), "3.140625::float16");
+    assert_eq!(to1(r#""1h30m""#, "duration"), "1h30m");
+    assert_eq!(to1(r#""1.5""#, "duration"), "1ns");
+    assert_eq!(to1(r#""2006-01-02""#, "timestamp"), "2006-01-02T00:00:00Z");
+    assert_eq!(to1("1e9", "timestamp"), "1970-01-01T00:00:01Z");
+    assert_eq!(to1("1.5::float32", "string"), r#""1.5""#);
+    assert_eq!(to1("1h", "string"), r#""1h""#);
+    assert_eq!(to1("0x6869", "string"), r#""hi""#);
+    assert_eq!(
+        to1("0xff", "string"),
+        r#"error({message:"cannot cast to string: invalid UTF-8",on:0xff})"#
+    );
+    assert_eq!(to1(r#""e2"::enum(e1,e2)"#, "string"), r#""e2""#);
+    assert_eq!(to1("{a:1}", "string"), r#""{a:1}""#);
+    assert_eq!(
+        to1(r#""yes""#, "bool"),
+        r#"error({message:"cannot cast to bool",on:"yes"})"#
+    );
+    assert_eq!(to1(r#""T""#, "bool"), "true");
+    assert_eq!(to1(r#""1.2.3.4""#, "ip"), "1.2.3.4");
+    assert_eq!(to1(r#""1.2.3.4/8""#, "net"), "1.0.0.0/8");
+    assert_eq!(to1(r#""<{a:int64}>""#, "type"), "<{a:int64}>");
+    assert_eq!(
+        to1(r#""01a11990-01e2-7cb4-a33f-d3f97191b61a""#, "uuid"),
+        "01a11990-01e2-7cb4-a33f-d3f97191b61a"
+    );
+    assert_eq!(to1(r#""x""#, "bytes"), "0x78");
+}
+
+/// Go bugs fixed in Rust: Go converts NaN and floats just past the range
+/// of a 64-bit integer with the platform's conversion.
+#[test]
+fn float_overflow() {
+    assert_eq!(
+        to1("NaN", "int64"),
+        r#"error({message:"cannot cast to int64",on:NaN})"#
+    );
+    assert_eq!(
+        to1("9223372036854775808.", "int64"),
+        r#"error({message:"cannot cast to int64",on:9.223372036854776e+18})"#
+    );
+    assert_eq!(to1("9223372036854774784.", "int64"), "9223372036854774784");
+    assert_eq!(
+        to1("-9223372036854775808.", "int64"),
+        "-9223372036854775808"
+    );
+    assert_eq!(
+        to1("18446744073709551616.", "uint64"),
+        r#"error({message:"cannot cast to uint64",on:1.8446744073709552e+19})"#
+    );
+    assert_eq!(to1("255.", "uint8"), "255::uint8");
+    assert_eq!(
+        to1("-0.5", "uint8"),
+        r#"error({message:"cannot cast to uint8",on:-0.5})"#
+    );
+    assert_eq!(
+        to1(r#""1e19""#, "duration"),
+        r#"error({message:"cannot cast to duration",on:"1e19"})"#
+    );
+    assert_eq!(
+        to1(r#""300y""#, "duration"),
+        r#"error({message:"cannot cast to duration",on:"300y"})"#
+    );
+}
+
+#[test]
+fn nulls_errors_and_mismatches() {
+    assert_eq!(to1("null", "int64"), "null::(int64|null)");
+    assert_eq!(cast1("null", "{a:int64}"), "null::(null|{a:int64})");
+    assert_eq!(to1(r#"error("bad")"#, "int64"), r#"error("bad")"#);
+    assert_eq!(
+        cast1("missing", "int64"),
+        r#"error("cannot cast missing (consider ??)")"#
+    );
+    assert_eq!(cast1("none", "int64"), "none::int64");
+    // Go panics here (there is no option(missing)).
+    assert_eq!(
+        cast1("none", "missing"),
+        r#"error({message:"cannot cast to missing",on:none})"#
+    );
+    assert_eq!(
+        to1("[1,2]", "int64"),
+        r#"error({message:"cannot cast to int64",on:[1,2]})"#
+    );
+    assert_eq!(
+        cast1("1", "{a:int64}"),
+        r#"error({message:"cannot cast to {a:int64}",on:1})"#
+    );
+    assert_eq!(
+        cast1(r#""x""#, "enum(a,b)"),
+        r#"error({message:"no such symbol in enum(a,b)",on:"x"})"#
+    );
+    assert_eq!(
+        cast1("1", "decimal(10,2)"),
+        r#"error({message:"cannot cast to decimal(10,2): type not yet implemented",on:1})"#
+    );
+}
+
+#[test]
+fn complex() {
+    assert_eq!(cast1(r#"{a:"1",b:2}"#, "{a:int64}"), "{a:1}");
+    assert_eq!(
+        cast1("{b:2}", "{a:int64}"),
+        r#"{a:error("no such field a")}"#
+    );
+    assert_eq!(cast1("{b:2}", "{a:option(int64)}"), "{a?:none::int64}");
+    assert_eq!(cast1(r#"[1,"2"]"#, "[int64]"), "[1,2]");
+    assert_eq!(
+        cast1(r#"[1,"x"]"#, "[int64]"),
+        r#"[1,error({message:"cannot cast to int64",on:"x"})]"#
+    );
+    assert_eq!(cast1(r#"[2,1,"1"]"#, "set[int64]"), "set[1,2]");
+    assert_eq!(
+        cast1(r#"map{"b":1,"a":2}"#, "map{string:string}"),
+        r#"map{"a":"2","b":"1"}"#
+    );
+    assert_eq!(
+        cast1("{a:1,b:2}", "map{string:int64}"),
+        r#"map{"a":1,"b":2}"#
+    );
+    assert_eq!(cast1(r#"map{"a":1,"c":2}"#, "{a:int64}"), "{a:1}");
+    assert_eq!(cast1("1", "int64|string"), "1::(int64|string)");
+    assert_eq!(cast1(r#""1""#, "int64|missing"), "1::(int64|missing)");
+    assert_eq!(
+        cast1("1.5", "int64|string"),
+        r#"error({message:"cannot cast to int64|string",on:1.5})"#
+    );
+    assert_eq!(cast1("1", "option(int64)"), "some(1)");
+
+    assert_eq!(cast1("1", "error(string)"), r#"error("1")"#);
+    assert_eq!(cast1("1", "super(all)"), "1");
+}
+
+#[test]
+fn unions_in_input() {
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    let vals: Vec<_> = [
+        r#"1::(int64|string)"#,
+        r#""2"::(int64|string)"#,
+        r#""x"::(int64|string)"#,
+    ]
+    .iter()
+    .map(|s| parse_value(sctx, s).unwrap())
+    .collect();
+    let mut b = DynamicValueBuilder::new();
+    for v in &vals {
+        b.write_value(sctx, v);
+    }
+    let vec = b.build(sctx);
+    let out = cast_vec(&rctx, &vec, &Type::INT64);
+    assert_eq!(
+        format_all(&out),
+        [
+            "1",
+            "2",
+            r#"error({message:"cannot cast to int64",on:"x"})"#
+        ]
+    );
+}
+
+#[test]
+fn empty_and_shapes() {
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    let empty: Any = superdb_vector::Empty::new(Type::STRING).into();
+    assert_eq!(to(&rctx, &empty, &Type::INT64).len(), 0);
+    assert_eq!(cast(&rctx, &empty, &Type::INT64).len(), 0);
+    // A dict of "1", "x" and "1".
+    let strs = superdb_vector::from_values(
+        sctx,
+        &[
+            parse_value(sctx, r#""1""#).unwrap(),
+            parse_value(sctx, r#""x""#).unwrap(),
+        ],
+    )
+    .unwrap();
+    let dict: Any = Dict::new(strs.clone(), vec![0, 1, 0], vec![2, 1]).into();
+    assert_eq!(
+        format_all(&to(&rctx, &dict, &Type::INT64)),
+        [
+            "1",
+            r#"error({message:"cannot cast to int64",on:"x"})"#,
+            "1"
+        ]
+    );
+    let view = pick(&strs, &[1, 0]);
+    assert_eq!(
+        format_all(&to(&rctx, &view, &Type::INT64)),
+        [r#"error({message:"cannot cast to int64",on:"x"})"#, "1"]
+    );
+    let c: Any = Const::new(singleton(&rctx, r#""7""#), 2).into();
+    let out = to(&rctx, &c, &Type::INT8);
+    assert!(matches!(out, Any::Const(_)));
+    assert_eq!(format_all(&out), ["7::int8", "7::int8"]);
+    // A view of IPs (Go ignores the view's index).
+    let ips = superdb_vector::from_values(
+        sctx,
+        &[
+            parse_value(sctx, "1.1.1.1").unwrap(),
+            parse_value(sctx, "2.2.2.2").unwrap(),
+        ],
+    )
+    .unwrap();
+    let view = pick(&ips, &[1, 1]);
+    assert_eq!(
+        format_all(&to(&rctx, &view, &Type::IP)),
+        ["2.2.2.2", "2.2.2.2"]
+    );
+}
+
+#[test]
+fn named() {
+    let rctx = rctx();
+    let out = cast_to_named(&rctx, &singleton(&rctx, "1"), "foo");
+    assert_eq!(format_all(&out), ["1::foo"]);
+    let out = cast_to_named(&rctx, &singleton(&rctx, r#"error("e")"#), "foo");
+    assert_eq!(format_all(&out), [r#"error("e")"#]);
+    // A name can't be a primitive type's.
+    let out = cast_to_named(&rctx, &singleton(&rctx, "1"), "int64");
+    assert_eq!(out.kind(), Kind::Error);
+}
+
+#[test]
+fn type_predicates() {
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    let t = |s: &str| parse_type(sctx, s).unwrap();
+    let named = sctx
+        .lookup_type_named("n", &t("{a:error(string)}"))
+        .unwrap();
+    assert!(super::has_error(&named));
+    assert!(super::has_error(&t("[int64|error(string)]")));
+    assert!(!super::has_error(&t("{a:[int64],b:map{string:int64}}")));
+    assert!(!has_ref(&named));
+    assert!(super::admits_null(&t("int64|null")));
+    assert!(super::admits_null(&t("null")));
+    assert!(!super::admits_null(&t("int64|string")));
+}
+
+/// HasError stops at a named type it has seen, so it ends on a recursive
+/// type (Go recurses forever; see DIVERGENCES.md).  Run on a thread with
+/// a timeout so that a regression fails rather than hangs the tests.
+#[test]
+fn has_error_recursive_type() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let sctx = superdb::Context::new();
+        // list={a:int64,next:list|null}
+        let (named, patch) = sctx.declare_type_named("list").unwrap();
+        let list = Type::Named(named);
+        let next = sctx.must_lookup_type_union(&[list.clone(), Type::NULL]);
+        let rec = sctx
+            .lookup_type_record(vec![
+                superdb::Field::new("a", Type::INT64),
+                superdb::Field::new("next", next),
+            ])
+            .unwrap();
+        sctx.bind_type_named(patch.unwrap(), &rec).unwrap();
+        let arr = sctx.lookup_type_array(&list);
+        let err = sctx.lookup_type_error(&Type::STRING);
+        let with_err = sctx.must_lookup_type_union(&[arr.clone(), err]);
+        let _ = tx.send((super::has_error(&arr), super::has_error(&with_err)));
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(got, Ok((false, true)));
+}

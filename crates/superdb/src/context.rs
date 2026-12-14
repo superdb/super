@@ -1259,6 +1259,10 @@ impl Context {
     /// replaced by an option type, and a record field of type `null|T`
     /// treated like `missing|T` (see Go's documentation).
     pub fn optionize_missing(&self, t: &Type) -> Type {
+        crate::stack::grow(|| self.optionize_missing_grown(t))
+    }
+
+    fn optionize_missing_grown(&self, t: &Type) -> Type {
         match t {
             Type::Record(rec) => {
                 let mut fields: Option<Vec<Field>> = None;

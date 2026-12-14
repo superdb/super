@@ -52,6 +52,17 @@ struct Rec {
     leaves: Vec<usize>,
 }
 
+impl Drop for Rec {
+    /// Drops the nested records without recursing, since they may be
+    /// nested as deeply as a path is long.
+    fn drop(&mut self) {
+        let mut recs: Vec<Rec> = self.recs.drain(..).flatten().collect();
+        while let Some(mut rec) = recs.pop() {
+            recs.extend(rec.recs.drain(..).flatten());
+        }
+    }
+}
+
 /// Go's `field.Path.String`.
 fn path_string(path: &[String]) -> String {
     if path.is_empty() {
@@ -105,7 +116,10 @@ impl Rec {
         let mut out = Vec::new();
         for (i, name) in self.paths.iter().enumerate() {
             let vec: Any = match &self.recs[i] {
-                Some(rec) => rec.build(sctx, leafs, none_drops).into(),
+                // Paths may be as long as a field name (e.g., nest_dotted's
+                // "a.b.(...)"), nesting records more deeply than the stack
+                // holds.
+                Some(rec) => crate::stack::grow(|| rec.build(sctx, leafs, none_drops)).into(),
                 None => {
                     let leaf = self.leaves[i];
                     let vec = &leafs[leaf];
