@@ -26,10 +26,11 @@ func (c *Const) project(loader *FrameLoader, projection field.Projection) vector
 }
 
 func (k *Const) strings(c *collector) {
-	if id := k.TypeID; id < super.IDTypeComplex && id != super.IDString {
+	if id := k.TypeID; id < super.IDTypeComplex && id != super.IDString && id != super.IDAll {
 		return
 	}
-	// Complex consts: every embedded string appears verbatim in the
-	// encoding, so the raw bytes are a safe superset to scan.
+	// Complex and super(all) consts: every embedded string appears
+	// verbatim in the encoding, so the raw bytes are a safe superset to
+	// scan.
 	c.append(k.Value)
 }

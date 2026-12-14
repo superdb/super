@@ -145,10 +145,11 @@ func (s *shadowLoader) Load(projection field.Projection) vector.Any {
 	return project(s.frameLoader, s.shadow, projection)
 }
 
-// Strings loads every string buffer in the frame (string columns, dict
-// values, and string/complex consts) and returns them as a list. Only
-// string data is read; other columns are not touched. Loaded tables are
-// cached in the shadow, so a later Load reuses them.
+// Strings loads every string buffer in the frame (string and super(all)
+// columns, dict values, and string, complex, and super(all) consts) and
+// returns them as a list. Only string data is read; other columns are not
+// touched. Loaded tables are cached in the shadow, so a later Load reuses
+// them.
 func (f *FrameLoader) Strings() []string {
 	c := &collector{loader: f}
 	f.Root().strings(c)
