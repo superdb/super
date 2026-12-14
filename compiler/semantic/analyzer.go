@@ -24,10 +24,14 @@ func Analyze(ctx context.Context, p *parser.AST, env *exec.Environment, extInput
 	if extInput {
 		p.PrependFileScan([]string{"stdio:stdin"})
 	}
-	t := newTranslator(ctx, reporter{p.Files()}, env)
-	t.checker.pushErrs()
-	seq, _ := t.seq(p.Parsed(), super.TypeNull)
-	errs := t.checker.popErrs()
+	t, seq, errs := translate(ctx, p, env, false)
+	if (len(errs) > 0 || t.Error() != nil) && t.checker.filtersNamed {
+		// The query may be valid when named types are narrowed.  We try
+		// this only for a query that's otherwise rejected since a narrower
+		// type isn't always better, e.g., a reference to a field that only
+		// the removed types have is an error.
+		t, seq, errs = translate(ctx, p, env, true)
+	}
 	errs.flushErrs(t.reporter)
 	if err := t.Error(); err != nil {
 		return nil, err
@@ -99,6 +103,19 @@ type subqueryKey struct {
 	// node is the subquery's AST node if it's explicitly materialized and
 	// nil otherwise.
 	node ast.Node
+}
+
+// translate returns the sem tree for p along with the translator that created
+// it and any type errors.  The translator reports errors to its own copy of
+// p's files so they don't count against another translation of p.  The type
+// checker narrows named types only if narrowNamed is true.
+func translate(ctx context.Context, p *parser.AST, env *exec.Environment, narrowNamed bool) (*translator, sem.Seq, errlist) {
+	files := *p.Files()
+	t := newTranslator(ctx, reporter{&files}, env)
+	t.checker.narrowsNamed = narrowNamed
+	t.checker.pushErrs()
+	seq, _ := t.seq(p.Parsed(), super.TypeNull)
+	return t, seq, t.checker.popErrs()
 }
 
 func newTranslator(ctx context.Context, r reporter, env *exec.Environment) *translator {

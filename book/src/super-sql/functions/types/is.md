@@ -90,6 +90,25 @@ type Shape=Circle|Square
 
 ---
 
+_A filter on a field's variant lets the query use that variant's fields_
+
+```mdtest-spq
+# spq
+where is(shape, <Circle>) | values shape.radius
+# input
+type Circle={radius:int64}
+type Square={side:int64}
+type Shape=Circle|Square
+{id:1,shape:{radius:3}::Circle::Shape}
+{id:2,shape:{side:5}::Square::Shape}
+{id:3,shape:{radius:7}::Circle::Shape}
+# expected output
+3
+7
+```
+
+---
+
 _A value of a member type of a union type has the union type_
 
 ```mdtest-spq

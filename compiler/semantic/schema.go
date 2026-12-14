@@ -120,10 +120,31 @@ func (t *translator) newTableFromType(typ super.Type) relTable {
 	}
 	if typ != nil {
 		if recType := t.recordOf(typ); recType != nil {
-			return &staticTable{typ: recType}
+			return &staticTable{typ: t.widenColumns(recType, typ)}
 		}
 	}
 	return &dynamicTable{}
+}
+
+// widenColumns returns rec, the record type of a table whose rows are of type
+// typ, with any column that rec lacks only because a named type in typ is
+// narrowed, so narrowing doesn't change the columns of a table.
+func (t *translator) widenColumns(rec *super.TypeRecord, typ super.Type) *super.TypeRecord {
+	wide := t.checker.widen(typ)
+	if wide == typ {
+		return rec
+	}
+	wideRec := t.recordOf(wide)
+	if wideRec == nil {
+		return rec
+	}
+	fields := slices.Clone(wideRec.Fields)
+	for i := range fields {
+		if k, ok := rec.IndexOfField(fields[i].Name); ok {
+			fields[i].Type = rec.Fields[k].Type
+		}
+	}
+	return t.sctx.MustLookupTypeRecord(fields)
 }
 
 func (t *translator) recordOf(typ super.Type) *super.TypeRecord {

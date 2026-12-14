@@ -1,0 +1,922 @@
+# A filter narrows a named union in a named record.
+spq: |
+  where is(dim, <Circ>) | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  3
+  8
+
+---
+
+spq: |
+  where is(dim, <Circ>) and dim.radius > 3 | values id
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  3
+
+---
+
+spq: |
+  where has(dim, "radius") | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  3
+  8
+
+---
+
+spq: |
+  where is(n, <int64>) | values n+1
+
+input: |
+  type Num=int64|string|null
+  type Rec={n:Num}
+  {n:1::Num}::Rec
+  {n:"a"::Num}::Rec
+  {n:null::Num}::Rec
+
+output: |
+  2
+
+---
+
+# So do the cases of a switch and the filter of an aggregate function.
+spq: |
+  switch case is(dim, <Circ>) (values dim.radius) default (values 0) | sort this
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  0
+  3
+  8
+
+---
+
+spq: |
+  sum(dim.radius) filter (where is(dim, <Circ>))
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  11
+
+---
+
+# Narrowed values keep their named types.
+spq: |
+  where is(dim, <Circ>) | values {dim:typeof(dim)==<Dim>,this:is(this, <Shape>)}
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  {dim:true,this:true}
+  {dim:true,this:true}
+
+---
+
+# A narrowed named type can be narrowed again.
+spq: |
+  where is(this, <Label>) | where is(dim, <Sq>) | values {text,side:dim.side}
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  type Label={id:int64,dim:Dim,text:string}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim,text:"hi"}::Label
+  {id:4,dim:{side:9}::Sq::Dim,text:"yo"}::Label
+
+output: |
+  {text:"yo",side:9}
+
+---
+
+# Two named records with the same narrowed field stay distinct.
+spq: |
+  where is(dim, <Circ>) | where is(this, <Label>) | values text
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  type Label={id:int64,dim:Dim,text:string}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim,text:"hi"}::Label
+  {id:4,dim:{side:9}::Sq::Dim,text:"yo"}::Label
+
+output: |
+  "hi"
+
+---
+
+# Branches that narrow a named type are combined.
+spq: |
+  switch case is(dim, <Circ>) (pass) default (pass) | values match dim when Circ then radius when Sq then side end | sort this
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  3
+  6
+  8
+
+---
+
+spq: |
+  switch case is(dim, <Circ>) (pass) default (pass) | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  no such field "radius": . applied to Sq in Dim at line 1, column 64:
+  switch case is(dim, <Circ>) (pass) default (pass) | values dim.radius
+                                                                 ~~~~~~
+
+---
+
+spq: |
+  where is(n, <int64>) or is(n, <string>) | put m:=n | values m+1
+
+input: |
+  type Num=int64|string|null
+  type Rec={n:Num}
+  {n:1::Num}::Rec
+  {n:"a"::Num}::Rec
+  {n:null::Num}::Rec
+
+error: |
+  type mismatch: int64|string + int64 at line 1, column 61:
+  where is(n, <int64>) or is(n, <string>) | put m:=n | values m+1
+                                                              ~~~
+
+---
+
+# A match need only have cases for the types that are left.
+spq: |
+  where is(dim, <Circ>) | values (match dim when Circ then radius end)+1
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  4
+  9
+
+---
+
+# A union of a named type and a named union with that type as a member.
+spq: |
+  where is(dim, <Circ>) | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {x:1,dim:{radius:3}::Circ::Dim}
+  {x:{side:2}::Sq::Dim,dim:{radius:4}::Circ::Dim}
+
+output: |
+  3
+  4
+
+---
+
+# Filters on the named type itself keep what's been narrowed.
+spq: |
+  where is(dim, <Circ>) | where typeof(this)==<Shape> | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  type Label={id:int64,dim:Dim,text:string}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim,text:"hi"}::Label
+  {id:4,dim:{side:9}::Sq::Dim,text:"yo"}::Label
+
+output: |
+  3
+
+---
+
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  where is(dim, <Circ>) | where is(this, <Shape|int64>) | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  3
+  8
+
+---
+
+spq: |
+  where is(dim, <Circ>) | values (match this when Shape then 1 end)+1
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  2
+  2
+
+---
+
+# Fused records with a narrowed field match a record type with the named type.
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  where is(dim, <Circ>) | where is(this, <{dim:Dim,a:int64}>) | values a
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {dim:{radius:3}::Circ::Dim,a:1}
+  {dim:{side:6}::Sq::Dim,b:2}
+  {dim:{radius:8}::Circ::Dim,a:"x"}
+
+output: |
+  1
+
+---
+
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  where is(dim, <Circ>) | where is(this, <{dim:Dim,a:int64}|{dim:Dim,a:string}>) | values a
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {dim:{radius:3}::Circ::Dim,a:1}
+  {dim:{side:6}::Sq::Dim,b:2}
+  {dim:{radius:8}::Circ::Dim,a:"x"}
+
+output: |
+  1
+  "x"
+
+---
+
+# Negated has() and is_ok() narrow the members of a named union.
+spq: |
+  where not has(dim, "side") | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  3
+  8
+
+---
+
+spq: |
+  where is_ok(n) | values (match n when int64 then 1 when string then 2 end)+1
+
+input: |
+  type Num=int64|string|null
+  type Rec={n:Num}
+  {n:1::Num}::Rec
+  {n:"a"::Num}::Rec
+  {n:null::Num}::Rec
+
+output: |
+  2
+  3
+
+---
+
+# A field that may be missing is narrowed inside of the named types.
+spq: |
+  where is(dim, <Circ>) | where has(dim, "radius") | values (match dim when Circ then 1 end)+1
+
+input: |
+  type Circ={radius:int64|missing}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {dim:{radius:3}::Circ::Dim}
+  {dim:{side:6}::Sq::Dim}
+
+output: |
+  2
+
+---
+
+# A named union that's a member of the union in is() isn't narrowed.
+spq: |
+  type Num=int64|string|null where is(n, <Num|int64>) | values n+1
+
+input: |
+  type Num=int64|string|null
+  type Rec={n:Num}
+  {n:1::Num}::Rec
+  {n:"a"::Num}::Rec
+  {n:null::Num}::Rec
+
+error: |
+  type mismatch: Num + int64 at line 1, column 62:
+  type Num=int64|string|null where is(n, <Num|int64>) | values n+1
+                                                               ~~~
+
+---
+
+# A nullable named bool is a condition once its nulls are filtered.
+spq: |
+  where ok is not null and ok | values id
+
+input: |
+  type Flag=bool|null
+  type Rec={id:int64,ok:Flag}
+  {id:1,ok:true::Flag}::Rec
+  {id:2,ok:null::Flag}::Rec
+  {id:3,ok:false::Flag}::Rec
+
+output: |
+  1
+
+---
+
+spq: |
+  switch case is(x, <[int64]>) (pass) default (pass) | values (match x when [int64] then 1 when [string] then 2 end)+1 | sort this
+
+input: |
+  type List=[int64]|[string]
+  type Rec={x:List}
+  {x:[1]::List}::Rec
+  {x:["a"]::List}::Rec
+
+output: |
+  2
+  3
+
+---
+
+spq: |
+  where is(x, <[int64]>) or is(x, <[string]>) | values (match x when [int64] then 1 when [string] then 2 end)+1
+
+input: |
+  type List=[int64]|[string]
+  type Rec={x:List}
+  {x:[1]::List}::Rec
+  {x:["a"]::List}::Rec
+
+output: |
+  2
+  3
+
+---
+
+# ok() keeps an error that's inside of a named union.
+spq: |
+  where is_error(x) | values {y:ok(x)} | values y.ok()
+
+input: |
+  type Res=error(string)|int64
+  type Rec={x:Res}
+  {x:error("a")::Res}::Rec
+  {x:1::Res}::Rec
+
+output: |
+  type Res=int64|error(string)
+  error("a")::Res
+
+---
+
+# Nested named unions are narrowed to the innermost member.
+spq: |
+  where is(x, <Circ>) | values {field:x.radius,match:(match x when Circ then 1 end)+1}
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Line={len:int64}
+  type Dim=Circ|Sq
+  type Any=Dim|Line
+  {x:{radius:3}::Circ::Dim::Any}
+  {x:{side:6}::Sq::Dim::Any}
+  {x:{len:9}::Line::Any}
+
+output: |
+  {field:3,match:2}
+
+---
+
+spq: |
+  where is(x, <Circ>) | values (match x when Dim then 1 end)+1
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Line={len:int64}
+  type Dim=Circ|Sq
+  type Any=Dim|Line
+  {x:{radius:3}::Circ::Dim::Any}
+  {x:{side:6}::Sq::Dim::Any}
+  {x:{len:9}::Line::Any}
+
+output: |
+  2
+
+---
+
+spq: |
+  where is(x, <Circ>) or is(x, <Sq>) | values x.side
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Line={len:int64}
+  type Dim=Circ|Sq
+  type Any=Dim|Line
+  {x:{radius:3}::Circ::Dim::Any}
+  {x:{side:6}::Sq::Dim::Any}
+  {x:{len:9}::Line::Any}
+
+error: |
+  no such field "side": . applied to Circ in Dim at line 1, column 47:
+  where is(x, <Circ>) or is(x, <Sq>) | values x.side
+                                                ~~~~
+
+---
+
+# A narrowed record compares as a value of its named type.
+spq: |
+  where is(dim, <Circ>) | values this=={id:1,dim:{radius:3}}
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  type mismatch: Shape == {id:int64,dim:{radius:int64}} at line 1, column 32:
+  where is(dim, <Circ>) | values this=={id:1,dim:{radius:3}}
+                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+---
+
+spq: |
+  where is(dim, <Circ>) | values this in [{id:1,dim:{radius:3}}]
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  left-hand side of in operator not compatible with array type at line 1, column 32:
+  where is(dim, <Circ>) | values this in [{id:1,dim:{radius:3}}]
+                                 ~~~~
+
+---
+
+# A comparison uses the type of the value and not its narrowed fields.
+spq: |
+  where is(r.x, <string>) | values {eq:r=={x:1,y:1},in:r in [{x:1,y:1}]}
+
+input: |
+  type Rec={x:int64|string,y:int64}
+  type Outer={r:Rec}
+  {r:{x:1::(int64|string),y:1}::Rec}::Outer
+  {r:{x:"a"::(int64|string),y:1}::Rec}::Outer
+
+output: |
+  {eq:false,in:false}
+
+---
+
+# A query that's valid without narrowing is still valid, e.g., a reference to a field that only the removed types have.
+spq: |
+  where is(dim, <Circ>) | values ok(dim.side) ?? "none"
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+output: |
+  "none"
+  "none"
+
+---
+
+spq: |
+  where o is not null | drop o.side | values id
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Rec={id:int64,o:Dim|null}
+  {id:1,o:{radius:1}::Circ::Dim}::Rec
+  {id:2,o:{side:2}::Sq::Dim}::Rec
+  {id:3,o:null}::Rec
+
+output: |
+  1
+  2
+
+---
+
+spq: |
+  switch case is(this, <Login>) (put tag:=1) default (pass) | where secs > 1 | values user
+
+input: |
+  type Login={user:string,ip:ip}
+  type Logout={user:string,secs:int64}
+  type Event=Login|Logout
+  {user:"a",ip:1.2.3.4}::Login::Event
+  {user:"b",secs:5}::Logout::Event
+
+output: |
+  "b"
+
+---
+
+spq: |
+  where is(home.zip, <int64>) and is(work.zip, <string>) | values home==work
+
+input: |
+  type User={home:{zip:int64|string},work:{zip:int64|string}}
+  {home:{zip:1::(int64|string)},work:{zip:"a"::(int64|string)}}::User
+  {home:{zip:1::(int64|string)},work:{zip:1::(int64|string)}}::User
+
+output: |
+  false
+
+---
+
+spq: |
+  where is(n, <int64>) | values n like "f%"
+
+input: |
+  type Rec={n:int64|string|null}
+  {n:1}::Rec
+  {n:"f"}::Rec
+  {n:null}::Rec
+
+output: |
+  false
+
+---
+
+# A filter that keeps a missing value of a named union doesn't remove missing from its type.
+spq: |
+  where m is not null | values upper(m)
+
+input: |
+  type Opt=int64|missing|string
+  type Rec={m:Opt}
+  {m:5::Opt}::Rec
+  {m:"s"::Opt}::Rec
+  {m:missing::Opt}::Rec
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 36:
+  where m is not null | values upper(m)
+                                     ~
+
+---
+
+spq: |
+  where not is_error(m) | values upper(m)
+
+input: |
+  type Opt=int64|missing|string
+  type Rec={m:Opt}
+  {m:5::Opt}::Rec
+  {m:"s"::Opt}::Rec
+  {m:missing::Opt}::Rec
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 38:
+  where not is_error(m) | values upper(m)
+                                       ~
+
+---
+
+spq: |
+  where is(m, <string>) | values upper(m)
+
+input: |
+  type Opt=int64|missing|string
+  type Rec={m:Opt}
+  {m:5::Opt}::Rec
+  {m:"s"::Opt}::Rec
+  {m:missing::Opt}::Rec
+
+output: |
+  "S"
+
+---
+
+# The type of a value of a named union is never the type of a member.
+spq: |
+  where typeof(dim) == <Circ> | values dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  no such field "radius": . applied to Sq in Dim at line 1, column 42:
+  where typeof(dim) == <Circ> | values dim.radius
+                                           ~~~~~~
+
+---
+
+spq: |
+  where typeof(x) == <int64> and is(dim, <Circ>) | values x+dim.radius
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {x:1,dim:{radius:3}::Circ::Dim}
+  {x:{side:2}::Sq::Dim,dim:{radius:4}::Circ::Dim}
+
+output: |
+  4
+
+---
+
+# Narrowing doesn't change the columns of a table.
+spq: |
+  where is(this, <Circ>) | select *
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {radius:1}::Circ::Dim
+  {side:2}::Sq::Dim
+  {radius:3}::Circ::Dim
+
+output: |
+  {radius:1,side:null}
+  {radius:3,side:null}
+
+---
+
+spq: |
+  where is(this, <Circ>) | where radius > 1 | select *
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  {radius:1}::Circ::Dim
+  {side:2}::Sq::Dim
+  {radius:3}::Circ::Dim
+
+output: |
+  {radius:3,side:null}
+
+---
+
+spq: |
+  where is_error(x) and is(dim, <Circ>) | values {y:ok(x),r:dim.radius} | select *
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Res=error(string)|int64
+  type Rec={x:Res,dim:Dim}
+  {x:error("a")::Res,dim:{radius:3}::Circ::Dim}::Rec
+  {x:5::Res,dim:{radius:4}::Circ::Dim}::Rec
+
+output: |
+  type Res=int64|error(string)
+  {y:error("a")::Res,r:3}
+
+---
+
+spq: |
+  where is_error(x) and is(dim, <Circ>) | values {y:ok(x),r:dim.radius} | select *
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Res=error(string)|int64
+  type Rec={x:Res|error(int64),dim:Dim}
+  {x:error("a")::Res,dim:{radius:3}::Circ::Dim}::Rec
+  {x:error(5),dim:{radius:4}::Circ::Dim}::Rec
+
+output: |
+  type Res=int64|error(string)
+  {y:error("a")::Res::(Res|error(int64)),r:3}
+  {y:error(5)::(Res|error(int64)),r:4}
+
+---
+
+# An error is reported once.
+spq: |
+  where is(dim, <Circ>) | values dim.radius, id like "f%"
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  expected type string at line 1, column 44:
+  where is(dim, <Circ>) | values dim.radius, id like "f%"
+                                             ~~
+
+---
+
+# An error names the types that are left in a union.
+spq: |
+  where is(n, <int64>) or is(n, <string>) | values n+1
+
+input: |
+  type Num=int64|string|null
+  type Rec={n:Num}
+  {n:1::Num}::Rec
+  {n:"a"::Num}::Rec
+  {n:null::Num}::Rec
+
+error: |
+  type mismatch: int64|string + int64 at line 1, column 50:
+  where is(n, <int64>) or is(n, <string>) | values n+1
+                                                   ~~~
+
+---
+
+spq: |
+  where is(dim, <Circ>) | values this+1
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  type mismatch: Shape + int64 at line 1, column 32:
+  where is(dim, <Circ>) | values this+1
+                                 ~~~~~~
+
+---
+
+spq: |
+  where is(x, <option(int64)>) | values x > 1
+
+input: |
+  type Opt=option(int64)|string
+  {x:1::option(int64)::Opt}
+  {x:"a"::Opt}
+
+error: |
+  option(int64): option value not handled (consider ??) at line 1, column 39:
+  where is(x, <option(int64)>) | values x > 1
+                                        ~~~~~
+
+---
+
+spq: |
+  where is(dim, <Circ>) | values {x:ok(dim),y:ok(this)} | values this+1
+
+input: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  type Shape={id:int64,dim:Dim}
+  {id:1,dim:{radius:3}::Circ::Dim}::Shape
+  {id:2,dim:{side:6}::Sq::Dim}::Shape
+  {id:3,dim:{radius:8}::Circ::Dim}::Shape
+
+error: |
+  type mismatch: {x:Circ|missing,y:Shape|missing} + int64 at line 1, column 64:
+  where is(dim, <Circ>) | values {x:ok(dim),y:ok(this)} | values this+1
+                                                                 ~~~~~~
