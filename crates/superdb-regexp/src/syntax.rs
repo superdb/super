@@ -1,32 +1,62 @@
-//! Go's `regexp/syntax.Parse(pattern, syntax.Perl)` and `Regexp.Simplify`,
-//! for the optimizer's look at a pattern's shape and for the semantic
-//! pass's check of a pattern, which gives Go's error codes.
+//! Go's `regexp/syntax`: `Parse(pattern, syntax.Perl)` (the flags Go's
+//! `regexp.Compile` uses), with Go's errors, and `Regexp.Simplify`.
 //!
-//! Go's `stringMatchOf` and `regexpPrefix` parse and simplify a pattern and
-//! look for a literal, possibly between anchors and `.*`s.  Go's parser
-//! shapes the tree as it goes: it merges adjacent literals, turns a class
-//! of one character into a literal, and factors alternations (`fo|fa` is
-//! `f[ao]`, and `a|a` is `a`).  So this is a port of Go's parser, function
-//! by function (Go: `src/regexp/syntax/parse.go`, `simplify.go`, and
-//! `Regexp.Equal` in `regexp.go`, BSD-licensed, copyright The Go Authors).
-//! Its nodes live in an arena and refer to each other by index, so Go's
-//! pointer sharing (`Simplify` repeats a node) and its free list (whose
-//! allocation count gates the size and height limits) carry over.
+//! Go's parser shapes the tree as it goes: it merges adjacent literals,
+//! turns a class of one character into a literal, and factors alternations
+//! (`fo|fa` is `f[ao]`, and `a|a` is `a`), and its limits on the size of a
+//! pattern (`expression too large`) and its nesting (`expression nests too
+//! deeply`) count the nodes it allocates, merges and reuses.  So this is a
+//! port of Go's parser, function by function (Go: `src/regexp/syntax/`
+//! `parse.go`, `simplify.go`, and `Regexp.Equal` in `regexp.go`,
+//! BSD-licensed, copyright The Go Authors).  Its nodes live in an arena and
+//! refer to each other by index, so Go's pointer sharing (`Simplify`
+//! repeats a node) and its free list (whose allocation count gates the size
+//! and height limits) carry over.
 //!
 //! Go's Unicode tables (for `\p{...}`) and its simple case folding
 //! (`unicode.SimpleFold`) are generated from Go 1.27's (Unicode 17.0), in
-//! [`gounicode`].  A class's characters matter here where a class of one
-//! character becomes a literal, where the factoring compares classes, and
-//! where the optimizer turns a pattern into a string match.
+//! [`unicode`](crate::unicode).  A class's characters matter where a class
+//! of one character becomes a literal, where the factoring compares
+//! classes, where the optimizer turns a pattern into a string match, and
+//! of course in matching.
 //!
-//! [`parse`] gives the simplified tree as a [`Node`], which keeps only the
-//! top of the tree that the optimizer looks at.
+//! The parse tree is used three ways:
+//!
+//! - [`check`] gives Go's error for a pattern (the compiler's semantic
+//!   pass).
+//! - [`parse`] gives the top of the simplified tree as a [`Node`] (the
+//!   optimizer, as Go's `stringMatchOf` and `regexpPrefix` look at it).
+//! - [`translate`] gives the tree as the `regex-syntax` crate's high-level
+//!   IR ([`Hir`]), which [`Regexp`](crate::Regexp) compiles (the runtime):
+//!   - `\d`, `\s`, `\w` and `\b` are ASCII in Go (and `\s` excludes
+//!     `\v`), so they become ASCII classes and ASCII word boundaries.
+//!   - Every class (`[...]`, `\pN`, `\p{Name}`, `\d`, `[:alpha:]`) is the
+//!     set of code points Go computes, so it doesn't depend on the regex
+//!     crates' Unicode version (or their `\p{Greek}`, which is the script
+//!     extension, not the script).  Each `\p` class is computed once per
+//!     pattern.
+//!   - Case folding (`(?i)`) is Go's too, with `unicode.SimpleFold`'s
+//!     orbits: a folded literal becomes the class of its orbit, and
+//!     classes are folded as Go folds them (e.g., `(?i)\w` matches U+212A,
+//!     the Kelvin sign, and `(?i)\p{Lo}` isn't folded at all).
+//!   - `(?m)`, `(?s)` and `(?U)` are applied as Go's parser applies them,
+//!     to each `^`, `$`, `.` and repetition.
+//!   - Capture groups are unnamed in the IR: Go allows names the regex
+//!     crates don't (e.g., a leading digit) and duplicates, so the names
+//!     are kept apart, in [`Translated::names`].
 
 use std::collections::HashMap;
+use std::fmt;
+use std::rc::Rc;
 
-mod gounicode;
+use regex_syntax::hir::{self, Hir, Look};
 
-use crate::semantic::grow;
+use crate::unicode;
+
+/// Runs `f` on a stack with room to recurse.
+fn grow<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(128 << 10, 4 << 20, f)
+}
 
 /// A node of Go's simplified `syntax.Regexp`, as far as the optimizer
 /// looks: a concatenation at the top, and the operand of a star in it.
@@ -52,41 +82,153 @@ pub enum Node {
 }
 
 /// Checks `pattern` as Go's `syntax.Parse(pattern, syntax.Perl)` does,
-/// returning the code of Go's error if Go rejects it.
-pub fn check(pattern: &str) -> Result<(), Code> {
-    grow(|| {
-        let mut p = Parser::new(PERL);
-        p.parse(pattern).map(|_| ()).map_err(|Error(code)| code)
-    })
+/// returning Go's error if Go rejects it.
+pub fn check(pattern: &str) -> Result<(), SyntaxError> {
+    Parser::new(PERL).parse_whole(pattern).map(|_| ())
 }
 
-/// Returns Go's simplified tree for `pattern`, or the code of Go's error,
-/// in the form of `tests/goregexp/main.go`, for comparing with Go.
+/// The number of capture groups in `pattern` (Go's `Regexp.MaxCap` of
+/// the parsed pattern), or Go's error.
+pub fn num_captures(pattern: &str) -> Result<usize, SyntaxError> {
+    let mut p = Parser::new(PERL);
+    p.parse_whole(pattern)?;
+    Ok(p.names.len() - 1)
+}
+
+/// Returns Go's simplified tree for `pattern`, or Go's error, in the form
+/// of `tests/goregexp/main.go`, for comparing with Go.
 #[doc(hidden)]
 pub fn dump(pattern: &str) -> String {
-    grow(|| {
-        let mut p = Parser::new(PERL);
-        match p.parse(pattern) {
-            Ok(re) => {
-                let re = p.simplify(re);
-                let mut out = String::new();
-                p.dump(re, &mut out);
-                out
-            }
-            Err(Error(code)) => format!("err {}", code.as_str()),
+    let mut p = Parser::new(PERL);
+    match p.parse_whole(pattern) {
+        Ok(re) => {
+            let re = p.simplify(re);
+            let mut out = String::new();
+            p.dump(re, &mut out);
+            out
         }
-    })
+        Err(err) => format!("err {err}"),
+    }
 }
 
 /// Returns `pattern` as Go's `syntax.Parse(pattern, syntax.Perl)` and
 /// `Simplify` give it, or `None` if Go's parser rejects it.
 pub fn parse(pattern: &str) -> Option<Node> {
-    grow(|| {
-        let mut p = Parser::new(PERL);
-        let re = p.parse(pattern).ok()?;
-        let re = p.simplify(re);
-        Some(p.node(re, 0))
+    let mut p = Parser::new(PERL);
+    let re = p.parse_whole(pattern).ok()?;
+    let re = p.simplify(re);
+    Some(p.node(re, 0))
+}
+
+/// A Go pattern translated for the `regex-automata` crate.
+pub struct Translated {
+    /// The expression.
+    pub hir: Hir,
+    /// The name of each capture group, "" for an unnamed one, with the
+    /// whole match (group 0) first (Go's `SubexpNames`).
+    pub names: Vec<String>,
+}
+
+/// Parses `pattern` as Go's `regexp.Compile` does (`syntax.Parse` with the
+/// `Perl` flags), translating it for the `regex-automata` crate.  The tree
+/// translated is the parsed one, before `Simplify`, which matches the same
+/// strings with the same groups.
+pub fn translate(pattern: &str) -> Result<Translated, SyntaxError> {
+    let mut p = Parser::new(PERL);
+    let re = p.parse_whole(pattern)?;
+    let hir = p.hir(re);
+    Ok(Translated {
+        hir,
+        names: p.names,
     })
+}
+
+/// Go's `syntax.ErrorCode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum ErrorCode {
+    InternalError,
+    InvalidCharClass,
+    InvalidCharRange,
+    InvalidEscape,
+    InvalidNamedCapture,
+    InvalidPerlOp,
+    InvalidRepeatOp,
+    InvalidRepeatSize,
+    InvalidUtf8,
+    MissingBracket,
+    MissingParen,
+    MissingRepeatArgument,
+    TrailingBackslash,
+    UnexpectedParen,
+    NestingDepth,
+    Large,
+}
+
+impl ErrorCode {
+    /// Go's `ErrorCode.String`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorCode::InternalError => "regexp/syntax: internal error",
+            ErrorCode::InvalidCharClass => "invalid character class",
+            ErrorCode::InvalidCharRange => "invalid character class range",
+            ErrorCode::InvalidEscape => "invalid escape sequence",
+            ErrorCode::InvalidNamedCapture => "invalid named capture",
+            ErrorCode::InvalidPerlOp => "invalid or unsupported Perl syntax",
+            ErrorCode::InvalidRepeatOp => "invalid nested repetition operator",
+            ErrorCode::InvalidRepeatSize => "invalid repeat count",
+            ErrorCode::InvalidUtf8 => "invalid UTF-8",
+            ErrorCode::MissingBracket => "missing closing ]",
+            ErrorCode::MissingParen => "missing closing )",
+            ErrorCode::MissingRepeatArgument => "missing argument to repetition operator",
+            ErrorCode::TrailingBackslash => "trailing backslash at end of expression",
+            ErrorCode::UnexpectedParen => "unexpected )",
+            ErrorCode::NestingDepth => "expression nests too deeply",
+            ErrorCode::Large => "expression too large",
+        }
+    }
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Go's `syntax.Error`.  (Go's `ErrInvalidCharClass` and, since a Rust
+/// string is valid UTF-8, `ErrInvalidUTF8` are never returned.)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxError {
+    /// The kind of error.
+    pub code: ErrorCode,
+    /// The offending part of the expression.
+    pub expr: String,
+}
+
+impl SyntaxError {
+    /// An error with `code` about `expr`.
+    pub fn new(code: ErrorCode, expr: &str) -> SyntaxError {
+        SyntaxError {
+            code,
+            expr: expr.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for SyntaxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "error parsing regexp: {}: `{}`", self.code, self.expr)
+    }
+}
+
+impl std::error::Error for SyntaxError {}
+
+/// An error about the whole pattern: Go's `ErrLarge` and
+/// `ErrNestingDepth` panics, which `parse` recovers as errors about the
+/// whole pattern, and `ErrMissingParen` and `ErrUnexpectedParen`, which
+/// quote it.  [`Parser::parse_whole`] fills in the pattern.
+fn whole(code: ErrorCode) -> SyntaxError {
+    SyntaxError::new(code, "")
 }
 
 type Flags = u16;
@@ -165,51 +307,35 @@ impl Re {
     }
 }
 
-/// Go's parse errors and its `ErrLarge` and `ErrNestingDepth` panics.
-struct Error(Code);
+type R<T> = Result<T, SyntaxError>;
 
-/// Go's `syntax.ErrorCode`s that `Parse` returns for a valid UTF-8
-/// pattern.  (Go's `ErrInternalError` and `ErrInvalidCharClass` are never
-/// returned, and a Rust string is never invalid UTF-8.)
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Code {
-    InvalidCharRange,
-    InvalidEscape,
-    InvalidNamedCapture,
-    InvalidPerlOp,
-    InvalidRepeatOp,
-    InvalidRepeatSize,
-    MissingBracket,
-    MissingParen,
-    MissingRepeatArgument,
-    TrailingBackslash,
-    UnexpectedParen,
-    NestingDepth,
-    Large,
-}
+/// A map from node to value, as a vector indexed by node.
+struct IdMap<T>(Vec<Option<T>>);
 
-impl Code {
-    /// Go's text for the code.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Code::InvalidCharRange => "invalid character class range",
-            Code::InvalidEscape => "invalid escape sequence",
-            Code::InvalidNamedCapture => "invalid named capture",
-            Code::InvalidPerlOp => "invalid or unsupported Perl syntax",
-            Code::InvalidRepeatOp => "invalid nested repetition operator",
-            Code::InvalidRepeatSize => "invalid repeat count",
-            Code::MissingBracket => "missing closing ]",
-            Code::MissingParen => "missing closing )",
-            Code::MissingRepeatArgument => "missing argument to repetition operator",
-            Code::TrailingBackslash => "trailing backslash at end of expression",
-            Code::UnexpectedParen => "unexpected )",
-            Code::NestingDepth => "expression nests too deeply",
-            Code::Large => "expression too large",
-        }
+impl<T> Default for IdMap<T> {
+    fn default() -> Self {
+        IdMap(Vec::new())
     }
 }
 
-type R<T> = Result<T, Error>;
+impl<T: Copy> IdMap<T> {
+    fn get(&self, id: Id) -> Option<T> {
+        self.0.get(id).copied().flatten()
+    }
+
+    fn insert(&mut self, id: Id, v: T) {
+        if id >= self.0.len() {
+            self.0.resize_with(id + 1, || None);
+        }
+        self.0[id] = Some(v);
+    }
+
+    fn remove(&mut self, id: Id) {
+        if let Some(v) = self.0.get_mut(id) {
+            *v = None;
+        }
+    }
+}
 
 struct Parser {
     flags: Flags,
@@ -220,8 +346,17 @@ struct Parser {
     num_regexp: i32,
     num_runes: usize,
     repeats: i64,
-    height: Option<HashMap<Id, i32>>,
-    size: Option<HashMap<Id, i64>>,
+    /// Go's `height` and `size` maps, keyed by node, by index here (the
+    /// ids are dense): `None` until Go would make the map.
+    height: Option<IdMap<i32>>,
+    size: Option<IdMap<i64>>,
+    /// The name of each capture group, "" for an unnamed one, with the
+    /// whole match (group 0) first.
+    names: Vec<String>,
+    /// The `\p` tables looked up so far, by canonical name and whether
+    /// they're case folded, since folding one is expensive and a pattern
+    /// may repeat it many times.
+    unicode_tables: HashMap<(String, bool), Rc<[i32]>>,
 }
 
 impl Parser {
@@ -237,7 +372,26 @@ impl Parser {
             repeats: 0,
             height: None,
             size: None,
+            names: vec![String::new()],
+            unicode_tables: HashMap::new(),
         }
+    }
+
+    /// Go's `parse`: parses all of `s`, with the errors about the whole
+    /// pattern quoting it.
+    fn parse_whole(&mut self, s: &str) -> R<Id> {
+        grow(|| self.parse(s)).map_err(|mut err| {
+            if matches!(
+                err.code,
+                ErrorCode::Large
+                    | ErrorCode::NestingDepth
+                    | ErrorCode::MissingParen
+                    | ErrorCode::UnexpectedParen
+            ) {
+                err.expr = s.to_string();
+            }
+            err
+        })
     }
 
     fn op_of(&self, id: Id) -> Op {
@@ -257,14 +411,14 @@ impl Parser {
 
     fn reuse(&mut self, id: Id) {
         if let Some(h) = &mut self.height {
-            h.remove(&id);
+            h.remove(id);
         }
         self.free.push(id);
     }
 
     fn check_limits(&mut self, id: Id) -> R<()> {
         if self.num_runes > MAX_RUNES {
-            return Err(Error(Code::Large));
+            return Err(whole(ErrorCode::Large));
         }
         self.check_size(id)?;
         self.check_height(id)
@@ -295,44 +449,48 @@ impl Parser {
             if (self.num_regexp as i64) < MAX_SIZE / self.repeats {
                 return Ok(());
             }
-            self.size = Some(HashMap::new());
+            self.size = Some(IdMap::default());
             for re in self.stack.clone() {
                 self.check_size(re)?;
             }
         }
         if self.calc_size(id, true) > MAX_SIZE {
-            return Err(Error(Code::Large));
+            return Err(whole(ErrorCode::Large));
         }
         Ok(())
     }
 
     fn calc_size(&mut self, id: Id, force: bool) -> i64 {
         grow(|| {
-            if !force && let Some(size) = self.size.as_ref().and_then(|m| m.get(&id)) {
-                return *size;
+            if !force && let Some(size) = self.size.as_ref().and_then(|m| m.get(id)) {
+                return size;
             }
             let re = &self.res[id];
             let (op, min, max, nrune) = (re.op, re.min as i64, re.max as i64, re.rune.len());
-            let subs = re.sub.clone();
+            let nsub = re.sub.len();
+            // The subs are read by index, not copied: a concatenation's
+            // size is recalculated each time something is pushed onto it.
+            let sum_subs = |p: &mut Parser| {
+                (0..nsub).fold(0i64, |s, i| {
+                    let sub = p.res[id].sub[i];
+                    s.saturating_add(p.calc_size(sub, false))
+                })
+            };
             let size: i64 = match op {
                 Op::Literal => nrune as i64,
                 // Star can be 1+ or 2+; assume 2 pessimistically.
-                Op::Capture | Op::Star => 2i64.saturating_add(self.calc_size(subs[0], false)),
-                Op::Plus | Op::Quest => 1i64.saturating_add(self.calc_size(subs[0], false)),
-                Op::Concat => subs
-                    .iter()
-                    .fold(0i64, |s, &sub| s.saturating_add(self.calc_size(sub, false))),
+                Op::Capture | Op::Star => 2i64.saturating_add(sum_subs(self)),
+                Op::Plus | Op::Quest => 1i64.saturating_add(sum_subs(self)),
+                Op::Concat => sum_subs(self),
                 Op::Alternate => {
-                    let mut s = subs
-                        .iter()
-                        .fold(0i64, |s, &sub| s.saturating_add(self.calc_size(sub, false)));
-                    if subs.len() > 1 {
-                        s = s.saturating_add(subs.len() as i64 - 1);
+                    let mut s = sum_subs(self);
+                    if nsub > 1 {
+                        s = s.saturating_add(nsub as i64 - 1);
                     }
                     s
                 }
                 Op::Repeat => {
-                    let sub = self.calc_size(subs[0], false);
+                    let sub = sum_subs(self);
                     if max == -1 {
                         if min == 0 {
                             2i64.saturating_add(sub)
@@ -359,24 +517,25 @@ impl Parser {
             return Ok(());
         }
         if self.height.is_none() {
-            self.height = Some(HashMap::new());
+            self.height = Some(IdMap::default());
             for re in self.stack.clone() {
                 self.check_height(re)?;
             }
         }
         if self.calc_height(id, true) > MAX_HEIGHT {
-            return Err(Error(Code::NestingDepth));
+            return Err(whole(ErrorCode::NestingDepth));
         }
         Ok(())
     }
 
     fn calc_height(&mut self, id: Id, force: bool) -> i32 {
         grow(|| {
-            if !force && let Some(h) = self.height.as_ref().and_then(|m| m.get(&id)) {
-                return *h;
+            if !force && let Some(h) = self.height.as_ref().and_then(|m| m.get(id)) {
+                return h;
             }
             let mut h = 1;
-            for sub in self.res[id].sub.clone() {
+            for i in 0..self.res[id].sub.len() {
+                let sub = self.res[id].sub[i];
                 h = h.max(1 + self.calc_height(sub, false));
             }
             if let Some(m) = &mut self.height {
@@ -487,17 +646,18 @@ impl Parser {
         Ok(id)
     }
 
-    /// Replaces the top of the stack with itself repeated.  `after` is the
-    /// rest of the pattern after the operator, and `last_repeat` says
-    /// whether the item before the operator was a repetition.  Returns the
-    /// rest of the pattern after any `?`.
+    /// Replaces the top of the stack with itself repeated.  `before` is
+    /// the rest of the pattern from the operator and `after` the rest after
+    /// it, and `last_repeat` is the rest from the operator before it if
+    /// the item before this operator was a repetition.  Returns the rest of
+    /// the pattern after any `?`.
     fn repeat<'a>(
         &mut self,
         op: Op,
-        min: i32,
-        max: i32,
+        (min, max): (i32, i32),
+        before: &'a str,
         mut after: &'a str,
-        last_repeat: bool,
+        last_repeat: Option<&'a str>,
     ) -> R<&'a str> {
         let mut flags = self.flags;
         if self.flags & PERL_X != 0 {
@@ -505,16 +665,18 @@ impl Parser {
                 after = rest;
                 flags ^= NON_GREEDY;
             }
-            if last_repeat {
+            if let Some(last) = last_repeat {
                 // In Perl it is not allowed to stack repetition operators.
-                return Err(Error(Code::InvalidRepeatOp));
+                let expr = &last[..last.len() - after.len()];
+                return Err(SyntaxError::new(ErrorCode::InvalidRepeatOp, expr));
             }
         }
+        let operator = &before[..before.len() - after.len()];
         let Some(&sub) = self.stack.last() else {
-            return Err(Error(Code::MissingRepeatArgument));
+            return Err(SyntaxError::new(ErrorCode::MissingRepeatArgument, operator));
         };
         if self.op_of(sub) >= Op::LeftParen {
-            return Err(Error(Code::MissingRepeatArgument));
+            return Err(SyntaxError::new(ErrorCode::MissingRepeatArgument, operator));
         }
         let id = self.new_regexp(op);
         let re = &mut self.res[id];
@@ -525,7 +687,7 @@ impl Parser {
         *self.stack.last_mut().unwrap() = id;
         self.check_limits(id)?;
         if op == Op::Repeat && (min >= 2 || max >= 2) && !self.repeat_is_valid(id, 1000) {
-            return Err(Error(Code::InvalidRepeatSize));
+            return Err(SyntaxError::new(ErrorCode::InvalidRepeatSize, operator));
         }
         Ok(after)
     }
@@ -891,9 +1053,11 @@ impl Parser {
 
     fn parse(&mut self, s: &str) -> R<Id> {
         let mut t = s;
-        let mut last_repeat = false;
+        // The rest of the pattern from the last repetition operator, if
+        // the last item was one.
+        let mut last_repeat = None;
         while !t.is_empty() {
-            let mut repeat = false;
+            let mut repeat = None;
             'big: {
                 match t.as_bytes()[0] {
                     b'(' => {
@@ -905,6 +1069,7 @@ impl Parser {
                         self.num_cap += 1;
                         let id = self.op(Op::LeftParen)?;
                         self.res[id].cap = self.num_cap;
+                        self.names.push(String::new());
                         t = &t[1..];
                     }
                     b'|' => {
@@ -947,8 +1112,9 @@ impl Parser {
                             b'+' => Op::Plus,
                             _ => Op::Quest,
                         };
-                        t = self.repeat(op, 0, 0, &t[1..], last_repeat)?;
-                        repeat = true;
+                        let before = t;
+                        t = self.repeat(op, (0, 0), before, &t[1..], last_repeat)?;
+                        repeat = Some(before);
                     }
                     b'{' => match parse_repeat(t) {
                         None => {
@@ -958,13 +1124,15 @@ impl Parser {
                             t = &t[1..];
                         }
                         Some((min, max, after)) => {
+                            let before = t;
                             if !(0..=1000).contains(&min) || max > 1000 || max >= 0 && min > max {
                                 // Numbers were too big, or max is present
                                 // and min > max.
-                                return Err(Error(Code::InvalidRepeatSize));
+                                let expr = &before[..before.len() - after.len()];
+                                return Err(SyntaxError::new(ErrorCode::InvalidRepeatSize, expr));
                             }
-                            t = self.repeat(Op::Repeat, min, max, after, last_repeat)?;
-                            repeat = true;
+                            t = self.repeat(Op::Repeat, (min, max), before, after, last_repeat)?;
+                            repeat = Some(before);
                         }
                     },
                     b'\\' => {
@@ -986,7 +1154,12 @@ impl Parser {
                                     break 'big;
                                 }
                                 // Any byte; not supported.
-                                b'C' => return Err(Error(Code::InvalidEscape)),
+                                b'C' => {
+                                    return Err(SyntaxError::new(
+                                        ErrorCode::InvalidEscape,
+                                        &t[..2],
+                                    ));
+                                }
                                 b'Q' => {
                                     // \Q ... \E: the ... is always literals.
                                     let rest = &t[2..];
@@ -1011,9 +1184,10 @@ impl Parser {
                         let id = self.new_regexp(Op::CharClass);
                         self.res[id].flags = self.flags;
                         // Look for a Unicode character group like \p{Han}.
+                        let mut r = Vec::new();
                         if t.len() >= 2
                             && matches!(t.as_bytes()[1], b'p' | b'P')
-                            && let Some((r, rest)) = self.parse_unicode_class(t, Vec::new())?
+                            && let Some(rest) = self.parse_unicode_class(t, &mut r)?
                         {
                             self.res[id].rune = r;
                             t = rest;
@@ -1021,7 +1195,7 @@ impl Parser {
                             break 'big;
                         }
                         // Perl character class escape.
-                        if let Some((r, rest)) = self.parse_perl_class_escape(t, Vec::new()) {
+                        if let Some(rest) = self.parse_perl_class_escape(t, &mut r) {
                             self.res[id].rune = r;
                             t = rest;
                             self.push(id)?;
@@ -1049,7 +1223,7 @@ impl Parser {
         }
         self.alternate()?;
         if self.stack.len() != 1 {
-            return Err(Error(Code::MissingParen));
+            return Err(whole(ErrorCode::MissingParen));
         }
         Ok(self.stack[0])
     }
@@ -1065,17 +1239,19 @@ impl Parser {
         if starts_with_p || starts_with_name {
             let expr_start = if starts_with_name { 3 } else { 4 };
             let Some(end) = s.find('>') else {
-                return Err(Error(Code::InvalidNamedCapture));
+                return Err(SyntaxError::new(ErrorCode::InvalidNamedCapture, s));
             };
+            let capture = &s[..end + 1];
             let name = &s[expr_start..end];
             if !is_valid_capture_name(name) {
-                return Err(Error(Code::InvalidNamedCapture));
+                return Err(SyntaxError::new(ErrorCode::InvalidNamedCapture, capture));
             }
             // Like an ordinary capture, but named.
             self.num_cap += 1;
             let id = self.op(Op::LeftParen)?;
             self.res[id].cap = self.num_cap;
             self.res[id].name = name.to_string();
+            self.names.push(name.to_string());
             return Ok(&s[end + 1..]);
         }
         // A non-capturing group.  Might also twiddle Perl flags.
@@ -1132,7 +1308,10 @@ impl Parser {
                 _ => break,
             }
         }
-        Err(Error(Code::InvalidPerlOp))
+        Err(SyntaxError::new(
+            ErrorCode::InvalidPerlOp,
+            &s[..s.len() - t.len()],
+        ))
     }
 
     fn is_char_class(&self, id: Id) -> bool {
@@ -1254,13 +1433,13 @@ impl Parser {
         self.alternate()?;
         let n = self.stack.len();
         if n < 2 {
-            return Err(Error(Code::UnexpectedParen));
+            return Err(whole(ErrorCode::UnexpectedParen));
         }
         let re1 = self.stack[n - 1];
         let re2 = self.stack[n - 2];
         self.stack.truncate(n - 2);
         if self.op_of(re2) != Op::LeftParen {
-            return Err(Error(Code::UnexpectedParen));
+            return Err(whole(ErrorCode::UnexpectedParen));
         }
         // Restore the flags at the time of the paren.
         self.flags = self.res[re2].flags;
@@ -1276,18 +1455,21 @@ impl Parser {
     }
 
     /// Parses a leading Perl character class escape like \d from the
-    /// beginning of `s`, appending its characters to `r`.
-    fn parse_perl_class_escape<'a>(&self, s: &'a str, r: Vec<i32>) -> Option<(Vec<i32>, &'a str)> {
+    /// beginning of `s`, appending its characters to `r`, and returns the
+    /// rest of `s`.
+    fn parse_perl_class_escape<'a>(&self, s: &'a str, r: &mut Vec<i32>) -> Option<&'a str> {
         if self.flags & PERL_X == 0 || s.len() < 2 || !s.starts_with('\\') {
             return None;
         }
         let (sign, class) = perl_group(s.get(0..2)?)?;
-        Some((self.append_group(r, sign, class), &s[2..]))
+        self.append_group(r, sign, class);
+        Some(&s[2..])
     }
 
     /// Parses a leading POSIX named character class like [:alnum:] from
-    /// the beginning of `s`, appending its characters to `r`.
-    fn parse_named_class<'a>(&self, s: &'a str, r: Vec<i32>) -> R<Option<(Vec<i32>, &'a str)>> {
+    /// the beginning of `s`, appending its characters to `r`, and returns
+    /// the rest of `s`.
+    fn parse_named_class<'a>(&self, s: &'a str, r: &mut Vec<i32>) -> R<Option<&'a str>> {
         if !s.starts_with("[:") {
             return Ok(None);
         }
@@ -1297,38 +1479,35 @@ impl Parser {
         let i = i + 2;
         let (name, rest) = (&s[..i + 2], &s[i + 2..]);
         let Some((sign, class)) = posix_group(name) else {
-            return Err(Error(Code::InvalidCharRange));
+            return Err(SyntaxError::new(ErrorCode::InvalidCharRange, name));
         };
-        Ok(Some((self.append_group(r, sign, class), rest)))
+        self.append_group(r, sign, class);
+        Ok(Some(rest))
     }
 
-    fn append_group(&self, mut r: Vec<i32>, sign: i32, class: &[i32]) -> Vec<i32> {
+    fn append_group(&self, r: &mut Vec<i32>, sign: i32, class: &[i32]) {
         if self.flags & FOLD_CASE == 0 {
             if sign < 0 {
-                append_negated_class(&mut r, class);
+                append_negated_class(r, class);
             } else {
-                append_class(&mut r, class);
+                append_class(r, class);
             }
         } else {
             let mut tmp = Vec::new();
             append_folded_class(&mut tmp, class);
             clean_class(&mut tmp);
             if sign < 0 {
-                append_negated_class(&mut r, &tmp);
+                append_negated_class(r, &tmp);
             } else {
-                append_class(&mut r, &tmp);
+                append_class(r, &tmp);
             }
         }
-        r
     }
 
     /// Parses a leading Unicode character class like \p{Han} from the
-    /// beginning of `s`, appending its characters to `r`.
-    fn parse_unicode_class<'a>(
-        &self,
-        s: &'a str,
-        mut r: Vec<i32>,
-    ) -> R<Option<(Vec<i32>, &'a str)>> {
+    /// beginning of `s`, appending its characters to `r`, and returns the
+    /// rest of `s`.
+    fn parse_unicode_class<'a>(&mut self, s: &'a str, r: &mut Vec<i32>) -> R<Option<&'a str>> {
         let b = s.as_bytes();
         if self.flags & UNICODE_GROUPS == 0
             || b.len() < 2
@@ -1339,39 +1518,51 @@ impl Parser {
         }
         let mut sign = if b[1] == b'P' { -1 } else { 1 };
         let (c, t) = next_rune(&s[2..]);
-        let (mut name, rest) = if c != '{' as i32 {
-            (&s[2..s.len() - t.len()], t)
+        let (seq, mut name, rest) = if c != '{' as i32 {
+            // Single-letter name.
+            let seq = &s[..s.len() - t.len()];
+            (seq, &seq[2..], t)
         } else {
+            // Name is in braces.
             let Some(end) = s.find('}') else {
-                return Err(Error(Code::InvalidCharRange));
+                return Err(SyntaxError::new(ErrorCode::InvalidCharRange, s));
             };
-            (&s[3..end], &s[end + 1..])
+            (&s[..end + 1], &s[3..end], &s[end + 1..])
         };
+        // Group can have leading negation too.
         if let Some(n) = name.strip_prefix('^') {
             sign = -sign;
             name = n;
         }
-        let Some((tab, fold, tsign)) = unicode_table(name) else {
-            return Err(Error(Code::InvalidCharRange));
+        let name = canonical_name(name);
+        let Some((table, fold, negate)) = unicode::unicode_class(&name) else {
+            return Err(SyntaxError::new(ErrorCode::InvalidCharRange, seq));
         };
-        if tsign < 0 {
+        if negate {
             sign = -sign;
         }
-        if self.flags & FOLD_CASE == 0 || !fold {
-            if sign > 0 {
-                append_class(&mut r, &tab);
-            } else {
-                append_negated_class(&mut r, &tab);
-            }
+        let fold = self.flags & FOLD_CASE != 0 && fold;
+        let tab = self
+            .unicode_tables
+            .entry((name, fold))
+            .or_insert_with(|| {
+                let tab: Vec<i32> = unicode::table_ranges(table)
+                    .into_iter()
+                    .flat_map(|(lo, hi)| [lo as i32, hi as i32])
+                    .collect();
+                if fold {
+                    case_fold_closure(&tab).into()
+                } else {
+                    tab.into()
+                }
+            })
+            .clone();
+        if sign > 0 {
+            append_class(r, &tab);
         } else {
-            let tmp = case_fold_closure(&tab);
-            if sign > 0 {
-                append_class(&mut r, &tmp);
-            } else {
-                append_negated_class(&mut r, &tmp);
-            }
+            append_negated_class(r, &tab);
         }
-        Ok(Some((r, rest)))
+        Ok(Some(rest))
     }
 
     /// Parses a character class at the beginning of `s` and pushes it.
@@ -1400,41 +1591,42 @@ impl Parser {
                 && !first
                 && (t.len() == 1 || t.as_bytes()[1] != b']')
             {
-                return Err(Error(Code::InvalidCharRange));
+                let (_, rest) = next_rune(&t[1..]);
+                let expr = &t[..t.len() - rest.len()];
+                return Err(SyntaxError::new(ErrorCode::InvalidCharRange, expr));
             }
             first = false;
             // Look for POSIX [:alnum:] etc.
             if t.len() > 2
                 && t.starts_with("[:")
-                && let Some((nclass, nt)) = self.parse_named_class(t, class.clone())?
+                && let Some(nt) = self.parse_named_class(t, &mut class)?
             {
-                class = nclass;
                 t = nt;
                 continue;
             }
             // Look for a Unicode character group like \p{Han}.
-            if let Some((nclass, nt)) = self.parse_unicode_class(t, class.clone())? {
-                class = nclass;
+            if let Some(nt) = self.parse_unicode_class(t, &mut class)? {
                 t = nt;
                 continue;
             }
             // Look for a Perl character class symbol (an extension).
-            if let Some((nclass, nt)) = self.parse_perl_class_escape(t, class.clone()) {
-                class = nclass;
+            if let Some(nt) = self.parse_perl_class_escape(t, &mut class) {
                 t = nt;
                 continue;
             }
             // A single character or a range.
-            let (lo, nt) = parse_class_char(t)?;
+            let rng = t;
+            let (lo, nt) = parse_class_char(t, s)?;
             t = nt;
             let mut hi = lo;
             if t.len() >= 2 && t.as_bytes()[0] == b'-' && t.as_bytes()[1] != b']' {
                 t = &t[1..];
-                let (h, nt) = parse_class_char(t)?;
+                let (h, nt) = parse_class_char(t, s)?;
                 hi = h;
                 t = nt;
                 if hi < lo {
-                    return Err(Error(Code::InvalidCharRange));
+                    let expr = &rng[..rng.len() - t.len()];
+                    return Err(SyntaxError::new(ErrorCode::InvalidCharRange, expr));
                 }
             }
             if self.flags & FOLD_CASE == 0 {
@@ -1679,6 +1871,93 @@ impl Parser {
             _ => Node::Other,
         }
     }
+
+    /// The tree at `id` as the `regex-syntax` crate's IR, matching as Go's
+    /// compiled program does.
+    fn hir(&self, id: Id) -> Hir {
+        grow(|| {
+            let re = &self.res[id];
+            let repeat = |min: i32, max: i32| {
+                Hir::repetition(hir::Repetition {
+                    min: min as u32,
+                    max: u32::try_from(max).ok(),
+                    greedy: re.flags & NON_GREEDY == 0,
+                    sub: Box::new(self.hir(re.sub[0])),
+                })
+            };
+            match re.op {
+                Op::NoMatch => Hir::fail(),
+                Op::EmptyMatch => Hir::empty(),
+                Op::Literal => literal_hir(&re.rune, re.flags & FOLD_CASE != 0),
+                Op::CharClass => class_hir(&re.rune),
+                Op::AnyCharNotNL => Hir::dot(hir::Dot::AnyCharExceptLF),
+                Op::AnyChar => Hir::dot(hir::Dot::AnyChar),
+                Op::BeginLine => Hir::look(Look::StartLF),
+                Op::EndLine => Hir::look(Look::EndLF),
+                Op::BeginText => Hir::look(Look::Start),
+                Op::EndText => Hir::look(Look::End),
+                // Go's \b is ASCII.
+                Op::WordBoundary => Hir::look(Look::WordAscii),
+                Op::NoWordBoundary => Hir::look(Look::WordAsciiNegate),
+                Op::Capture => Hir::capture(hir::Capture {
+                    index: re.cap as u32,
+                    name: None,
+                    sub: Box::new(self.hir(re.sub[0])),
+                }),
+                Op::Star => repeat(0, -1),
+                Op::Plus => repeat(1, -1),
+                Op::Quest => repeat(0, 1),
+                Op::Repeat => repeat(re.min, re.max),
+                Op::Concat => Hir::concat(re.sub.iter().map(|&sub| self.hir(sub)).collect()),
+                Op::Alternate => {
+                    Hir::alternation(re.sub.iter().map(|&sub| self.hir(sub)).collect())
+                }
+                Op::LeftParen | Op::VerticalBar => unreachable!("pseudo-op in a parsed tree"),
+            }
+        })
+    }
+}
+
+/// The IR of a literal string of `runes`, each matching its case-fold
+/// orbit if `fold` (as Go's `InstRune` with the `FoldCase` flag does).
+/// A surrogate, which Go's parser accepts, matches nothing in valid UTF-8.
+fn literal_hir(runes: &[i32], fold: bool) -> Hir {
+    let mut out = Vec::new();
+    let mut lit = String::new();
+    for &r in runes {
+        let Some(c) = u32::try_from(r).ok().and_then(char::from_u32) else {
+            return Hir::fail();
+        };
+        if fold && simple_fold(r) != r {
+            if !lit.is_empty() {
+                out.push(Hir::literal(std::mem::take(&mut lit).into_bytes()));
+            }
+            let mut orbit = vec![r, r];
+            orbit.extend(fold_orbit(r).flat_map(|f| [f, f]));
+            clean_class(&mut orbit);
+            out.push(class_hir(&orbit));
+        } else {
+            lit.push(c);
+        }
+    }
+    if !lit.is_empty() {
+        out.push(Hir::literal(lit.into_bytes()));
+    }
+    Hir::concat(out)
+}
+
+/// The IR of the clean class `r`.  Surrogates, which Go's parser accepts
+/// but which can't occur in valid UTF-8, are dropped.
+fn class_hir(r: &[i32]) -> Hir {
+    let ranges = r
+        .chunks(2)
+        .flat_map(|p| [(p[0], p[1].min(0xD7FF)), (p[0].max(0xE000), p[1])])
+        .filter(|(lo, hi)| lo <= hi)
+        .map(|(lo, hi)| {
+            let c = |r: i32| char::from_u32(r as u32).expect("not a surrogate");
+            hir::ClassUnicodeRange::new(c(lo), c(hi))
+        });
+    Hir::class(hir::Class::Unicode(hir::ClassUnicode::new(ranges)))
 }
 
 /// Parses {min} (max=min) or {min,} (max=-1) or {min,max} at the start of
@@ -1736,11 +2015,18 @@ fn parse_int(s: &str) -> Option<(i32, &str)> {
 fn parse_escape(s: &str) -> R<(i32, &str)> {
     let t = &s[1..];
     if t.is_empty() {
-        return Err(Error(Code::TrailingBackslash));
+        return Err(SyntaxError::new(ErrorCode::TrailingBackslash, ""));
     }
     let (c, mut t) = next_rune(t);
+    // Go's error quotes the escape up to where it went wrong.
+    let invalid = |t: &str| {
+        Err(SyntaxError::new(
+            ErrorCode::InvalidEscape,
+            &s[..s.len() - t.len()],
+        ))
+    };
     let Some(ch) = char::from_u32(c as u32) else {
-        return Err(Error(Code::InvalidEscape));
+        return invalid(t);
     };
     match ch {
         // Octal escapes.
@@ -1752,7 +2038,7 @@ fn parse_escape(s: &str) -> R<(i32, &str)> {
                     .first()
                     .is_some_and(|d| (b'0'..=b'7').contains(d))
             {
-                return Err(Error(Code::InvalidEscape));
+                return invalid(t);
             }
             // Consume up to three octal digits; already have one.
             let mut r = c - '0' as i32;
@@ -1770,7 +2056,7 @@ fn parse_escape(s: &str) -> R<(i32, &str)> {
         // Hexadecimal escapes.
         'x' => {
             if t.is_empty() {
-                return Err(Error(Code::InvalidEscape));
+                return invalid(t);
             }
             let (c, rest) = next_rune(t);
             t = rest;
@@ -1780,7 +2066,7 @@ fn parse_escape(s: &str) -> R<(i32, &str)> {
                 let mut r = 0;
                 loop {
                     if t.is_empty() {
-                        return Err(Error(Code::InvalidEscape));
+                        return invalid(t);
                     }
                     let (c, rest) = next_rune(t);
                     t = rest;
@@ -1789,16 +2075,16 @@ fn parse_escape(s: &str) -> R<(i32, &str)> {
                     }
                     let v = unhex(c);
                     if v < 0 {
-                        return Err(Error(Code::InvalidEscape));
+                        return invalid(t);
                     }
                     r = r * 16 + v;
                     if r > MAX_RUNE {
-                        return Err(Error(Code::InvalidEscape));
+                        return invalid(t);
                     }
                     nhex += 1;
                 }
                 if nhex == 0 {
-                    return Err(Error(Code::InvalidEscape));
+                    return invalid(t);
                 }
                 return Ok((r, t));
             }
@@ -1808,7 +2094,7 @@ fn parse_escape(s: &str) -> R<(i32, &str)> {
             t = rest;
             let y = unhex(c);
             if x < 0 || y < 0 {
-                return Err(Error(Code::InvalidEscape));
+                return invalid(t);
             }
             Ok((x * 16 + y, t))
         }
@@ -1821,14 +2107,15 @@ fn parse_escape(s: &str) -> R<(i32, &str)> {
         'v' => Ok((11, t)),
         // Escaped non-word characters are always themselves.
         _ if c < 0x80 && !is_alnum(c) => Ok((c, t)),
-        _ => Err(Error(Code::InvalidEscape)),
+        _ => invalid(t),
     }
 }
 
-/// Parses a character class character at the start of `s`.
-fn parse_class_char(s: &str) -> R<(i32, &str)> {
+/// Parses a character class character at the start of `s`, which is in
+/// the class `whole_class` (the rest of the pattern from its `[`).
+fn parse_class_char<'a>(s: &'a str, whole_class: &str) -> R<(i32, &'a str)> {
     if s.is_empty() {
-        return Err(Error(Code::MissingBracket));
+        return Err(SyntaxError::new(ErrorCode::MissingBracket, whole_class));
     }
     // Allow regular escape sequences even though many need not be escaped
     // in this context.
@@ -1925,23 +2212,10 @@ fn canonical_name(name: &str) -> String {
     out
 }
 
-/// Go's `unicodeTable`: the ranges of the Unicode class `name` (a
-/// category, a script or an alias of either, matched as Go matches them),
-/// whether Go has a fold table for it (whose code points are the class's
-/// case-fold orbits), and its sign, or `None` if Go doesn't know the name.
-fn unicode_table(name: &str) -> Option<(Vec<i32>, bool, i32)> {
-    let (table, fold, negate) = gounicode::unicode_class(&canonical_name(name))?;
-    let ranges = gounicode::table_ranges(table)
-        .into_iter()
-        .flat_map(|(lo, hi)| [lo as i32, hi as i32])
-        .collect();
-    Some((ranges, fold, if negate { -1 } else { 1 }))
-}
-
 /// Go's `unicode.SimpleFold`: the next rune in `r`'s orbit, wrapping.
 fn simple_fold(r: i32) -> i32 {
     match u32::try_from(r) {
-        Ok(u) => gounicode::simple_fold(u) as i32,
+        Ok(u) => unicode::simple_fold(u) as i32,
         Err(_) => r,
     }
 }
@@ -1965,7 +2239,7 @@ fn min_fold_rune(r: i32) -> i32 {
 fn case_fold_closure(class: &[i32]) -> Vec<i32> {
     let mut out = class.to_vec();
     for p in class.chunks(2) {
-        gounicode::for_each_folding(p[0] as u32, p[1] as u32, |c| {
+        unicode::for_each_folding(p[0] as u32, p[1] as u32, |c| {
             out.extend(fold_orbit(c as i32).flat_map(|f| [f, f]));
         });
     }

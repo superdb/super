@@ -221,8 +221,8 @@ pub fn like_to_regexp(pat: &str, escape: char, escape_itself: bool) -> String {
 /// fails only where `syntax.Parse` does, and its error quotes the whole
 /// pattern.
 pub fn compile_regexp(pattern: &str) -> Result<(), String> {
-    crate::goregexp::check(pattern)
-        .map_err(|code| format!("error parsing regexp: {}: `{pattern}`", code.as_str()))
+    superdb_regexp::syntax::check(pattern)
+        .map_err(|err| format!("error parsing regexp: {}: `{pattern}`", err.code))
 }
 
 /// Go's `dateparse.ParseAny`, for the layouts the corpus uses: a date, a

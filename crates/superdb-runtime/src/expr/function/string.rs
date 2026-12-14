@@ -8,13 +8,14 @@
 use std::sync::Arc;
 
 use superdb::Type;
+use superdb_regexp::unicode;
 use superdb_vector::types::{TypeView, view};
 use superdb_vector::{
     Any, Array, Bytes, Const, Dynamic, DynamicValueBuilder, Error as ErrorVec, Int, Kind,
     StringVec, bytes_value, combine, pick, string_value, to_value, under,
 };
 
-use super::{Function, Spec, gounicode, under_all};
+use super::{Function, Spec, under_all};
 use crate::context::Context;
 use crate::expr::{CATCH_ALL, CATCH_NULL, catch_first};
 
@@ -295,7 +296,7 @@ pub struct ToLower {
 
 impl Function for ToLower {
     fn call(&mut self, args: &[Any]) -> Any {
-        case_map(&self.rctx, args, "lower", gounicode::to_lower)
+        case_map(&self.rctx, args, "lower", unicode::to_lower)
     }
 }
 
@@ -307,7 +308,7 @@ pub struct ToUpper {
 
 impl Function for ToUpper {
     fn call(&mut self, args: &[Any]) -> Any {
-        case_map(&self.rctx, args, "upper", gounicode::to_upper)
+        case_map(&self.rctx, args, "upper", unicode::to_upper)
     }
 }
 

@@ -1,17 +1,14 @@
-//! Go's `unicode` case folding and the tables `regexp/syntax` builds
-//! `\p{...}` classes from, from [`tables`], which is generated from the Go
-//! toolchain's own tables (Unicode 17.0 for Go 1.27) so that goregexp
-//! doesn't depend on regex_syntax's Unicode version.  To regenerate it,
-//! see `crates/superdb-compiler/gen/unicode`.
-//!
-//! The runtime has a copy of this module and of its generator
-//! (`superdb-runtime`'s `gounicode`); the two should become one.
+//! Go's `unicode` package: case mapping, case folding, and the category
+//! and script tables that `regexp/syntax` builds `\p{...}` classes from,
+//! from [`tables`], which is generated from the Go toolchain's own tables
+//! (Unicode 17.0 for Go 1.27) so that results don't depend on the Unicode
+//! version of Rust's standard library or the `regex` crates.  The
+//! runtime's upper and lower functions use it too.  To regenerate it, see
+//! `crates/superdb-regexp/gen/unicode`.
 
-// Generated: not every table is used here.
-#[allow(dead_code)]
 pub mod tables;
 
-use tables::{CASE_RANGES, FOLD_ORBIT, GC_RUNS, SCRIPT_RUNS, Table, UPPER_LOWER};
+use tables::{CASE_RANGES, FOLD_ORBIT, GC_NAMES, GC_RUNS, SCRIPT_RUNS, Table, UPPER_LOWER};
 
 /// Go's `unicode.UpperCase`.
 const UPPER_CASE: usize = 0;
@@ -37,6 +34,30 @@ fn convert_case(case: usize, r: u32, cr: &(u32, u32, [i32; 3])) -> u32 {
         return cr.0 + (((r - cr.0) & !1) | (case as u32 & 1));
     }
     r.wrapping_add_signed(delta)
+}
+
+/// Go's `unicode.To`.
+fn to(case: usize, r: u32) -> u32 {
+    match lookup_case_range(r) {
+        Some(cr) => convert_case(case, r, cr),
+        None => r,
+    }
+}
+
+/// Go's `unicode.ToUpper`.
+pub fn to_upper(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_uppercase();
+    }
+    char::from_u32(to(UPPER_CASE, c as u32)).unwrap_or(c)
+}
+
+/// Go's `unicode.ToLower`.
+pub fn to_lower(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    char::from_u32(to(LOWER_CASE, c as u32)).unwrap_or(c)
 }
 
 /// Go's `unicode.SimpleFold`: the next code point in `r`'s case-fold
@@ -91,6 +112,42 @@ pub fn for_each_folding(lo: u32, hi: u32, mut f: impl FnMut(u32)) {
     orbit.for_each(f);
 }
 
+/// Index of the run in `runs` (see [`tables::GC_RUNS`]) holding `r`.
+fn run_value(runs: &[u32], r: u32) -> u8 {
+    let i = runs.partition_point(|&run| run >> 8 <= r);
+    // The first run starts at 0, so i > 0.
+    (runs[i.saturating_sub(1)] & 0xFF) as u8
+}
+
+/// The general category of `r`, an index in [`tables::GC_NAMES`].
+pub fn category(r: u32) -> u8 {
+    run_value(GC_RUNS, r)
+}
+
+/// Whether `c` is in one of the categories in `mask` (bit i for the
+/// i-th of [`tables::GC_NAMES`]).
+fn in_categories(c: char, mask: u64) -> bool {
+    mask & (1 << category(c as u32)) != 0
+}
+
+/// The mask of the categories `names` for [`in_categories`].
+fn mask_of(names: &[&str]) -> u64 {
+    names
+        .iter()
+        .filter_map(|n| GC_NAMES.iter().position(|g| g == n))
+        .fold(0, |m, i| m | 1 << i)
+}
+
+/// Go's `unicode.IsLetter`.
+pub fn is_letter(c: char) -> bool {
+    in_categories(c, mask_of(&["Lu", "Ll", "Lt", "Lm", "Lo"]))
+}
+
+/// Go's `unicode.IsDigit`.
+pub fn is_digit(c: char) -> bool {
+    in_categories(c, mask_of(&["Nd"]))
+}
+
 /// The code points of `table` as sorted, disjoint, non-adjacent ranges.
 pub fn table_ranges(table: Table) -> Vec<(u32, u32)> {
     let (runs, matches): (&[u32], Box<dyn Fn(u8) -> bool>) = match table {
@@ -126,6 +183,52 @@ pub fn unicode_class(name: &str) -> Option<(Table, bool, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn up(s: &str) -> String {
+        s.chars().map(to_upper).collect()
+    }
+
+    fn low(s: &str) -> String {
+        s.chars().map(to_lower).collect()
+    }
+
+    /// Code points where Go's case mapping (Unicode 17) differs from
+    /// Rust's standard library's.
+    #[test]
+    fn case_mapping() {
+        assert_eq!(up("straße ŉ ᾀ ﬁ"), "STRAßE ŉ ᾈ ﬁ");
+        assert_eq!(low("İSTANBUL ΣΑΣ"), "istanbul σασ");
+        // Lowercase letters whose uppercase is new in Unicode 17 (or 16),
+        // and the uppercase letters Go maps to them.
+        for (l, u) in [
+            ('\u{0264}', '\u{A7CB}'),
+            ('\u{A7CD}', '\u{A7CC}'),
+            ('\u{A7DB}', '\u{A7DA}'),
+            ('\u{019B}', '\u{A7DC}'),
+            ('\u{1E930}', '\u{1E90E}'),
+        ] {
+            assert_eq!(to_upper(l), u, "{l}");
+            assert_eq!(to_lower(u), l, "{u}");
+        }
+        // Letters without a case mapping in Go's tables (Rust's standard
+        // library maps some of them).
+        for c in [
+            '\u{0277}',
+            '\u{A7DD}',
+            '\u{027C}',
+            '\u{AB4B}',
+            '\u{AB4C}',
+            '\u{1DF41}',
+            '\u{1DF7F}',
+        ] {
+            assert_eq!(to_upper(c), c, "{c}");
+            assert_eq!(to_lower(c), c, "{c}");
+        }
+        assert_eq!(up("ɷ"), "ɷ");
+        assert_eq!(to_upper('\u{1F80}'), '\u{1F88}');
+        assert_eq!(to_lower('\u{130}'), 'i');
+        assert_eq!(to_upper('\u{10FFFF}'), '\u{10FFFF}');
+    }
 
     #[test]
     fn folding() {
@@ -170,12 +273,19 @@ mod tests {
         assert!(SCRIPT_RUNS.windows(2).all(|w| w[0] >> 8 < w[1] >> 8));
         assert_eq!(GC_RUNS[0] >> 8, 0);
         assert_eq!(SCRIPT_RUNS[0] >> 8, 0);
+        let lu = |r: u32| GC_NAMES[category(r) as usize];
+        assert_eq!(lu('A' as u32), "Lu");
+        assert_eq!(lu(0xA7CE), "Lu"); // New in Unicode 17.
+        assert_eq!(lu(0x10FFFF), "Cn");
+        assert!(is_letter('é') && !is_letter('1') && is_digit('١') && !is_digit('²'));
         let (latin, ..) = unicode_class("Latin").expect("Latin");
-        assert_eq!(table_ranges(latin)[0], (0x41, 0x5A));
+        let latin = table_ranges(latin);
+        assert_eq!(latin[0], (0x41, 0x5A));
         assert!(unicode_class("latin").is_none());
         let (cn, fold, negate) = unicode_class("Assigned").expect("Assigned");
         assert!(fold && negate);
-        assert_eq!(table_ranges(cn).last(), Some(&(0x10FFFE, 0x10FFFF)));
+        let cn = table_ranges(cn);
+        assert_eq!(cn.last(), Some(&(0x10FFFE, 0x10FFFF)));
         // Go has no FoldCategory["LC"].
         let (_, fold, _) = unicode_class("Lc").expect("Lc");
         assert!(!fold);

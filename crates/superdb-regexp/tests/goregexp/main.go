@@ -1,7 +1,7 @@
 // Command goregexpdump reads regular expressions, one per line, and for
 // each prints Go's syntax.Parse(pattern, syntax.Perl) simplified tree, or
-// the code of Go's error, a tab, and the pattern.  tests/goregexp.rs
-// compares it with superdb_compiler::goregexp::dump.
+// Go's error, a tab, and the pattern.  tests/goregexp.rs compares it with
+// superdb_regexp::syntax::dump.
 package main
 
 import (
@@ -26,7 +26,7 @@ func main() {
 func dump(pattern string) string {
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
-		return "err " + string(err.(*syntax.Error).Code)
+		return "err " + err.Error()
 	}
 	var b strings.Builder
 	dumpRegexp(&b, re.Simplify())

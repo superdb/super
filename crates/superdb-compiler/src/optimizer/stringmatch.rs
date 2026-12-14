@@ -5,7 +5,7 @@
 use superdb_dag::{Expr, Main, StringMatchExpr};
 
 use super::walk::{ExprFn, walk_main};
-use crate::goregexp::{self, Node};
+use superdb_regexp::syntax::{self, Node};
 
 /// Replaces each `RegexpMatchExpr` in `main` whose pattern is a literal
 /// that the string must equal, start with, end with, or contain with a
@@ -39,7 +39,7 @@ pub(super) fn rewrite_string_matches(main: &mut Main) {
 /// or contain U+FFFD, which the regexp engine matches against invalid
 /// UTF-8.
 fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
-    let re = goregexp::parse(pattern)?;
+    let re = syntax::parse(pattern)?;
     let mut subs: &[Node] = match &re {
         Node::Literal { .. } => std::slice::from_ref(&re),
         Node::Concat(subs) => subs,
@@ -102,7 +102,7 @@ fn is_any_star(re: &Node, nl: bool) -> bool {
 /// exists) only if the regular expression matches the beginning of a
 /// string.
 pub(super) fn regexp_prefix(s: &str) -> String {
-    let Some(Node::Concat(subs)) = goregexp::parse(s) else {
+    let Some(Node::Concat(subs)) = syntax::parse(s) else {
         return String::new();
     };
     match subs.as_slice() {
