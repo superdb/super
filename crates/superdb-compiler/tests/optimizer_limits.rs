@@ -6,6 +6,8 @@
 mod cputime;
 mod depth;
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -114,6 +116,37 @@ const SHAPES: &[&str] = &[
 /// and merging a chain of values operators composes their expressions.
 const QUADRATIC: &[&str] = &["sql subqueries", "joins", "file joins", "values pipeline"];
 
+/// Counts the allocations made on each thread, so a test can tell how many
+/// the optimizer makes regardless of other tests running at the same time.
+struct CountingAlloc;
+
+thread_local! {
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn allocations() -> u64 {
+    ALLOCATIONS.with(Cell::get)
+}
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.with(|n| n.set(n.get() + 1));
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        ALLOCATIONS.with(|n| n.set(n.get() + 1));
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAlloc = CountingAlloc;
+
 /// Compiles and optimizes `text` on a thread with a 2 MB stack, with
 /// `parallel` paths if it's more than 1, and drops the DAG there.
 /// Returns the CPU time optimizing took, or None if `text` doesn't parse or
@@ -124,6 +157,19 @@ fn optimize_on_small_stack(text: String, parallel: usize) -> Option<Duration> {
 
 /// optimize_on_small_stack on a stack of `size` bytes.
 fn optimize_on_stack(text: String, parallel: usize, size: usize) -> Option<Duration> {
+    measure_on_stack(text, parallel, size).map(|(time, _)| time)
+}
+
+/// Compiles and optimizes `text` without parallelizing on a thread with a
+/// 2 MB stack.  Returns the number of allocations optimizing made, or None
+/// if `text` doesn't parse or analyze.
+fn optimizer_allocations(text: String) -> Option<u64> {
+    measure_on_stack(text, 1, 2 << 20).map(|(_, n)| n)
+}
+
+/// optimize_on_stack, returning the CPU time and the number of allocations
+/// optimizing took.
+fn measure_on_stack(text: String, parallel: usize, size: usize) -> Option<(Duration, u64)> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(size)
@@ -140,10 +186,10 @@ fn optimize_on_stack(text: String, parallel: usize, size: usize) -> Option<Durat
                 tx.send(None).unwrap();
                 return;
             };
-            let start = thread_cpu_time();
+            let (start, allocs) = (thread_cpu_time(), allocations());
             // An error is fine: no panic and no overflow is the test.
             let _ = compiler::optimize(&mut main, &env, parallel);
-            let elapsed = thread_cpu_time() - start;
+            let elapsed = (thread_cpu_time() - start, allocations() - allocs);
             drop(main);
             tx.send(Some(elapsed)).unwrap();
         })
@@ -198,7 +244,8 @@ fn deep_queries_parallelize_on_a_small_stack() {
 }
 
 /// Optimizing a query eight times as deep takes about eight times as long,
-/// not 64, except for the shapes that are quadratic in Go too.
+/// not 64, except for the shapes that are quadratic in Go too and those
+/// whose time depends on the machine's caches (see MEMORY_BOUND).
 #[test]
 fn optimizer_time_is_linear() {
     let best = |shape: &str, n| {
@@ -207,15 +254,15 @@ fn optimizer_time_is_linear() {
             .min()
             .flatten()
     };
-    for shape in SHAPES.iter().filter(|s| !QUADRATIC.contains(s)) {
+    for shape in SHAPES
+        .iter()
+        .filter(|s| !QUADRATIC.contains(s) && !MEMORY_BOUND.contains(s))
+    {
         // As deep as the shape analyzes (a pipeline isn't limited by the
         // parser's nesting limit), so that a quadratic term shows over the
         // fixed costs.  A linear shape takes at most about 12x the time for
         // 8x the depth (memory grows faster than the caches).
-        let large = [16000, 8000, 4000]
-            .into_iter()
-            .find(|&n| best(shape, n).is_some())
-            .unwrap_or_else(|| panic!("{shape}: doesn't analyze"));
+        let large = deepest(shape);
         let small = large / 8;
         // A loaded machine can slow either measurement, so a shape fails
         // only if three tries in a row look quadratic.
@@ -227,4 +274,40 @@ fn optimizer_time_is_linear() {
         });
         assert!(linear, "{shape}: {small} and {large} levels take {tries:?}");
     }
+}
+
+/// The shapes that take time linear in their depth but whose data at the
+/// deepest nesting outgrows a CPU's caches, so that 8x the depth can take
+/// over 20x the time on a machine with small caches (as in CI).  Their
+/// allocations are checked instead (see optimizer_allocations_are_linear).
+/// Scan derefs needs about 7 KB a level, 54 MB at 8000 levels.
+const MEMORY_BOUND: &[&str] = &["scan derefs"];
+
+/// Optimizing a query eight times as deep makes about eight times as many
+/// allocations, except for the shapes that are quadratic in Go too.  Unlike
+/// time, this doesn't depend on the machine, so the bound is tight.  It
+/// doesn't catch quadratic copying that doesn't allocate (e.g., removing
+/// from a Vec in a loop), which optimizer_time_is_linear catches.
+#[test]
+fn optimizer_allocations_are_linear() {
+    for shape in SHAPES.iter().filter(|s| !QUADRATIC.contains(s)) {
+        let large = deepest(shape);
+        let small = large / 8;
+        let (s, l) = (
+            optimizer_allocations(nested(shape, small)).unwrap(),
+            optimizer_allocations(nested(shape, large)).unwrap(),
+        );
+        assert!(
+            l <= s * 9 + 1000,
+            "{shape}: {small} and {large} levels make {s} and {l} allocations"
+        );
+    }
+}
+
+/// The deepest of 16000, 8000 and 4000 levels at which `shape` analyzes.
+fn deepest(shape: &str) -> usize {
+    [16000, 8000, 4000]
+        .into_iter()
+        .find(|&n| optimize_on_small_stack(nested(shape, n), 1).is_some())
+        .unwrap_or_else(|| panic!("{shape}: doesn't analyze"))
 }

@@ -460,6 +460,27 @@ differences.
   encoding.  The SUP harness reads Go's values from `-f bsup -rows`.
   Not yet fixed in Go.
 
+## BSUP root vector order (allowed to vary)
+
+- What: a column frame whose values have more than one type is a
+  dynamic of root vectors, one per type, and the BSUP spec leaves their
+  order open.  Go's order can vary from run to run: `super -f bsup -c
+  'type list={next:list|null} values <list>, <list>,
+  {next:null}::list, {next:{next:null}::list}::list'` puts the type
+  values' vector first in about 6 runs of 7 and the list values' vector
+  first in the rest.  Both files hold the same values.  Rust's column
+  writer happens to use order of first appearance, as Go does when it
+  reads the same values from a SUP file.
+- Why: not a bug.  Writers needn't normalize the order, since nothing
+  but byte-for-byte comparison of files would gain from it.  Union
+  tags are different: they follow the canonical order of the union's
+  member types in files.  The interop tests compare Rust's BSUP with
+  Go's byte for byte, so `crates/superdb/tests/data/gen.sh` makes the
+  `rec` BSUP files from `rec.expected.sup`, which Go writes the same
+  way every time.
+- Where: `crates/superdb/src/bsup/writer.rs` (`roots`) and
+  `crates/superdb/tests/data/gen.sh`.
+
 ## SUP decorators without types (Go bug)
 
 - What: Go's SUP parser takes a decorator whose type is cut off at EOF,
