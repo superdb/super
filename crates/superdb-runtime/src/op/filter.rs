@@ -1,7 +1,7 @@
 //! The filter operator, `where` (Go's `runtime/op/filter.go`).
 
 use superdb_vector::types::Type;
-use superdb_vector::{APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, bool_value, pick};
+use superdb_vector::{APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, bool_value, pick};
 
 use crate::error::Result;
 use crate::expr::{BoxEval, apply_all};
@@ -54,6 +54,18 @@ pub fn apply_mask(vec: &Any, mask: &Any) -> Option<Any> {
 /// vectors and Boolean constants count, after ripping super values and
 /// unions.
 pub fn bool_mask(mask: &Any) -> Vec<u32> {
+    bool_mask_of(mask, None)
+}
+
+/// Go's `BoolMask`: the sorted slots of `mask` whose values are true, as
+/// [`bool_mask`] gives them, and those whose values are errors.
+pub fn bool_mask_with_errors(mask: &Any) -> (Vec<u32>, Vec<u32>) {
+    let mut errs = Vec::new();
+    let trues = bool_mask_of(mask, Some(&mut errs));
+    (trues, errs)
+}
+
+fn bool_mask_of(mask: &Any, mut errs: Option<&mut Vec<u32>>) -> Vec<u32> {
     let mask = apply_all(
         APPLY_RIP_SUPERS | APPLY_RIP_UNIONS,
         |vecs| vecs[0].clone(),
@@ -64,18 +76,36 @@ pub fn bool_mask(mask: &Any) -> Vec<u32> {
         Any::Dynamic(d) => {
             let reverse = d.reverse_tag_map();
             for (k, vec) in d.values.iter().enumerate() {
-                bool_mask_ridx(Some(&reverse[k]), vec, &mut index);
+                bool_mask_ridx(Some(&reverse[k]), vec, &mut index, errs.as_deref_mut());
             }
             index.sort_unstable();
+            if let Some(errs) = errs {
+                errs.sort_unstable();
+            }
         }
-        vec => bool_mask_ridx(None, vec, &mut index),
+        vec => bool_mask_ridx(None, vec, &mut index, errs),
     }
     index
 }
 
 /// Go's `boolMaskRidx`: adds the true slots of `vec`, mapped through
-/// `ridx` if it's given, to `out`.
-fn bool_mask_ridx(ridx: Option<&[u32]>, vec: &Any, out: &mut Vec<u32>) {
+/// `ridx` if it's given, to `out`, and its error slots to `errs` if it's
+/// given.
+fn bool_mask_ridx(
+    ridx: Option<&[u32]>,
+    vec: &Any,
+    out: &mut Vec<u32>,
+    errs: Option<&mut Vec<u32>>,
+) {
+    if let Some(errs) = errs
+        && vec.kind() == Kind::Error
+    {
+        match ridx {
+            Some(ridx) => errs.extend_from_slice(ridx),
+            None => errs.extend(0..vec.len()),
+        }
+        return;
+    }
     match vec {
         Any::Const(c) => {
             if c.any.typ().id() != Type::BOOL.id() || !bool_value(vec, 0) {

@@ -18,6 +18,7 @@
 //! | [`merge`]      | `vector/vbuild/merge.go`                         |
 //! | [`predicatewalk`] | `PredicateWalk` in `logic.go`                 |
 //! | [`recordexpr`] | `recordexpr.go`                                  |
+//! | [`sortcmp`]    | `sortcmp.go`                                     |
 //! | [`search`]     | `search.go`, the regexp matcher in `matcher.go`  |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
 //! | [`typeassert`] | `IsType` in `typeassert.go`                      |
@@ -39,6 +40,7 @@ pub mod merge;
 pub mod predicatewalk;
 pub mod recordexpr;
 pub mod search;
+pub mod sortcmp;
 pub mod superdefuse;
 pub mod typeassert;
 

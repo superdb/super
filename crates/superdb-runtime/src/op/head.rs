@@ -25,6 +25,13 @@ impl Head {
 
 impl Puller for Head {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
+        if self.limit <= 0 {
+            // Tell the parent at once that nothing's wanted.  (Go's head
+            // returns EOS without pulling, which hangs a fork's router
+            // that waits for this route.)
+            self.parent.pull(true)?;
+            return Ok(None);
+        }
         if self.count >= self.limit {
             // At the limit, done was already sent upstream, so for either
             // sense of done, return EOS and reset.
