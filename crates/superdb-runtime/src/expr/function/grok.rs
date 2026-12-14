@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use superdb::{Field, Type};
+use superdb_regexp::{ErrorCode, Regexp, SyntaxError, syntax};
 use superdb_vector::scode::Builder;
 use superdb_vector::types::type_under;
 use superdb_vector::{
@@ -13,7 +14,6 @@ use superdb_vector::{
     under,
 };
 
-use super::goregexp::{ErrorCode, Regexp, SyntaxError, translate};
 use super::{Function, Spec};
 use crate::context::Context;
 use crate::expr::{CATCH_ALL, catch_first};
@@ -272,10 +272,7 @@ impl Host {
             }
             ts.insert(sem);
         }
-        let num_subexp = |expr: &str| match translate(expr) {
-            Ok(t) => Ok(t.names.len() - 1),
-            Err(err) => Err(err.to_string()),
-        };
+        let num_subexp = |expr: &str| syntax::num_captures(expr).map_err(|err| err.to_string());
         if subs.is_empty() {
             return Ok(Expanded {
                 expr: expr.to_string(),

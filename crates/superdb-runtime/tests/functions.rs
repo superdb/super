@@ -587,6 +587,22 @@ fn grep_pattern_stream_safe_nfc() {
     assert_eq!(run(&main, &input).unwrap(), "true\n");
 }
 
+/// A surrogate in a grep pattern matches nothing, as in any other
+/// pattern, where Go's grep, whose pattern is a literal here, searches for
+/// U+FFFD instead (Go bug; see port/DIVERGENCES.md).
+#[test]
+fn grep_surrogate_matches_nothing() {
+    let main = values(call("grep", vec![field("p"), field("s")]));
+    for (p, want) in [
+        (r"\\x{D800}", "false"),
+        (r"\\x{D800}|b", "true"),
+        ("b", "true"),
+    ] {
+        let input = format!("{{p:\"{p}\",s:\"a\u{FFFD}b\"}}");
+        assert_eq!(run(&main, &input).unwrap(), format!("{want}\n"), "{p}");
+    }
+}
+
 /// Defuse defuses named unions below the top level, as Go does (dropping
 /// the name), and treats named records, arrays, sets and maps as
 /// barriers (where Go panics).

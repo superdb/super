@@ -17,7 +17,6 @@
 //! | `stringmatch`        | `stringmatch.go`                   |
 //! | `vam`                | `vam.go`                           |
 //! | `walk`               | `walkT` and `dag.WalkT`            |
-//! | `goregexp`           | what's used of Go's `regexp/syntax` |
 //! | `projection_tree`    | what's used of `pkg/field`'s projections |
 //! | `sortkey`            | `order.SortKey(s)`                 |
 //!

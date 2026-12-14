@@ -1,16 +1,16 @@
 //! Regular expression functions (Go's `runtime/expr/function`
 //! `regexp.go` and `grep.go`), with Go's regular expressions (see
-//! [`goregexp`](super::goregexp)).
+//! [`superdb_regexp`]).
 
 use std::sync::Arc;
 
 use superdb::Type;
+use superdb_regexp::{Regexp, SyntaxError};
 use superdb_vector::{
     Any, Array, Bool, Combiner, Error as ErrorVec, Kind, StringVec, bool_value, combine, pick,
     string_value, under,
 };
 
-use super::goregexp::{Regexp, SyntaxError};
 use super::string::wrapped_error;
 use super::{Function, Spec, under_all};
 use crate::context::Context;

@@ -63,6 +63,7 @@ ownership for parallel work as well as a unit of compilation.
 | `superdb-compiler`       | `compiler/{parser,ast,semantic,optimizer,sfmt,describe}` | |
 | `superdb-runtime`        | `runtime/*`, `compiler/rungen`              | rungen builds the runtime from the DAG, so it lives here |
 | `superdb-sio`            | `sio/*`                                     | One module per format |
+| `superdb-regexp`         | Go's `regexp`, `regexp/syntax`, `unicode`   | Go's regexps, shared by the compiler and the runtime |
 | `superdb-db`             | `db`, `dbid`                                | Later |
 | `superdb-service`        | `service`, `api`                            | Later |
 | `super` (bin)            | `cmd/super`, `cli`                          | |

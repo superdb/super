@@ -11,15 +11,13 @@ publish = false
 # The hash function.
 blake3 = "1"
 crossbeam-channel = "0.5"
-# Go's regexp (RE2) for regexp, regexp_replace, grep and grok: the
-# regex crate's engine, compiled from the IR that
-# expr/function/goregexp.rs translates Go's syntax into.
-regex-automata = "0.4"
-regex-syntax = "0.8"
 # Recursive walks of types grow the stack as superdb's do.
 stacker = "0.1.25"
 superdb = { path = "../superdb" }
 superdb-dag = { path = "../superdb-dag" }
+# Go's regexp for regexp, regexp_replace, grep, grok and search, and
+# Go's case mapping for upper and lower.
+superdb-regexp = { path = "../superdb-regexp" }
 superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
 # The uuid function.
