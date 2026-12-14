@@ -1,0 +1,46 @@
+# A frame's search looks only at its strings, including those in super(all)
+# values (e.g., those cast to any), so it skips frames for a string held only in
+# such a value (ghi) but doesn't for a literal that isn't a string (e.g., an IP
+# address).
+
+script: |
+  super -o t.bsup -framecap 1 -inputcap 1 -
+  for q in 'where "abc" in this' 'where 10.0.0.1 in this' 'where 0x0102 in this' \
+      'where 123e4567-e89b-12d3-a456-426614174001 in this' 'where "ghi" in this' 'search ghi'; do
+    echo "=== $q"
+    super -stats -s -c "from t.bsup | $q | values id" 2> stats
+    grep -o 'frames_skipped_search_filter:[0-9]*' stats
+  done
+  echo "=== 10.0.0.0/8"
+  super -o n.bsup -c "values 10.0.0.0/8, 192.168.0.0/16"
+  super -s -c "from n.bsup | where this == 10.0.0.0/8"
+
+inputs:
+  - name: stdin
+    data: |
+      {id:1,s:"abc",ip:10.0.0.1,b:0x0102,u:123e4567-e89b-12d3-a456-426614174000,x:5::any}
+      {id:2,s:"def",ip:10.0.0.2,b:0x0304,u:123e4567-e89b-12d3-a456-426614174001,x:{t:"ghi"}::any}
+
+outputs:
+  - name: stdout
+    data: |
+      === where "abc" in this
+      1
+      frames_skipped_search_filter:1
+      === where 10.0.0.1 in this
+      1
+      frames_skipped_search_filter:0
+      === where 0x0102 in this
+      1
+      frames_skipped_search_filter:0
+      === where 123e4567-e89b-12d3-a456-426614174001 in this
+      2
+      frames_skipped_search_filter:0
+      === where "ghi" in this
+      2
+      frames_skipped_search_filter:1
+      === search ghi
+      2
+      frames_skipped_search_filter:1
+      === 10.0.0.0/8
+      10.0.0.0/8

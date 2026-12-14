@@ -101,9 +101,6 @@ func isFieldEqualOrIn(sctx *super.Context, e *dag.BinaryExpr) (*super.Value, err
 			if err != nil {
 				return nil, err
 			}
-			if val.Type() == super.TypeNet {
-				return nil, err
-			}
 			return &val, nil
 		}
 	}
@@ -111,7 +108,9 @@ func isFieldEqualOrIn(sctx *super.Context, e *dag.BinaryExpr) (*super.Value, err
 }
 
 func newSearchForLiteral(val super.Value) (search.Expr, error) {
-	if id := val.Type().ID(); super.IsNumber(id) || id == super.IDNull {
+	// A BSUP frame's search scans only its strings, so it can't rule out
+	// other values (e.g., IP addresses).
+	if super.TypeUnder(val.Type()) != super.TypeString {
 		return nil, nil
 	}
 	return search.NewExprForString(string(val.Bytes())), nil
