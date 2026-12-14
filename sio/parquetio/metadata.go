@@ -60,6 +60,11 @@ func buildMetadataValue(sctx *super.Context, rgmd *metadata.RowGroupMetaData, co
 }
 
 func columnChunkStats(rgmd *metadata.RowGroupMetaData, col int, dt arrow.DataType) (min, max any, path []string, ok bool) {
+	if _, ok := dt.(arrow.DecimalType); ok {
+		// The statistics hold unscaled values, which don't bound the
+		// float64 values the reader reads.
+		return nil, nil, nil, false
+	}
 	ccmd, err := rgmd.ColumnChunk(col)
 	if err != nil {
 		return nil, nil, nil, false
