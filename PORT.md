@@ -284,6 +284,11 @@ exactly:
   trait: a fixed worker pool, pipelines split into partitions that
   run on all cores, and an exchange between them (as in HyPer or
   DataFusion).
+* **Done handling in the router.**  A join over the branches of one
+  fork hangs when a `head` in a branch and another after the join both
+  pass done, or when one side fails.  Go hangs too.  Fix it in the
+  router's done handling (port/DIVERGENCES.md, "joins: hangs on a
+  fork into a join (shared with Go, not yet fixed)").
 
 ## How a task runs
 

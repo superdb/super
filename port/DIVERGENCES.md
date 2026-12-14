@@ -1884,3 +1884,66 @@ differences.
   `crates/superdb-compiler/src/optimizer/mod.rs` copies the rewrite.
   The runtime's tests run DAGs that Go compiles, so `tests/sort.rs`
   avoids `sort | tail`.
+
+## joins: full joins drop unmatched rows (Go bug, fixed in Rust)
+
+- What: Go's full joins don't emit all the unmatched rows.  The hash
+  join emits the left side's but not the right side's, and the nested
+  loop join emits neither:
+  `printf '{k:1}\n{k:2}\n' > l.sup; printf '{k:2}\n{k:3}\n' > r.sup`, then
+  `super -s -c 'select l.k as lk, r.k as rk from l.sup l full join r.sup r on l.k=r.k'`
+  prints `{lk:2,rk:2}` and `{lk:1,rk:null}` but not `{lk:null,rk:3}`,
+  and with `on l.k>r.k` prints nothing rather than all four rows with
+  a null.  Go's `HashJoin` tracks hits and drains unmatched rows only
+  on the left side, and `nestedLoopJoin` tracks them only for left,
+  right and anti joins.  The Rust runtime emits both sides' unmatched
+  rows, whichever side it builds its table from.
+- Why: a full outer join keeps the rows of both sides.
+- Where: `HashJoin` in `crates/superdb-runtime/src/op/hashjoin.rs` and
+  `NestedLoopJoin` in `op/nestedloopjoin.rs`; the cases in
+  `crates/superdb-runtime/tests/join.rs` (`DIVERGENT`).  Go's
+  `runtime/op/hashjoin.go` and `nestedloopjoin.go`.  Not yet fixed in
+  Go.
+
+## joins: hangs on a fork into a join (shared with Go, not yet fixed)
+
+- What: a join over the branches of one fork can hang, in Go and in
+  Rust, in two ways.  With `-dynamic`, L.sup holding `{a:0} {a:1}
+  {a:2} {a:3}`, B.sup holding `{a:0}` to `{a:2999}`, and Bad.sup
+  holding `{a:1}` and then `{a:` (a syntax error):
+  - A head in a branch and a head after the join:
+    `from L.sup | fork (head 1) (pass) | left join on left.a=right.a | head 1`,
+    `from L.sup | fork (head 3) (pass) | join on left.a=right.a | head 2`, and
+    `from L.sup | fork (head 1) (pass) | left join on left.a<right.a | head 1`.
+    The branch's head reaches its limit, passes done to its route and
+    returns EOS.  Then the head after the join passes done to the join,
+    which passes it to both parents, so the branch's head passes a
+    second done to its route.  The route blocks on it, because the
+    router is waiting to send to the other branch, which the join no
+    longer pulls.
+  - An error on one side:
+    `from B.sup | fork (join (from Bad.sup) on left.a=right.a) (pass) | join on left.left.a=right.a | count()`
+    should fail with `Bad.sup: EOF`.  The race between the outer
+    join's parents stops at the error, but the other side stays
+    blocked on its route, because the router is waiting to send to the
+    branch that failed, which no one pulls any more.
+  Hangs measured on an M-series Mac (Go killed after 5s, 10s for the
+  error case; Rust after 5s, on the in-process runtime):
+
+  | query                       | Go      | Rust   |
+  |-----------------------------|---------|--------|
+  | `head 1`, left hash join    | 2 of 20 | 0 of 20 (4 of 10 in review) |
+  | `head 3`, hash join, head 2 | 0 of 20 | 0 of 20 (3 of 5 in review) |
+  | `head 1`, nested loop join  | 1 of 20, and one run hung for 54 minutes | 8 of 20 |
+  | error on one side           | 6 of 10 (the rest print `Bad.sup: EOF`) | 10 of 10 |
+
+- Why: a hang is a bug, but both come from how done works between a
+  fork's router and its routes (a route that has taken done blocks on
+  another, and nothing stops a router waiting on a route whose
+  consumer has gone).  Patching the joins would cover only these
+  cases, so the fix waits for a redesign of the router's done handling
+  after parity (PORT.md, "After parity").
+- Where: `crates/superdb-runtime/src/op/router.rs`,
+  `op/hashjoin.rs` (`HashJoin::pull` and `pull_race`) and
+  `op/nestedloopjoin.rs`; Go's `runtime/op/router.go`, `hashjoin.go`
+  and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.

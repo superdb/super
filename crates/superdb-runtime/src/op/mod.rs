@@ -9,9 +9,12 @@
 //! | [`filescan`] | `filescan.go`                   |
 //! | [`filter`]   | `filter.go`                     |
 //! | [`fork`]     | `fork.go`                       |
+//! | [`hashjoin`] | `hashjoin.go`                   |
 //! | [`head`]     | `head.go`                       |
+//! | [`jointable`]| `jointable.go`                  |
 //! | [`merge`]    | `merge.go`                      |
 //! | [`mux`]      | `mux.go`                        |
+//! | [`nestedloopjoin`] | `nestedloopjoin.go`       |
 //! | [`nones`]    | `nones.go`                      |
 //! | [`output`]   | `output.go`                     |
 //! | [`router`]   | `router.go`                     |
@@ -29,9 +32,14 @@ pub mod exprswitch;
 pub mod filescan;
 pub mod filter;
 pub mod fork;
+pub mod hashjoin;
 pub mod head;
+#[cfg(test)]
+mod join_tests;
+pub(crate) mod jointable;
 pub mod merge;
 pub mod mux;
+pub mod nestedloopjoin;
 pub mod nones;
 pub mod output;
 pub mod router;
@@ -50,9 +58,11 @@ pub use exprswitch::ExprSwitch;
 pub use filescan::FileScan;
 pub use filter::Filter;
 pub use fork::Fork;
+pub use hashjoin::HashJoin;
 pub use head::Head;
 pub use merge::Merge;
 pub use mux::{Mux, Outputs};
+pub use nestedloopjoin::NestedLoopJoin;
 pub use output::Output;
 pub use router::Route;
 pub use sort::Sort;
