@@ -25,7 +25,9 @@ their types rather than by their elements.
 Values are compared via byte order.  Between values of type `string`, this is
 equivalent to [C/POSIX collation](https://www.postgresql.org/docs/current/collation.html#COLLATION-MANAGING-STANDARD)
 as found in other SQL databases such as Postgres.  As with the comparison
-expressions, `NaN` is equal to `NaN` and greater than any other number.
+expressions, `NaN` is equal to `NaN` and greater than any other number, and
+values of type `ip` and `net` are ordered by address family (IPv4 before IPv6)
+first.
 
 >[!NOTE]
 > A future version of SuperSQL will collate values polymorphically using a well-defined
