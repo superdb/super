@@ -26,6 +26,8 @@ type Reader struct {
 	topLevelFields   []arrow.Field
 	topLevelType     *super.TypeRecord
 	unionTagMappings map[*super.TypeUnion][]int
+	// decimalsAsFloat64 makes decimals the type DecimalFloat64Type returns.
+	decimalsAsFloat64 bool
 
 	batch arrow.RecordBatch
 	i     int
@@ -116,9 +118,20 @@ func (r *Reader) Read() (*super.Value, error) {
 	return &r.val, nil
 }
 
+// NewTypeFromSchema returns the type this package's Reader gives schema,
+// except that a decimal has the type of the float64 values the Parquet
+// reader reads for it (see DecimalFloat64Type).
 func NewTypeFromSchema(sctx *super.Context, schema *arrow.Schema) (super.Type, error) {
-	r := &Reader{sctx: sctx, unionTagMappings: map[*super.TypeUnion][]int{}}
+	r := &Reader{sctx: sctx, unionTagMappings: map[*super.TypeUnion][]int{}, decimalsAsFloat64: true}
 	return r.newTypeFromDataType(arrow.StructOf(schema.Fields()...))
+}
+
+// DecimalFloat64Type returns the type of the float64 values the Parquet
+// reader reads for decimal type d, which is named after d's precision and
+// scale, e.g., decimal_5_2 for DECIMAL(5,2).
+func DecimalFloat64Type(sctx *super.Context, d arrow.DecimalType) (*super.TypeNamed, error) {
+	name := fmt.Sprintf("decimal_%d_%d", d.GetPrecision(), d.GetScale())
+	return sctx.LookupTypeNamed(name, super.TypeFloat64)
 }
 
 var dayTimeIntervalFields = []super.Field{
@@ -198,12 +211,18 @@ func (r *Reader) newTypeFromDataType(dt arrow.DataType) (super.Type, error) {
 		}
 		return r.sctx.LookupTypeNamed("arrow_day_time_interval", typ)
 	case arrow.DECIMAL128:
+		if r.decimalsAsFloat64 {
+			return DecimalFloat64Type(r.sctx, dt.(arrow.DecimalType))
+		}
 		typ, err := r.sctx.LookupTypeRecord(decimal128Fields)
 		if err != nil {
 			return nil, err
 		}
 		return r.sctx.LookupTypeNamed("arrow_decimal128", typ)
 	case arrow.DECIMAL256:
+		if r.decimalsAsFloat64 {
+			return DecimalFloat64Type(r.sctx, dt.(arrow.DecimalType))
+		}
 		return r.sctx.LookupTypeNamed("arrow_decimal256", r.sctx.LookupTypeArray(super.TypeUint64))
 	case arrow.LIST:
 		typ, err := r.newTypeFromField(dt.(*arrow.ListType).ElemField())
