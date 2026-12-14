@@ -49,9 +49,14 @@ run "$SUPER" -f bsup -rows -o refs.rows.bsup refs.sup
 run "$SUPER" -s -o refs.expected.sup refs.sup
 
 rec='type list={next:list|null} values <list>, <list>, {next:null}::list, {next:{next:null}::list}::list'
-run "$SUPER" -f bsup -o rec.cols.bsup -c "$rec"
-run "$SUPER" -f bsup -rows -o rec.rows.bsup -c "$rec"
 run "$SUPER" -s -o rec.expected.sup -c "$rec"
+# The BSUP files are made from the SUP file, not from the query.  The order
+# of a column frame's root vectors (here, type values and list values) may
+# vary, and from the query super's does from run to run, which would break
+# the byte-for-byte comparison in tests/interop.rs (see "BSUP root vector
+# order" in port/DIVERGENCES.md).
+run "$SUPER" -f bsup -o rec.cols.bsup rec.expected.sup
+run "$SUPER" -f bsup -rows -o rec.rows.bsup rec.expected.sup
 
 if [ $failed -ne 0 ]; then
   echo "super couldn't make some of the test data" >&2
