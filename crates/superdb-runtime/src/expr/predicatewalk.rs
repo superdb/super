@@ -11,15 +11,17 @@ use superdb_vector::{
 use super::apply_all;
 use super::logic::eval_or;
 
-/// Go's `PredicateWalk`.
-pub struct PredicateWalk {
+/// Go's `PredicateWalk`.  The predicate `P` is a plain function or, for
+/// one that keeps state (such as the comparison of the in operator), a
+/// boxed closure.
+pub struct PredicateWalk<P = fn(&[Any]) -> Any> {
     sctx: superdb::Context,
-    pred: fn(&[Any]) -> Any,
+    pred: P,
 }
 
-impl PredicateWalk {
+impl<P: FnMut(&[Any]) -> Any> PredicateWalk<P> {
     /// Go's `NewPredicateWalk`.
-    pub fn new(sctx: &superdb::Context, pred: fn(&[Any]) -> Any) -> PredicateWalk {
+    pub fn new(sctx: &superdb::Context, pred: P) -> PredicateWalk<P> {
         PredicateWalk {
             sctx: sctx.clone(),
             pred,
@@ -27,7 +29,7 @@ impl PredicateWalk {
     }
 
     /// Go's `Eval`.
-    pub fn eval(&self, lhs: &Any, rhs: &Any) -> Any {
+    pub fn eval(&mut self, lhs: &Any, rhs: &Any) -> Any {
         // Recursive through the containers of rhs, which may nest deeply.
         superdb_vector::stack::grow(|| {
             apply_all(
@@ -38,7 +40,7 @@ impl PredicateWalk {
         })
     }
 
-    fn eval_one(&self, lhs: &Any, rhs: &Any) -> Any {
+    fn eval_one(&mut self, lhs: &Any, rhs: &Any) -> Any {
         if rhs.kind() == Kind::Option {
             // The payload of a nested option is searched.
             return self.eval(lhs, &under_option(rhs).any);
@@ -50,7 +52,7 @@ impl PredicateWalk {
             rhs = &view.any;
             index = Some(&view.index[..]);
         }
-        let sctx = &self.sctx;
+        let sctx = &self.sctx.clone();
         match rhs {
             Any::Const(c) => self.eval_rhs_const(out, lhs, &c.any),
             Any::Record(r) => {
@@ -105,7 +107,7 @@ impl PredicateWalk {
 
     /// Go's `evalRHSConst`, where `rhs` is the single-row vector held by
     /// a constant, so its elements are exactly the values of that row.
-    fn eval_rhs_const(&self, mut out: Any, lhs: &Any, rhs: &Any) -> Any {
+    fn eval_rhs_const(&mut self, mut out: Any, lhs: &Any, rhs: &Any) -> Any {
         let n = lhs.len();
         let elems = match rhs {
             Any::Array(a) => self.elem_consts(&a.values, n),
@@ -123,7 +125,8 @@ impl PredicateWalk {
             _ => return out,
         };
         for vec in elems {
-            out = eval_or(&self.sctx, out, self.eval(lhs, &vec));
+            let v = self.eval(lhs, &vec);
+            out = eval_or(&self.sctx, out, v);
         }
         out
     }
@@ -144,7 +147,13 @@ impl PredicateWalk {
     }
 
     /// Go's `evalForList`.
-    fn eval_for_list(&self, lhs: &Any, rhs: &Any, offsets: &[u32], index: Option<&[u32]>) -> Any {
+    fn eval_for_list(
+        &mut self,
+        lhs: &Any,
+        rhs: &Any,
+        offsets: &[u32],
+        index: Option<&[u32]>,
+    ) -> Any {
         let n = lhs.len();
         let mut trues = Bool::new_false(n);
         let mut nulls = Vec::new();
