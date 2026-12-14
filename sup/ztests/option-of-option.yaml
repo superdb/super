@@ -1,0 +1,35 @@
+# An option type's value type can't be an option type, as with none and
+# missing.
+spq: values <option(option(int64))>
+
+error: |
+  option some type cannot be type option(int64) at line 1, column 9:
+  values <option(option(int64))>
+          ~~~~~~~~~~~~~~~~~~~~~
+
+---
+
+# Likewise in SUP data.
+spq: pass
+
+flags: -i sup
+
+input: |
+  none::option(option(int64))
+
+error: |
+  stdio:stdin: option some type cannot be type option(int64)
+
+---
+
+# Likewise for a named option type.
+spq: pass
+
+flags: -i sup
+
+input: |
+  type o=option(int64)
+  <option(o)>
+
+error: |
+  stdio:stdin: option some type cannot be type option(int64)

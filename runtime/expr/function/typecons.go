@@ -120,7 +120,8 @@ func newTypeCons(sctx *super.Context, name string) *typeCons {
 			case "super_type":
 				return sctx.LookupTypeSuper(inner)
 			default:
-				if _, ok := inner.(*super.TypeOption); ok || inner == super.TypeMissing || inner == super.TypeNone {
+				switch super.TypeUnder(inner).(type) {
+				case *super.TypeOption, *super.TypeOfMissing, *super.TypeOfNone:
 					return nil, errors.New("invalid option type")
 				}
 				return sctx.LookupTypeOption(inner), nil
