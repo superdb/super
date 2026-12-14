@@ -1947,3 +1947,59 @@ differences.
   `op/hashjoin.rs` (`HashJoin::pull` and `pull_race`) and
   `op/nestedloopjoin.rs`; Go's `runtime/op/router.go`, `hashjoin.go`
   and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.
+
+## slice: a start past the end panics (Go bug, fixed in Rust)
+
+- What: Go panics on a slice of an array, set or bytes value whose
+  start is past its end but no greater than the slice's end:
+
+      super -s -c 'values [1,2,3][5:10]'
+      super -s -c 'values 0x010203[5:10]'
+      super -s -c 'values {a:[]::[int64]} | values a[1:2]'
+
+  `FixSliceBounds` clamps the end to the length but leaves the start,
+  so for arrays and sets the new offset is negative (an out-of-range
+  index) and for bytes `slice[start:end]` is out of bounds.  Strings
+  don't panic, since `UTF8PrefixLen` clamps the start, and give "".
+  Rust clamps the start to the end, so each of these is empty
+  (`[]::[int64]`, `0x`), as for strings.
+- Where: `crates/superdb-runtime/src/expr/slice.rs`
+  (`fix_slice_bounds`); Go's `runtime/sam/expr/slice.go`
+  (`FixSliceBounds`) and `runtime/expr/slice.go`.  The differential
+  test `crates/superdb-runtime/tests/compare.rs` (`go_bugs_fixed`)
+  checks Rust's results and that Go still fails.
+
+## array and set expressions: spreading a value of a named type panics (Go bug, fixed in Rust)
+
+- What: Go panics on a spread of an array or set of a named type in an
+  array or set expression:
+
+      echo 'type myarr=[int64] {a:[1,2]::myarr}' | super -s -c 'values [...a,0]' -
+
+  `unwrapSpread` checks the kind, which is that of the underlying
+  type, but then expects the vector itself to be an array or set,
+  not a named one.  Rust spreads the underlying array or set, giving
+  `[1,2,0]`.
+- Where: `crates/superdb-runtime/src/expr/listexpr.rs`
+  (`unwrap_spread`); Go's `runtime/expr/arrayexpr.go`.  Checked by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
+
+## index and dot: a lookup in a map with error keys panics (Go bug, fixed in Rust)
+
+- What: Go panics on an index or field access of a map whose keys are
+  errors, unless the index is itself an error:
+
+      super -s -c 'values map{error(1):2}[1]'
+      super -s -c 'values map{error(1):2}["x"]'
+      super -s -c 'values map{error(1):2}.a'
+
+  `lookupMap` compares the index with the keys with a lenient `==`,
+  which returns a wrapped error for an error key, and `FlattenBool`
+  panics on it.  Rust's `flatten_bool` takes an error for false, so an
+  error key matches no index: the result is none for the index forms
+  (as for any absent key) and an error ("no such field") only for a
+  map with string keys.  `map{error(1):2}[error(1)]` is `error(1)` in
+  both, since an error index is returned as is.
+- Where: `crates/superdb-runtime/src/expr/index.rs` (`lookup_map`);
+  Go's `runtime/expr/index.go` (`lookupMap`).  Checked by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.

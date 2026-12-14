@@ -50,14 +50,14 @@ pub(super) fn lookup(rctx: &Arc<Context>, name: &str) -> Option<Spec> {
 
 /// The type value (the body of a value of type `type`) of `typ`, a type of
 /// the query context.
-pub(super) fn type_value_bytes(sctx: &superdb::Context, typ: &Type) -> Vec<u8> {
+pub(crate) fn type_value_bytes(sctx: &superdb::Context, typ: &Type) -> Vec<u8> {
     sctx.lookup_type_value(typ)
         .unwrap_or_else(|err| panic!("type value of a type of the query context: {err}"))
 }
 
 /// Go's `Context.WrapError`: the type and body of the error
 /// `{message:msg,on:val}` for the value of type `typ` with body `body`.
-pub(super) fn wrap_error(
+pub(crate) fn wrap_error(
     sctx: &superdb::Context,
     msg: &str,
     typ: &Type,

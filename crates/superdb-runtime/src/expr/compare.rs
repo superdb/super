@@ -5,19 +5,20 @@
 //! loop over the operands' values ([`compare_forms`]) stands in for them,
 //! with the same results.
 //!
-//! Not ported yet, and reported as unsupported: comparisons of values of
-//! complex types (Go's `compareComplex`), of IPs, networks, UUIDs and
-//! type values, casts to float16, and the defusing of super values.
+//! Values of complex types are compared one at a time by their bodies
+//! (see [`super::order`]).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use superdb_vector::scode::Builder;
 use superdb_vector::types::{Primitive, Type};
 use superdb_vector::{
     APPLY_RIP_OPTIONS, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Bool, COMP_EQ, COMP_GE, COMP_GT,
     COMP_LE, COMP_LT, COMP_NE, Const, Error as ErrorVec, Kind, bool_value, compare_op_from_string,
-    float_value, form_of, fused, int_value, uint_value, under, under_option,
+    float_value, form_of, fused, int_value, ip_value, is_dynamic, net_value, type_value_value,
+    uint_value, under, under_option, uuid_value, value_at,
 };
 
 use super::cast;
@@ -25,9 +26,10 @@ use super::coerce::{
     ERR_INCOMPATIBLE_TYPES, compare_floats, comparison_type, int_bits, is_unknown, type_mismatch,
     uint_bits,
 };
+use super::order::{compare_ips, compare_nets, order_mixed, order_uint_int, order_values};
 use super::{
     BoxEval, CATCH_BASIC, CATCH_OPTION, Evaluator, SuperChecker, SuperDefuse, apply_all,
-    catch_first, unsupported,
+    catch_first,
 };
 use crate::context::Context;
 
@@ -111,7 +113,9 @@ impl Compare {
         self.op_code == COMP_EQ || self.op_code == COMP_NE
     }
 
-    fn eval_allowing_option(&mut self, vecs: &[Any]) -> Any {
+    /// Go's `evalAllowingOption`: compares operands that may be options
+    /// with no unhandled-option error.
+    pub(crate) fn eval_allowing_option(&mut self, vecs: &[Any]) -> Any {
         if let Some(vec) = catch_first(self.sctx(), CATCH_BASIC, vecs, &self.op) {
             return vec;
         }
@@ -133,9 +137,16 @@ impl Compare {
         if let Some(vec) = self.compare_mixed_ints(&lhs, &rhs) {
             return vec;
         }
+        let (lhs0, rhs0) = (lhs.clone(), rhs.clone());
         let (typ, lhs, rhs) = match self.coerce(lhs, rhs) {
             Coerced::Ok(typ, lhs, rhs) => (typ, lhs, rhs),
-            Coerced::Unsupported(vec) => return vec,
+            Coerced::Defused(lhs, rhs) => {
+                return apply_all(
+                    APPLY_RIP_UNIONS,
+                    |vecs| self.eval_allowing_option(vecs),
+                    vec![lhs, rhs],
+                );
+            }
             Coerced::Incomparable(lhs) => {
                 if self.lenient {
                     return Const::new_bool(self.op_code == COMP_NE, lhs.len()).into();
@@ -149,34 +160,94 @@ impl Compare {
             }
         };
         if !matches!(typ, Type::Primitive(_)) {
-            return unsupported(
-                &self.rctx,
-                "comparison of values of complex types",
-                lhs.len(),
-            );
+            return self.compare_complex(&typ, &lhs0, &rhs0, &lhs, &rhs);
         }
         let kind = lhs.kind();
         if kind != rhs.kind() || kind == Kind::Error {
             // A value couldn't be cast to the comparison type, leaving an
-            // error in its place, so it's unequal.  The casts ported so far
-            // never fail, so this is a cast to a type that isn't.
+            // error in its place, so it's unequal.
             if lhs.kind() == Kind::Error || rhs.kind() == Kind::Error {
                 return Const::new_bool(self.op_code == COMP_NE, lhs.len()).into();
             }
-            return unsupported(
-                &self.rctx,
-                "comparison of values that couldn't all be cast",
-                lhs.len(),
+            // Some values couldn't be cast, leaving a Dynamic of values
+            // and errors, so handle each part as above.  (Go panics if
+            // neither operand is a Dynamic, which a cast never leaves.)
+            return apply_all(
+                APPLY_RIP_UNIONS,
+                |vecs| {
+                    if vecs[0].kind() == Kind::Error
+                        || vecs[1].kind() == Kind::Error
+                        || vecs[0].typ() != vecs[1].typ()
+                    {
+                        return Const::new_bool(self.op_code == COMP_NE, vecs[0].len()).into();
+                    }
+                    self.eval_allowing_option(vecs)
+                },
+                vec![lhs, rhs],
             );
         }
         match kind {
             Kind::Bool => self.compare_bool(&lhs, &rhs),
-            Kind::Ip => unsupported(&self.rctx, "comparison of IPs", lhs.len()),
-            Kind::Uuid => unsupported(&self.rctx, "comparison of UUIDs", lhs.len()),
-            Kind::Net => unsupported(&self.rctx, "comparison of networks", lhs.len()),
-            Kind::Type => unsupported(&self.rctx, "comparison of type values", lhs.len()),
+            Kind::Ip => self.compare_each(&lhs, |i| {
+                compare_ips(&ip_value(&lhs, i), &ip_value(&rhs, i))
+            }),
+            Kind::Uuid => {
+                self.compare_each(&lhs, |i| uuid_value(&lhs, i).cmp(&uuid_value(&rhs, i)))
+            }
+            Kind::Net => self.compare_each(&lhs, |i| {
+                compare_nets(&net_value(&lhs, i), &net_value(&rhs, i))
+            }),
+            Kind::Type => self.compare_each(&lhs, |i| {
+                superdb::compare_types(&type_value_value(&lhs, i), &type_value_value(&rhs, i))
+            }),
             _ => self.compare_forms(kind, &lhs, &rhs),
         }
+    }
+
+    /// The result of the operator for each slot of `lhs` given the order
+    /// of the operands at that slot (Go's `compareIPs`, `compareUUIDs`,
+    /// `compareNets` and `compareTypeVals`).
+    fn compare_each(&self, lhs: &Any, order: impl Fn(u32) -> Ordering) -> Any {
+        let n = lhs.len();
+        let mut out = Bool::new_false(n);
+        for i in 0..n {
+            if satisfied(self.op_code, order(i)) {
+                out.bits.set(i);
+            }
+        }
+        out.into()
+    }
+
+    /// Go's `compareComplex`: compares values of complex types, which have
+    /// been cast to their comparison type `typ` as `lhs` and `rhs`.  A
+    /// value that couldn't be cast (e.g., one with a uint64 too large for
+    /// an int64 in `typ`) is compared as it was in `lhs0` and `rhs0`
+    /// instead.
+    fn compare_complex(&self, typ: &Type, lhs0: &Any, rhs0: &Any, lhs: &Any, rhs: &Any) -> Any {
+        let sctx = self.sctx();
+        let (mut lb, mut rb) = (Builder::new(), Builder::new());
+        let n = lhs.len();
+        let mut out = Bool::new_false(n);
+        for i in 0..n {
+            let (ltyp, l) = value_at(&mut lb, lhs, i);
+            let (rtyp, r) = value_at(&mut rb, rhs, i);
+            let ord = if ltyp == *typ && rtyp == *typ {
+                order_values(sctx, typ, l, r)
+            } else {
+                let (ltyp, l) = value_at(&mut lb, lhs0, i);
+                let (rtyp, r) = value_at(&mut rb, rhs0, i);
+                order_mixed(sctx, &ltyp, l, &rtyp, r)
+            };
+            // Values with no order are unequal.
+            let v = match ord {
+                Some(ord) => satisfied(self.op_code, ord),
+                None => self.op_code == COMP_NE,
+            };
+            if v {
+                out.bits.set(i);
+            }
+        }
+        out.into()
     }
 
     /// Go's `compareForms`, with the generated functions it dispatches to
@@ -283,12 +354,7 @@ impl Compare {
         let n = u.len();
         let mut out = Bool::new_false(n);
         for i in 0..n {
-            let (uv, sv) = (uint_value(u, i), int_value(s, i));
-            let mut ord = if sv < 0 {
-                Ordering::Greater
-            } else {
-                uv.cmp(&(sv as u64))
-            };
+            let mut ord = order_uint_int(uint_value(u, i), int_value(s, i));
             if flip {
                 ord = ord.reverse();
             }
@@ -322,11 +388,12 @@ impl Compare {
         };
         if is_unknown(&typ) {
             if self.has_super.check(&ltyp) || self.has_super.check(&rtyp) {
-                return Coerced::Unsupported(unsupported(
-                    &self.rctx,
-                    "comparison of super values",
-                    lhs.len(),
-                ));
+                let (lhs, rhs) = (self.defuse.eval(&lhs), self.defuse.eval(&rhs));
+                // Compare again only if defusing removed the super types
+                // so this can't recur forever.
+                if self.defused(&lhs) && self.defused(&rhs) {
+                    return Coerced::Defused(lhs, rhs);
+                }
             }
             return Coerced::Incomparable(lhs);
         }
@@ -348,6 +415,13 @@ impl Compare {
         Coerced::Ok(typ, under(&lhs).clone(), under(&rhs).clone())
     }
 
+    /// Go's `defused`: whether `vec`, the result of defusing a vector, has
+    /// no super types (or is a Dynamic, whose parts are checked when
+    /// compared).
+    fn defused(&mut self, vec: &Any) -> bool {
+        is_dynamic(vec) || !self.has_super.check(&vec.typ())
+    }
+
     /// Go's `compareBool`: false orders before true.
     fn compare_bool(&self, lhs: &Any, rhs: &Any) -> Any {
         let n = lhs.len();
@@ -367,9 +441,9 @@ enum Coerced {
     Ok(Type, Any, Any),
     /// The types can't be compared (the operand is the left one).
     Incomparable(Any),
-    /// The coercion needs something not ported yet; the vector is the
-    /// result to return.
-    Unsupported(Any),
+    /// The operands had super types that left the comparison type
+    /// unknown, so here they are defused, to be compared again.
+    Defused(Any, Any),
 }
 
 impl Evaluator for Compare {
@@ -407,7 +481,7 @@ fn float_cond(op: i32, a: f64, b: f64) -> bool {
 }
 
 /// The bytes of the string or bytes value at `slot` of `vec`.
-fn bytes_of(vec: &Any, slot: u32) -> &[u8] {
+pub(crate) fn bytes_of(vec: &Any, slot: u32) -> &[u8] {
     match vec {
         Any::String(v) => v.table().bytes(slot),
         Any::Bytes(v) => v.value(slot),

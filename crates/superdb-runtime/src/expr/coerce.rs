@@ -357,3 +357,61 @@ fn without_null(sctx: &superdb::Context, typ: &Type) -> (Option<Type>, bool) {
     }
     (Some(sctx.must_lookup_type_union(&types)), true)
 }
+
+/// Go's `Containable`: whether a value of type `a` can be compared with a
+/// value of type `b` or with some value nested in it, as the in operator
+/// requires.  A null in a union doesn't count since that would make
+/// anything containable in a nullable type.  (The caller handles a
+/// top-level union by checking each of its types.)
+pub fn containable(
+    sctx: &superdb::Context,
+    has_super: &mut dyn FnMut(&Type) -> bool,
+    a: &Type,
+    b: &Type,
+) -> bool {
+    stacker::maybe_grow(128 * 1024, 2 * 1024 * 1024, || {
+        if comparison_type(sctx, has_super, a, b).is_some() {
+            return true;
+        }
+        let b = under(b);
+        if b == Type::NONE {
+            return true;
+        }
+        match view(&b) {
+            TypeView::Record(fields) => fields
+                .iter()
+                .any(|f| containable(sctx, has_super, a, &f.ty)),
+            TypeView::Array(t) | TypeView::Set(t) | TypeView::Option(t) | TypeView::Error(t) => {
+                containable(sctx, has_super, a, t)
+            }
+            TypeView::Map(k, v) => {
+                containable(sctx, has_super, a, k) || containable(sctx, has_super, a, v)
+            }
+            TypeView::Union(types) => types
+                .iter()
+                .any(|t| *t != Type::NULL && containable(sctx, has_super, a, t)),
+            _ => false,
+        }
+    })
+}
+
+/// Go's `InMismatch`: the message of the error for the in operator when
+/// its left-hand side isn't containable in a right-hand side of type `b`.
+pub fn in_mismatch(b: &Type) -> String {
+    let b = under(b);
+    match view(&b) {
+        TypeView::Array(_) => "left-hand side of in operator not compatible with array type".into(),
+        TypeView::Set(_) => "left-hand side of in operator not compatible with set type".into(),
+        TypeView::Record(_) => "left-hand side of in operator not compatible with any fields of record on right-hand side".into(),
+        TypeView::Map(..) => {
+            "left-hand side of in operator not compatible with map value or key type".into()
+        }
+        TypeView::Primitive(Primitive::Net) => {
+            "right-hand side of in operator cannot be type net; consider cidr_match()".into()
+        }
+        _ => format!(
+            "scalar type mismatch for 'in' operator where right-hand side is not container type: {}",
+            superdb::sup::format_type(&b)
+        ),
+    }
+}

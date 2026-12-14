@@ -13,14 +13,19 @@
 //! | [`dot`]        | `dot.go`                                         |
 //! | [`downcast`]   | `downcast.go`                                    |
 //! | [`hashkey`]    | `NewHashKey` in `compare.go`                     |
+//! | [`index`]      | `index.go`                                       |
+//! | [`inexpr`]     | `In` in `logic.go`, `isNull` in `compare.go`     |
+//! | [`listexpr`]   | `arrayexpr.go`, `setexpr.go`, `mapexpr.go`       |
 //! | [`literal`]    | `literal.go`                                     |
 //! | [`literalcast`]| `cast.go`                                        |
 //! | [`logic`]      | `logic.go` (`And`, `Or`, `Not`)                  |
 //! | [`merge`]      | `vector/vbuild/merge.go`                         |
+//! | [`order`]      | `orderValues` and its helpers in `compare.go`    |
 //! | [`predicatewalk`] | `PredicateWalk` in `logic.go`                 |
 //! | [`recordexpr`] | `recordexpr.go`                                  |
 //! | [`sortcmp`]    | `sortcmp.go`                                     |
 //! | [`search`]     | `search.go`, the regexp matcher in `matcher.go`  |
+//! | [`slice`]      | `slice.go`                                       |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
 //! | [`typeassert`] | `IsType` in `typeassert.go`                      |
 
@@ -35,13 +40,18 @@ pub mod dot;
 pub mod downcast;
 pub mod function;
 pub mod hashkey;
+pub mod index;
+pub mod inexpr;
+pub mod listexpr;
 pub mod literal;
 pub mod literalcast;
 pub mod logic;
 pub mod merge;
+pub mod order;
 pub mod predicatewalk;
 pub mod recordexpr;
 pub mod search;
+pub mod slice;
 pub mod sortcmp;
 pub mod superdefuse;
 pub mod typeassert;

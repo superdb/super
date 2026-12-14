@@ -21,9 +21,13 @@ use crate::expr::compare::Compare;
 use crate::expr::dot::{DotEntity, DotExpr, new_dotted_expr};
 use crate::expr::function;
 use crate::expr::hashkey::HashKey;
+use crate::expr::index::Index;
+use crate::expr::inexpr::{In, IsNull};
+use crate::expr::listexpr::{ArrayExpr, Entry, ListElem, MapExpr, SetExpr};
 use crate::expr::literal::Literal;
 use crate::expr::logic::{And, Not, Or};
 use crate::expr::recordexpr::{RecordElem, RecordExpr};
+use crate::expr::slice::Slice;
 use crate::expr::sortcmp::{Comparator, SortExpr};
 use crate::expr::{BoxEval, Grow};
 use crate::op::hashjoin::Style;
@@ -383,7 +387,13 @@ impl Builder {
                 | Expr::UnaryExpr(_)
                 | Expr::DotExpr(_)
                 | Expr::RecordExpr(_)
-                | Expr::CallExpr(_) => Grow::boxed(evaluator),
+                | Expr::CallExpr(_)
+                | Expr::IndexExpr(_)
+                | Expr::SliceExpr(_)
+                | Expr::IsNullExpr(_)
+                | Expr::ArrayExpr(_)
+                | Expr::SetExpr(_)
+                | Expr::MapExpr(_) => Grow::boxed(evaluator),
                 _ => evaluator,
             })
         })
@@ -392,6 +402,39 @@ impl Builder {
     fn compile_expr_of(&mut self, e: &dag::Expr) -> Result<BoxEval> {
         use dag::Expr;
         match e {
+            Expr::ArrayExpr(ae) => {
+                let elems = self.compile_list_elems(&ae.elems);
+                let evaluator =
+                    elems.map(|elems| -> BoxEval { Box::new(ArrayExpr::new(&self.rctx, elems)) });
+                self.literal_if_const(e, evaluator)
+            }
+            Expr::SetExpr(se) => {
+                let elems = self.compile_list_elems(&se.elems);
+                let evaluator =
+                    elems.map(|elems| -> BoxEval { Box::new(SetExpr::new(&self.rctx, elems)) });
+                self.literal_if_const(e, evaluator)
+            }
+            Expr::MapExpr(me) => {
+                let evaluator = self.compile_map_expr(me);
+                self.literal_if_const(e, evaluator)
+            }
+            Expr::IndexExpr(e) => {
+                let container = self.compile_expr_opt(&e.expr)?;
+                let index = self.compile_expr_opt(&e.index)?;
+                Ok(Box::new(Index::new(&self.rctx, container, index, e.base1)))
+            }
+            Expr::SliceExpr(e) => {
+                let container = self.compile_expr_opt(&e.expr)?;
+                let from = e.from.as_ref().map(|e| self.compile_expr(e)).transpose()?;
+                let to = e.to.as_ref().map(|e| self.compile_expr(e)).transpose()?;
+                Ok(Box::new(Slice::new(
+                    &self.rctx, container, from, to, e.base1,
+                )))
+            }
+            Expr::IsNullExpr(e) => {
+                let operand = self.compile_expr_opt(&e.expr)?;
+                Ok(Box::new(IsNull::new(operand)))
+            }
             Expr::BinaryExpr(e) => self.compile_binary(e),
             Expr::CallExpr(e) => self.compile_call(e),
             Expr::DotExpr(e) => self.compile_dot_expr(e),
@@ -503,7 +546,8 @@ impl Builder {
             "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 Ok(Box::new(Compare::new(&self.rctx, &e.op, lhs, rhs)))
             }
-            "in" | "+" | "-" | "*" | "/" | "%" | "??" => {
+            "in" => Ok(Box::new(In::new(&self.rctx, lhs, rhs))),
+            "+" | "-" | "*" | "/" | "%" | "??" => {
                 Err(unsupported_error(&format!("binary operator {}", e.op)))
             }
             op => Err(Error::new(format!("invalid binary operator {op}"))),
@@ -530,6 +574,32 @@ impl Builder {
             dot.noneish,
             dot.nullish,
         )))
+    }
+
+    /// Go's `compileVamListElems`.
+    fn compile_list_elems(&mut self, elems: &[dag::VectorElem]) -> Result<Vec<ListElem>> {
+        elems
+            .iter()
+            .map(|elem| {
+                Ok(match elem {
+                    dag::VectorElem::Spread(s) => ListElem::Spread(self.compile_expr_opt(&s.expr)?),
+                    dag::VectorElem::VectorValue(v) => {
+                        ListElem::Value(self.compile_expr_opt(&v.expr)?)
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Go's `compileVamMapExpr`.
+    fn compile_map_expr(&mut self, m: &dag::MapExpr) -> Result<BoxEval> {
+        let mut entries = Vec::with_capacity(m.entries.len());
+        for entry in &m.entries {
+            let key = self.compile_expr_opt(&entry.key)?;
+            let val = self.compile_expr_opt(&entry.value)?;
+            entries.push(Entry { key, val });
+        }
+        Ok(Box::new(MapExpr::new(&self.rctx, entries)))
     }
 
     /// Go's `compileVamRecordExpr` (`compileVamRecordExprOf` without put).
