@@ -102,10 +102,10 @@ func columnChunkStats(rgmd *metadata.RowGroupMetaData, col int, dt arrow.DataTyp
 		}
 		multiplier := multiplier(dt)
 		return stats.Min() * multiplier, stats.Max() * multiplier, path, true
-	case *metadata.Int96Statistics:
-		return nil, nil, nil, false
 	}
-	panic(stats)
+	// Other statistics (INT96 and FIXED_LEN_BYTE_ARRAY, e.g., of UUIDs)
+	// aren't decoded.
+	return nil, nil, nil, false
 }
 
 func multiplier(dt arrow.DataType) int64 {
