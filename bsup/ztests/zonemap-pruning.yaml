@@ -209,3 +209,39 @@ outputs:
       ===
       {a?:1}
       {a?:none::int64}
+
+---
+
+# A frame's zone map orders NaN after all other floats, as comparisons do, so
+# its minimum is its least number unless all its values are NaN, and its
+# maximum is NaN if it has one.  A frame whose matches are numbers isn't
+# skipped because it also holds NaN.
+script: |
+  super -inputcap=2 -framecap=2 -o t.bsup -
+  super dev bsup -headers=false -zonemaps t.bsup | super -s -c 'values {min:min.x,max:max.x}' -
+  echo "=== x < 15." >&2
+  super -s -stats -c "from t.bsup | where x < 15. | values id"
+  super -s -c "from t.bsup | where x == 30. | values id"
+
+inputs:
+  - name: stdin
+    data: |
+      {id:1,x:NaN}
+      {id:2,x:10.}
+      {id:3,x:30.}
+      {id:4,x:NaN}
+      {id:5,x:NaN}
+      {id:6,x:NaN}
+
+outputs:
+  - name: stdout
+    data: |
+      {min:10.,max:NaN}
+      {min:30.,max:NaN}
+      {min:NaN,max:NaN}
+      2
+      3
+  - name: stderr
+    regexp: |
+      === x < 15.
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*

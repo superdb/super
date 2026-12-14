@@ -7,6 +7,7 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/pkg/byteconv"
 	"github.com/superdb/super/pkg/field"
+	"github.com/superdb/super/runtime/sam/expr/coerce"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -31,10 +32,25 @@ func (f *FloatEncoder) Encode(group *errgroup.Group) {
 	})
 	if len(f.vals) > 0 {
 		group.Go(func() error {
-			f.min, f.max = minMax(f.vals)
+			f.min, f.max = floatMinMax(f.vals)
 			return nil
 		})
 	}
+}
+
+// floatMinMax is like minMax but orders NaN after all other values, as
+// comparisons do.
+func floatMinMax(vals []float64) (float64, float64) {
+	minVal, maxVal := vals[0], vals[0]
+	for _, v := range vals[1:] {
+		if coerce.CompareFloats(v, minVal) < 0 {
+			minVal = v
+		}
+		if coerce.CompareFloats(v, maxVal) > 0 {
+			maxVal = v
+		}
+	}
+	return minVal, maxVal
 }
 
 func (f *FloatEncoder) Locate(w *LocatorWriter) {

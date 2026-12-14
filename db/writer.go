@@ -15,6 +15,7 @@ import (
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/runtime/expr"
+	"github.com/superdb/super/runtime/sam/expr/coerce"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vbuild"
 	"github.com/superdb/super/vector/vio"
@@ -302,14 +303,14 @@ func (w *Writer) fastSortWithKey(vec, key vector.Any, o order.Which) (vector.Any
 			if o == order.Desc {
 				a, b = b, a
 			}
-			return cmp.Compare(key.Values[a], key.Values[b])
+			return coerce.CompareFloats(key.Values[a], key.Values[b])
 		})
 		minVal := key.Values[0]
 		maxVal := key.Values[0]
 		for _, val := range key.Values[1:] {
-			if val < minVal {
+			if coerce.CompareFloats(val, minVal) < 0 {
 				minVal = val
-			} else if val > maxVal {
+			} else if coerce.CompareFloats(val, maxVal) > 0 {
 				maxVal = val
 			}
 		}

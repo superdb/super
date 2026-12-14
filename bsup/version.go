@@ -21,8 +21,8 @@ import (
 // introduced (when the version was a plain uint16) decodes as major version 0.
 //
 // Last major version: 2.
-// Last dev minor version: 32
-var CurrentVersion = Version{0, 32}
+// Last dev minor version: 33
+var CurrentVersion = Version{0, 33}
 
 const (
 	VersionSize = 2
