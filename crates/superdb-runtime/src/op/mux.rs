@@ -148,7 +148,7 @@ fn run_pump(rctx: &Context, outputs: &Outputs, mut p: BoxPuller) {
     }
 }
 
-fn panic_message(panic: &Box<dyn StdAny + Send>) -> String {
+pub(crate) fn panic_message(panic: &Box<dyn StdAny + Send>) -> String {
     if let Some(s) = panic.downcast_ref::<&str>() {
         s.to_string()
     } else if let Some(s) = panic.downcast_ref::<String>() {

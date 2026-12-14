@@ -10,7 +10,9 @@
 //!   to stop early (how `head` works).  Operators and expressions are
 //!   synchronous.
 //! * Where Go starts a goroutine, this crate starts a thread, connected by
-//!   bounded crossbeam channels (so far only the mux, [`op::Mux`]).
+//!   bounded crossbeam channels: the mux ([`op::Mux`]), and the fan-out
+//!   and fan-in operators ([`op::Fork`], [`op::Switch`],
+//!   [`op::ExprSwitch`], [`op::Combine`], [`op::Merge`]).
 //! * Batches are vectors from `superdb-vector`, shared by `Arc`.
 //!
 //! | Module          | Go source                                         |
