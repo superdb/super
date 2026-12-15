@@ -235,8 +235,8 @@ func (c *checker) narrowAt(typ super.Type, path field.Chain, keep refiner) (supe
 		// satisfies keep.  Some predicates (e.g., is_error) apply to the
 		// value inside a named union, so check its members too.
 		if len(path) == 0 {
-			if _, ok := keep(typ); ok {
-				return typ, true
+			if tt, ok := keep(typ); ok {
+				return tt, true
 			}
 			if _, ok := coerce.Under(typ).(*super.TypeUnion); !ok {
 				return typ, false
@@ -324,16 +324,16 @@ func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type, 
 	// A missing value is error("missing") at runtime.
 	errMissing := c.t.sctx.LookupTypeError(super.TypeString)
 	return c.refinePath(typ, path, func(t super.Type) (super.Type, bool) {
-		switch {
-		case t == target || isMissingType(t) && target == errMissing:
+		if t == target || isMissingType(t) && target == errMissing {
 			return t, true
-		case assert && assertsType(t, target):
-			// A type assertion doesn't change the value's type.
-			return t, true
-		case fits(target, t):
-			// t is a fused type (e.g., a record with fields that
-			// may be missing) of which target may be a member.
+		}
+		if fits(target, t) {
 			return target, true
+		}
+		if assert {
+			if out, ok := assertsType(t, target); ok {
+				return out, true
+			}
 		}
 		if u, ok := coerce.Under(target).(*super.TypeUnion); ok && assert {
 			// t may be a fused type of which members of the union
@@ -356,22 +356,27 @@ func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type, 
 // target succeeds (see expr.TypeAssert), i.e., if typ is target or a member
 // of the union type target, or if typ is a union or option type and the
 // assertion of its member or some value does.
-func assertsType(typ, target super.Type) bool {
+func assertsType(typ, target super.Type) (super.Type, bool) {
 	if typ == target {
-		return true
+		return typ, true
 	}
 	if u, ok := coerce.Under(target).(*super.TypeUnion); ok && slices.Contains(u.Types, typ) {
-		return true
+		return typ, true
 	}
-	switch typ := coerce.Under(typ).(type) {
+	switch under := coerce.Under(typ).(type) {
 	case *super.TypeUnion:
-		return slices.ContainsFunc(typ.Types, func(t super.Type) bool {
-			return assertsType(t, target)
-		})
+		for _, t := range under.Types {
+			if tt, ok := assertsType(t, target); ok {
+				return tt, true
+			}
+		}
 	case *super.TypeOption:
-		return assertsType(typ.Type, target)
+		// The assertion doesn't unwrap the option, so the value keeps its type.
+		if _, ok := assertsType(under.Type, target); ok {
+			return typ, true
+		}
 	}
-	return false
+	return nil, false
 }
 
 // fits returns true if a value of type typ, which may be a fused type (whose
