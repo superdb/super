@@ -1,9 +1,9 @@
 //! Type assertions and type tests (Go's `runtime/expr/typeassert.go`).
 //!
 //! [`TypeAssert`] is the type assertion `e.(T)` and [`is_type`] the test
-//! the `is` function makes.  Go's type switch also takes an "aligned"
-//! vector for match expressions; match expressions aren't ported here, so
-//! [`type_switch`] takes none.
+//! the `is` function makes.  [`type_switch`] is Go's type switch, and
+//! [`type_switch_aligned`] the type switch with the "aligned" vector that
+//! match expressions use.
 
 use std::sync::Arc;
 
@@ -114,51 +114,107 @@ pub fn is_type(vec: &Any, target: &Type) -> Any {
 /// option's none has only the option level).  `f` is called with the
 /// levels of a subset, outermost first.
 pub fn type_switch(vec: &Any, f: &mut dyn FnMut(&[Any]) -> Any) -> Any {
-    type_switch_levels(&[], vec, f)
+    type_switch_levels(&[], vec, None, &mut |levels, _| f(levels))
 }
 
-fn type_switch_levels(outer: &[Any], vec: &Any, f: &mut dyn FnMut(&[Any]) -> Any) -> Any {
-    // Union and option values nest no deeper than their types, but grow
-    // the stack anyway since the recursion is through closures.
-    superdb_vector::stack::grow(|| {
-        apply_others(APPLY_NONE, vec, outer, &mut |vec, outer| {
-            let mut levels = outer.to_vec();
-            levels.push(vec.clone());
-            match under(vec) {
-                Any::Union(u) => type_switch_levels(&levels, &Any::Dynamic(u.dynamic().clone()), f),
-                Any::Option(_) => {
-                    let opt = vec.clone();
-                    apply_others(APPLY_RIP_OPTIONS, &opt, &levels, &mut |vec, levels| {
-                        // This is a pure some or pure none since options
-                        // are ripped.  levels ends with the option value.
-                        let Any::Option(o) = under(vec) else {
-                            unreachable!("ripped option isn't an option")
-                        };
-                        if let Any::None(_) = o.any {
-                            return f(levels);
-                        }
-                        let inner = o.any.clone();
-                        type_switch_levels(levels, &inner, f)
-                    })
-                }
-                _ => f(&levels),
-            }
-        })
+/// Go's `typeSwitch` with an aligned vector: [`type_switch`], but `f` is
+/// also called with `aligned`, which has a value for each value of `vec`,
+/// picked to the subset's slots.
+pub fn type_switch_aligned(
+    vec: &Any,
+    aligned: &Any,
+    f: &mut dyn FnMut(&[Any], &Any) -> Any,
+) -> Any {
+    type_switch_levels(&[], vec, Some(aligned), &mut |levels, aligned| {
+        f(levels, aligned.expect("aligned vector"))
     })
 }
 
-/// Go's `applyAligned` (without an aligned vector): applies `f` to each
-/// subset of `vec` that apply rips, with `others` picked to the subset's
+/// What [`type_switch_levels`] calls with the levels of each subset and
+/// the aligned vector, if any, picked to it.
+type LevelsFn<'a> = dyn FnMut(&[Any], Option<&Any>) -> Any + 'a;
+
+/// What [`apply_aligned`] calls with each subset, the aligned vector, if
+/// any, and the other vectors, picked to it.
+type AlignedFn<'a> = dyn FnMut(&Any, Option<&Any>, &[Any]) -> Any + 'a;
+
+fn type_switch_levels(outer: &[Any], vec: &Any, aligned: Option<&Any>, f: &mut LevelsFn) -> Any {
+    // Union and option values nest no deeper than their types, but grow
+    // the stack anyway since the recursion is through closures.
+    superdb_vector::stack::grow(|| {
+        apply_aligned(
+            APPLY_NONE,
+            vec,
+            aligned,
+            outer,
+            &mut |vec, aligned, outer| {
+                let mut levels = outer.to_vec();
+                levels.push(vec.clone());
+                match under(vec) {
+                    Any::Union(u) => {
+                        type_switch_levels(&levels, &Any::Dynamic(u.dynamic().clone()), aligned, f)
+                    }
+                    Any::Option(_) => {
+                        let opt = vec.clone();
+                        apply_aligned(
+                            APPLY_RIP_OPTIONS,
+                            &opt,
+                            aligned,
+                            &levels,
+                            &mut |vec, aligned, levels| {
+                                // This is a pure some or pure none since options
+                                // are ripped.  levels ends with the option value.
+                                let Any::Option(o) = under(vec) else {
+                                    unreachable!("ripped option isn't an option")
+                                };
+                                if let Any::None(_) = o.any {
+                                    return f(levels, aligned);
+                                }
+                                let inner = o.any.clone();
+                                type_switch_levels(levels, &inner, aligned, f)
+                            },
+                        )
+                    }
+                    _ => f(&levels, aligned),
+                }
+            },
+        )
+    })
+}
+
+/// Go's `applyAligned`: applies `f` to each subset of `vec` that apply
+/// rips, with `aligned` (if any) and `others` picked to the subset's
 /// slots.
-fn apply_others(
+fn apply_aligned(
     opt: superdb_vector::ApplyOpt,
     vec: &Any,
+    aligned: Option<&Any>,
     others: &[Any],
-    f: &mut dyn FnMut(&Any, &[Any]) -> Any,
+    f: &mut AlignedFn,
 ) -> Any {
     let mut args = vec![vec.clone()];
+    if let Some(aligned) = aligned {
+        args.push(
+            NoRip {
+                any: aligned.clone(),
+            }
+            .into(),
+        );
+    }
     args.extend(others.iter().map(|o| Any::from(NoRip { any: o.clone() })));
-    apply_all(opt, |vecs| f(&vecs[0], &vecs[1..]), args)
+    let has_aligned = aligned.is_some();
+    apply_all(
+        opt,
+        |vecs| {
+            let (vec, rest) = (&vecs[0], &vecs[1..]);
+            if has_aligned {
+                f(vec, Some(&rest[0]), &rest[1..])
+            } else {
+                f(vec, None, rest)
+            }
+        },
+        args,
+    )
 }
 
 /// Go's `hasType`: whether a value of type `typ` has the asserted type

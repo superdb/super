@@ -202,7 +202,9 @@ impl Function for Grep {
     fn call(&mut self, args: &[Any]) -> Any {
         let sctx = &self.rctx.sctx.clone();
         let (pattern_vec, input_vec) = (&args[0], &args[1]);
-        if pattern_vec.kind() == Kind::Error || pattern_vec.typ() != Type::STRING {
+        // A pattern of a named string type is a string (Go panics on one;
+        // see port/DIVERGENCES.md).
+        if pattern_vec.kind() == Kind::Error || pattern_vec.typ().under() != &Type::STRING {
             return wrapped_error(
                 &self.rctx,
                 "grep: pattern argument must be a string",
@@ -229,7 +231,7 @@ impl Function for Grep {
         let mut errs = Vec::new();
         let mut matches = Vec::new();
         for i in 0..pattern_vec.len() {
-            let pattern = string_value(pattern_vec, i).into_owned();
+            let pattern = string_value(under(pattern_vec), i).into_owned();
             match self.compile(&pattern) {
                 Ok(search) => {
                     let v = search.eval(&pick(input_vec, &[i]));

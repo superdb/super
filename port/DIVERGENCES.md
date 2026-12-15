@@ -2470,6 +2470,69 @@ differences.
   Go's `runtime/expr/index.go` (`lookupMap`).  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
 
+## optimizer: a regexp match of a surrogate escape becomes a match of U+FFFD (Go bug, fixed in Rust)
+
+- What: Go's optimizer rewrites a regexp match whose pattern is a
+  literal as a string match (`StringMatchExpr`), and a literal with a
+  surrogate escape becomes U+FFFD (`string(re.Rune)`), so
+  `echo '"�"' | super -s -c 'values this ~ "\\x{D800}"' -` gives
+  `true` (the DAG has `contains(this, "�")`).  A surrogate matches
+  nothing in valid UTF-8, so the regexp itself never matches.  Rust's
+  optimizer leaves such a pattern a regexp match, which gives `false`.
+  This is the compiler's side of the grep bug in "functions: wrong
+  results (Go bug)".
+- Where: `crates/superdb-compiler/src/optimizer/stringmatch.rs`
+  (`string_match_of`); Go's `compiler/optimizer/stringmatch.go`.  The
+  runtime's differential test (`crates/superdb-runtime/tests/search.rs`)
+  runs Go's DAGs, so it lists this as an expected difference.  Not yet
+  fixed in Go.
+
+## search: keywords miss case variants of another length (Go bug, fixed in Rust)
+
+- What: Go's keyword search (`StringContainsFold`) compares the term
+  with each run of the term's length in bytes, so it misses case
+  variants whose UTF-8 encodings have another length:
+  `echo '"xſy"' | super -s -c 'search s' -` gives nothing, and
+  `search k` misses the Kelvin sign (U+212A), and `search ß` misses
+  ẞ.  The regexp search `search /(?i)s/` matches all of them (Go's
+  `foldFallbackMatcher` exists for exactly this).  Rust's keyword search
+  matches the strings that the regexp `(?i)` followed by the quoted term
+  matches, so `search s` keeps `"xſy"`.  This also applies to the text
+  of a term that isn't a string (e.g., the `s` of `search 1s`).
+- Why: Steve's call: a keyword search should ignore case as the
+  regexp search does.
+- Where: `crates/superdb-runtime/src/expr/search.rs`
+  (`ContainsFoldMatcher`); Go's `runtime/expr/matcher.go` and
+  `StringContainsFold` in `runtime/sam/expr/filter.go`.
+  `crates/superdb-runtime/tests/search.rs` runs Go's regexp search for
+  such terms (`go_term`) and pins Rust's results (`kelvin_sign`).  Not
+  yet fixed in Go.
+
+## grep: a pattern of a named string type panics (Go bug, fixed in Rust)
+
+- What: `printf 'type mystr=string\n{a:"x"::mystr}\n' | super -s -c 'values grep(a, "x")' -`
+  panics in Go: its check of the pattern's type (`Type().ID()`)
+  accepts a named string, but the code after it reads the vector as a
+  plain string.  Rust treats a pattern of a named string type as its
+  string, so this gives `true`.
+- Where: `crates/superdb-runtime/src/expr/function/regexp.rs`
+  (`Grep::call`); Go's `runtime/expr/function/grep.go`.  Pinned by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/search.rs`.  Not yet
+  fixed in Go.
+
+## compiler: globs with non-ASCII characters match nothing (Go bug, fixed in Rust)
+
+- What: Go's `reglob.Reglob` appends each byte of a glob as
+  `string(c)` with `c` a byte, which makes a rune of each byte, so a
+  non-ASCII character becomes the characters of its UTF-8 bytes:
+  `search *ſ*` compiles to `^.*Å¿.*$`, and
+  `echo '{s:"ſ"}' | super -s -c 'search *ſ*' -` gives nothing.  Rust's
+  `reglob` copies the bytes, giving `^.*ſ.*$`, which matches.
+- Where: `crates/superdb-compiler/src/semantic/functions.rs`
+  (`reglob`); Go's `pkg/reglob/reglob.go`.  Pinned by `go_bugs_fixed`
+  in `crates/superdb-runtime/tests/search.rs`, which compiles the query
+  with the Rust compiler.  Not yet fixed in Go.
+
 ## upcast: a view of named values to an option type recurses forever (Go bug, fixed in Rust)
 
 - What: Go's upcast to an option type pushes a view of values of a

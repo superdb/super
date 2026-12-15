@@ -262,6 +262,9 @@ Ported to `superdb-runtime` so far (rungen rejects anything else with a
   give the `unnest` expression and `(query)` values; arithmetic
   (`+ - * / %` and unary minus), `??`, and conditionals (`?:` and
   CASE).
+* Search and pattern matching: `search` terms (strings, globs,
+  regexps, numbers, IPs, nets and other values), grep, `~` and `like`
+  (regexp and string matches), match expressions and type assertions.
 * Not yet: `in`, array, set and map
   expressions, indexing, put/drop/rename/cut, distinct,
   uniq, fuse/infer, user-defined functions and materialized queries,

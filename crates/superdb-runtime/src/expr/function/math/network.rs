@@ -292,7 +292,7 @@ fn cidr_match(vecs: &[Any]) -> Any {
 }
 
 /// Go's `netip.Prefix.Contains`.
-fn contains(net: &Prefix, ip: &Addr) -> bool {
+pub(crate) fn contains(net: &Prefix, ip: &Addr) -> bool {
     let Some(ip) = ip else { return false };
     match (net.0, ip) {
         (IpAddr::V4(_), IpAddr::V4(_)) | (IpAddr::V6(_), IpAddr::V6(_)) => {

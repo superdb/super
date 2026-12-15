@@ -8,6 +8,7 @@
 
 mod aggregate;
 mod recordops;
+mod search;
 
 use std::sync::Arc;
 
@@ -406,7 +407,13 @@ impl Builder {
                 | Expr::ArrayExpr(_)
                 | Expr::SetExpr(_)
                 | Expr::MapExpr(_)
-                | Expr::SubqueryExpr(_) => Grow::boxed(evaluator),
+                | Expr::SubqueryExpr(_)
+                | Expr::RegexpMatchExpr(_)
+                | Expr::RegexpSearchExpr(_)
+                | Expr::StringMatchExpr(_)
+                | Expr::SearchExpr(_)
+                | Expr::MatchExpr(_)
+                | Expr::TypeAssertExpr(_) => Grow::boxed(evaluator),
                 _ => evaluator,
             })
         })
@@ -468,6 +475,11 @@ impl Builder {
             Expr::UnaryExpr(e) => self.compile_unary(e),
             Expr::CondExpr(e) => self.compile_conditional(e),
             Expr::SubqueryExpr(e) => self.compile_subquery(e),
+            Expr::RegexpMatchExpr(e) => self.compile_regexp_match(e),
+            Expr::RegexpSearchExpr(e) => self.compile_regexp_search(e),
+            Expr::StringMatchExpr(e) => self.compile_string_match(e),
+            Expr::SearchExpr(e) => self.compile_search(e),
+            Expr::MatchExpr(e) => self.compile_match_expr(e),
             Expr::TypeAssertExpr(e) => {
                 let expr = self.compile_expr_opt(&e.expr)?;
                 let typ = self.compile_expr_opt(&e.r#type)?;
