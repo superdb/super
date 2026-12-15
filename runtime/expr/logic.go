@@ -10,6 +10,7 @@ import (
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/bitvec"
 	"github.com/superdb/super/vector/vbuild"
+	"github.com/superdb/super/vector/vhash"
 )
 
 type Not struct {
@@ -275,10 +276,13 @@ func (i *In) isContainable(a, b super.Type) bool {
 type PredicateWalk struct {
 	sctx *super.Context
 	pred func(...vector.Any) vector.Any
+
+	// sets caches the hash sets of constant lists (see constListSet).
+	sets map[listKey]*listEntry
 }
 
 func NewPredicateWalk(sctx *super.Context, pred func(...vector.Any) vector.Any) *PredicateWalk {
-	return &PredicateWalk{sctx, pred}
+	return &PredicateWalk{sctx: sctx, pred: pred}
 }
 
 func (p *PredicateWalk) Eval(vecs ...vector.Any) vector.Any {
@@ -300,6 +304,20 @@ func (p *PredicateWalk) eval(vecs ...vector.Any) vector.Any {
 	}
 	switch rhs := rhs.(type) {
 	case *vector.Const:
+		switch list := rhs.Any.(type) {
+		case *vector.Array:
+			if set := p.constListSet(list.Values, list.Offsets, nil, lhs.Len()); set != nil {
+				if vec, ok := set.contains(lhs); ok {
+					return EvalOr(p.sctx, out, vec)
+				}
+			}
+		case *vector.Set:
+			if set := p.constListSet(list.Values, list.Offsets, nil, lhs.Len()); set != nil {
+				if vec, ok := set.contains(lhs); ok {
+					return EvalOr(p.sctx, out, vec)
+				}
+			}
+		}
 		return p.evalRHSConst(out, lhs, rhs.Any)
 	case *vector.Record:
 		for _, vec := range rhs.Fields {
@@ -310,8 +328,18 @@ func (p *PredicateWalk) eval(vecs ...vector.Any) vector.Any {
 		}
 		return out
 	case *vector.Array:
+		if set := p.constListSet(rhs.Values, rhs.Offsets, index, lhs.Len()); set != nil {
+			if vec, ok := set.contains(lhs); ok {
+				return EvalOr(p.sctx, out, vec)
+			}
+		}
 		return EvalOr(p.sctx, out, p.evalForList(lhs, rhs.Values, rhs.Offsets, index))
 	case *vector.Set:
+		if set := p.constListSet(rhs.Values, rhs.Offsets, index, lhs.Len()); set != nil {
+			if vec, ok := set.contains(lhs); ok {
+				return EvalOr(p.sctx, out, vec)
+			}
+		}
 		return EvalOr(p.sctx, out, p.evalForList(lhs, rhs.Values, rhs.Offsets, index))
 	case *vector.Map:
 		out = EvalOr(p.sctx, out, p.evalForList(lhs, rhs.Keys, rhs.Offsets, index))
@@ -329,6 +357,146 @@ func (p *PredicateWalk) eval(vecs ...vector.Any) vector.Any {
 	default:
 		return out
 	}
+}
+
+// listKey identifies the elements of a list in a list vector.
+type listKey struct {
+	values     vector.Any
+	start, end uint32
+}
+
+// constListSet returns a hash set of the elements of a list if every one of
+// the n rows of a list vector (with values, offsets, and an optional view
+// index) is that list, as when the result of an uncorrelated subquery is
+// picked for each row, and if the elements are suited to a hash set (see
+// newHashSet).  Otherwise, it returns nil.  The set is computed once for
+// each list and cached.  Since building a set costs more than searching the
+// list once, a list searched for a single row is searched as usual the first
+// time it's seen, as for a correlated subquery evaluated a row at a time,
+// and a set is built only if it's seen again.
+func (p *PredicateWalk) constListSet(values vector.Any, offsets, index []uint32, n uint32) *hashSet {
+	if n == 0 {
+		return nil
+	}
+	var slot uint32
+	if index != nil {
+		slot = index[0]
+		for _, i := range index[:n] {
+			if i != slot {
+				return nil
+			}
+		}
+	} else if len(offsets) != 2 {
+		return nil
+	}
+	key := listKey{values, offsets[slot], offsets[slot+1]}
+	entry, ok := p.sets[key]
+	if !ok {
+		if p.sets == nil || len(p.sets) > 16 {
+			p.sets = make(map[listKey]*listEntry)
+		}
+		entry = &listEntry{}
+		p.sets[key] = entry
+		if n == 1 {
+			return nil
+		}
+	}
+	if !entry.built {
+		entry.set = newHashSet(values, key.start, key.end)
+		entry.built = true
+	}
+	return entry.set
+}
+
+// listEntry is a cache entry for constListSet.  The set is nil if the list
+// is unsuited to a hash set or if built is false.
+type listEntry struct {
+	set   *hashSet
+	built bool
+}
+
+// hashSet is the set of the elements of a list whose elements all have one
+// type whose values are equal (as == compares them) only if vhash.Table keys
+// them as equal.
+type hashSet struct {
+	typ   super.Type
+	table *vhash.Table
+}
+
+// newHashSet returns a hashSet of the elements of values from start to end or
+// nil if they're unsuited to a hash set, i.e., if they're not all of one
+// hashable type (see hashable).  An empty list isn't suited since its element
+// type isn't known.
+func newHashSet(values vector.Any, start, end uint32) *hashSet {
+	if start == end {
+		return nil
+	}
+	if _, ok := values.(*vector.Dynamic); ok {
+		return nil
+	}
+	values = underVec(values)
+	typ := values.Type()
+	if !hashable(typ) {
+		return nil
+	}
+	index := make([]uint32, end-start)
+	for k := range index {
+		index[k] = start + uint32(k)
+	}
+	table := vhash.NewTable([]super.Type{typ})
+	table.FindOrInsert([]vector.Any{vector.Pick(values, index)})
+	return &hashSet{typ: typ, table: table}
+}
+
+// underVec returns vec with any named or ref type removed, including from
+// the value held by a vector.Const or vector.Dict, so its type is that of
+// its values.
+func underVec(vec vector.Any) vector.Any {
+	vec = vector.Under(vec)
+	switch v := vec.(type) {
+	case *vector.Const:
+		if under := vector.Under(v.Any); under != v.Any {
+			return vector.NewConst(under, v.Len())
+		}
+	case *vector.Dict:
+		if under := vector.Under(v.Any); under != v.Any {
+			return vector.NewDict(under, v.Index, v.Counts)
+		}
+	}
+	return vec
+}
+
+// hashable returns true if two values of type typ are equal (as == compares
+// them) only if vhash.Table keys them as equal.  That's not so for floats
+// (e.g., 0.0 == -0.0 but NaN != NaN), nulls, or IP addresses and networks
+// (e.g., an IPv4 address equals its IPv4-mapped IPv6 address).
+func hashable(typ super.Type) bool {
+	switch typ.ID() {
+	case super.IDUint8, super.IDUint16, super.IDUint32, super.IDUint64,
+		super.IDInt8, super.IDInt16, super.IDInt32, super.IDInt64,
+		super.IDDuration, super.IDTime, super.IDBool, super.IDBytes,
+		super.IDString, super.IDType:
+		return true
+	}
+	return false
+}
+
+// contains returns a bool vector telling whether each value of lhs is in s and
+// true, or false if lhs's type isn't that of s's elements (e.g., for values
+// that compare equal across types), in which case the caller searches the
+// list as usual.
+func (s *hashSet) contains(lhs vector.Any) (vector.Any, bool) {
+	if super.TypeUnder(lhs.Type()) != s.typ {
+		return nil, false
+	}
+	lhs = underVec(lhs)
+	out := vector.NewFalse(lhs.Len())
+	for slot, id := range s.table.Find([]vector.Any{lhs}) {
+		if id != vhash.Miss {
+			out.Set(uint32(slot))
+		}
+	}
+	return out, true
 }
 
 // evalRHSConst assumes rhs is the fresh, single-row vector held by a
