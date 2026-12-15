@@ -7,6 +7,7 @@
 //! never runs with part of its DAG ignored.
 
 mod aggregate;
+mod recordops;
 
 use std::sync::Arc;
 
@@ -331,6 +332,9 @@ impl Builder {
                 )),
             },
             Op::PassOp(_) => return Ok(parent),
+            Op::PutOp(o) => self.compile_put(o, need(parent)?)?,
+            Op::DropOp(o) => self.compile_drop(o, need(parent)?)?,
+            Op::RenameOp(o) => self.compile_rename(o, need(parent)?)?,
             Op::SortOp(o) => {
                 let exprs = self.compile_sort_exprs(&o.exprs)?;
                 Box::new(crate::op::Sort::new(
@@ -626,20 +630,7 @@ impl Builder {
 
     /// Go's `compileVamRecordExpr` (`compileVamRecordExprOf` without put).
     fn compile_record_expr(&mut self, e: &dag::RecordExpr) -> Result<BoxEval> {
-        let mut elems = Vec::with_capacity(e.elems.len());
-        for elem in &e.elems {
-            match elem {
-                dag::RecordElem::Field(f) => {
-                    let e = self.compile_expr_opt(&f.value)?;
-                    elems.push(RecordElem::Field(f.name.clone(), e));
-                }
-                dag::RecordElem::Spread(s) => {
-                    let e = self.compile_expr_opt(&s.expr)?;
-                    elems.push(RecordElem::Spread(e));
-                }
-            }
-        }
-        Ok(Box::new(RecordExpr::new(&self.rctx, elems)))
+        self.compile_record_expr_of(e, false)
     }
 }
 

@@ -1946,6 +1946,120 @@ differences.
 - Where: `crates/superdb-runtime/src/op/router.rs`,
   `op/hashjoin.rs` (`HashJoin::pull` and `pull_race`) and
   `op/nestedloopjoin.rs`; Go's `runtime/op/router.go`, `hashjoin.go`
+  and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.
+
+## rename: computed field names crash Go (Go bug, fixed in Rust)
+
+- What: a rename whose path has a computed field name (`this[expr]`)
+  crashes Go's vector runtime with "panic: bad uvarint: 0":
+  `echo '{t:"foo",src:"bar"}' | super -s -c 'rename this[t]:=src' -`.
+  Go's `Renamer` evaluates the paths on a value of the record's type
+  with no bytes (`super.NewValue(vec.Type(), nil)`), so a `this[t]`
+  reads nothing.  The Rust runtime computes each value's paths and
+  renames the values with the same paths together, which gives the
+  outputs of Go's own `runtime/sam/op/ztests/rename-dynamic-field.yaml`
+  (skipped in Go: "dynamic fields are unimplemented in vam").  A name
+  that's an error gives `rename: <message>`, one that isn't a string is
+  cast to one, and a missing field gives the vector runtime's
+  `no such field` error.  Where a name can't be computed because the
+  path before it doesn't lead to a record (or a map with string keys),
+  as for `rename x[x.k]:=x.a` on `{x:1}` or `{y:1}`, the value is
+  unchanged, as it is when a static path is absent.  So in a union,
+  values that aren't records (or maps) are unchanged, keeping the
+  union's type and its name, and a renamed value is renamed in every
+  member of its union that has the field, as by a static rename, at
+  the top level as nested: `rename this[k]:=a` on
+  `{a:1,k:"b"}::({a:int64}|{a:int64,k:string})` gives
+  `{b:1,k:"b"}::({b:int64}|{b:int64,k:string})`.  Values with
+  different renames get different union types, so a value's type never
+  depends on its neighbors'.  An error wraps the value with its union
+  type.  On a map with string keys, Rust renames the key,
+  as it does for a static path: `rename this[n]:=a` on
+  `map{"n":"c","a":"v"}` gives `map{"c":"v","n":"c"}`, where Go (which
+  doesn't crash here) leaves the map unchanged.  Likewise a computed
+  name that's missing is an error on a map as on a record:
+  `rename this[k]:=a` on `map{"a":"v"}` gives
+  `error("rename: no such field k")` (wrapped around the map), where Go
+  leaves the map unchanged.
+- Where: `crates/superdb-runtime/src/expr/renamer.rs` and
+  `expr/lval.rs`; the cases in `crates/superdb-runtime/tests/recordops.rs`
+  (`DIVERGENT`).  Go's `runtime/expr/renamer.go`.  Not yet fixed in Go.
+
+## rename: renaming nothing drops a record's type name (Go bug, fixed in Rust)
+
+- What: a rename that renames nothing in a record of a named type
+  gives the record with its underlying type, so
+  `echo 'type foo={a:int64} {a:1}::foo' | super -s -c 'rename c:=x' -`
+  gives `{a:1}` rather than `{a:1}::foo`.  Go's `dstType` gives the
+  record type it was handed (`TypeRecordOf` of the value's type) when
+  the field is absent.  Rust gives the value as it is when the renamed
+  type equals the type it started from.  (A record a rename changes
+  loses its name in both, since its type changes.)
+- Where: `Renamer::rename_record` and `rename_path` in
+  `crates/superdb-runtime/src/expr/renamer.rs`.  Go's
+  `runtime/sam/expr/renamer.go`.  Not yet fixed in Go.
+
+## rename: fields of nested named records aren't renamed (Go bug, fixed in Rust)
+
+- What: rename leaves a field of a nested record of a named type as it
+  is: `echo 'type foo={a:int64,b:int64} {x:{a:1,b:2}::foo}' | super -s -c 'rename x.c:=x.a' -`
+  gives the input unchanged, though `drop x.a` and `put x.c:=1` change
+  that record (giving `{x:{b:2}}` and `{x:{a:1,b:2,c:1}}`).  Go's
+  `dstType` descends only into a field of type `*super.TypeRecord`.
+  Rust renames in the record under the name, so this gives
+  `{x:{c:1,b:2}}`.
+- Where: `needs_vector_rename` and `Renamer::rename_path` in
+  `crates/superdb-runtime/src/expr/renamer.rs`.  Go's
+  `runtime/sam/expr/renamer.go`.  Not yet fixed in Go.
+
+## put, drop and rename: records in unions (Go bug, fixed in Rust)
+
+- What: Go's put, drop and rename treat a record in a union as a value
+  that isn't a record, though field access and record spreads see
+  through unions.  With `r={a:1,b:2}::({a:int64,b:int64}|int64)`:
+  - `put c:=1` on `r` gives `error({message:"put: not a record",...})`,
+    while `put x.c:=1` on `{x:r}` puts `c` into the record.
+  - `drop a` on `r`, and `drop x.a` on `{x:r}`, leave it as it is.
+  - `rename c:=a` on `r`, and `rename x.c:=x.a` on `{x:r}`, leave it
+    as it is.
+  Rust puts into, drops from and renames in each record member of a
+  union.  drop and rename give a union of the changed members and the
+  others (`drop a` on `r` gives `{b:2}::(int64|{b:int64})`, and on
+  `1::({a:int64,b:int64}|int64)` gives `1::(int64|{b:int64})`); a
+  record member whose fields are all dropped becomes `{}`.  put wraps
+  an error around each value of a member that isn't a record, keeping
+  the value's union type, as Go does.
+- Maps with string keys in unions are the same: Go's put, drop and
+  rename treat them as values that aren't maps, and Rust changes them
+  as it does maps outside unions.  `put c:=1` on
+  `map{"a":1}::(map{string:int64}|int64)` gives `map{"a":1,"c":1}` in
+  Rust and `error({message:"put: not a record",...})` in Go.
+- Where: `crates/superdb-runtime/src/expr/putter.rs`, `expr/dropper.rs`
+  (`drop_union`) and `expr/renamer.rs` (`rename_union`), with
+  `as_union` in `expr/mapspread.rs` and `merge_into_one` in
+  `expr/listexpr.rs`; the cases in
+  `crates/superdb-runtime/tests/recordops.rs` (`DIVERGENT`).  Go's
+  `runtime/expr/putter.go`, `dropper.go` and `renamer.go`.  Not yet
+  fixed in Go.
+
+## rename: renaming nothing in a map keeps its type (Rust behavior we keep)
+
+- What: a rename that changes nothing inside a map with string keys
+  narrows the map's value type in Go but not in Rust:
+  `echo 'map{"a":{},"x":1::(int64|string)}' | super -s -c 'rename x.c:=x.a' -`
+  gives `map{"a":{},"x":1}` in Go and
+  `map{"a":{},"x":1}::map{string:int64|string|{}}` in Rust.  Go's
+  `renameMap` rebuilds the map's values even when nothing in them is
+  renamed, and the rebuilt union has only the types present.  Rust
+  gives the value unchanged when nothing is renamed, the same
+  principle as the fix for "rename: renaming nothing drops a record's
+  type name" above.  (drop still narrows the type in this case, in
+  both Go and Rust, and is left as it is.)
+- Where: `Renamer::rename_map` and `rename_path` in
+  `crates/superdb-runtime/src/expr/renamer.rs`; the case in
+  `crates/superdb-runtime/tests/recordops.rs` (`DIVERGENT`).  Go's
+  `runtime/expr/renamer.go`.
+
   and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.  The same
   done handling hangs subquery bodies: see "subquery: done after a fork
   or switch merges hangs (shared with Go, not yet fixed)".
