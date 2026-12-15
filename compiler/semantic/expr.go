@@ -839,12 +839,122 @@ func (t *translator) semDeref(call *ast.CallExpr, inType super.Type) (sem.Expr, 
 	return e, t.checker.orNone(t.checker.fuse(types))
 }
 
+// semResolve translates resolve(val), which evaluates to val with each ref in
+// it replaced by its row (see op.Resolve).  Its type is val's type with each
+// ref type replaced by the type of the rows of its table's main branch.
+func (t *translator) semResolve(call *ast.CallExpr, inType super.Type) (sem.Expr, super.Type) {
+	if err := function.CheckArgCount(len(call.Args), 1, 1); err != nil {
+		t.error(call, err)
+		return badExpr, t.checker.unknown
+	}
+	val, valType := t.expr(call.Args[0], inType)
+	t.checker.notMissing(val, valType)
+	e := sem.NewCall(call, "resolve", []sem.Expr{val})
+	if valType == nil || hasUnknown(valType) {
+		return e, t.checker.unknown
+	}
+	typ, ok := t.resolveType(call, valType)
+	if !ok {
+		return e, t.checker.unknown
+	}
+	return e, typ
+}
+
+// resolveType returns typ with each ref type replaced by the type of the rows
+// of its table's main branch (and a named type with refs by its underlying
+// type, as op.Resolve does) or false if a table's type is unknown.
+func (t *translator) resolveType(call *ast.CallExpr, typ super.Type) (super.Type, bool) {
+	switch typ := typ.(type) {
+	case *super.TypeRef:
+		commit, err := t.env.CommitObject(t.ctx, typ.Table, "main")
+		if err != nil {
+			return nil, false
+		}
+		tableType := t.tableType(call, typ.Table, commit)
+		if isUnknown(tableType) {
+			return nil, false
+		}
+		return tableType, true
+	case *super.TypeNamed:
+		inner, ok := t.resolveType(call, typ.Type)
+		if !ok || inner == typ.Type {
+			return typ, ok
+		}
+		return inner, true
+	case *super.TypeRecord:
+		fields := make([]super.Field, len(typ.Fields))
+		for k, f := range typ.Fields {
+			ftyp, ok := t.resolveType(call, f.Type)
+			if !ok {
+				return nil, false
+			}
+			fields[k] = super.NewField(f.Name, ftyp)
+		}
+		return t.sctx.MustLookupTypeRecord(fields), true
+	case *super.TypeArray:
+		inner, ok := t.resolveType(call, typ.Type)
+		if !ok {
+			return nil, false
+		}
+		return t.sctx.LookupTypeArray(inner), true
+	case *super.TypeSet:
+		inner, ok := t.resolveType(call, typ.Type)
+		if !ok {
+			return nil, false
+		}
+		return t.sctx.LookupTypeSet(inner), true
+	case *super.TypeMap:
+		key, ok := t.resolveType(call, typ.KeyType)
+		if !ok {
+			return nil, false
+		}
+		val, ok := t.resolveType(call, typ.ValType)
+		if !ok {
+			return nil, false
+		}
+		return t.sctx.LookupTypeMap(key, val), true
+	case *super.TypeOption:
+		inner, ok := t.resolveType(call, typ.Type)
+		if !ok {
+			return nil, false
+		}
+		return t.sctx.LookupTypeOption(inner), true
+	case *super.TypeUnion:
+		var types []super.Type
+		for _, member := range typ.Types {
+			mtyp, ok := t.resolveType(call, member)
+			if !ok {
+				return nil, false
+			}
+			types = append(types, mtyp)
+		}
+		return t.checker.fuse(types), true
+	case *super.TypeSuper:
+		// E.g., the fused type of a table field that has refs in some
+		// rows and is missing in others.
+		inner, ok := t.resolveType(call, typ.Type)
+		if !ok {
+			return nil, false
+		}
+		styp, err := t.sctx.LookupTypeSuper(inner)
+		if err != nil {
+			return nil, false
+		}
+		return styp, true
+	}
+	return typ, true
+}
+
 // collectRefs appends the ref types that values of type typ may be (looking
 // inside named types, unions, and options) to refs and the null and error
 // types, which deref passes through, to passed.
 func collectRefs(typ super.Type, refs *[]*super.TypeRef, passed *[]super.Type) {
 	switch t := typ.(type) {
 	case *super.TypeNamed:
+		collectRefs(t.Type, refs, passed)
+	case *super.TypeSuper:
+		// E.g., the fused type of a table field that has refs in some
+		// rows and is missing in others.
 		collectRefs(t.Type, refs, passed)
 	case *super.TypeRef:
 		if !slices.Contains(*refs, t) {
@@ -980,6 +1090,9 @@ func (t *translator) semCall(call *ast.CallExpr, inType super.Type) (sem.Expr, s
 		}
 		if strings.EqualFold(f.Name, "deref") && t.scope.lookupEntry(f.Name) == nil {
 			return t.semDeref(call, inType)
+		}
+		if strings.EqualFold(f.Name, "resolve") && t.scope.lookupEntry(f.Name) == nil {
+			return t.semResolve(call, inType)
 		}
 		if strings.EqualFold(f.Name, "is_ok") {
 			// is_ok(e) is ok(e) != none so the type errors in e are
