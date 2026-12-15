@@ -1,0 +1,141 @@
+//! `super compile` (Go's `cmd/super/compile`): show a query's AST or DAG.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use superdb::Value;
+use superdb_compiler::ast::Marshal;
+use superdb_compiler::compiler as comp;
+use superdb_compiler::parser;
+use superdb_compiler::srcfiles::Input;
+
+use crate::charm::{Command, CommandRef, Error, Spec};
+use crate::cli::{inputflags, outputflags, queryflags};
+use crate::goflag::FlagSet;
+use crate::query::Inputs;
+use crate::root::Root;
+
+/// Go's `compile.HiddenFlags`.
+const HIDDEN_FLAGS: &str = "inputcap,framecap,noheader,rows,split,splitsize,unbuffered";
+
+/// The spec of `super compile`.
+pub fn spec() -> Spec {
+    let mut s = Spec::new("compile", Compile::construct);
+    s.usage = "compile [ options ] query [file ...]";
+    s.short = "compile a SuperSQL query for inspection and debugging";
+    s.long = "\nSee https://superdb.org/command/compile.html\n";
+    s.hidden_flags = HIDDEN_FLAGS;
+    s
+}
+
+/// `super compile`.
+struct Compile {
+    parent: CommandRef,
+    shared: Shared,
+}
+
+impl Compile {
+    fn construct(parent: Option<&CommandRef>, fs: &mut FlagSet) -> Result<CommandRef, Error> {
+        let mut shared = Shared::default();
+        shared.set_flags(fs);
+        Ok(Rc::new(Compile {
+            parent: parent.expect("compile has a parent").clone(),
+            shared,
+        }))
+    }
+}
+
+impl Command for Compile {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn run(&self, args: &[String]) -> Result<(), Error> {
+        let output = &self.shared.output;
+        Root::of(&self.parent).cli.init(&[&|| output.init()])?;
+        self.shared.run(args)
+    }
+}
+
+/// The flags and logic of `super compile` (Go's `compile.Shared`).
+#[derive(Default)]
+pub struct Shared {
+    pub output: outputflags::Flags,
+    input: inputflags::Flags,
+    query: queryflags::QueryTextFlags,
+    dag: Rc<Cell<bool>>,
+    optimize: Rc<Cell<bool>>,
+    parallel: Rc<Cell<i64>>,
+    as_query: Rc<Cell<bool>>,
+}
+
+impl Shared {
+    /// Defines the flags (Go's `SetFlags`).
+    pub fn set_flags(&mut self, fs: &mut FlagSet) {
+        self.output.set_flags(fs);
+        self.input.set_flags(fs);
+        self.query.set_flags(fs);
+        self.dag = fs.bool_var("dag", false, "display output as DAG (implied by -O or -P)");
+        self.optimize = fs.bool_var("O", false, "display optimized DAG");
+        self.parallel = fs.int_var("P", 0, "display parallelized DAG");
+        self.as_query = fs.bool_var("C", false, "display DAG or AST as query text");
+    }
+
+    /// Go's `Shared.Run` without a database (`super db compile` is P4).
+    fn run(&self, args: &[String]) -> Result<(), Error> {
+        let mut inputs = self.query.inputs();
+        if inputs.is_empty() && args.is_empty() {
+            return Err("no query specified".into());
+        }
+        let mut files = Vec::new();
+        if let Some((first, rest)) = args.split_first() {
+            inputs.push(Input::Plain {
+                name: String::new(),
+                text: first.clone(),
+            });
+            files = rest.to_vec();
+        }
+        let mut ast = parser::parse_files(&inputs).map_err(|e| e.to_string())?;
+        let parallel = self.parallel.get();
+        let optimize = self.optimize.get() || parallel > 0;
+        let dag = self.dag.get() || optimize;
+        if !dag {
+            if self.as_query.get() {
+                println!("{}", superdb_compiler::sfmt::ast(ast.parsed()));
+                return Ok(());
+            }
+            return self.write_value(ast.parsed().marshal());
+        }
+        if !files.is_empty() {
+            ast.prepend_file_scan(&files);
+        }
+        let qin = Inputs {
+            reader_opts: self.input.reader_opts(),
+            dynamic: self.input.dynamic.get(),
+            static_: self.input.static_.get(),
+            ignore_open_errors: false,
+        };
+        let env = qin.compiler_env(&qin.sources());
+        let mut main = comp::analyze(&ast, &env, false).map_err(|e| e.to_string())?;
+        if optimize {
+            comp::optimize(&mut main, &env, parallel.max(0) as usize)?;
+        }
+        if self.as_query.get() {
+            println!("{}", superdb_compiler::sfmt::dag(&main));
+            return Ok(());
+        }
+        let val = main.to_value().map_err(|e| e.to_string())?;
+        self.write_value(val)
+    }
+
+    /// Go's `writeValue`: writes one value with the output flags.
+    fn write_value(&self, val: Value) -> Result<(), Error> {
+        let sctx = superdb::Context::new();
+        let mut out = self.output.open(&sctx)?;
+        let res = out.write(&val);
+        let close = out.close();
+        res?;
+        close?;
+        Ok(())
+    }
+}

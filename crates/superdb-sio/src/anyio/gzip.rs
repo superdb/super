@@ -17,7 +17,10 @@ pub fn gunzip(input: Input) -> Result<Input, Error> {
     let mut track = Track::new(input);
     let gzipped = {
         let mut r = track.attempt()?;
-        read_up_to(&mut r, 2)? == GZIP_ID && read_header(&mut r).is_ok()
+        // Go takes a read error here to mean the input isn't gzipped and
+        // leaves the error to the reader, which may report a missing
+        // format first.
+        matches!(read_up_to(&mut r, 2), Ok(id) if id == GZIP_ID) && read_header(&mut r).is_ok()
     };
     let input = track.into_input()?;
     if !gzipped {

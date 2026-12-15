@@ -51,6 +51,23 @@ pub fn new_reader(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<Box
     detect(sctx, input, opts)
 }
 
+/// [`new_reader`], also returning the format read: `opts.format`, or the
+/// format detected if that's "auto".  (The `super` command uses it to
+/// learn whether an input's format knows its type, as Go's `sio.Typer`.)
+pub fn new_reader_with_format(
+    sctx: &Context,
+    input: Input,
+    opts: &ReaderOpts,
+) -> Result<(BoxReader, String), Error> {
+    if opts.format.is_empty() {
+        return Err(Error::new("file format required"));
+    }
+    if opts.format != "auto" {
+        return lookup_reader(sctx, input, opts).map(|r| (r, opts.format.clone()));
+    }
+    detect_named(sctx, input, opts).map(|(r, f)| (r, f.to_string()))
+}
+
 /// Go's `lookupReader`.  The text formats skip a leading UTF-8 byte order
 /// mark.
 fn lookup_reader(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<BoxReader, Error> {
@@ -96,9 +113,18 @@ const MAX_BSUP_HEADER: usize = 42;
 /// [`Track`]).  Parquet and Arrow aren't ported: an input Go might read
 /// as one of them is an error.
 fn detect(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<BoxReader, Error> {
+    detect_named(sctx, input, opts).map(|(r, _)| r)
+}
+
+/// [`detect`], also returning the name of the format detected.
+fn detect_named(
+    sctx: &Context,
+    input: Input,
+    opts: &ReaderOpts,
+) -> Result<(BoxReader, &'static str), Error> {
     let mut track = Track::new(input);
     let bsup_err = match probe_bsup(&read_up_to(&mut track.attempt()?, MAX_BSUP_HEADER)?) {
-        Ok(()) => return Ok(Box::new(bsup_reader(sctx, track.into_input()?))),
+        Ok(()) => return Ok((Box::new(bsup_reader(sctx, track.into_input()?)), "bsup")),
         Err(e) => format!("bsup: {e}"),
     };
     let parquet_err = match read_full(&mut track.attempt()?, 4) {
@@ -124,7 +150,10 @@ fn detect(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<BoxReader, 
     let zeek_err = match matches(zeek(track.attempt()?)) {
         Ok(()) => {
             let input = track.into_input()?;
-            return Ok(Box::new(zeekio::Reader::new(sctx, input.into_buf_read())));
+            return Ok((
+                Box::new(zeekio::Reader::new(sctx, input.into_buf_read())),
+                "zeek",
+            ));
         }
         Err(e) => format!("zeek: {e}"),
     };
@@ -132,22 +161,22 @@ fn detect(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<BoxReader, 
     // reader.  The number of values wanted is greater than one for the
     // sake of tests.
     let json_err = match is_json_stream(track.attempt()?, 10) {
-        Ok(()) => return Ok(Box::new(json_reader(track.into_input()?, opts))),
+        Ok(()) => return Ok((Box::new(json_reader(track.into_input()?, opts)), "json")),
         Err(e) => format!("json: {e}"),
     };
     let sup_err = match matches(supio::Reader::new(&Context::new(), track.attempt()?)) {
         Ok(()) => {
             let input = track.into_input()?;
-            return Ok(Box::new(supio::Reader::new(sctx, input.into_read())));
+            return Ok((Box::new(supio::Reader::new(sctx, input.into_read())), "sup"));
         }
         Err(e) => format!("sup: {e}"),
     };
     let csv_err = match is_csv_stream(&mut track, ',', "csv") {
-        Ok(()) => return Ok(Box::new(csv_reader(sctx, track.into_input()?, ','))),
+        Ok(()) => return Ok((Box::new(csv_reader(sctx, track.into_input()?, ',')), "csv")),
         Err(e) => e,
     };
     let tsv_err = match is_csv_stream(&mut track, '\t', "tsv") {
-        Ok(()) => return Ok(Box::new(csv_reader(sctx, track.into_input()?, '\t'))),
+        Ok(()) => return Ok((Box::new(csv_reader(sctx, track.into_input()?, '\t')), "tsv")),
         Err(e) => e,
     };
     let line_err = "line: auto-detection not supported".to_string();

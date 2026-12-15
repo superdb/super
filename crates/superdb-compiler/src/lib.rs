@@ -10,4 +10,5 @@ pub mod compiler;
 pub mod optimizer;
 pub mod parser;
 pub mod semantic;
+pub mod sfmt;
 pub mod srcfiles;

@@ -26,6 +26,7 @@ pub mod jsonio;
 pub mod lineio;
 pub mod sonic;
 pub mod supio;
+pub mod uri;
 mod util;
 pub mod zeekio;
 
@@ -107,6 +108,16 @@ pub trait Writer {
     /// Writes a value.
     fn write(&mut self, val: &Value) -> Result<(), Error>;
 
+    /// Writes a batch of values, as Go's writers take a vector.  It writes
+    /// each value unless the writer treats a batch specially (a BSUP
+    /// writer ends a column frame only between batches, as Go's does).
+    fn write_batch(&mut self, vals: &[Value]) -> Result<(), Error> {
+        for v in vals {
+            self.write(v)?;
+        }
+        Ok(())
+    }
+
     /// Flushes what the writer buffers and ends the output (Go's
     /// `Close`).  It must be called once, after the last write.
     fn close(&mut self) -> Result<(), Error>;
@@ -121,6 +132,10 @@ impl<R: Reader + ?Sized> Reader for Box<R> {
 impl<W: Writer + ?Sized> Writer for Box<W> {
     fn write(&mut self, val: &Value) -> Result<(), Error> {
         (**self).write(val)
+    }
+
+    fn write_batch(&mut self, vals: &[Value]) -> Result<(), Error> {
+        (**self).write_batch(vals)
     }
 
     fn close(&mut self) -> Result<(), Error> {

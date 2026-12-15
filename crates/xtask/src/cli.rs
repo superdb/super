@@ -42,12 +42,19 @@ struct ZtestArgs {
     /// must hold it as `super`.  [default: $SUPER]
     #[arg(long = "super", value_name = "PATH")]
     super_bin: Option<PathBuf>,
-    /// What runs SPQ tests: the Rust runtime, with Go `super compile`
-    /// (the --super binary) compiling each query to a DAG, or the --super
-    /// binary itself.  On the Rust runtime, script tests fail, since
-    /// there's no Rust `super` command yet.
+    /// What runs the tests.  `rust`: SPQ tests run in process on the
+    /// Rust runtime, with Go `super compile` (the --super binary)
+    /// compiling each query to a DAG, and script tests run with the Rust
+    /// `super` command (see --rust-super) first on PATH.  `go`: the
+    /// --super binary runs both.
     #[arg(long, value_enum, default_value_t = Runtime::Rust)]
     runtime: Runtime,
+    /// The Rust `super` binary for script tests with --runtime rust.
+    /// Its directory goes first on the scripts' PATH, so it must be named
+    /// `super`.  [default: build it with `cargo build -p super` and use
+    /// target/debug/super]
+    #[arg(long, value_name = "PATH")]
+    rust_super: Option<PathBuf>,
     /// More directories for script tests' PATH, after the super binary's
     /// (e.g. one holding rustfs), separated by ':'.
     #[arg(long, value_name = "DIRS")]
@@ -195,7 +202,16 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         None => return Err("no super binary: use --super or set SUPER".into()),
     };
     let super_bin = script_super(&super_bin)?;
-    let mut script_path = super_bin
+    // Script tests find `super` on PATH: Go's, or with --runtime rust,
+    // the Rust one.
+    let script_super_bin = match args.runtime {
+        Runtime::Go => super_bin.clone(),
+        Runtime::Rust => match &args.rust_super {
+            Some(p) => script_super(p)?,
+            None => script_super(&build_rust_super()?)?,
+        },
+    };
+    let mut script_path = script_super_bin
         .parent()
         .expect("binary has a parent")
         .display()
@@ -224,9 +240,7 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
     };
     let cfg = Config {
         spq: spq.as_ref(),
-        no_scripts: (args.runtime == Runtime::Rust).then(|| {
-            "not yet supported by the Rust runtime: script tests (use --runtime go)".to_string()
-        }),
+        no_scripts: None,
         script_path,
         jobs: args
             .jobs
@@ -368,6 +382,26 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         }
     }
     Ok(code)
+}
+
+/// Builds the Rust `super` command with cargo (the dev profile, as
+/// `cargo xtask` itself is built) and returns its path.
+fn build_rust_super() -> Result<PathBuf, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .args(["build", "--quiet", "--package", "super", "--bin", "super"])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .status()
+        .map_err(|e| format!("can't run cargo to build the Rust super: {e}"))?;
+    if !status.success() {
+        return Err("building the Rust super failed".into());
+    }
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+    };
+    let bin = target.join("debug/super");
+    std::path::absolute(&bin).map_err(|e| format!("{}: {}", bin.display(), e))
 }
 
 /// The super binary for script tests to find on PATH: `path` made

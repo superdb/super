@@ -302,11 +302,22 @@ pub(crate) fn compress_uint32s(vals: &[u32]) -> Vec<u8> {
     out.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 
-/// Encodes a segment of 64-bit integers, signed (as their bits) or
-/// unsigned.  (The signed codec can also trim the trailing zeros of a
-/// group's deltas, which this encoder doesn't do, so both codecs encode
-/// alike.)
+/// Encodes a segment of unsigned 64-bit integers (Go's `CompressUint64`).
 pub(crate) fn compress_uint64s(vals: &[u64]) -> Vec<u8> {
+    compress64(vals, false)
+}
+
+/// Encodes a segment of signed 64-bit integers, given as their bits (Go's
+/// `CompressInt64`, which differs from `CompressUint64` in that a group
+/// whose deltas are all non-negative stores their common trailing zero
+/// bits once, in the block header, rather than in each delta).
+pub(crate) fn compress_int64s(vals: &[u64]) -> Vec<u8> {
+    compress64(vals, true)
+}
+
+/// Encodes a segment of 64-bit integers with the signed or unsigned
+/// codec.
+fn compress64(vals: &[u64], signed: bool) -> Vec<u8> {
     let mut out: Vec<u64> = Vec::new();
     if vals.is_empty() {
         return Vec::new();
@@ -314,7 +325,7 @@ pub(crate) fn compress_uint64s(vals: &[u64]) -> Vec<u8> {
     let full = vals.len() / BLOCK64 * BLOCK64;
     let mut last = 0;
     if full > 0 {
-        last = pack64(&vals[..full], &mut out);
+        last = pack64(&vals[..full], &mut out, signed);
     }
     if full < vals.len() {
         let rest = &vals[full..];
@@ -400,9 +411,10 @@ fn pack32(vals: &[u32], out: &mut Vec<u32>) -> usize {
 }
 
 /// Appends a delta bit-packed block of the 64-bit integers `vals`, whose
-/// length is a multiple of the block size, and returns the block's length
-/// in words.
-fn pack64(vals: &[u64], out: &mut Vec<u64>) -> usize {
+/// length is a multiple of the block size, with the signed codec (see
+/// [`compress_int64s`]) or the unsigned one, and returns the block's
+/// length in words.
+fn pack64(vals: &[u64], out: &mut Vec<u64>, signed: bool) -> usize {
     let start = out.len();
     out.extend_from_slice(&[0, vals[0]]);
     let mut prev = vals[0];
@@ -424,8 +436,24 @@ fn pack64(vals: &[u64], out: &mut Vec<u64>) -> usize {
                     *d = (*d << 1) ^ ((*d as i64) >> 63) as u64;
                 }
             }
-            let width = 64 - deltas.iter().fold(0, |a, d| a | d).leading_zeros();
-            header |= (u64::from(negative) << 7 | u64::from(width)) << (24 - 8 * g);
+            let all = deltas.iter().fold(0, |a, d| a | d);
+            let bitlen = 64 - all.leading_zeros();
+            // Go's signed codec shifts out the trailing zeros the deltas
+            // share when none is negative, storing their count (ntz) in
+            // bits 56..32 of the header, a byte per group.
+            let ntz = if signed && !negative && all != 0 {
+                all.trailing_zeros()
+            } else {
+                0
+            };
+            if ntz > 0 {
+                for d in &mut deltas {
+                    *d >>= ntz;
+                }
+                header |= u64::from(ntz) << (56 - 8 * g);
+            }
+            let width = bitlen - ntz;
+            header |= (u64::from(negative) << 7 | u64::from(bitlen)) << (24 - 8 * g);
             if width == 64 {
                 out.extend_from_slice(group);
             } else {
@@ -511,7 +539,7 @@ mod tests {
         // Values of each shape and length round trip.
         let mut next = random(42);
         for n in [1, 2, 31, 127, 128, 129, 255, 256, 257, 511, 512, 700, 1300] {
-            for shape in 0..7 {
+            for shape in 0..8 {
                 let vals: Vec<u64> = (0..n as u64)
                     .map(|i| match shape {
                         0 => i,
@@ -520,6 +548,7 @@ mod tests {
                         3 => next() % 1000,
                         4 => u64::MAX - i * 3,
                         5 => (i * 1000).wrapping_sub(next() % 3),
+                        6 => (i * 128) << (next() % 3),
                         _ => {
                             if i % 64 == 5 {
                                 next()
@@ -532,6 +561,7 @@ mod tests {
                 assert_eq!(uint64s(&compress_uint64s(&vals)).unwrap(), vals);
                 let signed: Vec<i64> = vals.iter().map(|&v| v as i64).collect();
                 assert_eq!(int64s(&compress_uint64s(&vals)).unwrap(), signed);
+                assert_eq!(int64s(&compress_int64s(&vals)).unwrap(), signed);
                 let small: Vec<u32> = vals.iter().map(|&v| v as u32).collect();
                 assert_eq!(uint32s(&compress_uint32s(&small)).unwrap(), small);
             }

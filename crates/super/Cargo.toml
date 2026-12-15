@@ -1,0 +1,25 @@
+[package]
+name = "super"
+version = "0.1.0"
+edition = "2024"
+description = "The super command (port of Go's cmd/super and cli)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "super"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+superdb = { path = "../superdb" }
+superdb-compiler = { path = "../superdb-compiler" }
+superdb-dag = { path = "../superdb-dag" }
+superdb-runtime = { path = "../superdb-runtime" }
+superdb-sio = { path = "../superdb-sio" }
+superdb-vector = { path = "../superdb-vector" }
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"

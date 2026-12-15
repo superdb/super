@@ -18,6 +18,8 @@ use crate::error::{Error, Result};
 use crate::op::{Mux, Outputs};
 use crate::rungen::Builder;
 use crate::vio::{BoxPuller, Puller};
+use std::path::Path;
+pub use superdb_sio::uri::{Uri, go_abs};
 
 /// The number of values in a batch read from an input (Go's
 /// `sbuf.PullerBatchValues`).
@@ -32,6 +34,13 @@ pub struct Environment {
     /// The options of the readers of inputs (Go's `ReaderOpts`), whose
     /// format and delimiter a file scan may override.
     pub reader_opts: ReaderOpts,
+    /// Report an input that can't be opened and go on to the next (Go's
+    /// `IgnoreOpenErrors`, `super -e=false`).
+    pub ignore_open_errors: bool,
+    /// Read "stdio:stdin" (and "-"), when no source was added for it,
+    /// from this process's standard input, as a stream (as the `super`
+    /// command does).  Otherwise it is a file of that name.
+    pub stream_stdin: bool,
 }
 
 impl Environment {
@@ -57,7 +66,7 @@ impl Environment {
         format: &str,
         delim: &str,
     ) -> Result<BoxPuller> {
-        let path = if path == "-" { "stdio:stdin" } else { path };
+        let path = superdb_sio::uri::input_path(path);
         self.open_reader(rctx, path, format, delim)
             .map(|r| Box::new(ErrorPrefix::new(r, path)) as BoxPuller)
             .map_err(|e| e.prefixed(path))
@@ -72,7 +81,24 @@ impl Environment {
     ) -> Result<BoxPuller> {
         let input = match self.sources.get(path) {
             Some(b) => Input::from_bytes(b.clone()),
-            None => Input::from_seekable(std::fs::File::open(path)?),
+            None => match Uri::parse(path).map_err(Error::new)? {
+                Uri::Remote(scheme) => {
+                    return Err(unsupported_error(&format!("{scheme} input")));
+                }
+                Uri::Stdio { path, uri } if self.stream_stdin => {
+                    Uri::stdio_input(&path, &uri).map_err(Error::new)?;
+                    Input::from_reader(std::io::stdin())
+                }
+                Uri::Stdio { .. } => {
+                    // Without streaming (as in tests), standard input has
+                    // only the bytes given as its source.
+                    return Err(Error::new("file does not exist"));
+                }
+                Uri::File(file) => {
+                    let f = std::fs::File::open(&file).map_err(|e| open_error(&file, &e))?;
+                    Input::from_seekable(GoFile::new(f, &file))
+                }
+            },
         };
         let mut opts = self.reader_opts.clone();
         if !format.is_empty() {
@@ -85,6 +111,72 @@ impl Environment {
         let input = anyio::gunzip(input).map_err(sio_error)?;
         let reader = anyio::new_reader(&rctx.sctx, input, &opts).map_err(sio_error)?;
         Ok(Box::new(ValuesReader::new(rctx, reader)))
+    }
+}
+
+/// Go's error for a file that can't be opened, from its local storage
+/// engine: "file does not exist" for a missing file (Go's
+/// `fs.ErrNotExist`), else Go's `*fs.PathError` ("open path: reason",
+/// with the system's reason in Go's lowercase wording), for the path
+/// opened (see [`Uri`]).
+fn open_error(path: &Path, e: &std::io::Error) -> Error {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        return Error::new("file does not exist");
+    }
+    Error::new(format!("open {}: {}", path.display(), go_reason(e)))
+}
+
+/// The system's reason for `e` in Go's wording: the C library's message
+/// with its first letter in lower case, without the " (os error N)" Rust
+/// appends.
+fn go_reason(e: &std::io::Error) -> String {
+    // Rust refuses a path with a NUL byte itself, where the system call
+    // Go makes fails with EINVAL.
+    if e.raw_os_error().is_none() && e.kind() == std::io::ErrorKind::InvalidInput {
+        return "invalid argument".into();
+    }
+    let reason = e.to_string();
+    let reason = match reason.rfind(" (os error ") {
+        Some(i) => &reason[..i],
+        None => &reason,
+    };
+    let mut c = reason.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A local file whose read and seek errors read as Go's `*fs.PathError`
+/// for the path it was opened by (e.g., "read /a/b: is a directory"),
+/// as Go's local storage engine reports them.
+struct GoFile {
+    file: std::fs::File,
+    name: String,
+}
+
+impl GoFile {
+    fn new(file: std::fs::File, path: &Path) -> GoFile {
+        GoFile {
+            file,
+            name: path.display().to_string(),
+        }
+    }
+
+    fn error(&self, op: &str, e: std::io::Error) -> std::io::Error {
+        std::io::Error::new(e.kind(), format!("{op} {}: {}", self.name, go_reason(&e)))
+    }
+}
+
+impl std::io::Read for GoFile {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(b).map_err(|e| self.error("read", e))
+    }
+}
+
+impl std::io::Seek for GoFile {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(pos).map_err(|e| self.error("seek", e))
     }
 }
 
