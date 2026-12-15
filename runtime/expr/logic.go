@@ -8,10 +8,10 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/runtime/sam/expr/coerce"
 	samfunc "github.com/superdb/super/runtime/sam/expr/function"
-	"github.com/superdb/super/scode"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/bitvec"
 	"github.com/superdb/super/vector/vbuild"
+	"github.com/superdb/super/vector/vhash"
 )
 
 type Not struct {
@@ -419,12 +419,14 @@ type listEntry struct {
 	built bool
 }
 
-// hashSet is the set of the bytes of the elements of a list whose elements
-// all have one type whose values are equal (as == compares them) only if
-// their bytes are equal.
+// hashSet is the set of the elements of a list whose elements all have one
+// type whose values are equal (as == compares them) only if vhash.Table keys
+// them as equal.  Its table is not safe for concurrent lookups, so mu
+// guards them.
 type hashSet struct {
-	typ  super.Type
-	keys map[string]struct{}
+	typ   super.Type
+	mu    sync.Mutex
+	table *vhash.Table
 }
 
 // newHashSet returns a hashSet of the elements of values from start to end or
@@ -435,28 +437,45 @@ func newHashSet(values vector.Any, start, end uint32) *hashSet {
 	if start == end {
 		return nil
 	}
-	var b scode.Builder
-	set := &hashSet{keys: make(map[string]struct{}, end-start)}
-	for slot := start; slot < end; slot++ {
-		val := vector.ValueAt(&b, values, slot).Under()
-		typ := val.Type()
-		if set.typ == nil {
-			if !hashable(typ) {
-				return nil
-			}
-			set.typ = typ
-		} else if typ != set.typ {
-			return nil
-		}
-		set.keys[string(val.Bytes())] = struct{}{}
+	if _, ok := values.(*vector.Dynamic); ok {
+		return nil
 	}
-	return set
+	values = underVec(values)
+	typ := values.Type()
+	if !hashable(typ) {
+		return nil
+	}
+	index := make([]uint32, end-start)
+	for k := range index {
+		index[k] = start + uint32(k)
+	}
+	table := vhash.NewTable([]super.Type{typ})
+	table.FindOrInsert([]vector.Any{vector.Pick(values, index)})
+	return &hashSet{typ: typ, table: table}
+}
+
+// underVec returns vec with any named or ref type removed, including from
+// the value held by a vector.Const or vector.Dict, so its type is that of
+// its values.
+func underVec(vec vector.Any) vector.Any {
+	vec = vector.Under(vec)
+	switch v := vec.(type) {
+	case *vector.Const:
+		if under := vector.Under(v.Any); under != v.Any {
+			return vector.NewConst(under, v.Len())
+		}
+	case *vector.Dict:
+		if under := vector.Under(v.Any); under != v.Any {
+			return vector.NewDict(under, v.Index, v.Counts)
+		}
+	}
+	return vec
 }
 
 // hashable returns true if two values of type typ are equal (as == compares
-// them) only if their bytes are equal.  That's not so for floats (e.g.,
-// 0.0 == -0.0), nulls, or IP addresses and networks (e.g., an IPv4 address
-// equals its IPv4-mapped IPv6 address).
+// them) only if vhash.Table keys them as equal.  That's not so for floats
+// (e.g., 0.0 == -0.0 but NaN != NaN), nulls, or IP addresses and networks
+// (e.g., an IPv4 address equals its IPv4-mapped IPv6 address).
 func hashable(typ super.Type) bool {
 	switch typ.ID() {
 	case super.IDUint8, super.IDUint16, super.IDUint32, super.IDUint64,
@@ -476,13 +495,13 @@ func (s *hashSet) contains(lhs vector.Any) (vector.Any, bool) {
 	if super.TypeUnder(lhs.Type()) != s.typ {
 		return nil, false
 	}
-	n := lhs.Len()
-	out := vector.NewFalse(n)
-	var b scode.Builder
-	for slot := range n {
-		val := vector.ValueAt(&b, lhs, slot)
-		if _, ok := s.keys[string(val.Bytes())]; ok {
-			out.Set(slot)
+	lhs = underVec(lhs)
+	out := vector.NewFalse(lhs.Len())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for slot, id := range s.table.Find([]vector.Any{lhs}) {
+		if id != vhash.Miss {
+			out.Set(uint32(slot))
 		}
 	}
 	return out, true

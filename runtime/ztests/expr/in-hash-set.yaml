@@ -1,7 +1,8 @@
 # The elements of a list that's the same for every row, as for an
 # uncorrelated subquery, are searched with a hash set when they all have
-# one type whose equal values have equal bytes.  Otherwise, and for
-# left-hand values of another type, the list is searched as usual.
+# one type whose values hash the same when equal (e.g., not floats).
+# Otherwise (e.g., for mixed or differently named element types) and
+# for left-hand values of another type, the list is searched as usual.
 spq: |
   type myint=int64
   let ints = materialized (values 2,4)
@@ -9,6 +10,9 @@ spq: |
   let myints = materialized (values 2::myint,4::myint)
   let floats = materialized (values 2.,-0.)
   let mixed = materialized (values "c",1)
+  type port=int64
+  let mixnamed = materialized (values 2::myint,4::port)
+  let typs = materialized (values <int64>,<string>)
   fork
     ( where i in [from ints] | values {a:i} )
     ( where s in [from strs] | values {b:s} )
@@ -18,6 +22,9 @@ spq: |
     ( where f in [from floats] | values {f} )
     ( where s in [from mixed] | values {g:s} )
     ( where i in [from mixed] | values {h:i} )
+    ( where 4::myint in [from ints] | values {k:i} )
+    ( where i in [from mixnamed] | values {m:i} )
+    ( where typeof(s) in [from typs] | values {t:i} )
   | sort this
 
 input: |
@@ -42,3 +49,13 @@ output: |
   {f:2.}
   {g:"c"}
   {h:1}
+  {k:1}
+  {k:2}
+  {k:3}
+  {k:4}
+  {m:2}
+  {m:4}
+  {t:1}
+  {t:2}
+  {t:3}
+  {t:4}
