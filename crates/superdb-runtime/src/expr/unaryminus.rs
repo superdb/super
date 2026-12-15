@@ -1,0 +1,164 @@
+//! Unary minus (Go's `runtime/expr/unaryminus.go`).
+
+use std::sync::Arc;
+
+use superdb_vector::types::Type;
+use superdb_vector::{
+    APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Const, Dict, Error as ErrorVec, Float, Int, Kind,
+    View, combine, float_value, int_value, is_dynamic, pick, under,
+};
+
+use super::cast;
+use super::coerce::{is_float, is_number, is_unsigned};
+use super::{BoxEval, CATCH_ALL, Evaluator, apply_all, catch_first};
+use crate::context::Context;
+
+/// Unary minus (Go's `unaryMinus`).
+pub struct UnaryMinus {
+    rctx: Arc<Context>,
+    expr: BoxEval,
+}
+
+impl UnaryMinus {
+    /// Go's `NewUnaryMinus`.
+    pub fn new(rctx: &Arc<Context>, expr: BoxEval) -> UnaryMinus {
+        UnaryMinus {
+            rctx: rctx.clone(),
+            expr,
+        }
+    }
+
+    fn sctx(&self) -> &superdb::Context {
+        &self.rctx.sctx
+    }
+
+    /// Go's `eval`: negates a vector of one type.
+    fn eval1(&self, vecs: &[Any]) -> Any {
+        if let Some(vec) = catch_first(self.sctx(), CATCH_ALL, vecs, "unary '-'") {
+            return vec;
+        }
+        let vec = under(&vecs[0]).clone();
+        let typ = vec.typ();
+        let id = typ.id();
+        if !is_number(id) {
+            return ErrorVec::new_wrapped(
+                self.sctx(),
+                "type incompatible with unary '-' operator",
+                &vecs[0],
+            )
+            .into();
+        }
+        if is_unsigned(id) {
+            // Negate as the signed type of the same width.
+            let signed = if typ == Type::UINT8 {
+                Type::INT8
+            } else if typ == Type::UINT16 {
+                Type::INT16
+            } else if typ == Type::UINT32 {
+                Type::INT32
+            } else {
+                Type::INT64
+            };
+            let cast = cast::to(&self.rctx, &vec, &signed);
+            if cast.kind() == Kind::Error || is_dynamic(&cast) {
+                // Some values don't fit the signed type, leaving errors
+                // in their slots, which stay.  (Go panics.)
+                return apply_all(
+                    APPLY_RIP_UNIONS,
+                    |vecs| {
+                        if vecs[0].kind() == Kind::Error {
+                            return vecs[0].clone();
+                        }
+                        self.eval1(vecs)
+                    },
+                    vec![cast],
+                );
+            }
+            return self.eval1(&[cast]);
+        }
+        match convert(&vec) {
+            Some(out) => out,
+            // A value is the minimum of its type, whose negation
+            // overflows.
+            None => self.slow_path(&vec),
+        }
+    }
+
+    /// Go's `slowPath`: negates the integers of `vec`, with an error for
+    /// each that's the minimum of its type.
+    fn slow_path(&self, vec: &Any) -> Any {
+        let typ = vec.typ();
+        let min = min_int(&typ);
+        let mut ints = Vec::new();
+        let mut errs = Vec::new();
+        for i in 0..vec.len() {
+            let v = int_value(vec, i);
+            if v == min {
+                errs.push(i);
+            } else {
+                ints.push(-v);
+            }
+        }
+        let out: Any = Int::new(typ, ints).into();
+        let err = ErrorVec::new_wrapped(self.sctx(), "unary '-' underflow", &pick(vec, &errs));
+        combine(&out, &errs, err.into())
+    }
+}
+
+impl Evaluator for UnaryMinus {
+    fn eval(&mut self, this: &Any) -> Any {
+        let vec = self.expr.eval(this);
+        apply_all(
+            APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
+            |vecs| self.eval1(vecs),
+            vec![vec],
+        )
+    }
+}
+
+/// Go's `convert`: the negation of the signed integers or floats of
+/// `vec`, or `None` if an integer is the minimum of its type.
+fn convert(vec: &Any) -> Option<Any> {
+    Some(match vec {
+        Any::Const(_) => {
+            let typ = vec.typ();
+            if is_float(typ.id()) {
+                return Some(Const::new_float(typ, -float_value(vec, 0), vec.len()).into());
+            }
+            let v = int_value(vec, 0);
+            if v == min_int(&typ) {
+                return None;
+            }
+            Const::new_int(typ, -v, vec.len()).into()
+        }
+        Any::Dict(d) => Dict::new(convert(&d.any)?, d.index.clone(), d.counts.clone()).into(),
+        Any::View(v) => View::new(convert(&v.any)?, v.index.clone()).into(),
+        Any::Int(v) => {
+            let min = min_int(&v.typ);
+            let mut out = Vec::with_capacity(v.values.len());
+            for &x in &v.values {
+                if x == min {
+                    return None;
+                }
+                out.push(-x);
+            }
+            Int::new(v.typ.clone(), out).into()
+        }
+        Any::Float(v) => Float::new(v.typ.clone(), v.values.iter().map(|x| -x).collect()).into(),
+        vec => panic!("unary minus of {}", vec.go_type()),
+    })
+}
+
+/// Go's `minInt`: the minimum of a signed integer type (int64's for a
+/// duration or time).
+fn min_int(typ: &Type) -> i64 {
+    if *typ == Type::INT8 {
+        i8::MIN as i64
+    } else if *typ == Type::INT16 {
+        i16::MIN as i64
+    } else if *typ == Type::INT32 {
+        i32::MIN as i64
+    } else {
+        i64::MIN
+    }
+}

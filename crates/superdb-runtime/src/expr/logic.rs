@@ -1,6 +1,6 @@
 //! The logical operators (Go's `And`, `Or` and `Not` in
 //! `runtime/expr/logic.go`).  Go's `In` and `PredicateWalk`, in the same
-//! file, aren't ported yet.
+//! file, are in [`super::inexpr`] and [`super::predicatewalk`].
 
 use std::sync::Arc;
 

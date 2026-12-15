@@ -2459,6 +2459,82 @@ differences.
   Go's `runtime/expr/index.go` (`lookupMap`).  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
 
+## arith: a narrow integer result out of its type's range (Go bug, fixed in Rust)
+
+- What: Go computes `+ - * / %` on integers in 64 bits and labels the
+  result with the operands' type, so a result out of the range of a
+  narrow type stays out of range:
+
+      echo '{a:127::int8,b:1::int8,u:255::uint8}' | super -s -c 'values a+b, u+u, a*2' -
+
+  gives `128::int8`, `510::uint8` and `254` (an int64 since 2 is one)
+  in Go.  Rust wraps the result to the width of its type, as Go (and
+  Rust) wrap int64 and uint64 results, giving `-128::int8` and
+  `254::uint8`.  `-128::int8 / -1::int8` is `-128::int8`, as
+  `i64::MIN / -1` is `i64::MIN`.
+- Where: `crates/superdb-runtime/src/expr/arith.rs` (`eval_ints`,
+  `eval_uints`); Go's `runtime/expr/arithfuncs.go`.  The differential
+  test `crates/superdb-runtime/tests/arith.rs` wraps Go's out-of-range
+  results before comparing (`as_rust_fixes`), and `go_bugs_fixed`
+  checks the case.
+
+## arith: float16 and float32 results aren't rounded to their type (Go bug, fixed in Rust)
+
+- What: Go computes float results in 64 bits and labels them float16 or
+  float32 without rounding them, as a cast would, so the value differs
+  from the same value read back or cast:
+
+      echo '{c:0.1::float32,d:0.2::float32,e:0.3::float32}' | super -s -c 'values c+d == e, (c+d)-e' -
+
+  gives `false` and `-7.450581e-09::float32` in Go, though `c+d` prints
+  as `0.3::float32`.  Rust rounds the result to its type (Go's
+  `adjustFloatPrecision`, which casts use), giving `true` and
+  `0.::float32`.  A single operation's output is the same in both,
+  since the writer rounds.
+- Where: `crates/superdb-runtime/src/expr/arith.rs` (`eval_floats`);
+  Go's `runtime/expr/arithfuncs.go`.  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/arith.rs`.
+
+## arith: a division by zero changes the type of the vector's other quotients (Go bug, fixed in Rust)
+
+- What: when a slot of a vector divides an integer, duration or time by
+  zero, Go recovers from the panic and recomputes the whole vector as
+  int64s (or uint64s), so the type of each other quotient depends on
+  its neighbors:
+
+      printf '{a:7::int8,b:2::int8}\n{a:7::int8,b:0::int8}\n{a:1m,b:2s}\n{a:1m,b:0s}\n' | super -s -c 'values a/b' -
+
+  gives `3` and `30` in Go, but `3::int8` and `30ns` without the zero
+  divisors.  Rust keeps the operands' type: `3::int8` and `30ns`, with
+  `error("divide by zero")` at the zero divisors in both.
+- Where: `crates/superdb-runtime/src/expr/arith.rs` (`eval_coerced`);
+  Go's `evalDivideByZero` in `runtime/expr/arith.go`.  Checked by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/arith.rs`; its
+  other queries divide only by nonzero columns or by zero literals.
+
+## arith and unary minus: an operand that can't be cast to the promoted type panics (Go bug, fixed in Rust)
+
+- What: Go promotes the operands of an arithmetic operator to one
+  type and casts them to it, and unary minus casts an unsigned operand
+  to the signed type of its width.  A value the cast can't convert
+  (an unsigned value above the signed type's maximum) leaves an error
+  in its slot, and Go panics ("vector kind mismatch after coerce", or
+  "can't call Type() on a vector.Dynamic" for unary minus):
+
+      echo '{a:255::uint8,b:1::int8}' | super -s -c 'values a+b' -
+      echo '{a:18446744073709551615,b:-1}' | super -s -c 'values a+b' -
+      echo '{a:200::uint8}' | super -s -c 'values -a' -
+
+  Rust gives the cast's error at that slot, e.g.
+  `error({message:"cannot cast to int8",on:255::uint8})`, and
+  computes the others.
+- Where: `crates/superdb-runtime/src/expr/arith.rs` (`eval2`),
+  `crates/superdb-runtime/src/expr/unaryminus.rs` (`eval1`); Go's
+  `runtime/expr/arith.go` and `unaryminus.go`.  Checked by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/arith.rs`; its
+  random inputs leave such values out, and `big_unsigned` pairs them
+  with the values Go handles.
+
 ## super: -version without a tag to describe or without git
 
 - What: `super -version` prints `git describe --tags --dirty --always`

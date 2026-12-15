@@ -232,16 +232,14 @@ const ORDERED: &[&str] = &[
     "values (values a | unnest this | head 2 | count())",
     "values {id,x:(values 1)}",
     "where (unnest a | count())>2 | values id",
+    "unnest v:=a with id,b:=b+1",
 ];
 
 /// Queries that need parts of the runtime that aren't ported yet, so the
 /// runtime refuses them.  Each is checked like the others, but a refusal
 /// passes, and running at all fails the test, so it gets moved to
 /// [`ORDERED`] once its parts are ported.
-const UNSUPPORTED: &[&str] = &[
-    // Arithmetic.
-    "unnest v:=a with id,b:=b+1",
-];
+const UNSUPPORTED: &[&str] = &[];
 
 /// Queries whose subquery bodies have a fork, whose branches merge in no
 /// fixed order, so their outputs are compared as sorted lines.
@@ -550,6 +548,10 @@ const FUSED_WITH: &[(&str, &str)] = &[
     (
         "unnest v:=a with id,b",
         "unnest v:=a with id,b | values kind(this)==\"record\" and is_error(v) ? v : this",
+    ),
+    (
+        "unnest v:=a with id,b:=b+1",
+        "unnest v:=a with id,b:=b+1 | values kind(this)==\"record\" and is_error(v) ? v : this",
     ),
     (
         "fork (unnest a) (unnest a with id) (values (unnest a | count()))",

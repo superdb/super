@@ -30,7 +30,7 @@ use crate::expr::logic::{And, Not, Or};
 use crate::expr::recordexpr::{RecordElem, RecordExpr};
 use crate::expr::slice::Slice;
 use crate::expr::sortcmp::{Comparator, SortExpr};
-use crate::expr::{BoxEval, Grow};
+use crate::expr::{Arith, BoxEval, Conditional, Grow, Noneish, UnaryMinus};
 use crate::op::hashjoin::Style;
 use crate::op::{CachedSubquery, Subquery, Unnest};
 use crate::op::{
@@ -395,6 +395,7 @@ impl Builder {
             Ok(match e {
                 Expr::BinaryExpr(_)
                 | Expr::UnaryExpr(_)
+                | Expr::CondExpr(_)
                 | Expr::DotExpr(_)
                 | Expr::RecordExpr(_)
                 | Expr::CallExpr(_)
@@ -464,6 +465,7 @@ impl Builder {
                 Ok(Box::new(Literal::new(self.sctx(), val)))
             }
             Expr::UnaryExpr(e) => self.compile_unary(e),
+            Expr::CondExpr(e) => self.compile_conditional(e),
             Expr::SubqueryExpr(e) => self.compile_subquery(e),
             e => Err(unsupported_error(&format!(
                 "vector expression type {}",
@@ -559,11 +561,20 @@ impl Builder {
                 Ok(Box::new(Compare::new(&self.rctx, &e.op, lhs, rhs)))
             }
             "in" => Ok(Box::new(In::new(&self.rctx, lhs, rhs))),
-            "+" | "-" | "*" | "/" | "%" | "??" => {
-                Err(unsupported_error(&format!("binary operator {}", e.op)))
-            }
+            "+" | "-" | "*" | "/" | "%" => Ok(Box::new(Arith::new(&self.rctx, &e.op, lhs, rhs))),
+            "??" => Ok(Box::new(Noneish::new(lhs, rhs))),
             op => Err(Error::new(format!("invalid binary operator {op}"))),
         }
+    }
+
+    /// Go's `compileVamConditional`.
+    fn compile_conditional(&mut self, e: &dag::CondExpr) -> Result<BoxEval> {
+        let predicate = self.compile_expr_opt(&e.cond)?;
+        let then_expr = self.compile_expr_opt(&e.then)?;
+        let else_expr = self.compile_expr_opt(&e.r#else)?;
+        Ok(Box::new(Conditional::new(
+            &self.rctx, predicate, then_expr, else_expr,
+        )))
     }
 
     /// Go's `compileVamUnary`.
@@ -571,7 +582,7 @@ impl Builder {
         let operand = self.compile_expr_opt(&e.operand)?;
         match e.op.as_str() {
             "!" => Ok(Box::new(Not::new(&self.rctx, operand))),
-            "-" => Err(unsupported_error("unary minus")),
+            "-" => Ok(Box::new(UnaryMinus::new(&self.rctx, operand))),
             op => Err(Error::new(format!("unknown unary operator {op}"))),
         }
     }

@@ -296,6 +296,7 @@ impl<'a> Parser<'a> {
             if fail[0] > self.max_fail_pos {
                 self.max_fail_pos = fail[0];
             }
+            #[allow(clippy::needless_range_loop)] // Each index reads several slices.
             for i in 0..2 {
                 self.effects.fail[i] = self.effects.fail[i].max(fail[i]);
             }

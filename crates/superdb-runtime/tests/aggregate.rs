@@ -90,12 +90,11 @@ const DIVERGENT: &[(&str, &str, &[&str])] = &[
         "{x:0} {x:1} {x:11} {x:12}",
         &["1.2000000000000002"],
     ),
-    // Go keys NaNs by their bits inside arrays.  (The Rust runtime can't
-    // divide yet, so this checks nothing until it can; vhash's unit tests
-    // check it.)
+    // Go keys NaNs by their bits inside arrays.  (0./0. has other bits
+    // than the NaN literal.)
     (
         "values {k:[NaN]}, {k:[0./0.]}, {k:[NaN]} | count() by k",
-        "",
+        "{}",
         &["{k:[NaN],count:3}"],
     ),
     // The first input of big_ints.  Go's slow path skips values it can't

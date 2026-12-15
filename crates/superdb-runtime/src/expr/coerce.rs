@@ -242,7 +242,7 @@ fn comparison_type_inner(
 /// are integer or float type IDs.  Go's `Promote` also checks whether an
 /// unsigned value fits a signed type, but `ComparisonType` calls it
 /// without values, so that check never fails there.
-fn promote(mut aid: u32, mut bid: u32) -> u32 {
+pub(crate) fn promote(mut aid: u32, mut bid: u32) -> u32 {
     if aid == bid {
         return aid;
     }
