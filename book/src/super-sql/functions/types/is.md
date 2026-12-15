@@ -90,7 +90,7 @@ type Shape=Circle|Square
 
 ---
 
-_A filter on a field's variant lets the query use that variant's fields_
+_A filter that keeps one member of a union lets the query use that member's fields_
 
 ```mdtest-spq
 # spq
