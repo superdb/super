@@ -25,13 +25,6 @@ func Analyze(ctx context.Context, p *parser.AST, env *exec.Environment, extInput
 		p.PrependFileScan([]string{"stdio:stdin"})
 	}
 	t, seq, errs := translate(ctx, p, env, nil)
-	if (len(errs) > 0 || t.Error() != nil) && t.checker.filtersNamed {
-		// The query may be valid when named types are narrowed.  We try
-		// this only for a query that's otherwise rejected since a narrower
-		// type isn't always better, e.g., a reference to a field that only
-		// the removed types have is an error.
-		t, seq, errs = translate(ctx, p, env, t)
-	}
 	errs.flushErrs(t.reporter)
 	if err := t.Error(); err != nil {
 		return nil, err
@@ -119,8 +112,8 @@ type fileTypeKey struct {
 func translate(ctx context.Context, p *parser.AST, env *exec.Environment, prev *translator) (*translator, sem.Seq, errlist) {
 	files := *p.Files()
 	t := newTranslator(ctx, reporter{&files}, env)
+	t.checker.narrowsNamed = true
 	if prev != nil {
-		t.checker.narrowsNamed = true
 		t.sctx = prev.sctx
 		t.fileTypes = prev.fileTypes
 	}
