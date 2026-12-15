@@ -5,9 +5,11 @@
 //! | this module    | `eval.go` (`Evaluator`, `Catch*`), `This` in `dot.go` |
 //! | [`agg`]        | `agg/` (aggregate functions)                     |
 //! | [`aggregator`] | `aggregator.go`                                  |
+//! | [`arith`]      | `arith.go`, `arithfuncs.go` (generated), `coerceVals` in `coerce.go` |
 //! | [`call`]       | `Call` in `eval.go`                              |
 //! | [`cast`]       | the `cast` package                               |
 //! | [`function`]   | the `function` package                           |
+//! | [`conditional`]| `conditional.go`                                 |
 //! | [`compare`]    | `compare.go`, `gencomparefuncs.go` (generated), and the parts of `runtime/sam/expr/coerce` it uses |
 //! | [`defuse`]     | `defuse.go`                                      |
 //! | [`dot`]        | `dot.go`                                         |
@@ -23,6 +25,7 @@
 //! | [`lval`]       | `runtime/sam/expr/lval.go`, `CheckRenameField`   |
 //! | [`mapspread`]  | `mapspread.go`                                   |
 //! | [`merge`]      | `vector/vbuild/merge.go`                         |
+//! | [`noneish`]    | `noneish.go`                                     |
 //! | [`order`]      | `orderValues` and its helpers in `compare.go`    |
 //! | [`predicatewalk`] | `PredicateWalk` in `logic.go`                 |
 //! | [`putter`]     | `putter.go`                                      |
@@ -33,13 +36,16 @@
 //! | [`slice`]      | `slice.go`                                       |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
 //! | [`typeassert`] | `IsType` in `typeassert.go`                      |
+//! | [`unaryminus`] | `unaryminus.go`                                  |
 
 pub mod agg;
 pub mod aggregator;
+pub mod arith;
 pub mod call;
 pub mod cast;
 pub mod coerce;
 pub mod compare;
+pub mod conditional;
 pub mod defuse;
 pub mod dot;
 pub mod downcast;
@@ -55,6 +61,7 @@ pub mod logic;
 pub mod lval;
 pub mod mapspread;
 pub mod merge;
+pub mod noneish;
 pub mod order;
 pub mod predicatewalk;
 pub mod putter;
@@ -65,17 +72,22 @@ pub mod slice;
 pub mod sortcmp;
 pub mod superdefuse;
 pub mod typeassert;
+pub mod unaryminus;
 
 use superdb_vector::{Any, ApplyOpt, Error as ErrorVec, Kind, apply};
 
 use crate::context::Context;
 
+pub use arith::Arith;
 pub use compare::Compare;
+pub use conditional::Conditional;
 pub use dot::{DotExpr, new_dotted_expr};
 pub use literal::Literal;
 pub use logic::{And, Not, Or};
+pub use noneish::Noneish;
 pub use recordexpr::{RecordElem, RecordExpr};
 pub use superdefuse::{SuperChecker, SuperDefuse};
+pub use unaryminus::UnaryMinus;
 
 /// An expression evaluated on a vector, the value of `this`, giving a
 /// vector of results of the same length (Go's `Evaluator`).

@@ -44,6 +44,7 @@ use crate::context::Context;
 use crate::expr::{apply_all, unsupported};
 
 pub use complex::{Options, admits_null, cast, cast_with_options, has_error};
+pub(crate) use number::adjust_float_precision;
 
 /// Go's `To`: casts `vec`, whose values are of a single type, to `typ`,
 /// which is a primitive type, a named type, or (unlike Go, which casts

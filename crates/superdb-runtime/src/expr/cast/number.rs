@@ -317,7 +317,7 @@ fn float_to_int64(b: &[u8]) -> Option<i64> {
 }
 
 /// Go's `adjustFloatPrecision`.
-pub(super) fn adjust_float_precision(vals: &mut [f64], id: u32) {
+pub(crate) fn adjust_float_precision(vals: &mut [f64], id: u32) {
     if id == Primitive::Float16.id() {
         for v in vals.iter_mut() {
             *v = to_float16(*v);

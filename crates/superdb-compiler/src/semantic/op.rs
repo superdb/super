@@ -1046,6 +1046,7 @@ impl Translator {
             ast::Op::AggregateOp(o) => {
                 let (keys, mut key_paths) = self.assignments(&o.keys, in_type);
                 self.check_static_assignment(&o.keys, &keys);
+                #[allow(clippy::needless_range_loop)] // Each index reads several slices.
                 for k in 0..key_paths.len() {
                     let typ = key_paths[k].typ.clone();
                     self.ck_group_key(o.keys[k].rhs.loc(), &typ);
