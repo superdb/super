@@ -225,15 +225,30 @@ func (c *checker) narrowAt(typ super.Type, path field.Chain, keep refiner) (supe
 	var inner super.Type
 	switch t := typ.(type) {
 	case *super.TypeNamed:
-		inner = t.Type
+		// Narrow a named type like an unnamed one, e.g., keep only the
+		// members of a named union for which keep may be true.
+		if len(path) == 0 {
+			if _, ok := coerce.Under(typ).(*super.TypeUnion); !ok {
+				_, ok := keep(typ)
+				return typ, ok
+			}
+		}
+		out, ok := c.narrowAt(t.Type, path, keep)
+		if !ok {
+			return nil, false
+		}
+		if out == t.Type {
+			return typ, true
+		}
+		return out, true
 	case *super.TypeRef:
 		inner = t.Type
 	}
 	if inner != nil {
-		// A value of a named (or ref) type keeps its type, so we can't
-		// narrow the underlying type but we can tell if no value of it
-		// satisfies keep.  Some predicates (e.g., is_error) apply to the
-		// value inside a named union, so check its members too.
+		// A value of a ref type keeps its type, so we can't narrow the
+		// underlying type but we can tell if no value of it satisfies
+		// keep.  Some predicates (e.g., is_error) apply to the value
+		// inside a union, so check its members too.
 		if len(path) == 0 {
 			if _, ok := keep(typ); ok {
 				return typ, true
