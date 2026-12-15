@@ -37,7 +37,7 @@ pub(super) fn rewrite_string_matches(main: &mut Main) {
 /// there is one.  Patterns of the forms lit, ^lit, lit$, and ^lit$
 /// qualify, as do those with .* before or after lit.  lit can't ignore case
 /// or contain U+FFFD, which the regexp engine matches against invalid
-/// UTF-8.
+/// UTF-8, or a surrogate, which the regexp engine never matches.
 fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
     let re = syntax::parse(pattern)?;
     let mut subs: &[Node] = match &re {
@@ -72,7 +72,14 @@ fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
     let [Node::Literal { runes, fold: false }] = subs else {
         return None;
     };
-    if runes.contains(&0xFFFD) {
+    // Go also rewrites a literal with a surrogate escape (e.g.,
+    // `\x{D800}`), which matches nothing, as a match of U+FFFD, which Go's
+    // string conversion makes of the surrogate (a Go bug; see
+    // port/DIVERGENCES.md).
+    if runes
+        .iter()
+        .any(|&r| r == 0xFFFD || (0xD800..=0xDFFF).contains(&r))
+    {
         return None;
     }
     let op = match (begin, end) {
@@ -121,4 +128,25 @@ fn runes_string(runes: &[i32]) -> String {
         .iter()
         .map(|&r| char::from_u32(r as u32).unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::string_match_of;
+
+    #[test]
+    fn literals_become_string_matches() {
+        assert_eq!(string_match_of("ab"), Some(("contains", "ab".into())));
+        assert_eq!(string_match_of("^ab$"), Some(("equal", "ab".into())));
+        assert_eq!(string_match_of("(?i)ab"), None);
+    }
+
+    /// A surrogate matches nothing, so it isn't a match of U+FFFD, as Go
+    /// makes it (port/DIVERGENCES.md).
+    #[test]
+    fn surrogates_stay_regexps() {
+        assert_eq!(string_match_of(r"\x{D800}"), None);
+        assert_eq!(string_match_of(r"^a\x{DFFF}"), None);
+        assert_eq!(string_match_of("\u{FFFD}"), None);
+    }
 }

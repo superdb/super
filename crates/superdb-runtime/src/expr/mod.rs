@@ -24,6 +24,7 @@
 //! | [`logic`]      | `logic.go` (`And`, `Or`, `Not`)                  |
 //! | [`lval`]       | `runtime/sam/expr/lval.go`, `CheckRenameField`   |
 //! | [`mapspread`]  | `mapspread.go`                                   |
+//! | [`matchexpr`]  | `match.go`                                       |
 //! | [`merge`]      | `vector/vbuild/merge.go`                         |
 //! | [`noneish`]    | `noneish.go`                                     |
 //! | [`order`]      | `orderValues` and its helpers in `compare.go`    |
@@ -32,7 +33,7 @@
 //! | [`recordexpr`] | `recordexpr.go`                                  |
 //! | [`renamer`]    | `renamer.go`, `runtime/sam/expr/renamer.go`      |
 //! | [`sortcmp`]    | `sortcmp.go`                                     |
-//! | [`search`]     | `search.go`, the regexp matcher in `matcher.go`  |
+//! | [`search`]     | `search.go`, `matcher.go`                        |
 //! | [`slice`]      | `slice.go`                                       |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
 //! | [`typeassert`] | `typeassert.go` (`TypeAssert`, `IsType`)         |
@@ -60,6 +61,7 @@ pub mod literalcast;
 pub mod logic;
 pub mod lval;
 pub mod mapspread;
+pub mod matchexpr;
 pub mod merge;
 pub mod noneish;
 pub mod order;
