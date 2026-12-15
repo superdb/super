@@ -94,8 +94,15 @@ impl DCount {
             return;
         }
         // The type ID goes in front of each value so that values with the
-        // same bytes and different types count as different.
-        let mut scratch = scode::encode_int(i64::from(vec.typ().id())).to_vec();
+        // same bytes and different types count as different.  It's a
+        // uvarint, which marks where it ends, so no ID and body run into
+        // another's.  Go writes it with AppendInt, which doesn't, so that
+        // 16::uint8 (ID 0, which AppendInt writes as nothing, and body
+        // 0x10) and 0 (ID 8, written as 0x10, and an empty body) hash as
+        // one value (port/DIVERGENCES.md, "aggregate: dcount counts values
+        // of different types as one").
+        let mut scratch = Vec::new();
+        scode::put_uvarint(&mut scratch, u64::from(vec.typ().id()));
         let n = scratch.len();
         let mut b = Builder::new();
         for (slot, &g) in groups.iter().enumerate() {
@@ -105,5 +112,37 @@ impl DCount {
             scratch.extend_from_slice(scode::body(b.bytes()));
             self.sketches[g as usize].insert(&scratch);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use superdb_vector::{BytesTable, StringVec, Uint, to_values};
+
+    use super::*;
+
+    fn count(vecs: &[Any]) -> String {
+        let rctx = Context::new(superdb::Context::new());
+        let mut d = DCount::default();
+        d.resize(1);
+        for vec in vecs {
+            d.consume(&vec![0; vec.len() as usize], vec);
+        }
+        let vals = to_values(&d.result(&rctx)).unwrap();
+        superdb::sup::Formatter::new().format(&vals[0])
+    }
+
+    /// Values whose type IDs and bodies run together into the same bytes
+    /// in Go's key count as two (port/DIVERGENCES.md, "aggregate: dcount
+    /// counts values of different types as one").
+    #[test]
+    fn type_id_and_body_dont_run_together() {
+        // 16::uint8 (ID 0, body 0x10) and 0 (ID 8, empty body).
+        let u8_16: Any = Uint::new(Type::UINT8, vec![16]).into();
+        assert_eq!(count(&[u8_16, Int::new(Type::INT64, vec![0]).into()]), "2");
+        // 58::uint8 (ID 0, body 0x3a) and "" (ID 29, empty body).
+        let u8_58: Any = Uint::new(Type::UINT8, vec![58]).into();
+        let empty: Any = StringVec::new(BytesTable::new(vec![0, 0], Vec::new())).into();
+        assert_eq!(count(&[u8_58, empty]), "2");
     }
 }

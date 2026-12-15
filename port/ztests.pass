@@ -1112,7 +1112,6 @@ runtime/ztests/op/aggregate/duplicate.yaml/1  926847c8
 runtime/ztests/op/aggregate/duplicate.yaml/2  7c33b1f9
 runtime/ztests/op/aggregate/duplicate.yaml/3  c4234580
 runtime/ztests/op/aggregate/fuse.yaml  8399fdd6
-runtime/ztests/op/aggregate/grouped-partials.yaml  b8b38ab5
 runtime/ztests/op/aggregate/key-in-record-assign.yaml  9cc41ec7
 runtime/ztests/op/aggregate/key-in-record.yaml  659a99cb
 runtime/ztests/op/aggregate/keys.yaml  9d71a70d
@@ -1137,6 +1136,7 @@ runtime/ztests/op/aggregate/named-values.yaml  0f9cfe47
 runtime/ztests/op/aggregate/nan-key.yaml/1  0e23ec9f
 runtime/ztests/op/aggregate/nan-key.yaml/2  6f344c06
 runtime/ztests/op/aggregate/nested-agg-name.yaml  b1e9edad
+runtime/ztests/op/aggregate/none-key.yaml  83c2c8fa
 runtime/ztests/op/aggregate/not-present.yaml  505a9aa4
 runtime/ztests/op/aggregate/null-inputs.yaml  6e842a94
 runtime/ztests/op/aggregate/null-keys-assign.yaml  1f8f797d
@@ -1151,7 +1151,6 @@ runtime/ztests/op/aggregate/option-key.yaml/5  e67dddba
 runtime/ztests/op/aggregate/option-key.yaml/6  a0d1faa7
 runtime/ztests/op/aggregate/option-key.yaml/7  892ab40c
 runtime/ztests/op/aggregate/option-key.yaml/8  13b94f6a
-runtime/ztests/op/aggregate/per-group-types.yaml/1  e5c77620
 runtime/ztests/op/aggregate/per-group-types.yaml/2  851b5d9f
 runtime/ztests/op/aggregate/quantile-partials.yaml  c4a865e4
 runtime/ztests/op/aggregate/quantile.yaml/1  5a7e8956

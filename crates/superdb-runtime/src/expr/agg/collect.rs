@@ -83,6 +83,10 @@ impl AggFunc for Collect {
         true
     }
 
+    fn order_sensitive(&self) -> bool {
+        true
+    }
+
     fn resize(&mut self, n: u32) {
         self.n = n;
     }

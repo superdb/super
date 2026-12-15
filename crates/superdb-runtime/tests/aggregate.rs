@@ -152,6 +152,83 @@ const DIVERGENT: &[(&str, &str, &[&str])] = &[
         r#"{x:"a"} {x:1}"#,
         &["{r:1}"],
     ),
+    // Go's dcount hashes a type ID and a body that can run together, so
+    // 16::uint8 and 0 count as one (DIVERGENCES.md, "aggregate: dcount
+    // counts values of different types as one").
+    ("aggregate d:=dcount(this)", "16::uint8 0", &["{d:2}"]),
+    (
+        "aggregate d:=dcount(x) by k",
+        r#"{k:1,x:58::uint8} {k:1,x:""} {k:2,x:1}"#,
+        &["{k:1,d:2}", "{k:2,d:1}"],
+    ),
+    // Go's any takes the none a filter makes of a value it drops.
+    (
+        "aggregate a:=any(x) filter (y!=1)",
+        "{x:1,y:1} {x:2,y:0}",
+        &["{a:2}"],
+    ),
+    (
+        "aggregate a:=any(x) filter (y!=1) by k",
+        "{k:1,x:1,y:1} {k:1,x:2,y:0} {k:2,x:3,y:1}",
+        &["{k:1,a:2}", "{k:2,a:null}"],
+    ),
+    // fuse skips the nones a filter makes of the values it drops (Go
+    // fuses them in: <int64|none> and <none>; DIVERGENCES.md,
+    // "aggregate: fuse with a filter fuses in none").
+    (
+        "aggregate f:=fuse(x) filter (x==1)",
+        "{x:1} {x:2}",
+        &["{f:<int64>}"],
+    ),
+    (
+        "aggregate f:=fuse(x) filter (x==1) by k",
+        "{k:1,x:1} {k:1,x:2} {k:2,x:2}",
+        &["{k:1,f:<int64>}", "{k:2,f:null}"],
+    ),
+];
+
+/// Cases like [`DIVERGENT`] for the order-sensitive functions (collect,
+/// array_agg, collect_map), whose values Go's aggregate gives grouped by
+/// type within a batch, so in an order that depends on the batch
+/// boundaries, the keys and the other functions of the aggregate
+/// (DIVERGENCES.md, "aggregate: collect out of order within a batch");
+/// the port gives them in input order.  They don't run on chunks combined
+/// out of order (see [`values_in_order`]).
+const DIVERGENT_ORDER: &[(&str, &str, &[&str])] = &[
+    // sum rips x, so collect sees the ints of the batch before its
+    // string (Go: [1,2,"a"]; collect(x) alone gives [1,"a",2]).
+    (
+        "aggregate c:=collect(x), s:=sum(x)",
+        r#"{x:1} {x:"a"} {x:2}"#,
+        &[r#"{c:[1,"a",2],s:error("mixture of string and numeric values")}"#],
+    ),
+    // A union key is ripped apart from the plain keys of its group.
+    (
+        "aggregate c:=collect(x) by k",
+        "{k:1,x:1} {k:1::(int64|string),x:2} {k:1,x:3}",
+        &["{k:1,c:[1,2,3]}"],
+    ),
+    // The key j comes from records of different types, which Go rips
+    // apart although the values of j have one type.
+    (
+        "aggregate c:=collect(x) by j",
+        r#"{j:"a",x:1} {j:1,x:"s"} {j:"a",x:"t"} {j:"a",x:2}"#,
+        &[r#"{j:"a",c:[1,"t",2]}"#, r#"{j:1,c:["s"]}"#],
+    ),
+    // distinct rips the values of x (strings from records of different
+    // types) by their tags.
+    (
+        "aggregate c:=collect(distinct x)",
+        r#"{x:"b"} {y:1,x:"a"} {x:"c"} {x:"b"}"#,
+        &[r#"{c:["b","a","c"]}"#],
+    ),
+    // The last value of a key wins, so its order matters (Go rips m by
+    // type and keeps "x").
+    (
+        "aggregate m:=collect_map(m)",
+        r#"{m:map{"a":1}} {m:map{"a":"x"}} {m:map{"a":2}}"#,
+        &[r#"{m:map{"a":2}}"#],
+    ),
 ];
 
 /// The first input of the big_ints test.
@@ -370,6 +447,7 @@ fn check(sup: &Path, query: &str, input: &str, chunks: bool) -> Result<(), Strin
     let ctx = format!("query: {query}\ninput: {input}");
     let divergent = DIVERGENT
         .iter()
+        .chain(DIVERGENT_ORDER)
         .find(|(q, i, _)| *q == query && *i == input)
         .map(|(_, _, want)| want.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     let want = match run_go(sup, &["-s", "-c", query, "-"], input) {
@@ -544,7 +622,11 @@ fn queries_for(funcs: &[&str]) -> Vec<String> {
     for f in funcs {
         qs.push(format!("aggregate r:={f}"));
         qs.push(format!("aggregate r:={f} by k"));
-        qs.push(format!("aggregate r:={f} filter (x != 2) by k"));
+        // Go's fuse fuses in the nones a filter makes, which the port
+        // doesn't (see DIVERGENT).
+        if !f.starts_with("fuse(") {
+            qs.push(format!("aggregate r:={f} filter (x != 2) by k"));
+        }
     }
     qs
 }
@@ -619,9 +701,9 @@ fn signed_and_unsigned() {
     );
 }
 
-/// Sums of integers and floats, which add in order of arrival as Go's.
-/// They depend on how parallel paths split the input, as float sums do,
-/// so they don't run on chunks of their input.
+/// Sums of integers and floats, which add as Go's do, a batch's values
+/// grouped by type.  They depend on how parallel paths split the input,
+/// as float sums do, so they don't run on chunks of their input.
 #[test]
 fn int_and_float_sums() {
     check_all_with(
@@ -690,6 +772,53 @@ fn keys_of_every_kind() {
             "{k:00000000-0000-0000-0000-000000000001,x:1} {k:00000000-0000-0000-0000-000000000001,x:2}",
             "{k:1ms,x:1} {k:2024-01-01T00:00:00Z,x:2} {k:1ms,x:3}",
         ],
+    );
+}
+
+/// The cases of [`DIVERGENT_ORDER`], whole and split into partial
+/// aggregates over the whole input.
+#[test]
+fn values_in_order() {
+    for (q, input, _) in DIVERGENT_ORDER {
+        check_all_with(&[q], &[input], false);
+    }
+}
+
+/// A plain none in the input is a value to any and fuse, as in Go (but
+/// a vector of nones only is skipped by any, as in Go).
+#[test]
+fn plain_none() {
+    check_all_with(
+        &[
+            "aggregate a:=any(x)",
+            "aggregate a:=any(x) by k",
+            "aggregate f:=fuse(x)",
+            "aggregate f:=fuse(x) by k",
+            "aggregate f:=fuse(this)",
+            "aggregate a:=any(this)",
+            "aggregate a:=any(x), f:=fuse(x), c:=collect(x), n:=count(x)",
+        ],
+        &[
+            "{x:1} {x:none}",
+            "{x:none} {x:2}",
+            "{k:1,x:none} {k:1,x:2} {k:2,x:none}",
+            "none",
+            "none 1",
+        ],
+        false,
+    );
+}
+
+/// any skips an option's none, as Go's does.
+#[test]
+fn any_skips_option_none() {
+    check_all(
+        &[
+            "any(x)",
+            "any(x) by k",
+            "aggregate a:=any(x), c:=collect(x) by k",
+        ],
+        &["{k:1,x?:none::int64} {k:1,x:1} {k:2,x?:none::int64} {k:2,x?:3}"],
     );
 }
 

@@ -121,7 +121,9 @@ pub fn size_of_uvarint(mut v: u64) -> usize {
     n
 }
 
-fn put_uvarint(buf: &mut Vec<u8>, mut v: u64) {
+/// Appends the uvarint encoding of `v` to `buf`, as scode encodes tags
+/// and lengths.
+pub fn put_uvarint(buf: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         buf.push(v as u8 | 0x80);
         v >>= 7;

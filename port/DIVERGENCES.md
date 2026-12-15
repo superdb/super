@@ -1793,16 +1793,51 @@ differences.
 - Where: `crates/superdb-runtime/src/expr/agg/union.rs`; Go's
   `runtime/sam/expr/agg/union.go`.  Not yet fixed in Go.
 
-## aggregate: any with a filter that fails on some values (Go bug)
+## aggregate: any with a filter takes a dropped value's none (Go bug)
 
-- What: when an aggregate's filter evaluates to an error for some
-  values, Go's any ignores the values the filter keeps:
+- What: a filter clause makes a none of each value it drops, but Go's
+  any skips nones only when a whole vector is none (its `IsNone` is
+  true only of an option's none), so when a batch mixes kept and
+  dropped values, it can take a dropped value's none as the group's
+  value:
+  `echo '{x:1,y:1} {x:2,y:0}' | GOMAXPROCS=1 super -s -c 'aggregate a:=any(x) filter (y!=1)' -`
+  gives `{a:none}` (typeof gives `<{a:none}>`), not the value the filter
+  kept, 2.  (On parallel paths, each value can land in a partial of
+  its own, and the combining any skips the partial that is all none,
+  giving null.)  When the filter evaluates to an error for some values, Go
+  ignores the values it keeps:
   `echo '{k:2,x:"a"} {k:2,x:1}' | super -s -c 'aggregate r:=any(x) filter (x != 2) by k' -`
-  gives `{k:2,r:null}` (collect gives `[1]`).  The port gives
-  `{k:2,r:1}`.
-- Where: `crates/superdb-runtime/src/expr/agg/any.rs`; Go's
-  `runtime/expr/agg/any.go` (on the Dynamic the filter makes).  Not yet
+  gives `{k:2,r:null}` (collect gives `[1]`).  A dropped value is wrong
+  in any order.  The port leaves the values a filter drops out of any's
+  values (`AggFunc::skips_filtered`, with
+  `Aggregator::eval_with_drops`), giving `{a:2}` and `{k:2,r:1}`.  A
+  plain none in the input is a value to any, as in Go:
+  `{x:none} {x:2}` gives `{a:none}` in both on one path (and an
+  option's none is skipped in both).
+- Where: `crates/superdb-runtime/src/expr/aggregator.rs`, `kept` in
+  `op/aggregate.rs` and `expr/agg/any.rs`; Go's
+  `runtime/expr/aggregator.go` and `runtime/expr/agg/any.go`.  Not yet
   fixed in Go.
+
+## aggregate: dcount counts values of different types as one (Go bug, fixed in Rust)
+
+- What: dcount hashes each value as its type ID followed by its body,
+  with the ID written by `super.AppendInt` (zigzag, then as few
+  little-endian bytes as it takes, with no length), so an ID and a body
+  can run together into another ID and body.  ID 0 (uint8) is written
+  as no bytes and int64's ID 8 as 0x10, so 16::uint8 (body 0x10) and 0
+  (empty body) hash alike:
+  `echo '16::uint8 0' | super -s -c 'aggregate d:=dcount(this)' -`
+  gives `{d:1}` (count(distinct this) gives 2).  Likewise
+  `58::uint8 ""` (string's ID 29 is written as 0x3a), and complex types
+  whose IDs take more bytes collide with other types' values, so which
+  values collide depends on the type IDs of the context.  The port
+  writes the ID as a uvarint, which marks where it ends, giving `{d:2}`.
+  No other aggregate or operator keys on such bytes: count(distinct),
+  the distinct operator, union, collect_map, group-by and join keys use
+  per-type tables or self-delimiting keys, in Go and in the port.
+- Where: `crates/superdb-runtime/src/expr/agg/dcount.rs`; Go's
+  `runtime/expr/agg/dcount.go`.  Not yet fixed in Go.
 
 ## aggregate: sum's partial result loses strings (Go bug)
 
@@ -1821,6 +1856,85 @@ differences.
   nulls string states).  Found by running partial aggregates on chunks
   of the input; a small input on Go's command line goes to one path, so
   it doesn't show there.  Not yet fixed in Go.
+
+## aggregate: collect out of order within a batch (Go bug, fixed in Rust)
+
+- What: Go's aggregate applies its consume function to the group keys
+  and the arguments of all of its aggregate functions together
+  (`vector.Apply` with `ApplyRipUnions|ApplyRipSupers`), which rips
+  every vector that mixes types (a Dynamic, a union or a super value)
+  and calls consume once per combination of types, so each function
+  sees the values of a batch grouped by type.  The input order of most
+  aggregate functions is undefined, so that's fine for them (any, fuse,
+  and sums and averages of floats give results that depend on it, as
+  they do on how parallel paths split the input).  But the
+  order-sensitive functions, collect and array_agg (whose result lists
+  its values in input order) and collect_map (where a later value of a
+  key replaces an earlier one), then give results that depend on where
+  the batch boundaries fall and on the other functions of the aggregate.
+  collect alone keeps input order, since it asks for its argument
+  unripped, but its values are reordered when:
+  - another function's argument mixes types:
+    `echo '{x:1} {x:"a"} {x:2}' | super -s -c 'aggregate c:=collect(x), s:=sum(x)' -`
+    gives `c:[1,2,"a"]`, where `collect(x)` alone gives `[1,"a",2]`;
+  - the group's keys come in more than one type that rip to one table:
+    `echo '{k:1,x:1} {k:1::(int64|string),x:2} {k:1,x:3}' | super -s -c 'collect(x) by k' -`
+    gives `[1,3,2]`;
+  - the input is a Dynamic of record types, so even a key of one type
+    is a Dynamic with a tag per record type:
+    `echo '{j:"a",x:1} {j:1,x:"s"} {j:"a",x:"t"} {j:"a",x:2}' | super -s -c 'collect(x) by j' -`
+    gives `{j:"a",collect:[1,2,"t"]}`;
+  - the distinct modifier consumes a Dynamic tag by tag:
+    `echo '{x:"b"} {y:1,x:"a"} {x:"c"} {x:"b"}' | super -s -c 'collect(distinct x)' -`
+    gives `["b","c","a"]`;
+  - collect_map rips its own argument:
+    `echo '{m:map{"a":1}} {m:map{"a":"x"}} {m:map{"a":2}}' | super -s -c 'collect_map(m)' -`
+    gives `map{"a":"x"}`, not the last value, 2.
+  Values of different batches are never reordered, so the results change
+  as values move across batch boundaries (100 values in a batch read from
+  SUP): putting values in front of the input that a `where` drops changes
+  them.  The ztests runtime/ztests/op/aggregate/per-group-types.yaml (its
+  first test) and runtime/ztests/op/aggregate/grouped-partials.yaml
+  expect Go's order, `collect:["y",[1,2]]` for the input
+  `{k:8,v:[1,2]} {k:8,v:"y"}` (which also has a sum), and
+  grouped-partials.yaml expects `collect_map:map{8:[1,2]}`.
+- The port consumes the other functions as Go does, by one apply over
+  the keys and their arguments.  Only the order-sensitive functions
+  (`AggFunc::order_sensitive`) are left out of it: for them it rips only
+  the keys, to find each value's table and group, and gives each
+  function the values of a table's slots in input order, ripping its
+  argument into runs of consecutive slots of one type
+  (`State::consume_in_order` in
+  `crates/superdb-runtime/src/op/aggregate.rs`); the distinct modifier
+  of an order-sensitive function consumes a Dynamic in runs of one tag
+  in order (`crates/superdb-runtime/src/expr/agg/distinct.rs`).  The
+  results of the examples above are `[1,"a",2]`, `[1,2,3]`,
+  `[1,"t",2]`, `["b","a","c"]` and `map{"a":2}`, however the batches
+  fall.  (collect(distinct x) still lists the distinct values of each
+  type together, the types in order of first appearance, as Go's tables
+  do.)  Partial aggregates over parallel paths can still combine their
+  results in any order, as in Go.
+- Where: `crates/superdb-runtime/src/op/aggregate.rs` and
+  `expr/agg/distinct.rs`; Go's `runtime/op/aggregate/aggregate.go`,
+  `scalar.go`, `runtime/expr/agg/distinct.go` and `collectmap.go`.
+  Found by the random differential test
+  `crates/superdb-runtime/tests/aggregate_random.rs`.  Not yet fixed in
+  Go.
+
+## aggregate: fuse with a filter fuses in none (Go bug, fixed in Rust)
+
+- What: a filter clause makes a none of each value it drops, which the
+  aggregate functions skip, but Go's fuse fuses the none type in:
+  `echo '{x:1} {x:2}' | super -s -c 'aggregate f:=fuse(x) filter (x==1)' -`
+  gives `{f:<int64|none>}`, and a group whose values are all dropped
+  gives `<none>` rather than null.  The port leaves the values a filter
+  drops out of fuse's values (`AggFunc::skips_filtered`), giving
+  `{f:<int64>}` and null.  A plain none in the input is fused in, as in
+  Go: `{x:1} {x:none}` gives `<int64|none>` and `none` gives `<none>`
+  in both.
+- Where: `crates/superdb-runtime/src/expr/aggregator.rs` and `kept` in
+  `op/aggregate.rs`; Go's `runtime/expr/aggregator.go` and
+  `runtime/expr/agg/fuse.go`.  Not yet fixed in Go.
 
 ## sort: a guessed sort key orders as top's does (Go inconsistency)
 
