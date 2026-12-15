@@ -2,6 +2,7 @@
 //! `runtime/expr/sortcmp.go`).
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use superdb_dag::{Nulls, Which};
 use superdb_vector::scode::Builder;
@@ -11,9 +12,10 @@ use superdb_vector::{
     value_at,
 };
 
+use crate::context::Context;
 use crate::expr::coerce::{compare_floats, is_float, is_signed, is_unsigned};
 use crate::expr::function::math::compare::compare_values;
-use crate::expr::{BoxEval, apply_all};
+use crate::expr::{BoxEval, Evaluator, SuperDefuse, apply_all};
 
 /// A sort key: an expression and the order and position of nulls by which
 /// its values are sorted (Go's `SortExpr`).
@@ -42,8 +44,19 @@ impl SortExpr {
 /// `Comparator`).  It orders values as Go's `samexpr.Comparator` does but
 /// evaluates the sort keys a vector at a time and compares the common
 /// types natively, so it reads only the sort keys of each row.
+///
+/// Sort keys are defused (as the `defuse` function defuses values) as
+/// they're evaluated, so a key compares by the values under its super
+/// values at every level: `1::any` sorts as `1`, and `[1::any]` as `[1]`.
+/// Sort, top and merge all compare through here, whether their keys are
+/// given or guessed.  (Go compares the bodies of super values byte by
+/// byte in sort and unwraps only a top-level super value in top; see
+/// port/DIVERGENCES.md.)
 pub struct Comparator {
     exprs: Vec<SortExpr>,
+    /// Defuses the super values in sort keys.  A key with no super type
+    /// in its type is passed through unchanged.
+    defuse: SuperDefuse,
 }
 
 /// The sort keys of the rows of a vector (Go's `SortKeys`).
@@ -60,17 +73,23 @@ impl SortKeys {
 }
 
 impl Comparator {
-    /// Go's `NewComparator`.
-    pub fn new(exprs: Vec<SortExpr>) -> Comparator {
-        Comparator { exprs }
+    /// Go's `NewComparator`.  `rctx` gives the type context in which
+    /// sort keys are defused.
+    pub fn new(rctx: &Arc<Context>, exprs: Vec<SortExpr>) -> Comparator {
+        Comparator {
+            exprs,
+            defuse: SuperDefuse::new(rctx),
+        }
     }
 
-    /// Evaluates the sort keys of the rows of `vec` (Go's `Eval`).
+    /// Evaluates the sort keys of the rows of `vec` (Go's `Eval`),
+    /// defusing them (see [`Comparator`]).
     pub fn eval(&mut self, vec: &Any) -> SortKeys {
+        let defuse = &mut self.defuse;
         let cols = self
             .exprs
             .iter_mut()
-            .map(|e| SortCol::new(&e.eval.eval(vec)))
+            .map(|e| SortCol::new(&defuse.eval(&e.eval.eval(vec))))
             .collect();
         SortKeys { cols }
     }

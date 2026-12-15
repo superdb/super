@@ -395,7 +395,7 @@ pub(crate) fn new_comparator(
         let e = new_dotted_expr(rctx, &chain);
         exprs = vec![SortExpr::new(e, order, Nulls::Last)];
     }
-    Comparator::new(exprs)
+    Comparator::new(rctx, exprs)
 }
 
 /// Guesses the sort key of values of type `typ` (Go's `GuessSortKey`):
