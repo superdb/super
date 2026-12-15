@@ -2458,3 +2458,219 @@ differences.
 - Where: `crates/superdb-runtime/src/expr/index.rs` (`lookup_map`);
   Go's `runtime/expr/index.go` (`lookupMap`).  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
+
+## super: -version without a tag to describe or without git
+
+- What: `super -version` prints `git describe --tags --dirty --always`
+  of the source, as Go's Makefile stamps it, except that when the
+  repository has no tag (super-rs has none yet) it prints the crate's
+  version followed by `-g` and git's output (`v0.1.0-gd62ea0a-dirty`)
+  where Go's Makefile would print the bare commit (`d62ea0a-dirty`),
+  and built outside git it prints the crate's version (`v0.1.0`) where
+  Go's Makefile prints "unknown".  A non-empty `SUPER_VERSION` at build
+  time overrides it.
+- Why: a bare commit or "unknown" doesn't read as a version (and fails
+  cmd/super/ztests/version.yaml, which expects `v` and a number).  Once
+  super-rs is tagged, the output in git is git's.
+- Where: `crates/super/build.rs`.  The differential test lists the
+  version as an expected difference, since the two builds' versions
+  differ.
+
+## super: the profiling flags do nothing
+
+- What: the hidden flags `-cpuprofile`, `-memprofile`, and `-trace` are
+  accepted and ignored.  Go writes a pprof CPU profile, a heap profile,
+  and an execution trace to the files they name.
+- Why: Go's profile formats come from its runtime and have no Rust
+  equivalent.  Rust profiling uses external tools (perf, Instruments,
+  samply).  Accepting the flags keeps scripts that pass them working.
+- Where: `crates/super/src/cli/mod.rs` (`Flags`).
+
+## super: -aggmem and -sortmem are checked but not enforced
+
+- What: `-aggmem` and `-sortmem` parse and validate as in Go ("aggmem
+  value must be greater than zero"), but the Rust runtime ignores the
+  limits: aggregate and sort hold their state in memory with no limit
+  and never spill.
+- Why: the Rust runtime doesn't spill to disk yet.  When it does, the
+  limits should be passed to it.
+- Where: `crates/super/src/cli/runtimeflags.rs`.
+
+## super: queries run with parallelism 1
+
+- What: `super` optimizes a query with parallelism 1, so its DAG has no
+  scatter.  Go uses the number of CPUs (`runtime.GOMAXPROCS`).
+  `super compile -P n` still parallelizes as Go does.
+- Why: the Rust runtime has no scatter operator yet.  Query results are
+  the same, except for the order of values where Go's own order varies
+  from run to run.
+- Where: `crates/super/src/query.rs` (`PARALLELISM`).
+
+## super: -color applies only to JSON output
+
+- What: `-color` (on by default on a terminal) colors JSON output as in
+  Go, but SUP output on a terminal isn't colored.
+- Why: not yet ported: the Rust SUP writer has no color support.
+- Where: `crates/super/src/cli/outputflags.rs` (`open`).
+
+## BSUP of constant vectors differs in bytes
+
+- What: BSUP output (the default) of values that the runtime makes
+  from literals, like `super -c 'values 1'`, `values "a"`, `values 1,2`
+  and `values 1,"a"`, has bytes that differ from Go's, though both
+  hold the same values (`super -s` reads them the same way).  The same
+  values read from a file, `echo 1 | super -`, give identical bytes, as
+  do record values (`values {a:1}`), at any `-framecap`, in row and
+  column frames.
+- Why: vector shape at the seam between the runtime and the output,
+  not a writer bug.  Go's runtime hands its BSUP writer constant (and
+  for mixed types, dynamic) vectors, which Go's column writer encodes
+  as such.  Rust's `super` turns each vector it pulls into values and
+  writes them, so the writer sees one batch of values.  Matching Go's
+  bytes needs a vector path from the runtime to the BSUP writer.
+- Where: `crates/super/src/query.rs` (`copy_mux`) and the BSUP writer
+  in `crates/superdb/src/bsup`.  The differential test compares BSUP
+  output of literals as decoded values.
+
+## super: a closed output pipe ends super quietly
+
+- What: when super's standard output is a pipe whose reader exits
+  (`super -i line big.txt | head -1`), Rust's super is killed by
+  SIGPIPE (exit 141 in a shell) with no message.  Go's catches SIGPIPE,
+  reports the failed write ("write /dev/stdout: broken pipe", or for
+  BSUP "system error: could not write BSUP data section: write
+  /dev/stdout: broken pipe"), and exits 1.
+- Why: dying by SIGPIPE is the conventional Unix behavior for a filter
+  whose reader has gone away, and it keeps pipelines like `| head`
+  free of spurious errors.
+- Where: `crates/super/src/main.rs` (`main`).
+
+## super: -h with an unknown command name panics (Go bug, fixed in Rust)
+
+- What: `super -h nosuch` panics in Go with a nil pointer dereference
+  (exit 2).  Rust prints `super`'s help and exits 0, as `super -h`
+  does.
+- Why: Go's charm looks up the command the arguments name for its help
+  and uses the nil result.  Rust's lookup stops at the last command it
+  finds.
+- Where: `crates/super/src/charm.rs`; Go's `pkg/charm`.  Not yet fixed
+  in Go.
+
+## sfmt: compile -C panics on infer, shapes and assert (Go bug, fixed in Rust)
+
+- What: `super compile -C infer`, `compile -C shapes` (or `shapes x`)
+  and `compile -C 'assert a>1'` panic in Go's AST formatter
+  ("panic: (*ast.InferOp) ...", exit 2).  Rust formats them as typed:
+  `infer`, `shapes x`, `assert a>1`.
+- Why: Go's `canon.op` has no case for these operators and panics in
+  its default case.
+- Where: `crates/superdb-compiler/src/semantic/sfmt.rs` (`op`); Go's
+  `compiler/sfmt/ast.go`.  Not yet fixed in Go.
+
+## super: standard input named twice is read once
+
+- What: `super -s - -` (or `super -s - stdio:stdin`) reads standard
+  input for the first name and gets end of input for the second, so
+  each value appears once.  With standard input a pipe (`echo '{a:1}' |
+  super -s - stdio:stdin`), Go and Rust agree.  With it redirected from
+  a regular file (`super -s - stdio:stdin < one.sup`, one.sup holding
+  `{a:1}`), Go prints `{a:1}` and then fails with `stdio:stdin: unknown
+  header magic: "{a:1"` (exit 1), where Rust prints `{a:1}` and exits
+  0.  (A file named twice is read twice.)
+- Why: standard input can't be reread.  Go's second reader sees the
+  file's bytes again but has taken the input for BSUP; Rust reads end
+  of input whatever standard input is.
+- Where: `crates/superdb-runtime/src/exec.rs` (`open_reader`).
+
+## bsup: an out-of-range size of 2^63 or more prints as negative (Go bug, fixed in Rust)
+
+- What: a BSUP size field of 2^63 or more is reported as a negative
+  number.  Setting the super footer's zone-map size (the u64 at offset
+  22 of the footer) to 2^63 in a BSUP file and running `super -s
+  bad.bsup` gives in Go:
+
+      bad.bsup: out-of-range value: footer zone maps: found -9223372036854775808, max 104857600
+
+  Rust reports the size read, "found 9223372036854775808".
+- Why: Go's `checkSize` takes the unsigned size converted to `int`,
+  which wraps.  The check itself still fails, as it should; only the
+  number printed is wrong.
+- Where: `crates/super/src/typer.rs` (`check_size`, for files) and
+  `crates/superdb/src/bsup/reader.rs` (`check_size`, for streams); Go's
+  `bsup/header.go` (`checkSize`).  Checked by `crafted_bsup_footer_sizes`
+  and `crafted_bsup_footer_sizes_on_stdin` in
+  `crates/super/tests/cli.rs`.  Not yet fixed in Go.
+
+## BSUP reader: stricter than Go on corrupt files, in its own words
+
+- What: Rust rejects corrupt BSUP files that Go reads, and words its
+  errors its own way.  To reproduce, write `printf '{a:1,s:"x"}\n{a:2,s:
+  "y"}\n{a:3,s:"zz"}\n' | super -framecap 1 -o m.bsup -` (413 bytes) and
+  overwrite each byte of m.bsup in turn with 0x00 and with 0xff,
+  skipping overwrites that change nothing (614 files).  Read as files
+  (`super -s f.bsup`), 131 differ; read from standard input (`super -s
+  - < f.bsup`), 156:
+  - 32 files (52 on standard input) that Go reads, printing the values
+    and exiting 0, Rust fails.  For example, zeroing byte 157 (the
+    first byte of the super footer's fused type) gives Rust's
+    "malformed BSUP: extra bytes after type value" after the values,
+    0xff at byte 14 (the column frame header's fused type ID) gives
+    "malformed BSUP: bad type ID 255", 0xff at byte 99 (a string's
+    byte) gives "malformed BSUP: string is not valid UTF-8" where Go
+    prints `"\ufffd"`, and 0xff at byte 160 (a field name in the fused
+    type) gives the typer's "super footer fused type: bad type value
+    encoding".
+  - On 31 (32), Go panics (29, e.g. "index out of range [1] with length
+    1" with byte 75 zeroed) or hangs (2, bytes 79 and 107 zeroed),
+    where Rust fails with an error.
+  - The other 68 (72) fail in both with different words, e.g. Go's
+    `unknown header magic: "\u0000UPC"` for Rust's `malformed BSUP:
+    unknown frame magic "\0UPC"`, and Go's "malformed BSUP locators:
+    BSUP loader: extra bytes in locator section" for Rust's "malformed
+    BSUP: bad type ID 48".
+- Why: Rust's readers check each section they decode (sizes, type IDs,
+  UTF-8, trailing bytes) and report `malformed BSUP: ...`.  Go skips
+  some checks, which is behind its panics and hangs.  Matching Go would
+  mean copying those bugs.
+- Where: `crates/superdb/src/bsup/` (the readers) and
+  `crates/super/src/typer.rs` (`bsup_fused_type`, which decodes the
+  super footers' fused types of a file, rejecting a name that isn't
+  UTF-8); Go's `bsup` package.
+
+## BSUP reader: a type name bound two ways in one stream
+
+- What: BSUP input that binds a type name to two different types in one
+  query's stream fails in Rust with `type "foo" redefined`, while Go
+  reads it and drops the second name.  With `super -c "values
+  cast({a:1},'foo')" -o f1.bsup` and `super -c "values cast('x','foo')"
+  -o f2.bsup`, Go prints
+
+      type foo={a:int64}
+      {a:1}::foo
+      "x"
+
+  and exits 0 for both `cat f1.bsup f2.bsup | super -s -` and `cat
+  f1.bsup | super -s - f2.bsup`.  Rust prints the first two lines and
+  then fails with `stdio:stdin: type "foo" redefined` for the first and
+  `f2.bsup: type "foo" redefined` for the second.  Typing the files
+  (`super -s f1.bsup f2.bsup`) fails alike in both, with Go's "f2.bsup:
+  super footer fused type: bad type value encoding".
+- Why: Go's output loses the second value's type name without saying
+  so.  Rust's context refuses to rebind a name, as Go's does when it
+  decodes the fused type.
+- Where: `crates/superdb/src/context.rs` (`Error::Redefined`); Go's
+  `bsup` reader and `super.Context`.
+
+## super: SIGINT and SIGTERM end super quietly
+
+- What: when SIGINT or SIGTERM cancels a running query (e.g., Ctrl-C on
+  `super -s -` reading a terminal), Go's super prints "context
+  canceled" and exits 1.  Rust's super cancels the query the same way
+  and exits 1, but prints nothing.  Both catch the signals even when
+  started with SIGINT ignored, and both leave an `-o` file as written so
+  far.
+- Why: a decision for the port (Steve): an interrupt the user asked for
+  isn't an error worth reporting.
+- Where: `crates/super/src/main.rs` (the error print) and
+  `crates/super/src/signals.rs`.  Checked by `sigint_cancels_the_query`
+  in `crates/super/tests/cli.rs`.

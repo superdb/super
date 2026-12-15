@@ -8,9 +8,23 @@
 
 use crate::ast;
 
-/// Go's `sfmt.ASTExpr`, which only the tests use: they check that it
-/// formats subqueries as Go does.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Go's `sfmt.AST`: a parsed query as query text (`super compile -C`).
+pub fn ast(seq: &ast::Seq) -> String {
+    if seq.is_empty() {
+        return String::new();
+    }
+    let mut c = Canon::new(false);
+    if let [ast::Op::Script(script)] = seq.as_slice() {
+        c.script(script);
+        c.flush();
+        return c.s;
+    }
+    c.query(seq);
+    c.flush();
+    c.s
+}
+
+/// Go's `sfmt.ASTExpr`.
 pub fn ast_expr(e: &ast::Expr) -> String {
     let mut c = Canon::new(false);
     c.expr(Some(e), "");
@@ -44,7 +58,7 @@ struct Canon {
     pending_space: bool,
 }
 
-fn quoted_name(name: &str) -> String {
+pub(crate) fn quoted_name(name: &str) -> String {
     if superdb::sup::is_identifier(name) {
         name.to_string()
     } else {
@@ -53,7 +67,7 @@ fn quoted_name(name: &str) -> String {
 }
 
 /// Go's `%q`.
-fn go_quote(s: &str) -> String {
+pub(crate) fn go_quote(s: &str) -> String {
     super::scope::quote(s)
 }
 
@@ -1110,6 +1124,95 @@ impl Canon {
         }
     }
 
+    /// Go's `canon.query`.
+    fn query(&mut self, seq: &ast::Seq) {
+        if let Some(ast::Op::ScopeOp(scope)) = seq.first() {
+            self.scope(scope, false);
+            return;
+        }
+        self.seq(seq);
+    }
+
+    /// Go's `canon.script`.
+    fn script(&mut self, s: &ast::Script) {
+        for d in &s.decls {
+            self.decl(d);
+            self.ret();
+        }
+        for (k, stmt) in s.stmts.iter().enumerate() {
+            if k > 0 {
+                self.write(";");
+                self.ret();
+                self.flush();
+            }
+            self.head = true;
+            self.first = true;
+            self.stmt(stmt);
+        }
+    }
+
+    /// Go's `canon.stmt`.
+    fn stmt(&mut self, stmt: &ast::Stmt) {
+        match stmt {
+            ast::Stmt::QueryStmt(stmt) => self.query(&stmt.body),
+            ast::Stmt::CreateTableStmt(stmt) => {
+                if stmt.typ.is_some() {
+                    self.write("create super table ");
+                } else {
+                    self.write("create table ");
+                }
+                if stmt.if_not_exists {
+                    self.write("if not exists ");
+                }
+                self.write(&superdb::sup::quoted_string(&stmt.name.text));
+                if !stmt.columns.is_empty() {
+                    self.write(" (");
+                    for (k, col) in stmt.columns.iter().enumerate() {
+                        if k > 0 {
+                            self.write(", ");
+                        }
+                        self.write(&format!("{} ", quoted_name(&col.name.name)));
+                        self.typ(&col.typ);
+                        if col.not_null {
+                            self.write(" not null");
+                        }
+                    }
+                    self.write(")");
+                } else if let Some(t) = &stmt.typ {
+                    self.write(" ");
+                    self.typ(t);
+                }
+                if let Some(o) = &stmt.order_by {
+                    self.write(" order by");
+                    self.sort_exprs(&o.exprs);
+                }
+            }
+            ast::Stmt::DropTableStmt(stmt) => {
+                self.write("drop table ");
+                if stmt.if_exists {
+                    self.write("if exists ");
+                }
+                self.write(&superdb::sup::quoted_string(&stmt.name.text));
+            }
+            ast::Stmt::InsertStmt(stmt) => {
+                self.write(&format!(
+                    "insert into {}",
+                    superdb::sup::quoted_string(&stmt.table.text)
+                ));
+                if !stmt.columns.is_empty() {
+                    self.write(" (");
+                    self.ids(&stmt.columns);
+                    self.write(")");
+                }
+                self.ret();
+                self.flush();
+                self.head = true;
+                self.first = true;
+                self.query(&stmt.body);
+            }
+        }
+    }
+
     fn sort_exprs(&mut self, sort_exprs: &[ast::SortExpr]) {
         for (i, s) in sort_exprs.iter().enumerate() {
             if i > 0 {
@@ -1333,7 +1436,7 @@ fn is_this(e: &ast::Expr) -> bool {
     matches!(e, ast::Expr::IDExpr(id) if id.id.name == "this")
 }
 
-fn needs_parens(parent: &str, op: &str) -> bool {
+pub(crate) fn needs_parens(parent: &str, op: &str) -> bool {
     precedence(parent) - precedence(op) < 0
 }
 

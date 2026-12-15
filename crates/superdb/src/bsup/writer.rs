@@ -240,6 +240,11 @@ impl<W: Write> Writer<W> {
         self.write_frame(CONTROL_MAGIC, fused, &typedefs.bytes(), &values)
     }
 
+    /// Returns the number of values in the current frame.
+    pub fn frame_len(&self) -> usize {
+        self.count
+    }
+
     /// Ends the current frame, writing it if it has any values.
     pub fn end_frame(&mut self) -> Result<()> {
         if !self.columns.tags.is_empty() {

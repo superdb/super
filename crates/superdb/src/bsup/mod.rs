@@ -36,6 +36,8 @@ pub const VERSION_MINOR: u16 = 33;
 
 pub(crate) const MAX_FRAME_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_META_SIZE: u64 = 100 * 1024 * 1024;
+/// The largest super frame (the frames a super footer covers) Go reads.
+pub(crate) const MAX_SUPER_FRAME_SIZE: u64 = 256 * MAX_FRAME_SIZE;
 
 pub(crate) fn version_bytes() -> [u8; 2] {
     ((u16::from(VERSION_MAJOR) << 10) | VERSION_MINOR).to_le_bytes()

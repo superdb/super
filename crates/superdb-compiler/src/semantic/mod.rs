@@ -22,7 +22,7 @@ mod resolver;
 mod schema;
 mod scope;
 pub mod sem;
-mod sfmt;
+pub(crate) mod sfmt;
 mod sql;
 mod typeconv;
 
@@ -163,6 +163,11 @@ impl Reporter {
 
     pub fn error(&mut self, n: Node, msg: &str) {
         self.files.add_error(msg, n.pos(), n.end());
+    }
+
+    /// Go's `AddError`: an error at a position (-1 for none).
+    pub fn add_error_at(&mut self, msg: &str, pos: i64, end: i64) {
+        self.files.add_error(msg, pos, end);
     }
 
     /// Reports whether an error was reported within node `n`.

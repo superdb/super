@@ -13,6 +13,7 @@ stacker = "0.1.25"
 superdb = { path = "../superdb" }
 superdb-dag = { path = "../superdb-dag" }
 superdb-regexp = { path = "../superdb-regexp" }
+superdb-sio = { path = "../superdb-sio" }
 
 [dev-dependencies]
 libc = "0.2"

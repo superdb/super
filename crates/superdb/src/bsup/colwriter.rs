@@ -625,12 +625,17 @@ impl Encoder<'_> {
         self.loc.extend_from_slice(body);
     }
 
-    /// Appends a plain vector of integers.  (The codecs of signed and
-    /// unsigned integers differ only in what this encoder doesn't use.)
-    fn ints(&mut self, vals: &[u64]) {
+    /// Appends a plain vector of integers, signed (as their bits) or
+    /// unsigned, which Go compresses with different codecs.
+    fn ints(&mut self, vals: &[u64], signed: bool) {
         self.loc.push(KIND_PLAIN);
         self.count(vals.len());
-        self.segment(&intcomp::compress_uint64s(vals), false);
+        let seg = if signed {
+            intcomp::compress_int64s(vals)
+        } else {
+            intcomp::compress_uint64s(vals)
+        };
+        self.segment(&seg, false);
     }
 
     /// Appends a plain vector of floats.
@@ -665,7 +670,7 @@ impl Encoder<'_> {
         crate::stack::grow(|| {
             match col {
                 Column::Ints { signed, vals } => match plan(vals.len(), |i| vals[i]) {
-                    Plan::Plain => self.ints(&vals),
+                    Plan::Plain => self.ints(&vals, signed),
                     Plan::Const => {
                         let mut body = Vec::new();
                         if signed {
@@ -678,7 +683,7 @@ impl Encoder<'_> {
                     Plan::Dict(firsts, counts, index) => {
                         self.loc.push(KIND_DICT);
                         let distinct: Vec<u64> = firsts.iter().map(|&i| vals[i]).collect();
-                        self.ints(&distinct);
+                        self.ints(&distinct, signed);
                         self.dict(&counts, &index);
                     }
                 },

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use super::column::{decode_column_frame, lookup};
 use super::{
     check_version, le32, le64, COLUMN_HEADER_SIZE, COLUMN_MAGIC, CONTROL_MAGIC, MAX_FRAME_SIZE,
-    MAX_META_SIZE, ROW_HEADER_SIZE, ROW_MAGIC, SUPER_FOOTER_SIZE, SUPER_MAGIC,
+    MAX_META_SIZE, MAX_SUPER_FRAME_SIZE, ROW_HEADER_SIZE, ROW_MAGIC, SUPER_FOOTER_SIZE,
+    SUPER_MAGIC,
 };
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -188,7 +189,7 @@ impl<R: Read> Reader<R> {
                     MAX_META_SIZE,
                 )?;
                 check_size("locators section", locators_size, MAX_META_SIZE)?;
-                check_size("type values section", type_values_size, MAX_META_SIZE)?;
+                check_size("typedefs section", type_values_size, MAX_META_SIZE)?;
                 let meta = vector_typedefs_size + locators_size + type_values_size;
                 let body_size = frame_size
                     .checked_sub(COLUMN_HEADER_SIZE as u64)
@@ -215,7 +216,11 @@ impl<R: Read> Reader<R> {
                 let footer_size = le64(&h[6..]);
                 let fused_size = le64(&h[14..]);
                 let zone_map_size = le64(&h[22..]);
+                // Go's SuperFooter.check, in its order.
                 check_size("super footer", footer_size, MAX_META_SIZE)?;
+                check_size("footer fused types", fused_size, MAX_META_SIZE)?;
+                check_size("footer zone maps", zone_map_size, MAX_META_SIZE)?;
+                check_size("super frame", le64(&h[30..]), MAX_SUPER_FRAME_SIZE)?;
                 let rest = footer_size
                     .checked_sub(SUPER_FOOTER_SIZE as u64)
                     .filter(|&n| n >= fused_size.saturating_add(zone_map_size).saturating_add(8))
@@ -290,9 +295,11 @@ fn short(err: io::Error) -> Error {
 }
 
 fn check_size(what: &str, size: u64, max: u64) -> Result<()> {
+    // Go's checkSize, but with the size as read: Go converts it to int
+    // first, so it prints a size of 2^63 or more as negative.
     if size > max {
-        return Err(Error::malformed(format!(
-            "{what} size {size} exceeds maximum {max}"
+        return Err(Error::msg(format!(
+            "out-of-range value: {what}: found {size}, max {max}"
         )));
     }
     Ok(())

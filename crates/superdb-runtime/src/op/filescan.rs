@@ -103,10 +103,11 @@ impl FileScan {
         }
     }
 
-    /// Go's `openNextPath`.  (Go's `IgnoreOpenErrors` isn't ported: no
-    /// caller sets it yet.)
+    /// Go's `openNextPath`.  With the environment's
+    /// `ignore_open_errors` (`super -e=false`), a path that can't be
+    /// opened is reported on standard error and skipped.
     fn open_next_path(&mut self) -> Result<bool> {
-        if self.next_path < self.paths.len() {
+        while self.next_path < self.paths.len() {
             let path = &self.paths[self.next_path];
             let format = self
                 .formats
@@ -114,8 +115,14 @@ impl FileScan {
                 .map(String::as_str)
                 .unwrap_or("auto");
             self.next_path += 1;
-            self.current = Some(self.env.open(&self.rctx, path, format, &self.delim)?);
-            return Ok(true);
+            match self.env.open(&self.rctx, path, format, &self.delim) {
+                Ok(p) => {
+                    self.current = Some(p);
+                    return Ok(true);
+                }
+                Err(err) if self.env.ignore_open_errors => eprintln!("{err}"),
+                Err(err) => return Err(err),
+            }
         }
         Ok(false)
     }

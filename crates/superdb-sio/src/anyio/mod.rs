@@ -23,5 +23,5 @@ mod writer;
 pub use gzip::gunzip;
 pub use input::Input;
 pub use path::{format_from_extension, read_format_from_path};
-pub use reader::{BoxReader, ReaderOpts, new_reader};
+pub use reader::{BoxReader, ReaderOpts, new_reader, new_reader_with_format};
 pub use writer::{BoxWriter, WriterOpts, new_writer};
