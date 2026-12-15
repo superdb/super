@@ -314,6 +314,7 @@ impl Builder {
                     parent,
                     o.paths.clone(),
                     o.formats.clone(),
+                    o.delim.clone(),
                 ))
             }
             Op::FilterOp(o) => {

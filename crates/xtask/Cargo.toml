@@ -20,5 +20,6 @@ similar = "2"
 superdb = { path = "../superdb" }
 superdb-dag = { path = "../superdb-dag" }
 superdb-runtime = { path = "../superdb-runtime" }
+superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
 tempfile = "3"

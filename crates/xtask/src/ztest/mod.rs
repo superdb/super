@@ -28,6 +28,7 @@
 //!   never runs one: its in-process run skips script tests and its script
 //!   run skips SPQ tests.
 
+pub mod flags;
 pub mod rust;
 pub mod shell;
 mod yaml;
