@@ -25,8 +25,8 @@ func IsRemote(u string) bool {
 
 func LookupTableByName(ctx context.Context, db runtime.Database, name string) (*tables.Config, error) {
 	b := newBuffer(tables.Config{})
-	query := fmt.Sprintf("from :tables | name == '%s'", name)
-	q, err := db.Query(ctx, super.NewContext(), srcfiles.Plain(query))
+	query := "from :tables | name == args[0]"
+	q, err := db.QueryWithArgs(ctx, super.NewContext(), srcfiles.Plain(query), []string{name})
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func LookupTableByName(ctx context.Context, db runtime.Database, name string) (*
 	}
 	switch len(b.results) {
 	case 0:
-		return nil, fmt.Errorf("%q: table not found", name)
+		return nil, fmt.Errorf("%q: %w", name, tables.ErrNotFound)
 	case 1:
 		table, ok := b.results[0].(*tables.Config)
 		if !ok {
@@ -65,6 +65,66 @@ func GetTables(ctx context.Context, db runtime.Database) ([]*tables.Config, erro
 		pls = append(pls, r.(*tables.Config))
 	}
 	return pls, nil
+}
+
+// GetFolder returns the tables in folder and in any folder beneath it,
+// sorted by name.  A trailing "/" on folder is optional.
+func GetFolder(ctx context.Context, db runtime.Database, folder string) ([]*tables.Config, error) {
+	configs, err := GetTables(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return tables.InFolder(configs, folder), nil
+}
+
+// LookupTableOrFolder resolves name, which is a table ID, table name, or
+// folder name, to a table ID or to the tables in the folder, sorted by name.
+// A name ending in "/" is a folder unless no tables are in it and a table
+// whose name predates tables.ValidateName has the name.
+func LookupTableOrFolder(ctx context.Context, db runtime.Database, name string) (uuid.UUID, []*tables.Config, error) {
+	configs, err := GetTables(ctx, db)
+	if err != nil {
+		return uuid.Nil(), nil, err
+	}
+	return lookupTableOrFolder(configs, name)
+}
+
+func lookupTableOrFolder(configs []*tables.Config, name string) (uuid.UUID, []*tables.Config, error) {
+	folder, isFolder := strings.CutSuffix(name, "/")
+	if !isFolder {
+		if c := findTable(configs, name); c != nil {
+			return c.ID, nil, nil
+		}
+	}
+	if inFolder := tables.InFolder(configs, folder); len(inFolder) > 0 {
+		return uuid.Nil(), inFolder, nil
+	}
+	if !isFolder {
+		return uuid.Nil(), nil, fmt.Errorf("%s: %w", name, tables.ErrNotFound)
+	}
+	if c := findTable(configs, name); c != nil {
+		return c.ID, nil, nil
+	}
+	if findTable(configs, folder) != nil {
+		return uuid.Nil(), nil, fmt.Errorf("%s: folder not found (%s is a table)", name, folder)
+	}
+	return uuid.Nil(), nil, fmt.Errorf("%s: folder not found", name)
+}
+
+// findTable looks up name as a table ID and then as a table name like
+// runtime.Database.TableID.
+func findTable(configs []*tables.Config, name string) *tables.Config {
+	var byName *tables.Config
+	id, idErr := dbid.ParseID(name)
+	for _, c := range configs {
+		if idErr == nil && c.ID == id {
+			return c
+		}
+		if c.Name == name {
+			byName = c
+		}
+	}
+	return byName
 }
 
 func LookupTableByID(ctx context.Context, db runtime.Database, id uuid.UUID) (*tables.Config, error) {

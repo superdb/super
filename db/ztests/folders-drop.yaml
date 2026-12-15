@@ -1,0 +1,44 @@
+# super db drop -r and super db drop with a trailing "/" delete every table in
+# a folder after one confirmation.  Dropping a folder without either is an
+# error.
+script: |
+  super db init -q test
+  super db attach -q test
+  for t in a/x a/y/z a2 b/x b/y c/x; do
+    super db create -q $t
+  done
+  ! super db drop -f a
+  ! super db drop -f -r a2
+  ! super db drop -f -r nosuch
+  ! super db drop -f nosuch/
+  echo === drop -r
+  super db drop -f -r a
+  echo === drop folder/
+  echo n | super db drop b/ || true
+  echo y | super db drop b/
+  echo === drop -q
+  super db drop -f -q -r c/
+  echo ===
+  super db ls -f bsup | super -s -c 'values name | sort' -
+
+outputs:
+  - name: stdout
+    data: |
+      === drop -r
+      table deleted: a/x
+      table deleted: a/y/z
+      === drop folder/
+      Are you sure you want to delete 2 tables in folder "b/"? There is no going back... [y|n]
+      Are you sure you want to delete 2 tables in folder "b/"? There is no going back... [y|n]
+      table deleted: b/x
+      table deleted: b/y
+      === drop -q
+      ===
+      "a2"
+  - name: stderr
+    data: |
+      a: not a table but a folder of 2 tables (use "super db drop -r a" to delete the folder)
+      a2/: folder not found (a2 is a table)
+      nosuch/: folder not found
+      nosuch/: folder not found
+      operation canceled
