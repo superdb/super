@@ -1,0 +1,10 @@
+[package]
+name = "superdb-client"
+version = "0.1.0"
+edition = "2024"
+description = "SuperDB's HTTP API types and client (port of Go's api, api/client, api/queryio and sio/dbio)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]

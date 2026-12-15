@@ -102,7 +102,7 @@ fn open_stream(path: &str) -> Result<(Box<dyn Write + Send>, bool), String> {
 /// Opens an output by its URI (see `superdb_runtime::uri`).
 fn open_uri(uri: &Uri) -> Result<(Box<dyn Write + Send>, bool), String> {
     let path = match uri {
-        Uri::Remote(scheme) => return Err(crate::unsupported(&format!("{scheme} output"))),
+        Uri::Remote(r) => return Err(crate::unsupported(&format!("{} output", r.scheme))),
         Uri::Stdio { path, .. } => return open_stdio(Uri::stdio_output(path)?),
         Uri::File(p) => p,
     };

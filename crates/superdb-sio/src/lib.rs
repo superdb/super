@@ -22,6 +22,7 @@ use std::fmt;
 pub mod anyio;
 pub mod csvio;
 mod flatten;
+pub mod goerr;
 pub mod jsonio;
 pub mod lineio;
 pub mod sonic;

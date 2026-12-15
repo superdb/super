@@ -1,0 +1,24 @@
+[package]
+name = "superdb-db"
+version = "0.1.0"
+edition = "2024"
+description = "SuperDB's database: storage engines, journals, commits and tables (port of Go's db, dbid and pkg/storage)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Go's errno names, for the file engine's errors.
+libc = "0.2"
+superdb = { path = "../superdb" }
+# Query source text (srcfiles) and sort keys, for the Database trait.
+superdb-compiler = { path = "../superdb-compiler" }
+# UUIDs, as the DAG holds table and commit IDs.
+superdb-dag = { path = "../superdb-dag" }
+# The query context and the Puller protocol, for the Database trait.
+superdb-runtime = { path = "../superdb-runtime" }
+# URIs (Go's storage.URI) and Go's wording of OS errors.
+superdb-sio = { path = "../superdb-sio" }
+
+[dev-dependencies]
+tempfile = "3"

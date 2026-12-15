@@ -3014,6 +3014,99 @@ differences.
   `crates/super/src/signals.rs`.  Checked by `sigint_cancels_the_query`
   in `crates/super/tests/cli.rs`.
 
+## storage: writes are all or nothing (crash-unsafe journal HEAD, Go bug fixed in Rust)
+
+- What: Go's file engine writes `Put` straight into the target file,
+  truncating it first, so a write that fails or is interrupted leaves a
+  partial file in place of the old one.  The journal rewrites its `HEAD`
+  and `TAIL` files this way on every commit, so a crash (or a kill)
+  between the truncate and the write leaves an empty `HEAD`, and the
+  lake can't be read again: after about 3 s of retries Go fails with
+  "<lake>/tables: no such journal".  Repro, simulating the crash's result:
+
+      super db init -q $T/lake
+      super db -attach $T/lake create -q t1
+      : > $T/lake/tables/HEAD
+      super db -attach $T/lake ls
+
+  The Rust engine's `put` returns a `Writer` that publishes the object
+  only on `close`: the file engine writes `.tmp-<name><random>` in the
+  same directory and renames it over the target (as Go's `pkg/fs`
+  `Replacer` does for config files), and dropping the writer unclosed
+  removes the temporary file and leaves the old object.  Readers see the
+  old content or the new, never a mix.
+
+  Where a rename can't stand in for Go's write, the file engine writes
+  in place as Go does: a target that exists and isn't a regular file (a
+  symbolic link, which is written through rather than replaced, or a
+  device such as /dev/null, or a FIFO), a file with several hard links,
+  whose shared content Go writes, and a writable file in a
+  directory where the temporary file can't be made (a read-only
+  directory, where Go's write succeeds).  A read-only target fails as
+  Go's does ("open <path>: permission denied") rather than being
+  replaced.  A replaced file keeps the old one's permission bits, owner
+  and group, as Go's truncate keeps them (so a 0640 or 0664 file stays
+  so).  The new file is truncated and written as Go's is, so the kernel
+  clears setuid and setgid on it just as on Go's file, by its own
+  system's rules (macOS on any write; Linux on truncate, and on a write
+  when group-execute is set).
+  Where the new file can't be given the old one's owner or group
+  (another user's file, which only root could give it) or the rename is
+  refused with EPERM or EACCES (another user's file in a sticky
+  directory), the write is in place, as Go's.  A replacement doesn't
+  keep extended attributes or ACLs.
+- Why: P4's writers must finish or roll back cleanly on SIGINT and
+  SIGTERM (P4-PLAN.md, section 6), and an all-or-nothing writer is how a
+  write rolls back.  It is also what S3 does (an object appears when its
+  upload completes), so engines agree.  Go reads the Rust engine's files
+  as its own (`crates/superdb-db/tests/go_storage.rs`).
+- Not changed: `put_if_not_exists` writes the target with `O_EXCL` as
+  Go's does, so a crash mid-write can still leave a partial journal
+  entry.  Writing a temporary file and linking it into place would close
+  that too, at the cost of needing hard links (or `renameat2` /
+  `renamex_np`) from the file system.
+- Where: `crates/superdb-db/src/storage/{mod,file,replace}.rs`; Go's
+  `pkg/storage/file.go` and `db/journal/queue.go` (`writeID`).
+
+## storage: smaller differences in the engines
+
+- What:
+  - The engines take no `context.Context`; a caller cancels between
+    calls and abandons a write by dropping its writer.
+  - The file engine doesn't cache the directories it has made (Go's
+    `existsMu` map), so a directory removed meanwhile is made again.
+  - The standard I/O engine's writer flushes on close; Go returns
+    `os.Stdout` itself, whose `Close` closes descriptor 1.
+  - Go's read-only HTTP engine and `InternalEngine` aren't ported (the
+    db doesn't use them); the router gives the HTTP and S3 schemes an
+    engine that fails as "not yet supported" until P4-11 (S3).
+  - The mock engine is an in-memory engine that records calls and fails
+    chosen ones, not a gomock expectation mock (Go's only use of its mock
+    is a skipped test).
+- Where: `crates/superdb-db/src/storage/`.
+
+## db: branches listed in a varying order (Go bug)
+
+- What: Go lists a table's branches (`super db ls t1`) and decorates a
+  commit with its branches (`super db log`, e.g., `(HEAD -> main, dev,
+  x, y)`) in Go map order, which changes from run to run on the same
+  lake:
+
+      super db init -q $T/lake
+      super db -attach $T/lake create -q t1
+      echo '{a:1}' | super db -attach $T/lake load -q -use t1 -
+      for b in dev x y; do super db -attach $T/lake branch -q -use t1 $b; done
+      super db -attach $T/lake log -use t1 | head -1
+
+  Six runs printed four different orders.
+- Why: the order comes from iterating a Go map in the journal store.
+  Not yet ported: the Rust journal store (P4-1) and CLI (P4-7) should
+  give a fixed order (e.g., by name), and ztests that depend on Go's
+  order will need it.
+- Where: Go's `db/journal/store.go` (`All`), `cmd/super/db/ls` and
+  `db/log` formatting.  `crates/superdb-db/tests/go_storage.rs` sorts
+  Go's output before comparing.
+
 ## UDFs: recursion through a subquery has no depth limit (Go bug, fixed in Rust)
 
 - What: Go limits a user-defined function to 10,000 open calls

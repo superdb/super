@@ -16,9 +16,23 @@
 //! `file:rel` and `stdio:stderr` are opaque URIs whose path is empty:
 //! Go's file engine then opens "" ("file does not exist"), and its stdio
 //! engine reads standard input or writes standard output.
+//!
+//! A remote URI (`http`, `https` or `s3`) keeps what the storage engines
+//! need: its authority (an S3 bucket) and its path (an S3 key), and it
+//! prints and joins as Go's `url.URL` does (see [`Remote`]).
+//!
+//! Go's Windows forms of `ParseURI` and `URI.Filepath` (drive letters and
+//! UNC paths) are in [`windows`], as functions of plain strings, so their
+//! tests run on every platform.  [`Uri::parse`] doesn't call them yet:
+//! the workspace builds only on Unix, and whether Windows paths stay in
+//! scope is an open P4 decision (port/P4-PLAN.md, section 6).
 
 use std::ffi::OsString;
+use std::fmt;
 use std::path::PathBuf;
+
+use crate::util::go_quote;
+pub use url::Url;
 
 /// A path, resolved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,9 +44,44 @@ pub enum Uri {
     /// opaque URI like `stdio:stdin`, and by the URI as written, for
     /// errors (see [`Uri::stdio_input`] and [`Uri::stdio_output`]).
     Stdio { path: String, uri: String },
-    /// A remote object, by its scheme ("http", "https" or "s3"), which
-    /// the Rust port doesn't read or write yet.
-    Remote(&'static str),
+    /// A remote object: an HTTP or HTTPS URL or an S3 object.
+    Remote(Remote),
+}
+
+/// A remote URI: a URL parsed as Go's `url.Parse` parses it (see
+/// [`Url`]), which prints and joins as Go's does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remote {
+    /// "http", "https" or "s3".
+    pub scheme: &'static str,
+    // Boxed to keep `Uri` small; a Url is several times its other variants.
+    url: Box<Url>,
+}
+
+impl Remote {
+    /// The host and port (Go's `URL.Host`), decoded, e.g., the bucket of
+    /// `s3://bucket/key`.  Bytes that don't decode to UTF-8 are replaced.
+    pub fn host(&self) -> String {
+        String::from_utf8_lossy(self.url.host()).into_owned()
+    }
+
+    /// The decoded path (Go's `URL.Path`), e.g., `/key` for
+    /// `s3://bucket/key`.  Bytes that don't decode to UTF-8 are replaced.
+    pub fn path(&self) -> String {
+        String::from_utf8_lossy(self.url.path()).into_owned()
+    }
+
+    /// The path, escaped as Go's `URL.EscapedPath` escapes it.
+    pub fn escaped_path(&self) -> String {
+        self.url.escaped_path()
+    }
+}
+
+impl fmt::Display for Remote {
+    /// Go's `URL.String`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.url.fmt(f)
+    }
 }
 
 /// The schemes Go knows (its `knownScheme`).
@@ -61,18 +110,23 @@ impl Uri {
         let Some(scheme) = scheme(path) else {
             return Ok(Uri::File(go_abs(path).into()));
         };
-        let url_path = url_path(&path[scheme.len() + 1..])
-            .map_err(|e| format!("parse {}: {e}", go_quote(path)))?;
+        let url = Url::parse(path)?;
         Ok(match scheme {
-            "file" => Uri::File(bytes_path(url_path)),
-            "stdio" => Uri::Stdio {
-                path: String::from_utf8_lossy(&url_path).into_owned(),
-                uri: path.to_string(),
-            },
-            "http" => Uri::Remote("http"),
-            "https" => Uri::Remote("https"),
-            _ => Uri::Remote("s3"),
+            "file" => Uri::File(bytes_path(url.path().to_vec())),
+            "stdio" => Uri::stdio(&url),
+            _ => Uri::Remote(Remote {
+                scheme,
+                url: Box::new(url),
+            }),
         })
+    }
+
+    /// The `Uri::Stdio` of a `stdio:` URL.
+    fn stdio(url: &Url) -> Uri {
+        Uri::Stdio {
+            path: String::from_utf8_lossy(url.path()).into_owned(),
+            uri: url.to_string(),
+        }
     }
 
     /// The URI of `name` in the directory this URI names (Go's
@@ -83,11 +137,28 @@ impl Uri {
                 let p = p.to_string_lossy();
                 Uri::File(clean(&join2(&p, name)).into())
             }
-            Uri::Stdio { path, uri } => Uri::Stdio {
-                path: clean(&join2(path, name)),
-                uri: uri.clone(),
+            // `uri` is Go's string of a parsed URL, which parses back.
+            Uri::Stdio { path, uri } => match Url::parse(uri) {
+                Ok(url) => Uri::stdio(&url.join(name)),
+                Err(_) => Uri::Stdio {
+                    path: clean(&join2(path, name)),
+                    uri: uri.clone(),
+                },
             },
-            Uri::Remote(s) => Uri::Remote(s),
+            Uri::Remote(r) => Uri::Remote(Remote {
+                scheme: r.scheme,
+                url: Box::new(r.url.join(name)),
+            }),
+        }
+    }
+
+    /// The scheme Go's storage router picks an engine by: "file" for a
+    /// bare path or a `file:` URI, else the URI's scheme.
+    pub fn scheme(&self) -> &'static str {
+        match self {
+            Uri::File(_) => "file",
+            Uri::Stdio { .. } => "stdio",
+            Uri::Remote(r) => r.scheme,
         }
     }
 
@@ -96,7 +167,7 @@ impl Uri {
     pub fn stdio_input(path: &str, uri: &str) -> Result<(), String> {
         match path {
             "" | "stdin" => Ok(()),
-            _ => Err(format!("cannot read from {}", go_quote(uri))),
+            _ => Err(format!("cannot read from {}", go_quote(uri.as_bytes()))),
         }
     }
 
@@ -111,28 +182,35 @@ impl Uri {
     }
 }
 
+impl fmt::Display for Uri {
+    /// Go's `URI.String`: the file path of a local file, and the URL form
+    /// of a standard I/O or remote URI.  (Go
+    /// prints a `file:` URI with a host, which names no local path, in URL
+    /// form; here such a URI is the local file its path names.)
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Uri::File(p) => write!(f, "{}", p.display()),
+            Uri::Stdio { uri, .. } => f.write_str(uri),
+            Uri::Remote(r) => write!(f, "{r}"),
+        }
+    }
+}
+
 /// Go's `URI.String` for `path`, as `anyio.ReadFormatFromPath` and
 /// `isSeekable` compare it: the file path for a bare path or a local
-/// `file:` URI (one with a path and no host), and otherwise the URI as
-/// written.
+/// `file:` URI (one with a path and no host), and otherwise the URL as Go
+/// prints it (or as written, if it doesn't parse).
 pub fn go_string(path: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
-    match scheme(path) {
-        None => go_abs(path),
-        Some("file") => {
-            let rest = &path[5..];
-            let local = match rest.strip_prefix("//") {
-                Some(after) => after.starts_with('/'),
-                None => rest.starts_with('/'),
-            };
-            match url_path(rest) {
-                Ok(p) if local && !p.is_empty() => String::from_utf8_lossy(&p).into_owned(),
-                _ => path.to_string(),
-            }
-        }
-        Some(_) => path.to_string(),
+    if scheme(path).is_none() {
+        return go_abs(path);
+    }
+    match Url::parse(path) {
+        Ok(u) if u.is_local_file() => String::from_utf8_lossy(u.path()).into_owned(),
+        Ok(u) => u.to_string(),
+        Err(_) => path.to_string(),
     }
 }
 
@@ -149,12 +227,6 @@ fn bytes_path(b: Vec<u8>) -> PathBuf {
     }
 }
 
-/// Go's `%q` for the strings these errors quote, which are ASCII but for
-/// rare exceptions (escaped as Rust's `{:?}` does, close to Go's).
-fn go_quote(s: &str) -> String {
-    format!("{s:?}")
-}
-
 /// Joins two paths with a slash (Go's `path.Join` before cleaning), where
 /// an empty first path adds nothing.
 fn join2(dir: &str, name: &str) -> String {
@@ -163,54 +235,6 @@ fn join2(dir: &str, name: &str) -> String {
     } else {
         format!("{dir}/{name}")
     }
-}
-
-/// The path of the part of a URL after its scheme, as `url.Parse` gives
-/// it: after the authority of `//host/path`, the rest of `/path`, or
-/// empty for an opaque part (which `url.Parse` doesn't decode); without
-/// a query or fragment; and percent-decoded.
-pub(crate) fn url_path(rest: &str) -> Result<Vec<u8>, String> {
-    let rest = rest.split(['?', '#']).next().unwrap_or("");
-    let p = if let Some(after) = rest.strip_prefix("//") {
-        match after.find('/') {
-            Some(i) => &after[i..],
-            None => "",
-        }
-    } else if rest.starts_with('/') {
-        rest
-    } else {
-        ""
-    };
-    percent_decode(p)
-}
-
-/// Decodes `%XX` escapes, failing as Go's `url.PathUnescape` does on a
-/// malformed one.
-fn percent_decode(s: &str) -> Result<Vec<u8>, String> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let hex = |k: usize| b.get(k).and_then(|&c| (c as char).to_digit(16));
-            match (hex(i + 1), hex(i + 2)) {
-                (Some(h), Some(l)) => {
-                    out.push((h * 16 + l) as u8);
-                    i += 3;
-                    continue;
-                }
-                _ => {
-                    // Go quotes the escape and at most two bytes after it.
-                    let end = (i + 3).min(b.len());
-                    let esc = String::from_utf8_lossy(&b[i..end]);
-                    return Err(format!("invalid URL escape {}", go_quote(&esc)));
-                }
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    Ok(out)
 }
 
 /// Go's `os.Getwd`: `$PWD` if it's absolute and names the working
@@ -297,8 +321,11 @@ mod tests {
         assert_eq!(p("S3://b/x"), file(&go_abs("S3:/b/x")));
         assert_eq!(p("-"), file(&go_abs("-")));
         assert_eq!(p(""), file(""));
-        assert_eq!(p("s3:b"), Uri::Remote("s3"));
-        assert_eq!(p("http:x"), Uri::Remote("http"));
+        assert_eq!(p("s3:b").scheme(), "s3");
+        assert_eq!(p("http:x").scheme(), "http");
+        assert_eq!(p("https://h/x").scheme(), "https");
+        assert_eq!(p("/a").scheme(), "file");
+        assert_eq!(p("stdio:stdin").scheme(), "stdio");
         assert_eq!(p("stdio:stderr"), stdio("", "stdio:stderr"));
         assert_eq!(p("stdio:/x"), stdio("/x", "stdio:/x"));
         assert_eq!(p("file:rel.sup"), file(""));
@@ -345,6 +372,192 @@ mod tests {
         );
     }
 
+    /// Go's `ParseURI`, `String`, `JoinPath("x.bsup").String()`, `Path`
+    /// and `Host` for remote URIs, from a Go program run on these inputs.
+    #[test]
+    fn remote_as_go() {
+        for (uri, string, joined, path, host) in [
+            (
+                "s3://bucket/dir",
+                "s3://bucket/dir",
+                "s3://bucket/dir/x.bsup",
+                "/dir",
+                "bucket",
+            ),
+            (
+                "s3://bucket",
+                "s3://bucket",
+                "s3://bucket/x.bsup",
+                "",
+                "bucket",
+            ),
+            ("s3:bucket", "s3:bucket", "s3:bucket", "", ""),
+            ("s3:/a/b", "s3:/a/b", "s3:/a/b/x.bsup", "/a/b", ""),
+            (
+                "s3://b/a b/c",
+                "s3://b/a%20b/c",
+                "s3://b/a%20b/c/x.bsup",
+                "/a b/c",
+                "b",
+            ),
+            (
+                "s3://b/a%20b",
+                "s3://b/a%20b",
+                "s3://b/a%20b/x.bsup",
+                "/a b",
+                "b",
+            ),
+            (
+                "s3://b/a%2Fb",
+                "s3://b/a%2Fb",
+                "s3://b/a%2Fb/x.bsup",
+                "/a/b",
+                "b",
+            ),
+            ("s3://b/a!b", "s3://b/a!b", "s3://b/a!b/x.bsup", "/a!b", "b"),
+            ("s3://b/(x)", "s3://b/(x)", "s3://b/(x)/x.bsup", "/(x)", "b"),
+            (
+                "https://h:80/p?q=1#f",
+                "https://h:80/p?q=1#f",
+                "https://h:80/p/x.bsup?q=1#f",
+                "/p",
+                "h:80",
+            ),
+            (
+                "http://h/p/?x",
+                "http://h/p/?x",
+                "http://h/p/x.bsup?x",
+                "/p/",
+                "h",
+            ),
+            (
+                "s3://b/dir/",
+                "s3://b/dir/",
+                "s3://b/dir/x.bsup",
+                "/dir/",
+                "b",
+            ),
+            ("s3://b/a?", "s3://b/a?", "s3://b/a/x.bsup?", "/a", "b"),
+        ] {
+            let u = Uri::parse(uri).unwrap();
+            let Uri::Remote(r) = &u else {
+                panic!("{uri}: not remote")
+            };
+            assert_eq!(u.to_string(), string, "{uri}");
+            assert_eq!(u.join("x.bsup").to_string(), joined, "{uri}");
+            assert_eq!(r.path(), path, "{uri}");
+            assert_eq!(r.host(), host, "{uri}");
+            // Go's String parses back to an equal URI.
+            assert_eq!(Uri::parse(string).unwrap().to_string(), string, "{uri}");
+        }
+        assert_eq!(
+            Uri::parse("s3://b/x%zz"),
+            Err(r#"parse "s3://b/x%zz": invalid URL escape "%zz""#.into())
+        );
+    }
+
+    /// Go's `url.Parse` errors and `URL.String` escaping, from Go 1.27 run
+    /// on these inputs: (input, String or error, JoinPath("x.bsup")).
+    #[test]
+    fn url_parse_as_go() {
+        for (uri, want, joined) in [
+            ("s3://b/x#a b", "s3://b/x#a%20b", "s3://b/x/x.bsup#a%20b"),
+            (
+                "http://h/x?q#f#g",
+                "http://h/x?q#f%23g",
+                "http://h/x/x.bsup?q#f%23g",
+            ),
+            (
+                "http://u@h@i/x",
+                "http://u%40h@i/x",
+                "http://u%40h@i/x/x.bsup",
+            ),
+            ("s3:/%2f ", "s3:%2F/%20", "s3:/%20/x.bsup"),
+            ("s3://b/x%00", "s3://b/x%00", "s3://b/x%00/x.bsup"),
+            ("stdio:/x", "stdio:/x", "stdio:/x/x.bsup"),
+        ] {
+            let u = Uri::parse(uri).unwrap();
+            assert_eq!(u.to_string(), want, "{uri}");
+            assert_eq!(u.join("x.bsup").to_string(), joined, "{uri}");
+        }
+        for (uri, err) in [
+            ("s3://b/x#%zz", r#"invalid URL escape "%zz""#),
+            ("s3://b c/x", r#"invalid character " " in host name"#),
+            ("s3://b%zz/x", r#"invalid URL escape "%zz""#),
+            ("http://h:abc/x", r#"invalid port ":abc" after host"#),
+            ("http://[::1/x", "missing ']' in host"),
+            ("http://user:pa ss@h/x", "net/url: invalid userinfo"),
+            (
+                "http://h/x\ttab",
+                "net/url: invalid control character in URL",
+            ),
+            ("file:/x\x01", "net/url: invalid control character in URL"),
+            ("stdio:x\x7f", "net/url: invalid control character in URL"),
+        ] {
+            let want = format!("parse {}: {err}", go_quote(uri.as_bytes()));
+            assert_eq!(Uri::parse(uri), Err(want), "{uri:?}");
+        }
+        // Go's strconv.Quote escapes unprintable characters beyond the
+        // control characters, here a no-break space.
+        assert_eq!(
+            Uri::parse("s3://b:x\u{a0}/k"),
+            Err("parse \"s3://b:x\\u00a0/k\": invalid port \":x\\u00a0\" after host".into())
+        );
+    }
+
+    /// Go's TestURIStdio, TestURIFileString, TestURIParseEmpty and
+    /// TestURISerializeEmpty: how URIs print.
+    #[test]
+    fn strings_as_go() {
+        let s = |p| Uri::parse(p).unwrap().to_string();
+        assert_eq!(s("stdio:stdout"), "stdio:stdout");
+        assert_eq!(Uri::parse(&s("stdio:stdout")), Uri::parse("stdio:stdout"));
+        assert_eq!(s("file:///databases/test"), "/databases/test");
+        assert_eq!(s(""), "");
+        assert_eq!(Uri::parse("").unwrap(), file(""));
+    }
+
+    /// Go's TestURIRelative: a relative path is resolved in the working
+    /// directory.
+    #[cfg(unix)]
+    #[test]
+    fn relative() {
+        let dir = std::env::current_dir().unwrap();
+        let want = dir.join("relative").join("path");
+        assert_eq!(s_of("relative/path"), want.display().to_string());
+    }
+
+    fn s_of(p: &str) -> String {
+        Uri::parse(p).unwrap().to_string()
+    }
+
+    /// Go's TestURIFileStringRoundTrip and
+    /// TestParseURIWithBarePathContainingSpecialChars: characters that are
+    /// special in URLs survive parsing and printing a bare path unescaped.
+    #[cfg(unix)]
+    #[test]
+    fn bare_path_special_chars() {
+        let p = "/tmp/a b/%?#";
+        let u = Uri::parse(p).unwrap();
+        assert_eq!(u, file(p));
+        assert_eq!(u.to_string(), p);
+        assert_eq!(Uri::parse(&u.to_string()).unwrap(), u);
+    }
+
+    /// Go's TestIssue2234: a colon in a bare path doesn't make it a URI.
+    #[test]
+    fn issue_2234() {
+        let u = Uri::parse("http.06:28:42-07:00:00.log.gz").unwrap();
+        assert_eq!(u.scheme(), "file");
+        let Uri::File(p) = u else {
+            panic!("not a file")
+        };
+        assert_eq!(
+            p.file_name().unwrap().to_str(),
+            Some("http.06:28:42-07:00:00.log.gz")
+        );
+    }
+
     #[test]
     fn cleans_as_go() {
         for (p, want) in [
@@ -358,3 +571,6 @@ mod tests {
         }
     }
 }
+
+mod url;
+pub mod windows;
