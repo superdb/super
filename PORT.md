@@ -315,6 +315,13 @@ exactly:
   drops a stale one (port/DIVERGENCES.md, "joins: hangs on a fork into
   a join (shared with Go, not yet fixed)" and "subquery: done after a
   fork or switch merges hangs (shared with Go, not yet fixed)").
+* **Done handling in the merge.**  The unit test
+  `op::merge::tests::done_then_next_stream` is ignored because it
+  flakes: a parent sometimes gets no done at all, though the query
+  stops reading long before that parent's stream could end.  Find out
+  whether the merge drops a done on its way upstream; fix the merge,
+  or the test if its reasoning is wrong, and turn the test back on.
+  Look at it together with the router's done handling.
 
 ## How a task runs
 
