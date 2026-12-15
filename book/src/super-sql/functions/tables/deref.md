@@ -24,14 +24,16 @@ aren't known when the query is compiled (e.g., refs loaded from data).
 Like [get](get.md), `deref` loads table data lazily and caches what it reads
 until the query ends.
 
-An option is dereferenced by its value (and a none is none), a value of a
+An option is dereferenced by its value, a none (or an option none) is none,
+a value of a
 named type by its underlying value, and a null or an error is returned as is.
 A value that's not a ref is an error (reported when the query is compiled if
 its type is known), as is a ref to a table that doesn't exist (e.g., one that
 has been dropped).
 
 Since `deref` may return `none`, access a field of its result with `?.` or
-supply a default with `??`.
+supply a default with `??`.  To replace every ref in a value with its row,
+use [resolve](resolve.md).
 
 `deref` requires a database (e.g., [`super db`](../../../command/db.md)).
 
