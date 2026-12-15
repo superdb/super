@@ -3013,3 +3013,93 @@ differences.
 - Where: `crates/super/src/main.rs` (the error print) and
   `crates/super/src/signals.rs`.  Checked by `sigint_cancels_the_query`
   in `crates/super/tests/cli.rs`.
+
+## UDFs: recursion through a subquery has no depth limit (Go bug, fixed in Rust)
+
+- What: Go limits a user-defined function to 10,000 open calls
+  (`MaxStackDepth`) and returns `error("stack overflow in function
+  \"f\"")` past that, but not when the recursion goes through a
+  subquery, e.g.
+
+      super -s -c 'fn b(k): (values b(k+1)) values b(1)'
+
+  runs for about two minutes and crashes ("fatal error: stack
+  overflow").  Go counts open calls in the one UDF evaluator that a
+  call site's recursive calls share, but a subquery re-entered by a
+  recursive call compiles a fresh copy of its body, with a fresh UDF
+  evaluator whose count starts at zero.  Rust compiles each recursive
+  call's body when it's first called and gives each copy its depth
+  (counting through subqueries), so the query returns Go's error.
+  Recursions that end within the limit give Go's results.
+- Why: a crash is a bug.
+- Where: `crates/superdb-runtime/src/rungen/udf.rs`
+  (`Builder::compile_udf`) and `crates/superdb-runtime/src/expr/udf.rs`;
+  Go's `compileVamUDFCall` and `compileVamSubquery` in
+  `compiler/rungen/vexpr.go` and `runtime/expr/udf.go`.  Checked by
+  `through_subquery` in `crates/superdb-runtime/tests/udf_depth.rs`.
+  Not yet fixed in Go.
+
+## subquery: an error constant from a subquery panics (Go bug, fixed in Rust)
+
+- What: a subquery whose value is an error that the runtime holds as a
+  constant (e.g., a field of a type value) panics in Go, e.g.
+
+      super -s -c 'values <int64> | values (values this.x)'
+
+  panics with "interface conversion: vector.Any is *vector.Const, not
+  *vector.Error", where `values <int64> | values this.x` gives
+  `error({message:"no such field 'x'",on:<int64>})`.  Go's
+  `Subquery.Eval` collects the body's results with a `DynamicBuilder`,
+  whose error builder takes every error vector to be a
+  `*vector.Error`.  Rust gives the error, as without the subquery.
+- Why: a panic is a bug.
+- Where: `crates/superdb-runtime/src/op/subquery.rs`; Go's
+  `vector/vbuild/error.go` (`errorBuilder.Write`).  Checked by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/udf.rs`.  Not yet
+  fixed in Go.
+
+## UDFs: an overflow lowers the depth limit for later calls (Go bug, fixed in Rust)
+
+- What: Go's `UDF.Call` counts the calls open in a function's evaluator
+  and returns the stack overflow error when the count passes 10,000,
+  but it returns before its `defer` that takes the count back down.
+  Each overflow leaves the count one higher, so later calls on the same
+  evaluator (the next part of a batch of mixed types, or the next
+  batch) overflow sooner, e.g.
+
+      super -s -c 'fn f(k): k <= 0 ? 0 : f(k-1) values {k:10000}, {k:9999,s:1} | values is_error(f(k))'
+
+  gives `true` and `true`, though `f(9999)` alone gives `0`.  The
+  result depends on the values before it.  Rust gives each copy of a
+  function's body its depth when it's compiled, so the limit doesn't
+  change: `true` and `false`.
+- Why: a value's result must not depend on its neighbors.
+- Where: `crates/superdb-runtime/src/expr/udf.rs` (`Udf::call`); Go's
+  `runtime/expr/udf.go` (`UDF.Call`).  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/udf.rs`.  Not yet fixed in Go.
+
+## UDFs: a recursive call changes the arguments of the call it re-enters (Go bug, fixed in Rust)
+
+- What: a recursive function's result can depend on the other values
+  in its batch, e.g.
+
+      echo "8 9 10" | super -s -c 'fn f(n): n<=0 ? 0 : g(f(n-1)%3)+1 fn g(n): n<=0 ? 1 : f(n-1)+g(n-1) values f(this)' -
+
+  gives `4 2 2`, though `f(10)` alone (and by hand) is `4`.  Go's
+  `Call.Eval` keeps its argument vectors in one slice per call (its
+  `args` field) and passes that slice to `vector.Apply`.  When an
+  argument is a Dynamic (as a conditional's result is when its
+  branches give separate vectors), `Apply` rips the arguments with
+  `rip`, an iterator that reads the slice anew for each of the
+  Dynamic's vectors.  A recursive call evaluated for the first vector
+  re-enters the same `Call` and overwrites the slice, so the later
+  vectors are cut from another call's arguments.  (Passing a copy of
+  the slice to `Apply` gives `4 2 4`.)  Rust's `Call` builds its
+  arguments for each evaluation, and each level of a recursion runs its
+  own copy of the function's body, so it gives `4 2 4`.
+- Why: a value's result must not depend on its neighbors.
+- Where: `crates/superdb-runtime/src/expr/call.rs` and
+  `crates/superdb-runtime/src/expr/udf.rs`; Go's `runtime/expr/eval.go`
+  (`Call.Eval`) and `vector/apply.go` (`rip`).  Checked by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/udf.rs`.  Not yet
+  fixed in Go.

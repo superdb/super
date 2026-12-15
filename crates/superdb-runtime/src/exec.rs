@@ -16,7 +16,7 @@ use superdb_vector::{Any, DynamicValueBuilder};
 use crate::context::{Context, unsupported_error};
 use crate::error::{Error, Result};
 use crate::op::{Mux, Outputs};
-use crate::rungen::Builder;
+use crate::rungen::{Builder, QueryState};
 use crate::vio::{BoxPuller, Puller};
 use std::path::Path;
 pub use superdb_sio::uri::{Uri, go_abs};
@@ -291,6 +291,9 @@ impl Puller for ErrorPrefix {
 pub struct Query {
     rctx: Arc<Context>,
     mux: Mux,
+    /// What the query's functions and materialized queries build, which
+    /// they refer to weakly (see [`QueryState`]).
+    _state: Option<QueryState>,
 }
 
 impl Query {
@@ -302,6 +305,7 @@ impl Query {
         Ok(Query {
             rctx: rctx.clone(),
             mux: Mux::new(rctx, outputs, leaves),
+            _state: b.take_state(),
         })
     }
 }

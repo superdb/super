@@ -9,7 +9,11 @@
 mod aggregate;
 mod recordops;
 mod search;
+mod udf;
 
+pub use udf::QueryState;
+
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use superdb_dag as dag;
@@ -46,7 +50,18 @@ pub struct Builder {
     rctx: Arc<Context>,
     env: Arc<Environment>,
     outputs: Arc<Outputs>,
+    /// The DAG's type table, which `mapper` reads.
+    typedefs: Option<Arc<superdb::TypeDefs>>,
     mapper: Option<superdb::TypeDefsMapper>,
+    /// The DAG's functions and materialized queries.
+    defs: udf::Defs,
+    /// The functions whose bodies are being compiled, with the depth of
+    /// each (see [`Builder::compile_udf`]).
+    udf_depths: HashMap<String, usize>,
+    /// The state the query will own, until it takes it (see
+    /// [`Builder::take_state`]).  Builders that compile the bodies of
+    /// recursive calls while the query runs have none.
+    state: Option<udf::QueryState>,
 }
 
 impl Builder {
@@ -56,7 +71,11 @@ impl Builder {
             rctx: rctx.clone(),
             env,
             outputs,
+            typedefs: None,
             mapper: None,
+            defs: udf::Defs::default(),
+            udf_depths: HashMap::new(),
+            state: None,
         }
     }
 
@@ -72,21 +91,19 @@ impl Builder {
                 "internal error: DAG entry point is not a data source",
             ));
         }
-        // Go's init.  Functions and materialized queries aren't ported
-        // yet.
+        // Go's init.
         let types = &main.types.0;
         if !types.is_empty() {
             let Some(defs) = superdb::TypeDefs::from_bytes(types) else {
                 return Err(Error::new(format!("bad typedefs: {types:?}")));
             };
-            self.mapper = Some(superdb::TypeDefsMapper::new(self.sctx(), Arc::new(defs)));
+            let defs = Arc::new(defs);
+            self.mapper = Some(superdb::TypeDefsMapper::new(self.sctx(), defs.clone()));
+            self.typedefs = Some(defs);
         }
-        if !main.funcs.is_empty() {
-            return Err(unsupported_error("user-defined functions"));
-        }
-        if !main.materialized_defs.is_empty() {
-            return Err(unsupported_error("materialized queries"));
-        }
+        let (defs, state) = udf::Defs::new(&main.funcs, &main.materialized_defs);
+        self.defs = defs;
+        self.state = Some(state);
         // A leaf is missing when an output operator has no parent.
         self.compile_seq(&main.body, Vec::new())
     }
@@ -324,6 +341,7 @@ impl Builder {
                 Box::new(Filter::new(need(parent)?, e))
             }
             Op::HeadOp(o) => Box::new(Head::new(need(parent)?, o.count)),
+            Op::MaterializedScan(o) => self.compile_materialized_scan(o.tag)?,
             Op::NullScan(_) => null_puller(),
             Op::OutputOp(o) => match parent {
                 None => return Ok(None),
@@ -407,6 +425,7 @@ impl Builder {
                 | Expr::ArrayExpr(_)
                 | Expr::SetExpr(_)
                 | Expr::MapExpr(_)
+                | Expr::MapCallExpr(_)
                 | Expr::SubqueryExpr(_)
                 | Expr::RegexpMatchExpr(_)
                 | Expr::RegexpSearchExpr(_)
@@ -457,6 +476,7 @@ impl Builder {
             }
             Expr::BinaryExpr(e) => self.compile_binary(e),
             Expr::CallExpr(e) => self.compile_call(e),
+            Expr::MapCallExpr(e) => self.compile_map_call(e),
             Expr::DotExpr(e) => self.compile_dot_expr(e),
             Expr::PrimitiveExpr(e) => {
                 let val = superdb::sup::parse_value(self.sctx(), &e.value)?;
@@ -540,11 +560,16 @@ impl Builder {
 
     /// Go's `compileVamCall`.
     fn compile_call(&mut self, call: &dag::CallExpr) -> Result<BoxEval> {
-        if matches!(call.tag.as_str(), "get" | "put" | "deref") {
+        let is_udf = self.defs.is_func(&call.tag);
+        if !is_udf && matches!(call.tag.as_str(), "get" | "put" | "deref") {
             return Err(unsupported_error(&format!("function {}", call.tag)));
         }
-        let func = function::new(&self.rctx, &call.tag, call.args.len())
-            .map_err(|e| e.prefixed(&call.tag))?;
+        let func: Box<dyn function::Function> = if is_udf {
+            Box::new(self.compile_udf(&call.tag)?)
+        } else {
+            function::new(&self.rctx, &call.tag, call.args.len())
+                .map_err(|e| e.prefixed(&call.tag))?
+        };
         let mut exprs = call
             .args
             .iter()
