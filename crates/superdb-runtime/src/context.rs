@@ -1,5 +1,6 @@
 //! The context a query runs in (Go's `runtime.Context`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
@@ -20,6 +21,9 @@ pub struct Context {
     cancel_tx: Mutex<Option<Sender<()>>>,
     cancel_rx: Receiver<()>,
     unsupported: Mutex<Option<String>>,
+    /// The bodies of recursive calls to user-defined functions compiled
+    /// while the query runs (see [`Udf`](crate::expr::udf::Udf)).
+    udf_bodies: AtomicUsize,
 }
 
 impl Context {
@@ -32,7 +36,20 @@ impl Context {
             cancel_tx: Mutex::new(Some(tx)),
             cancel_rx: rx,
             unsupported: Mutex::new(None),
+            udf_bodies: AtomicUsize::new(0),
         })
+    }
+
+    /// Counts a body of a recursive call compiled while the query runs.
+    pub(crate) fn count_udf_body(&self) {
+        self.udf_bodies.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The number of bodies of recursive calls to user-defined functions
+    /// compiled while the query ran, for tests: it grows with the depth
+    /// of a recursion, not with its number of calls.
+    pub fn udf_bodies_compiled(&self) -> usize {
+        self.udf_bodies.load(Ordering::Relaxed)
     }
 
     /// Cancels the query (Go's `Cancel`).  Canceling again does nothing.

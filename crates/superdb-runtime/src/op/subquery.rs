@@ -28,9 +28,11 @@ use crate::vio::{BoxPuller, Puller};
 /// body produces no values, the result is null if `sql` is true (as in
 /// SQL) and otherwise none.
 ///
-/// Go keeps a stack of copies of a subquery so that a recursive function
-/// can re-enter it.  User-defined functions aren't ported yet, and `eval`
-/// takes `&mut self`, so a subquery can't be re-entered here.
+/// Go compiles a fresh copy of a subquery when a recursive function
+/// re-enters it.  Here `eval` takes `&mut self`, so a subquery can't be
+/// re-entered: each level of a recursion has its own copy of the
+/// function's body, subqueries included (see
+/// [`Udf`](crate::expr::udf::Udf)).
 pub struct Subquery {
     rctx: Arc<Context>,
     sql: bool,

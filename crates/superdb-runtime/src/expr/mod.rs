@@ -23,6 +23,7 @@
 //! | [`literalcast`]| `cast.go`                                        |
 //! | [`logic`]      | `logic.go` (`And`, `Or`, `Not`)                  |
 //! | [`lval`]       | `runtime/sam/expr/lval.go`, `CheckRenameField`   |
+//! | [`mapcall`]    | `mapcall.go`                                     |
 //! | [`mapspread`]  | `mapspread.go`                                   |
 //! | [`matchexpr`]  | `match.go`                                       |
 //! | [`merge`]      | `vector/vbuild/merge.go`                         |
@@ -36,6 +37,7 @@
 //! | [`search`]     | `search.go`, `matcher.go`                        |
 //! | [`slice`]      | `slice.go`                                       |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
+//! | [`udf`]        | `udf.go`                                         |
 //! | [`typeassert`] | `typeassert.go` (`TypeAssert`, `IsType`)         |
 //! | [`unaryminus`] | `unaryminus.go`                                  |
 
@@ -60,6 +62,7 @@ pub mod literal;
 pub mod literalcast;
 pub mod logic;
 pub mod lval;
+pub mod mapcall;
 pub mod mapspread;
 pub mod matchexpr;
 pub mod merge;
@@ -74,6 +77,7 @@ pub mod slice;
 pub mod sortcmp;
 pub mod superdefuse;
 pub mod typeassert;
+pub mod udf;
 pub mod unaryminus;
 
 use superdb_vector::{Any, ApplyOpt, Error as ErrorVec, Kind, apply};

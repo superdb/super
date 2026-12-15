@@ -48,6 +48,7 @@ impl<'a> Dagen<'a> {
         dag_funcs.sort_by(|a, b| a.tag.cmp(&b.tag));
         let materialized_defs = self.materialized_defs(m);
         self.unmark_seq(&mut dag_seq);
+        self.unmark_funcs(&mut dag_funcs);
         let mut materialized_defs = materialized_defs;
         for d in &mut materialized_defs {
             self.unmark_seq(&mut d.body);
@@ -72,7 +73,8 @@ impl<'a> Dagen<'a> {
         m: &[MaterializedDef],
     ) -> dag::MainExpr {
         let expr = self.expr(e);
-        let dag_funcs: Vec<dag::FuncDef> = funcs.values().map(|f| self.func(f)).collect();
+        let mut dag_funcs: Vec<dag::FuncDef> = funcs.values().map(|f| self.func(f)).collect();
+        self.unmark_funcs(&mut dag_funcs);
         let mut materialized_defs = self.materialized_defs(m);
         for d in &mut materialized_defs {
             self.unmark_seq(&mut d.body);
@@ -660,6 +662,14 @@ impl<'a> Dagen<'a> {
     }
 
     // The marks on output names are removed once the outputs are checked.
+
+    /// Unmarks the output operators in the subqueries of function
+    /// bodies, which Go doesn't check (see `check_outputs`).
+    fn unmark_funcs(&self, funcs: &mut [dag::FuncDef]) {
+        for f in funcs {
+            self.unmark_expr_opt(&mut f.expr);
+        }
+    }
 
     fn unmark_seq(&self, seq: &mut DSeq) {
         for op in seq.iter_mut() {

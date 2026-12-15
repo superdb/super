@@ -261,15 +261,15 @@ Ported to `superdb-runtime` so far (rungen rejects anything else with a
   functions (#23), and subqueries (correlated and materialized), which
   give the `unnest` expression and `(query)` values; arithmetic
   (`+ - * / %` and unary minus), `??`, and conditionals (`?:` and
-  CASE).
+  CASE), user-defined functions and operators, lambdas and `map`, and
+  materialized queries.
 * Search and pattern matching: `search` terms (strings, globs,
   regexps, numbers, IPs, nets and other values), grep, `~` and `like`
   (regexp and string matches), match expressions and type assertions.
 * Not yet: `in`, array, set and map
   expressions, indexing, put/drop/rename/cut, distinct,
-  uniq, fuse/infer, user-defined functions and materialized queries,
-  among others; `cargo xtask ztest` lists each failing test's first
-  unsupported part.
+  uniq, fuse/infer, among others; `cargo xtask ztest` lists each
+  failing test's first unsupported part.
 
 Detailed rows for whichever streams are starting go here when they
 start.
@@ -317,7 +317,11 @@ exactly:
   handling, perhaps by tagging done with a stream number so the router
   drops a stale one (port/DIVERGENCES.md, "joins: hangs on a fork into
   a join (shared with Go, not yet fixed)" and "subquery: done after a
-  fork or switch merges hangs (shared with Go, not yet fixed)").
+  fork or switch merges hangs (shared with Go, not yet fixed)").  The
+  router thread a fork spawns is detached and never joined, because a
+  join could hang on a parent pull that's blocked; once the hang is
+  fixed, have `Mux::drop` join it, and put the fork case back in
+  tests/udf_leak.rs.
 * **Done handling in the merge.**  The unit test
   `op::merge::tests::done_then_next_stream` is ignored because it
   flakes: a parent sometimes gets no done at all, though the query
