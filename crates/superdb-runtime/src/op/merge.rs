@@ -542,7 +542,7 @@ mod tests {
     use crate::op::{Combine, Filter, Fork, Head};
 
     fn merge(rctx: &Arc<Context>, parents: Vec<BoxPuller>, order: Which, nulls: Nulls) -> Merge {
-        let cmp = Comparator::new(vec![SortExpr::new(Box::new(This), order, nulls)]);
+        let cmp = Comparator::new(rctx, vec![SortExpr::new(Box::new(This), order, nulls)]);
         Merge::new(rctx, parents, cmp)
     }
 

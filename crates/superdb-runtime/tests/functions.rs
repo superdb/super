@@ -636,3 +636,47 @@ fn defuse_named_unions() {
         "<[int64]>\n<[none]>\n"
     );
 }
+
+/// Runs `main` on `input` and returns the type of each value it outputs,
+/// as written by `format_type`, which (unlike the SUP formatter) doesn't
+/// defuse super types.
+fn run_types(main: &dag::Main, input: &str) -> Vec<String> {
+    let mut env = Environment::new();
+    env.add_source("stdio:stdin", input.as_bytes().to_vec());
+    let rctx = superdb_runtime::Context::new(superdb::Context::new());
+    let mut q = Query::new(&rctx, Arc::new(env), main).unwrap();
+    let mut out = Vec::new();
+    while let Some(vec) = q.pull(false).unwrap() {
+        if let (Some(vec), _) = unlabel(&vec) {
+            for i in 0..vec.len() {
+                let typ = superdb_vector::type_at(vec, i);
+                out.push(superdb_vector::types::format_type(&typ));
+            }
+        }
+    }
+    out
+}
+
+/// Super values nested in a super value's subtype are defused too, so
+/// `[2::any]::any` defuses to `[2]`, not to `[2::any]`, both from
+/// super(all) and from a super type with subtypes.  (Go's superdefuse
+/// returns the value under a super value as it is: `echo '[2::any]::any'
+/// | super -s -superfused -c 'values superdefuse(this)' -` gives
+/// `[2::any]`; see port/DIVERGENCES.md.)
+#[test]
+fn superdefuse_nested_in_super_values() {
+    let input = [
+        "[2::any]::any",
+        "{x:[1::any]::any}",
+        "super([2::any]::([super(all)]|string),<[super(all)]>)",
+        "[[3::any]::any]::any",
+    ]
+    .join("\n");
+    let want = ["[int64]", "{x:[int64]}", "[int64]", "[[int64]]"];
+    for f in ["superdefuse", "defuse"] {
+        let main = values(call(f, vec![this()]));
+        assert_eq!(run_types(&main, &input), want, "{f}");
+        let out = run(&main, &input).unwrap();
+        assert_eq!(out, "[2]\n{x:[1]}\n[2]\n[[3]]\n", "{f}");
+    }
+}

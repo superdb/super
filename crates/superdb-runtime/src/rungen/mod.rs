@@ -116,7 +116,7 @@ impl Builder {
             }
             Op::MergeOp(m) => {
                 let exprs = self.compile_sort_exprs(&m.exprs)?;
-                let cmp = Comparator::new(exprs);
+                let cmp = Comparator::new(&self.rctx, exprs);
                 Ok(vec![Box::new(Merge::new(&self.rctx, parents, cmp))])
             }
             Op::SwitchOp(s) => {

@@ -100,11 +100,17 @@ impl SuperDefuse {
             Kind::Option => self.defuse_option(input),
             Kind::Super => match push_view_or_const(input) {
                 Any::Super(sup) => {
-                    if sup.typ.is_super_all() {
-                        return defuse_any(&sup);
-                    }
-                    let types = sup.subtypes.types();
-                    self.downcast_types(&sup.values, &types)
+                    // A subtype can have super types in it (e.g., the
+                    // subtype of `[2::any]::any` is `[super(all)]`), so
+                    // the values under a super value are defused in turn.
+                    // (Go returns them as they are; see DIVERGENCES.md.)
+                    let under = if sup.typ.is_super_all() {
+                        defuse_any(&sup)
+                    } else {
+                        let types = sup.subtypes.types();
+                        self.downcast_types(&sup.values, &types)
+                    };
+                    self.eval_all(&under)
                 }
                 _ => input.clone(),
             },

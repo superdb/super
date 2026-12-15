@@ -409,6 +409,19 @@ fn records(vals: &[&str]) -> Vec<String> {
 
 #[test]
 fn mixed_types() {
+    check_all(mixed_types_cases(), &[]);
+}
+
+/// [`mixed_types`] and [`many_keys`] with every vector a sort receives
+/// spilled.
+#[test]
+fn mixed_types_and_many_keys_spilled() {
+    let mut cases = mixed_types_cases();
+    cases.extend(many_keys_cases());
+    with_mem_max(1, || check_all(cases, &[]));
+}
+
+fn mixed_types_cases() -> Vec<Case> {
     let input = records(MIXED);
     let mut cases = Vec::new();
     for keys in [
@@ -424,7 +437,7 @@ fn mixed_types() {
             cases.push(case(q, r, &input));
         }
     }
-    check_all(cases, &[]);
+    cases
 }
 
 /// Nets whose order differs if prefix length is compared before masked
@@ -505,6 +518,10 @@ fn many_keys_input(n: usize, seed: u64) -> Vec<String> {
 
 #[test]
 fn many_keys() {
+    check_all(many_keys_cases(), &[]);
+}
+
+fn many_keys_cases() -> Vec<Case> {
     let input = many_keys_input(500, 7);
     let mut cases = Vec::new();
     for keys in [
@@ -518,7 +535,7 @@ fn many_keys() {
             cases.push(case(q, r, &input));
         }
     }
-    check_all(cases, &[]);
+    cases
 }
 
 /// `sort` and `top` with no keys guess one from the first value, which Go
@@ -814,4 +831,228 @@ fn super_all_values() {
         }],
         &[],
     );
+}
+
+/// Inputs with super values at the top level and nested in arrays, sets,
+/// maps, records and unions, including values of super types other than
+/// super(all), each listed in the order in which they sort by `this`
+/// ascending, which is the order of their defused values.  Each is a
+/// value as read and as written by the SUP formatter, which writes
+/// super values as the values under them.
+const SUPER_VALUES: &[&[(&str, &str)]] = &[
+    &[
+        ("0::any", "0"),
+        ("1::any", "1"),
+        ("2", "2"),
+        ("\"a\"::any", "\"a\""),
+        ("{x:1}::any", "{x:1}"),
+        ("null::any", "null"),
+    ],
+    &[
+        ("[-1]", "[-1]"),
+        ("[0::any]", "[0]"),
+        ("[1]", "[1]"),
+        ("[2::any]", "[2]"),
+        ("[3::any,1::any]", "[3,1]"),
+        ("[1.5]", "[1.5]"),
+        ("[\"a\"::any]", "[\"a\"]"),
+        ("[3::any,\"a\"::any]", "[3,\"a\"]"),
+    ],
+    &[
+        ("{x:0}", "{x:0}"),
+        ("{x:1::any}", "{x:1}"),
+        ("{x:2::any}", "{x:2}"),
+        ("{x:1.5}", "{x:1.5}"),
+        ("{x:\"a\"::any}", "{x:\"a\"}"),
+        ("{x:null::any}", "{x:null}"),
+    ],
+    &[
+        ("set[0]", "set[0]"),
+        ("set[1::any]", "set[1]"),
+        ("set[2::any]", "set[2]"),
+        ("set[1.5]", "set[1.5]"),
+        ("set[\"a\"::any]", "set[\"a\"]"),
+    ],
+    // Maps compare by their bodies once their types match, as Go's do.
+    &[
+        ("map{0:1}", "map{0:1}"),
+        ("map{-1::any:0}", "map{-1:0}"),
+        ("map{2::any:0}", "map{2:0}"),
+        ("map{1::any:\"x\"}", "map{1:\"x\"}"),
+        ("map{1:[0]}", "map{1:[0]}"),
+        ("map{1:[-1::any]}", "map{1:[-1]}"),
+        ("map{1:[2::any]}", "map{1:[2]}"),
+    ],
+    &[
+        ("\"b\"::([super(all)]|string)", "\"b\""),
+        ("{x:-1::any}::({x:super(all)}|int64)", "{x:-1}"),
+        ("{x:5}", "{x:5}"),
+        ("[-2]", "[-2]"),
+        ("[0]", "[0]"),
+        ("[1::any]::([super(all)]|string)", "[1]"),
+    ],
+    &[
+        ("[-7]", "[-7]"),
+        ("[super(-5::(int64|string),<int64>)]", "[-5]"),
+        ("[2]", "[2]"),
+        ("[super(3::(int64|string),<int64>)]", "[3]"),
+        ("[super(\"a\"::(int64|string),<string>)]", "[\"a\"]"),
+    ],
+];
+
+/// Super values nested in a super value's subtype, as [`SUPER_VALUES`]
+/// lists them.  The records compare by x and then by s.  Go's defuse
+/// leaves the super values under a super value as they are (see
+/// port/DIVERGENCES.md), so its order of the defused values isn't a
+/// reference for these.
+const SUPER_IN_SUPER_VALUES: &[(&str, &str)] = &[
+    ("{x:[1::any]::any,s:5}", "{x:[1],s:5}"),
+    ("{x:[2::any]::any,s:1}", "{x:[2],s:1}"),
+    ("{x:[2],s:2}", "{x:[2],s:2}"),
+    ("{x:[2::any],s:3}", "{x:[2],s:3}"),
+    (
+        "{x:super([2::any]::([super(all)]|string),<[super(all)]>),s:6}",
+        "{x:[2],s:6}",
+    ),
+    ("{x:[3],s:0}", "{x:[3],s:0}"),
+    ("{x:[1.5],s:4}", "{x:[1.5],s:4}"),
+];
+
+/// The values of `sorted` in a mixed-up order: those at odd indexes,
+/// last first, then those at even indexes.
+fn shuffle<T: Copy>(sorted: &[T]) -> Vec<T> {
+    let odd = sorted.iter().skip(1).step_by(2).rev();
+    odd.chain(sorted.iter().step_by(2)).copied().collect()
+}
+
+/// `this` ascending with nulls last.
+fn this_asc() -> dag::SortExpr {
+    dag::SortExpr {
+        key: Some(dag::ThisExpr { chain: vec![] }.into()),
+        order: dag::Which::Asc,
+        nulls: dag::Nulls::Last,
+    }
+}
+
+/// Sort keys are defused, so super values sort by the values under them
+/// at every level, in sort (held in memory and spilled) and top: `1::any`
+/// sorts as `1` and `[1::any]` as `[1]`.  (Go's sort compares the bodies
+/// of super values byte by byte, and its top unwraps only a top-level
+/// super value; see port/DIVERGENCES.md.)  With SUPER set, the order is
+/// checked against Go's order of the defused values.
+#[test]
+fn super_values_sort_and_top() {
+    let mut failures = Vec::new();
+    let mut check = |what: String, got: Vec<String>, want: &[String]| {
+        if got != want {
+            failures.push(format!("{what}\n  got:  {got:?}\n  want: {want:?}"));
+        }
+    };
+    let cases = SUPER_VALUES.iter().map(|c| (*c, true));
+    for (case, go_agrees) in cases.chain([(SUPER_IN_SUPER_VALUES, false)]) {
+        let input: Vec<&str> = shuffle(case).iter().map(|(v, _)| *v).collect();
+        let want: Vec<String> = case.iter().map(|(_, w)| w.to_string()).collect();
+        let sources = vec![("stdio:stdin".to_string(), input.join("\n"))];
+        let sort = dag_of(
+            dag::SortOp {
+                exprs: vec![this_asc()],
+                reverse: false,
+            }
+            .into(),
+        );
+        let top = dag_of(
+            dag::TopOp {
+                limit: case.len() as i64,
+                exprs: vec![this_asc()],
+                reverse: false,
+            }
+            .into(),
+        );
+        for mem_max in [usize::MAX, 1] {
+            let got = with_mem_max(mem_max, || run(&sort, &sources)).unwrap();
+            check(format!("sort, mem_max {mem_max}: {input:?}"), got, &want);
+        }
+        let got = run(&top, &sources).unwrap();
+        check(format!("top: {input:?}"), got, &want);
+        if let Some(sup) = go_super().filter(|_| go_agrees) {
+            let go = run_go(
+                &sup,
+                &["-s", "-c", "values defuse(this) | sort this", "-"],
+                &input.join("\n"),
+            )
+            .unwrap();
+            check(format!("Go, defused: {input:?}"), lines(&go), &want);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Sort keys guessed from the first value are defused too: `sort` and
+/// `top` with no key sort these records by `x`, whose values are arrays
+/// of super values or of numbers, as `[0] [1] [2] [1.5]`.
+#[test]
+fn super_values_guessed_key() {
+    let input = ["{x:[2::any]}", "{x:[1.5]}", "{x:[0]}", "{x:[1::any]}"];
+    let want = ["{x:[0]}", "{x:[1]}", "{x:[2]}", "{x:[1.5]}"];
+    let sources = vec![("stdio:stdin".to_string(), input.join("\n"))];
+    let sort = dag_of(
+        dag::SortOp {
+            exprs: vec![],
+            reverse: false,
+        }
+        .into(),
+    );
+    let top = dag_of(
+        dag::TopOp {
+            limit: want.len() as i64,
+            exprs: vec![],
+            reverse: false,
+        }
+        .into(),
+    );
+    assert_eq!(run(&sort, &sources).unwrap(), want);
+    assert_eq!(run(&top, &sources).unwrap(), want);
+}
+
+/// Merge compares super values by the values under them too: merging
+/// two inputs, each in that order, keeps it.
+#[test]
+fn super_values_merge() {
+    let mut failures = Vec::new();
+    for case in SUPER_VALUES.iter().chain([&SUPER_IN_SUPER_VALUES]) {
+        let want: Vec<String> = case.iter().map(|(_, w)| w.to_string()).collect();
+        // The values at even indexes in chunk0 and odd ones in chunk1.
+        let chunks: [Vec<&str>; 2] = [0, 1].map(|k| {
+            case.iter()
+                .skip(k)
+                .step_by(2)
+                .map(|(v, _)| *v)
+                .collect::<Vec<_>>()
+        });
+        let mut main = dag_of(
+            dag::MergeOp {
+                exprs: vec![this_asc()],
+            }
+            .into(),
+        );
+        let dag::Op::FileScan(scan) = &main.body[0] else {
+            unreachable!()
+        };
+        let scan = scan.clone();
+        let mut sources = Vec::new();
+        let mut paths = Vec::new();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let name = format!("chunk{i}");
+            sources.push((name.clone(), chunk.join("\n")));
+            let mut scan = scan.clone();
+            scan.paths = vec![name];
+            paths.push(vec![dag::Op::FileScan(scan)]);
+        }
+        main.body[0] = dag::ForkOp { paths }.into();
+        let got = run(&main, &sources).unwrap();
+        if got != want {
+            failures.push(format!("{chunks:?}\n  got:  {got:?}\n  want: {want:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
