@@ -13,9 +13,11 @@
 //! than 256 are distinct, and the bytes of strings and floats are
 //! compressed with LZ4 if that makes them smaller.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::zonemap::{compare_floats, compare_nets};
 use super::{intcomp, lz4};
 use crate::error::{Error, Result};
 use crate::typedefs::TypeDefsEncoder;
@@ -934,18 +936,18 @@ pub(crate) fn stats(
                 collect(path, value(min), value(max));
             }
             (Column::Floats { ty, vals }, _) => {
-                // The order of NaN isn't certain, so floats with one have no
-                // bounds.
-                if vals.is_empty() || vals.iter().any(|v| v.is_nan()) {
+                if vals.is_empty() {
                     return;
                 }
+                // As in super's floatMinMax: NaN orders after every other
+                // value, as comparisons do, and equal values (such as -0
+                // and 0) keep the first one seen.
                 let (mut min, mut max) = (vals[0], vals[0]);
-                for &v in vals {
-                    // Negative zero is less than zero.
-                    if v < min || (v == min && v.is_sign_negative()) {
+                for &v in &vals[1..] {
+                    if compare_floats(v, min) == Ordering::Less {
                         min = v;
                     }
-                    if v > max || (v == max && v.is_sign_positive()) {
+                    if compare_floats(v, max) == Ordering::Greater {
                         max = v;
                     }
                 }
@@ -962,17 +964,20 @@ pub(crate) fn stats(
                 if n == 0 {
                     return;
                 }
-                // Addresses are ordered by length (IPv4 before IPv6) and then
-                // by their bytes, like everything else here.
-                let key = |i: usize| {
-                    (
-                        if *ty == Primitive::Ip {
-                            val(i).len()
-                        } else {
-                            0
-                        },
-                        val(i),
-                    )
+                // Compares the values at i and j.  Addresses are ordered by
+                // length (IPv4 before IPv6) and then by their bytes, networks
+                // as super's NetEncoder orders them (see `compare_nets`), and
+                // everything else by its bytes.
+                let compare = |i: usize, j: usize| match ty {
+                    Primitive::Ip => (val(i).len(), val(i)).cmp(&(val(j).len(), val(j))),
+                    Primitive::Net => match (net(val(i)), net(val(j))) {
+                        (Some(Value::Net(ia, ip)), Some(Value::Net(ja, jp))) => {
+                            compare_nets((&ia, ip), (&ja, jp))
+                        }
+                        // The writer's own bytes are always networks.
+                        _ => val(i).cmp(val(j)),
+                    },
+                    _ => val(i).cmp(val(j)),
                 };
                 let value = |b: &[u8]| match ty {
                     Primitive::String => {
@@ -981,16 +986,16 @@ pub(crate) fn stats(
                     Primitive::Bytes => Some(Value::Bytes(b.to_vec())),
                     Primitive::Uuid => <[u8; 16]>::try_from(b).ok().map(Value::Uuid),
                     Primitive::Ip => ip(b),
-                    // The order of networks isn't certain, and the bodies of
-                    // super(all) aren't values of one type.
+                    Primitive::Net => net(b),
+                    // The bodies of super(all) aren't values of one type.
                     _ => None,
                 };
                 let (mut min, mut max) = (0, 0);
                 for i in 1..n {
-                    if key(i) < key(min) {
+                    if compare(i, min) == Ordering::Less {
                         min = i;
                     }
-                    if key(i) > key(max) {
+                    if compare(i, max) == Ordering::Greater {
                         max = i;
                     }
                 }

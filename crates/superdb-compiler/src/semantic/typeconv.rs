@@ -189,6 +189,14 @@ impl Translator {
             ast::Type::TypeOption(t) => {
                 let inner = self.convert_ast_type(&t.typ)?;
                 check_some_type(&inner)?;
+                // Unlike an optional field's type, an option's type can't
+                // be an option type, named or not.
+                if inner.is_option_type() {
+                    return Err(format!(
+                        "option some type cannot be type {}",
+                        superdb::sup::format_type(inner.under())
+                    ));
+                }
                 defs.lookup_type_option(&inner)
             }
             ast::Type::DateTypeHack(_) => {

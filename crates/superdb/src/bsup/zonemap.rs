@@ -30,6 +30,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use crate::context::Context;
 use crate::types::{compare_types, Type};
@@ -270,7 +271,7 @@ fn number(v: &Value) -> Option<Number> {
 
 /// Compares bounds in SuperDB's order of values: numbers by value
 /// whatever their types, other values of different types by type, and
-/// values of the same type by value.  (The bounds are never null or NaN.)
+/// values of the same type by value.  (The bounds are never null.)
 fn compare_values(sctx: &Context, a: &Value, b: &Value) -> Ordering {
     use Number::{Float, Int, Uint};
     if let (Some(x), Some(y)) = (number(a), number(b)) {
@@ -280,9 +281,9 @@ fn compare_values(sctx: &Context, a: &Value, b: &Value) -> Ordering {
             Float(v) => v,
         };
         return match (&x, &y) {
-            (Float(_), _) | (_, Float(_)) => {
-                float(&x).partial_cmp(&float(&y)).unwrap_or(Ordering::Equal)
-            }
+            // As super's compareNumbers: NaN is greater than every other
+            // number and equal to NaN.
+            (Float(_), _) | (_, Float(_)) => compare_floats(float(&x), float(&y)),
             (Int(x), Int(y)) => x.cmp(y),
             (Uint(x), Uint(y)) => x.cmp(y),
             (Int(x), Uint(y)) => u64::try_from(*x).map_or(Ordering::Less, |x| x.cmp(y)),
@@ -299,11 +300,51 @@ fn compare_values(sctx: &Context, a: &Value, b: &Value) -> Ordering {
         (Value::Bytes(x), Value::Bytes(y)) => x.cmp(y),
         // IPv4 addresses are before IPv6 addresses.
         (Value::Ip(x), Value::Ip(y)) => x.is_ipv6().cmp(&y.is_ipv6()).then_with(|| x.cmp(y)),
+        (Value::Net(xa, xp), Value::Net(ya, yp)) => compare_nets((xa, *xp), (ya, *yp)),
         _ => {
             let (mut x, mut y) = (Vec::new(), Vec::new());
             let _ = (a.encode_body(&mut x), b.encode_body(&mut y));
             x.cmp(&y)
         }
+    }
+}
+
+/// Compares floats as super's coerce.CompareFloats does: NaN is greater
+/// than every other value and equal to NaN, and otherwise the usual order,
+/// in which -0 equals 0.
+pub(crate) fn compare_floats(a: f64, b: f64) -> Ordering {
+    match (a.is_nan(), b.is_nan()) {
+        (false, false) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+        (a_nan, b_nan) => a_nan.cmp(&b_nan),
+    }
+}
+
+/// Compares networks, each an address and the length of its prefix, as
+/// SuperDB does (Go 1.27's `netip.Prefix.Compare`): by the address masked
+/// by the prefix (so by address family first, IPv4 before IPv6), then by
+/// the length of the prefix, then by the address itself.
+pub(crate) fn compare_nets(a: (&IpAddr, u8), b: (&IpAddr, u8)) -> Ordering {
+    masked(a.0, a.1)
+        .cmp(&masked(b.0, b.1))
+        .then(a.1.cmp(&b.1))
+        .then_with(|| a.0.cmp(b.0))
+}
+
+/// Returns `addr` with all but its first `bits` bits cleared.
+fn masked(addr: &IpAddr, bits: u8) -> IpAddr {
+    // The mask of the first `bits` of `len` bits, in the low bits of a u128.
+    let mask = |len: u32| {
+        let bits = u32::from(bits).min(len);
+        let host = if bits == len {
+            0
+        } else {
+            (u128::MAX >> (128 - len)) >> bits
+        };
+        !host
+    };
+    match addr {
+        IpAddr::V4(a) => IpAddr::V4((u32::from(*a) & mask(32) as u32).into()),
+        IpAddr::V6(a) => IpAddr::V6((u128::from(*a) & mask(128)).into()),
     }
 }
 

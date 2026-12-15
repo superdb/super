@@ -73,18 +73,18 @@ pub fn to(rctx: &Context, vec: &Any, typ: &Type) -> Any {
         Kind::None => {
             // Casting none to an option type yields that option's none
             // and casting none to a non-option type T is shorthand for
-            // casting it to option(T).
+            // casting it to option(T).  Since option(missing) isn't a type,
+            // casting none to missing is an error.
             if *typ == Type::NONE {
                 return NoneVec::new(n).into();
+            }
+            if *typ == Type::MISSING {
+                return err_cast_failed(sctx, vec, typ, "");
             }
             if let Type::Option(_) = typ {
                 return OptionVec::new_none(typ.clone(), n).into();
             }
-            return match sctx.try_lookup_type_option(typ) {
-                Ok(option_type) => OptionVec::new_none(option_type, n).into(),
-                // There's no option(missing).  (Go panics.)
-                Err(_) => err_cast_failed(sctx, vec, typ, ""),
-            };
+            return OptionVec::new_none(sctx.lookup_type_option(typ), n).into();
         }
         Kind::Error => return vec.clone(),
         _ => {}
@@ -227,7 +227,8 @@ fn cast_named(rctx: &Context, vec: &Any, named: &Type) -> Any {
     let TypeView::Named(_, inner) = view(named) else {
         unreachable!("cast_named of a type that isn't named")
     };
-    if vec.kind() == Kind::None && *named.under() != Type::NONE {
+    let under = named.under();
+    if vec.kind() == Kind::None && *under != Type::NONE && *under != Type::MISSING {
         // As for a type that isn't named, casting none to named type T
         // is shorthand for casting it to option(T).
         return OptionVec::new_none(sctx.lookup_type_option(named), vec.len()).into();

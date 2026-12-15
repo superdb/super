@@ -726,6 +726,24 @@ impl Type {
         }
     }
 
+    /// Reports whether the type is an option type or a named (or ref) type
+    /// whose underlying type is one (Go's `IsOptionType`).  A named type
+    /// that isn't bound yet isn't an option type.
+    pub fn is_option_type(&self) -> bool {
+        let mut t = self;
+        loop {
+            match t {
+                Type::Named(n) => match n.try_inner() {
+                    Some(inner) => t = inner,
+                    None => return false,
+                },
+                Type::Ref(r) => t = &r.1,
+                Type::Option(_) => return true,
+                _ => return false,
+            }
+        }
+    }
+
     /// Returns the primitive type if the type is primitive.
     pub fn primitive(&self) -> Option<Primitive> {
         match self {

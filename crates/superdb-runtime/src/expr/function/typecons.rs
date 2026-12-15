@@ -111,9 +111,12 @@ impl TypeCons {
                     Cons::Error => sctx.lookup_type_error(&inner),
                     Cons::Super => sctx.lookup_type_super(&inner).map_err(|e| e.to_string())?,
                     _ => {
-                        if matches!(inner, Type::Option(_))
-                            || inner == Type::MISSING
-                            || inner == Type::NONE
+                        // An option can't hold an option, missing or
+                        // none, named or not.
+                        let under = inner.under();
+                        if matches!(under, Type::Option(_))
+                            || *under == Type::MISSING
+                            || *under == Type::NONE
                         {
                             return Err("invalid option type".into());
                         }

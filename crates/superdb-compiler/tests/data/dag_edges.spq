@@ -128,6 +128,8 @@ values 1 | fork (values 2) (values 3) | sort this | head 1
 values 1 | fork (values 2) (values 3) | sort this | tail 1
 fork ( values 1 | fork (values 2) (values 3) | sort this | head 1 ) (values 4)
 values (values 1 | fork (values 2) (values 3) | sort this | head 1)
+fork (values 1) (values 2) | top 1 this | values this+1
+let q = materialized (fork (values 3) (values 1) | sort this | head 1) from q
 from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y
 from 'a.json' | join (from 'b.json') on left.x=right.y | where right.x==right.y
 from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==left.y

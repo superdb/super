@@ -1520,6 +1520,11 @@ impl Translator {
         }
         let mut out = typ.clone();
         if has_none(input) {
+            if *typ.under() == Type::MISSING {
+                // A cast of none to missing is an error, since
+                // option(missing) isn't a type.
+                return Type::ANY;
+            }
             let none = cast_none_type(&self.sctx, &typ);
             if is_none_type(input) {
                 return none;

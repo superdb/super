@@ -162,7 +162,6 @@ const EXPECTED: &[(&str, &str)] = &[
         "SUP type redefined in one block hangs",
     ),
     ("nil error", "SUP analyzer panics on incomplete input"),
-    ("nested option", "SUP analyzer panics on incomplete input"),
     (
         "defuse depends on the batch",
         "SUP output defuses batches of values",

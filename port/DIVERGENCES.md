@@ -1,7 +1,7 @@
 # Divergences from Go
 
 This file records every intended difference between the Rust port and
-the Go implementation (pinned at e57d93de1), and every Go bug found
+the Go implementation (pinned at c2d392e1c), and every Go bug found
 while porting, as PORT.md's "Divergences" section requires.  Each entry
 says what differs, why, and where.  Go bugs are fixed in Rust, not in
 Go and not copied; a test that compares with Go lists them as expected
@@ -325,11 +325,14 @@ differences.
 ## An option of a named option type (same as Go)
 
 - What: as in Go, an option type's inner type can't be an option type
-  itself, but the check doesn't look through names, so `option(foo)`
-  with `foo=option(int64)` is accepted, and so is the type value
-  `list=option(list)` (an option whose inner type is the named type
-  bound to it).  Go's `LookupTypeOption` checks only the inner type's
-  own kind; `Context::try_lookup_type_option` does the same.
+  itself, but the context's check doesn't look through names, so
+  `option(foo)` with `foo=option(int64)` is accepted when decoding a
+  type value, and so is the type value `list=option(list)` (an option
+  whose inner type is the named type bound to it).  Go's
+  `LookupTypeOption` checks only the inner type's own kind;
+  `Context::try_lookup_type_option` does the same.  The SUP analyzer,
+  the compiler's type expressions and `option_type()` do look through
+  names and reject `option(foo)`, as Go does since superdb/super#7817.
   - Repro: Go's `DecodeTypeValue` of `list=option(list)` succeeds, and
     `LookupTypeOption` of `foo=option(int64)` gives `option(foo)`.
 - Why: left as Go has it; rejecting these would mean checking through
@@ -414,9 +417,9 @@ differences.
 
 - What: Go's SUP analyzer panics on some malformed input that its
   parser lets through as nil nodes: `error()` ("panic called with nil
-  argument") and `1::option(option(int64))` (`LookupTypeOption`
-  panics on an option of an option).  Rust returns errors ("value
-  expected", "bad option type: option(option(int64))").
+  argument").  Rust returns an error ("value expected").  (Go also
+  panicked on `1::option(option(int64))` until superdb/super#7817 made
+  it an error, as Rust does.)
 - Where: `crates/superdb/src/sup/analyzer.rs`; Go's `sup/analyzer.go`.
   Not yet fixed in Go.
 
@@ -1134,22 +1137,6 @@ differences.
   `crates/superdb-compiler/src/optimizer/mod.rs`;
   `tests/data/dag_edges.spq`.
 
-## optimizer: `sort | head` after a fork overwrites the next operator (Go bug)
-
-- What: when Go's `liftIntoParPaths` lifts a `top` (from `sort | head`
-  or `sort | tail`) into the paths of a fork, it puts the merge in the
-  top's place and a `head` in the place of the operator after the top,
-  which is lost: `values 1 | fork (values 2) (values 3) | sort this |
-  head 1 | values 5` drops `values 5`, and the main output drops its
-  `output` operator.  (With no operator after the top, Go would index
-  past the end of the sequence and panic.)  Rust inserts the `head`
-  after the merge.
-- Why: the query loses an operator.
-- Where: `Optimizer::lift_into_par_paths` and
-  `Optimizer::optimize_parallels` in
-  `crates/superdb-compiler/src/optimizer/parallelize.rs`;
-  `tests/data/dag_edges.spq`.
-
 ## optimizer: a filter on a join input of one operator panics (Go bug)
 
 - What: Go's `liftFilterIntoJoin` moves a filter that refers to one
@@ -1595,6 +1582,22 @@ differences.
   doesn't hold is wrong.
 - Where: `crates/superdb-runtime/src/expr/cast/number.rs`,
   `cast/string.rs`; Go's `runtime/expr/cast`.  Not yet fixed in Go.
+
+## cast: a string cast to net keeps its unmasked address (Go bug)
+
+- What: Go's cast of a string to net (`netip.ParsePrefix`) keeps the
+  address unmasked in the vector, and comparisons use Go's
+  `netip.Prefix.Compare`, which breaks ties on the unmasked address.  The
+  value prints masked, so `{s:"10.1.2.3/8"}` with `values s::net,
+  s::net == 10.0.0.0/8, s::net > 10.0.0.0/8` gives `10.0.0.0/8`, false
+  and true.  (`compare()` decodes the masked body and gives 0.)  Rust
+  masks the address in the cast, as Go's encoding does, so the
+  comparisons give true and false.
+- Why: a value that equals 10.0.0.0/8 when written out must compare
+  equal to it.
+- Where: `parse_prefix` in `crates/superdb-runtime/src/expr/cast/strconv.rs`;
+  Go's `runtime/expr/cast/ip.go`.  Pinned by `string_to_net_masks` in
+  `crates/superdb-runtime/tests/compare.rs`.  Not yet fixed in Go.
 
 ## math: results match Go on arm64
 

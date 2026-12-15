@@ -106,6 +106,12 @@ pub(crate) fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
         if aid == Type::IP.id() {
             return ord(ip_key(a.1).cmp(&ip_key(b.1)));
         }
+        if aid == Type::NET.id() {
+            // As comparisons order them: by address family (IPv4 first),
+            // then prefix length, then address.
+            let (na, nb) = (scode::decode_net(a.1), scode::decode_net(b.1));
+            return ord(crate::expr::order::compare_nets(&na, &nb));
+        }
         if aid == Type::TYPE.id() {
             // Go decodes the type values into a new context.
             let tctx = superdb::Context::new();

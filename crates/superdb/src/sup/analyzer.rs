@@ -114,7 +114,21 @@ fn union_has(t: &Type, member: &Type) -> bool {
     matches!(under(t), Some(Type::Union(types)) if types.contains(member))
 }
 
-/// Returns an error if a type under an option can't be `t`.
+/// Returns an error if a type under an option can't be `t`: missing, none
+/// or another option type, named or not.
+fn check_option_type(t: &Type) -> Result<()> {
+    match under(t) {
+        Some(under) if matches!(under, Type::Option(_)) => err(format!(
+            "option some type cannot be type {}",
+            format_type(under)
+        )),
+        _ => check_some_type(t),
+    }
+}
+
+/// Returns an error if the type of an optional field can't be `t`: missing
+/// or none.  (Unlike in `option(t)`, `t` may be an option type, which the
+/// field's type then is.)
 fn check_some_type(t: &Type) -> Result<()> {
     match under(t) {
         Some(under) if *under == Type::MISSING || *under == Type::NONE => err(format!(
@@ -476,7 +490,7 @@ impl<'a> Analyzer<'a> {
                     return err("cannot decorate an option value with a non-option type");
                 }
                 // Go's Optionize panics on missing and none.
-                let t = if matches!(typ, Type::Option(_)) {
+                let t = if typ.is_option_type() {
                     typ.clone()
                 } else {
                     self.lookup_option(typ)?
@@ -624,7 +638,8 @@ impl<'a> Analyzer<'a> {
                     let mut t = self.convert_type(&f.typ)?;
                     if f.opt {
                         check_some_type(&t)?;
-                        if !matches!(t, Type::Option(_)) {
+                        // Go's Optionize: a named option type stays as is.
+                        if !t.is_option_type() {
                             t = self.lookup_option(&t)?;
                         }
                     }
@@ -678,7 +693,7 @@ impl<'a> Analyzer<'a> {
             }
             AstType::Option(t) => {
                 let t = self.convert_type(t)?;
-                check_some_type(&t)?;
+                check_option_type(&t)?;
                 self.lookup_option(&t)?
             }
             AstType::Nil => return err("unknown type in Analyzer.convertType: <nil>"),
