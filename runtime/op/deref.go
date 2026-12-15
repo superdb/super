@@ -13,9 +13,9 @@ import (
 // ref refers to (see super.TypeRef), i.e., the row whose primary key is the
 // ref's key, or none if the table has no such row.  The rows of a table are
 // found with the Lookup that resolve returns for the table's ID.  A null is
-// passed through, as is an error, an option derefs its value (and a none is
-// none), a value of a named type derefs its underlying value, and a value
-// that's not a ref is an error.
+// passed through, as is an error, an option derefs its value (and a none or
+// an option none is none), a value of a named type derefs its underlying
+// value, and a value that's not a ref is an error.
 type Deref struct {
 	sctx    *super.Context
 	resolve func(uuid.UUID) (*Lookup, error)
@@ -84,7 +84,7 @@ func (d *Deref) Eval(this vector.Any) vector.Any {
 }
 
 // refValue returns val with any named types, unions, and options around a
-// ref removed and true if val is an option none.
+// ref removed and true if val is a none or an option none.
 func refValue(val super.Value) (super.Value, bool) {
 	for {
 		switch typ := val.Type().(type) {
@@ -100,7 +100,8 @@ func refValue(val super.Value) (super.Value, bool) {
 			}
 			val = super.NewValue(inner, bytes)
 		default:
-			return val, false
+			// A none (e.g., from ?. on an absent field) is none.
+			return val, typ == super.TypeNone
 		}
 	}
 }
