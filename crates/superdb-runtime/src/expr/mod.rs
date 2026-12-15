@@ -12,6 +12,7 @@
 //! | [`defuse`]     | `defuse.go`                                      |
 //! | [`dot`]        | `dot.go`                                         |
 //! | [`downcast`]   | `downcast.go`                                    |
+//! | [`dropper`]    | `dropper.go`                                     |
 //! | [`hashkey`]    | `NewHashKey` in `compare.go`                     |
 //! | [`index`]      | `index.go`                                       |
 //! | [`inexpr`]     | `In` in `logic.go`, `isNull` in `compare.go`     |
@@ -19,10 +20,14 @@
 //! | [`literal`]    | `literal.go`                                     |
 //! | [`literalcast`]| `cast.go`                                        |
 //! | [`logic`]      | `logic.go` (`And`, `Or`, `Not`)                  |
+//! | [`lval`]       | `runtime/sam/expr/lval.go`, `CheckRenameField`   |
+//! | [`mapspread`]  | `mapspread.go`                                   |
 //! | [`merge`]      | `vector/vbuild/merge.go`                         |
 //! | [`order`]      | `orderValues` and its helpers in `compare.go`    |
 //! | [`predicatewalk`] | `PredicateWalk` in `logic.go`                 |
+//! | [`putter`]     | `putter.go`                                      |
 //! | [`recordexpr`] | `recordexpr.go`                                  |
+//! | [`renamer`]    | `renamer.go`, `runtime/sam/expr/renamer.go`      |
 //! | [`sortcmp`]    | `sortcmp.go`                                     |
 //! | [`search`]     | `search.go`, the regexp matcher in `matcher.go`  |
 //! | [`slice`]      | `slice.go`                                       |
@@ -38,6 +43,7 @@ pub mod compare;
 pub mod defuse;
 pub mod dot;
 pub mod downcast;
+pub mod dropper;
 pub mod function;
 pub mod hashkey;
 pub mod index;
@@ -46,10 +52,14 @@ pub mod listexpr;
 pub mod literal;
 pub mod literalcast;
 pub mod logic;
+pub mod lval;
+pub mod mapspread;
 pub mod merge;
 pub mod order;
 pub mod predicatewalk;
+pub mod putter;
 pub mod recordexpr;
+pub mod renamer;
 pub mod search;
 pub mod slice;
 pub mod sortcmp;
