@@ -32,12 +32,10 @@ pub fn read_format_from_path(path: &str) -> &'static str {
     match crate::uri::Uri::parse(path) {
         // Go falls back to the extension of a path that doesn't parse.
         Err(_) => f,
-        Ok(crate::uri::Uri::Remote(_)) => {
+        Ok(crate::uri::Uri::Remote(r)) => {
             // Go looks at the URL's path, so a query string doesn't hide
             // the extension.
-            let rest = &path[path.find(':').expect("a scheme") + 1..];
-            let upath = crate::uri::url_path(rest).unwrap_or_default();
-            let f = format_from_extension(strip_gz(&String::from_utf8_lossy(&upath)));
+            let f = format_from_extension(strip_gz(&r.path()));
             if f.is_empty() { "auto" } else { f }
         }
         Ok(_) if !f.is_empty() => f,

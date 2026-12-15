@@ -1,0 +1,10 @@
+[package]
+name = "superdb-service"
+version = "0.1.0"
+edition = "2024"
+description = "SuperDB's HTTP service and MCP server (port of Go's service and service/mcp)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]

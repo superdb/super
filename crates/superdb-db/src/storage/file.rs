@@ -1,0 +1,807 @@
+//! The local file system engine (Go's `storage.FileSystem`).
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use superdb_sio::goerr;
+
+use super::replace::FileReplacer;
+use super::{Engine, Info, Reader, Uri, Writer};
+use crate::error::{Error, ErrorKind, Result};
+
+/// The mode Go's file engine creates files with (less the umask).
+const FILE_MODE: u32 = 0o666;
+
+/// The mode Go's file engine creates directories with (less the umask).
+const DIR_MODE: u32 = 0o755;
+
+/// The engine for local files: a URI's file path is the file.
+///
+/// Errors are Go's: a missing file is "file does not exist" (Go's
+/// `fileErr` turns every not-exist error into the bare `fs.ErrNotExist`),
+/// and any other failure is Go's `*fs.PathError` message, e.g., "open
+/// /x: permission denied".
+///
+/// Go caches the directories it has made, to skip `MkdirAll` on later
+/// puts; this engine doesn't, since a directory removed meanwhile (a
+/// dropped table) would make a cached entry wrong, and checking costs
+/// one `stat`.
+#[derive(Debug, Default)]
+pub struct FileSystem;
+
+impl FileSystem {
+    /// Returns the file engine (Go's `NewFileSystem`).
+    pub fn new() -> FileSystem {
+        FileSystem
+    }
+}
+
+/// The local path of `uri`, which a router sends here only if it is a
+/// file URI.
+fn path_of(uri: &Uri) -> Result<&Path> {
+    match uri {
+        Uri::File(p) => Ok(p),
+        _ => Err(Error::other(format!("not a file URI: {uri}"))),
+    }
+}
+
+/// Go's `fileErr` over the path error of `op` on `path`.
+fn file_error(op: &str, path: &Path, e: &io::Error) -> Error {
+    if e.kind() == io::ErrorKind::NotFound {
+        return Error::not_exist();
+    }
+    Error::other(goerr::path_error(op, path, e))
+}
+
+/// Makes the directory of `path` if it isn't there (Go's `checkPath`).
+fn check_path(path: &Path) -> Result<()> {
+    let dir = goerr::dir(path);
+    if dir.as_os_str() == "." {
+        return Ok(());
+    }
+    goerr::mkdir_all(&dir, DIR_MODE).map_err(|(e, msg)| {
+        if e.kind() == io::ErrorKind::NotFound {
+            Error::not_exist()
+        } else {
+            Error::other(msg)
+        }
+    })
+}
+
+impl Engine for FileSystem {
+    fn get(&self, uri: &Uri) -> Result<Box<dyn Reader>> {
+        let path = path_of(uri)?;
+        let file = File::open(path).map_err(|e| file_error("open", path, &e))?;
+        Ok(Box::new(FileReader {
+            file,
+            path: path.to_path_buf(),
+        }))
+    }
+
+    /// Unlike Go's, which truncates the file and writes it in place, this
+    /// writes a regular file atomically: a temporary file renamed over it
+    /// on close, so a failed or interrupted put leaves the old content
+    /// (see port/DIVERGENCES.md).  Where a rename can't stand in for
+    /// Go's write, it writes in place as Go does: a target that exists and
+    /// isn't a regular file (a symbolic link, which is written through,
+    /// or a device or FIFO), a file with several hard links (whose shared
+    /// content Go writes), a writable file in a directory where no
+    /// temporary file can be made, and a file whose owner or group a new
+    /// file can't be given (another user's file), or whose rename is
+    /// refused (as in a sticky directory).  A replaced file keeps the old
+    /// one's permission bits, owner and group, as Go's write keeps them.
+    fn put(&self, uri: &Uri) -> Result<Box<dyn Writer>> {
+        let path = path_of(uri)?;
+        if path.as_os_str().is_empty() {
+            // Go's open of "" fails with ENOENT.
+            return Err(Error::not_exist());
+        }
+        check_path(path)?;
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if m.is_file() && !hard_linked(&m) => {
+                // Go's open fails on a file it can't write, so check that
+                // before replacing it.
+                let file = open_for_put(path, false)?;
+                let in_place = |file: File| -> Result<Box<dyn Writer>> {
+                    file.set_len(0)
+                        .map_err(|e| file_error("truncate", path, &e))?;
+                    Ok(Box::new(FileWriter::in_place(file, path)))
+                };
+                match FileReplacer::create(path, FILE_MODE) {
+                    // The new file keeps the old one's mode, owner and
+                    // group, as Go's write in place does, or else the
+                    // write is in place.
+                    Ok(mut r) if r.keep_owner_and_mode(&m) => {
+                        r.copy_if_rename_denied();
+                        Ok(Box::new(FileWriter::Replace(r)))
+                    }
+                    Ok(_) => in_place(file),
+                    Err(e) if e.kind() == io::ErrorKind::PermissionDenied => in_place(file),
+                    Err(e) => Err(file_error("open", path, &e)),
+                }
+            }
+            Ok(_) => Ok(Box::new(FileWriter::in_place(
+                open_for_put(path, true)?,
+                path,
+            ))),
+            Err(_) => match FileReplacer::create(path, FILE_MODE) {
+                Ok(r) => Ok(Box::new(FileWriter::Replace(r))),
+                Err(e) => Err(file_error("open", path, &e)),
+            },
+        }
+    }
+
+    fn put_if_not_exists(&self, uri: &Uri, data: &[u8]) -> Result<()> {
+        let path = path_of(uri)?;
+        check_path(path)?;
+        // O_EXCL: the open fails if the file exists, so one caller wins.
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(FILE_MODE);
+        }
+        let mut file = opts.open(path).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                Error::new(ErrorKind::Exists, goerr::path_error("open", path, &e))
+            } else {
+                file_error("open", path, &e)
+            }
+        })?;
+        if let Err(e) = file.write_all(data) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(Error::other(goerr::path_error("write", path, &e)));
+        }
+        Ok(())
+    }
+
+    fn delete(&self, uri: &Uri) -> Result<()> {
+        let path = path_of(uri)?;
+        remove(path).map_err(|e| file_error("remove", path, &e))
+    }
+
+    fn delete_by_prefix(&self, uri: &Uri) -> Result<()> {
+        remove_all(path_of(uri)?)
+    }
+
+    fn exists(&self, uri: &Uri) -> Result<bool> {
+        let path = path_of(uri)?;
+        match std::fs::metadata(path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(file_error("stat", path, &e)),
+        }
+    }
+
+    fn size(&self, uri: &Uri) -> Result<u64> {
+        let path = path_of(uri)?;
+        let m = std::fs::metadata(path).map_err(|e| file_error("stat", path, &e))?;
+        Ok(m.len())
+    }
+
+    fn list(&self, uri: &Uri) -> Result<Vec<Info>> {
+        let path = path_of(uri)?;
+        let entries = std::fs::read_dir(path).map_err(|e| file_error("open", path, &e))?;
+        let mut infos = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| file_error("readdirent", path, &e))?;
+            // Like Go's DirEntry.Info, this doesn't follow symbolic links.
+            let m = entry
+                .metadata()
+                .map_err(|e| Error::other(goerr::path_error("lstat", entry.path(), &e)))?;
+            infos.push((entry.file_name(), m.len()));
+        }
+        // Go's os.ReadDir sorts by name, byte by byte.
+        infos.sort_by(|a, b| a.0.as_encoded_bytes().cmp(b.0.as_encoded_bytes()));
+        Ok(infos
+            .into_iter()
+            .map(|(name, size)| Info {
+                name: name.to_string_lossy().into_owned(),
+                size,
+            })
+            .collect())
+    }
+}
+
+/// Go's `os.Remove`: unlinks a file or removes an empty directory, and
+/// when both fail, returns the error that applies (rmdir's unless it says
+/// the path isn't a directory).
+fn remove(path: &Path) -> io::Result<()> {
+    let e = match std::fs::remove_file(path) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    match std::fs::remove_dir(path) {
+        Ok(()) => Ok(()),
+        Err(e1) if e1.raw_os_error() != Some(libc::ENOTDIR) => Err(e1),
+        Err(_) => Err(e),
+    }
+}
+
+/// Go's `os.RemoveAll`: removes the file or directory tree at `path`,
+/// succeeding if there is nothing there.  Its steps and errors are those
+/// of Go's Unix version (removeall_at.go), with paths in place of
+/// directory descriptors; an error names the entry that failed, e.g.,
+/// "unlinkat /lake/dir/file: permission denied".
+fn remove_all(path: &Path) -> Result<()> {
+    let s = path.as_os_str().as_encoded_bytes();
+    if s.is_empty() {
+        // Go fails silently on the empty path.
+        return Ok(());
+    }
+    // Go refuses a path whose last element is "." (e.g., "a/.").
+    if s == b"." || s.ends_with(b"/.") {
+        return Err(Error::other(goerr::path_error(
+            "RemoveAll",
+            path,
+            &goerr::errno(libc::EINVAL),
+        )));
+    }
+    match remove(path) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {}
+    }
+    let (parent, base) = split_path(path);
+    match File::open(&parent) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Error::other(goerr::path_error("open", &parent, &e))),
+        Ok(_) => {}
+    }
+    remove_all_from(&parent, &base).map_err(|e| {
+        let mut p = parent.into_os_string();
+        p.push("/");
+        p.push(&e.path);
+        Error::other(goerr::path_error(e.op, p, &e.err))
+    })
+}
+
+/// A failure in [`remove_all_from`]: Go's `*PathError`, whose path is
+/// relative to the directory the removal started in.
+struct RemoveError {
+    op: &'static str,
+    path: std::ffi::OsString,
+    err: io::Error,
+}
+
+impl RemoveError {
+    fn new(op: &'static str, path: &std::ffi::OsStr, err: io::Error) -> RemoveError {
+        RemoveError {
+            op,
+            path: path.to_owned(),
+            err,
+        }
+    }
+}
+
+/// Go's `removeAllFrom`: removes the entry `base` of the directory `dir`,
+/// and if it is a directory, everything in it first.
+fn remove_all_from(dir: &Path, base: &std::ffi::OsStr) -> std::result::Result<(), RemoveError> {
+    let path = dir.join(base);
+    let u_err = match std::fs::remove_file(&path) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => e,
+    };
+    // EISDIR means a directory; EPERM or EACCES may be one too (macOS
+    // unlink fails on a directory with EPERM).
+    if !matches!(
+        u_err.raw_os_error(),
+        Some(libc::EISDIR) | Some(libc::EPERM) | Some(libc::EACCES)
+    ) {
+        return Err(RemoveError::new("unlinkat", base, u_err));
+    }
+    let mut recurse_err = None;
+    // Go opens the directory without following a symbolic link, and a
+    // link's error is unlink's.
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(m) if m.is_symlink() => {
+            recurse_err = Some(RemoveError::new("openfdat", base, u_err));
+        }
+        Ok(m) if !m.is_dir() => return Err(RemoveError::new("unlinkat", base, u_err)),
+        _ => match std::fs::read_dir(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(libc::ENOTDIR) => {
+                return Err(RemoveError::new("unlinkat", base, u_err));
+            }
+            Err(e) => recurse_err = Some(RemoveError::new("openfdat", base, e)),
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                        Err(e) => return Err(RemoveError::new("readdirnames", base, e)),
+                    };
+                    if let Err(mut e) = remove_all_from(&path, &entry.file_name()) {
+                        let mut p = base.to_owned();
+                        p.push("/");
+                        p.push(&e.path);
+                        e.path = p;
+                        recurse_err.get_or_insert(e);
+                    }
+                }
+            }
+        },
+    }
+    match std::fs::remove_dir(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(recurse_err.unwrap_or_else(|| RemoveError::new("unlinkat", base, e))),
+    }
+}
+
+/// Go's `splitPath` (in os): the parent directory and last element of
+/// `path`, ignoring trailing slashes, with "." as the parent of a bare
+/// name.
+fn split_path(path: &Path) -> (PathBuf, std::ffi::OsString) {
+    let mut p = path.as_os_str().as_encoded_bytes();
+    while p.len() > 1 && p[0] == b'/' && p[1] == b'/' {
+        p = &p[1..];
+    }
+    while p.len() > 1 && p[p.len() - 1] == b'/' {
+        p = &p[..p.len() - 1];
+    }
+    let (dir, base) = match p.iter().rposition(|&c| c == b'/') {
+        Some(0) => (&p[..1], &p[1..]),
+        Some(i) => (&p[..i], &p[i + 1..]),
+        None => (&b"."[..], p),
+    };
+    (PathBuf::from(os_str(dir)), os_str(base))
+}
+
+/// The OS string of bytes from `as_encoded_bytes` split at ASCII
+/// characters.
+#[cfg(unix)]
+fn os_str(b: &[u8]) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::OsStr::from_bytes(b).to_owned()
+}
+
+#[cfg(not(unix))]
+fn os_str(b: &[u8]) -> std::ffi::OsString {
+    String::from_utf8_lossy(b).into_owned().into()
+}
+
+/// A local file open for reading, whose errors are Go's for its path.
+struct FileReader {
+    file: File,
+    path: PathBuf,
+}
+
+impl FileReader {
+    fn read_error(&self, e: io::Error) -> io::Error {
+        io::Error::new(e.kind(), goerr::path_error("read", &self.path, &e))
+    }
+}
+
+impl Read for FileReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buf).map_err(|e| self.read_error(e))
+    }
+}
+
+impl Reader for FileReader {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        #[cfg(unix)]
+        let r = std::os::unix::fs::FileExt::read_at(&self.file, buf, offset);
+        #[cfg(windows)]
+        let r = std::os::windows::fs::FileExt::seek_read(&self.file, buf, offset);
+        r.map_err(|e| self.read_error(e))
+    }
+
+    fn size(&self) -> Result<u64> {
+        let m = self
+            .file
+            .metadata()
+            .map_err(|e| file_error("stat", &self.path, &e))?;
+        Ok(m.len())
+    }
+}
+
+/// The file engine's writer: a [`FileReplacer`] whose file gets Go's file
+/// engine's mode.
+/// Whether a file has more than one hard link.
+#[cfg(unix)]
+fn hard_linked(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    m.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn hard_linked(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Opens `path` for writing, with Go's `put` flags (O_RDWR|O_CREATE, and
+/// O_TRUNC if `truncate`) and file mode.
+fn open_for_put(path: &Path, truncate: bool) -> Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(truncate);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(FILE_MODE);
+    }
+    opts.open(path).map_err(|e| file_error("open", path, &e))
+}
+
+/// The file engine's writer: an atomic replacement of a regular file, or
+/// a write in place (see [`FileSystem::put`]).
+enum FileWriter {
+    Replace(FileReplacer),
+    InPlace { file: File, path: PathBuf },
+}
+
+impl FileWriter {
+    fn in_place(file: File, path: &Path) -> FileWriter {
+        FileWriter::InPlace {
+            file,
+            path: path.to_path_buf(),
+        }
+    }
+}
+
+impl Write for FileWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            FileWriter::Replace(r) => r.write(buf),
+            FileWriter::InPlace { file, path } => file
+                .write(buf)
+                .map_err(|e| io::Error::new(e.kind(), goerr::path_error("write", &*path, &e))),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            FileWriter::Replace(r) => r.flush(),
+            FileWriter::InPlace { file, .. } => file.flush(),
+        }
+    }
+}
+
+impl Writer for FileWriter {
+    fn close(self: Box<Self>) -> Result<()> {
+        match *self {
+            FileWriter::Replace(r) => r.close(),
+            // Dropping the file closes it.
+            FileWriter::InPlace { .. } => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{get, put};
+
+    fn uri(p: &Path) -> Uri {
+        Uri::parse(p.to_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn put_get_creates_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let u = uri(&tmp.path().join("a/b/c.bsup"));
+        put(&fs, &u, b"hello").unwrap();
+        assert_eq!(get(&fs, &u).unwrap(), b"hello");
+        assert_eq!(fs.size(&u).unwrap(), 5);
+        assert!(fs.exists(&u).unwrap());
+        let r = fs.get(&u).unwrap();
+        assert_eq!(r.size().unwrap(), 5);
+        let mut buf = [0; 3];
+        assert_eq!(r.read_at(&mut buf, 2).unwrap(), 3);
+        assert_eq!(&buf, b"llo");
+        // A put replaces.
+        put(&fs, &u, b"bye").unwrap();
+        assert_eq!(get(&fs, &u).unwrap(), b"bye");
+    }
+
+    /// Files and directories get Go's modes, 0666 and 0755, less the
+    /// umask.
+    #[cfg(unix)]
+    #[test]
+    fn modes_as_go() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let reference = tmp.path().join("reference");
+        File::create(&reference).unwrap();
+        let p = tmp.path().join("d/x");
+        put(&fs, &uri(&p), b"x").unwrap();
+        assert_eq!(mode(&p), mode(&reference));
+        let q = tmp.path().join("e/y");
+        fs.put_if_not_exists(&uri(&q), b"y").unwrap();
+        assert_eq!(mode(&q), mode(&reference));
+        // The umask's read and write bits, from the file's mode.
+        let umask = 0o666 & !mode(&reference);
+        assert_eq!(mode(&tmp.path().join("d")), 0o755 & !umask);
+    }
+
+    /// A writer dropped without close leaves the old object and no
+    /// temporary file.
+    #[test]
+    fn dropped_writer_aborts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let u = uri(&tmp.path().join("HEAD"));
+        put(&fs, &u, b"1").unwrap();
+        let mut w = fs.put(&u).unwrap();
+        w.write_all(b"2").unwrap();
+        drop(w);
+        assert_eq!(get(&fs, &u).unwrap(), b"1");
+        let mut w = fs.put(&u).unwrap();
+        w.write_all(b"3").unwrap();
+        w.abort();
+        assert_eq!(get(&fs, &u).unwrap(), b"1");
+        let names: Vec<_> = fs
+            .list(&uri(tmp.path()))
+            .unwrap()
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(names, ["HEAD"]);
+        // Nothing appears for a new object either.
+        let v = uri(&tmp.path().join("new"));
+        drop(fs.put(&v).unwrap());
+        assert!(!fs.exists(&v).unwrap());
+    }
+
+    #[test]
+    fn put_if_not_exists_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let p = tmp.path().join("j/1.bsup");
+        let u = uri(&p);
+        fs.put_if_not_exists(&u, b"first").unwrap();
+        let e = fs.put_if_not_exists(&u, b"second").unwrap_err();
+        assert!(e.is_exists());
+        assert_eq!(e.to_string(), format!("open {}: file exists", p.display()));
+        assert_eq!(get(&fs, &u).unwrap(), b"first");
+    }
+
+    /// Of many writers racing for one entry, exactly one wins, and the
+    /// entry holds its data.
+    #[test]
+    fn put_if_not_exists_races() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = std::sync::Arc::new(FileSystem::new());
+        for n in 0..20 {
+            let u = uri(&tmp.path().join(format!("journal/{n}.bsup")));
+            let handles: Vec<_> = (0..8)
+                .map(|i| {
+                    let (fs, u) = (fs.clone(), u.clone());
+                    std::thread::spawn(move || {
+                        fs.put_if_not_exists(&u, format!("writer {i}").as_bytes())
+                            .map(|_| i)
+                    })
+                })
+                .collect();
+            let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+            let winners: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+            assert_eq!(winners.len(), 1, "{results:?}");
+            for r in &results {
+                if let Err(e) = r {
+                    assert!(e.is_exists(), "{e}");
+                }
+            }
+            assert_eq!(
+                get(&*fs, &u).unwrap(),
+                format!("writer {}", winners[0]).as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn errors_as_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let missing = uri(&tmp.path().join("missing"));
+        for e in [
+            fs.get(&missing).err().unwrap(),
+            fs.delete(&missing).unwrap_err(),
+            fs.size(&missing).unwrap_err(),
+            fs.list(&missing).unwrap_err(),
+        ] {
+            assert!(e.is_not_exist());
+            assert_eq!(e.to_string(), "file does not exist");
+        }
+        assert!(!fs.exists(&missing).unwrap());
+        // A directory opens, but reading it fails.
+        let d = tmp.path().join("dir");
+        std::fs::create_dir(&d).unwrap();
+        let err = get(&fs, &uri(&d)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("read {}: is a directory", d.display())
+        );
+        let err = fs.put(&uri(&d)).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            format!("open {}: is a directory", d.display())
+        );
+        // A file in the way of a directory.
+        let f = tmp.path().join("file");
+        std::fs::write(&f, "x").unwrap();
+        let err = fs
+            .put_if_not_exists(&uri(&f.join("lake/x")), b"")
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("mkdir {}: not a directory", f.display())
+        );
+    }
+
+    #[test]
+    fn deletes_as_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let d = tmp.path().join("t");
+        put(&fs, &uri(&d.join("data/1.bsup")), b"1").unwrap();
+        put(&fs, &uri(&d.join("data/2.bsup")), b"2").unwrap();
+        // Go's os.Remove fails on a directory that isn't empty...
+        let err = fs.delete(&uri(&d.join("data"))).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("remove {}: directory not empty", d.join("data").display())
+        );
+        fs.delete(&uri(&d.join("data/1.bsup"))).unwrap();
+        fs.delete(&uri(&d.join("data/2.bsup"))).unwrap();
+        // ...and removes an empty one.
+        fs.delete(&uri(&d.join("data"))).unwrap();
+        put(&fs, &uri(&d.join("x/y/z")), b"z").unwrap();
+        fs.delete_by_prefix(&uri(&d)).unwrap();
+        assert!(!d.exists());
+        // A missing prefix is fine, and a file is removed.
+        fs.delete_by_prefix(&uri(&d)).unwrap();
+        let f = tmp.path().join("f");
+        put(&fs, &uri(&f), b"").unwrap();
+        fs.delete_by_prefix(&uri(&f)).unwrap();
+        assert!(!f.exists());
+    }
+
+    /// Entries come sorted by name, byte by byte, as Go's `os.ReadDir`
+    /// sorts them, with their sizes; directories are included.
+    #[test]
+    fn lists_sorted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        for name in ["b", "a", "Z", "10.bsup", "9.bsup", "_x", "é", "HEAD"] {
+            put(&fs, &uri(&tmp.path().join(name)), name.as_bytes()).unwrap();
+        }
+        std::fs::create_dir(tmp.path().join("commits")).unwrap();
+        let infos = fs.list(&uri(tmp.path())).unwrap();
+        let names: Vec<_> = infos.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "10.bsup", "9.bsup", "HEAD", "Z", "_x", "a", "b", "commits", "é"
+            ]
+        );
+        assert_eq!(infos[0].size, 7);
+    }
+
+    /// Where a rename can't stand in for Go's write in place, put writes
+    /// in place as Go does: through a symbolic link, to a device, and to
+    /// a writable file in a read-only directory.  A read-only file fails
+    /// as Go's open does.
+    #[cfg(unix)]
+    #[test]
+    fn puts_in_place_as_go() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let t = tmp.path();
+        let f = t.join("f");
+        std::fs::write(&f, "old").unwrap();
+        let link = t.join("link");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        put(&fs, &uri(&link), b"new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+
+        put(&fs, &uri(Path::new("/dev/null")), b"new").unwrap();
+
+        let hard = t.join("hard");
+        std::fs::hard_link(&f, &hard).unwrap();
+        put(&fs, &uri(&hard), b"newer").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "newer");
+
+        let ro = t.join("ro");
+        std::fs::write(&ro, "old").unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let err = put(&fs, &uri(&ro), b"new").unwrap_err().to_string();
+        assert_eq!(err, format!("open {}: permission denied", ro.display()));
+        assert_eq!(std::fs::read_to_string(&ro).unwrap(), "old");
+
+        let rod = t.join("rod");
+        std::fs::create_dir(&rod).unwrap();
+        std::fs::write(rod.join("file"), "old content").unwrap();
+        std::fs::set_permissions(&rod, std::fs::Permissions::from_mode(0o555)).unwrap();
+        put(&fs, &uri(&rod.join("file")), b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(rod.join("file")).unwrap(), "new");
+        let new = rod.join("new");
+        let err = put(&fs, &uri(&new), b"new").unwrap_err().to_string();
+        assert_eq!(err, format!("open {}: permission denied", new.display()));
+        std::fs::set_permissions(&rod, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // An empty file path fails as Go's open of "" does.
+        let empty = Uri::File(PathBuf::new());
+        assert_eq!(
+            put(&fs, &empty, b"x").unwrap_err().to_string(),
+            "file does not exist"
+        );
+    }
+
+    /// delete_by_prefix names the entry that couldn't be removed and the
+    /// system call, as Go's `os.RemoveAll` does.
+    #[cfg(unix)]
+    #[test]
+    fn delete_errors_as_go() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let rod = tmp.path().join("rod");
+        std::fs::create_dir(&rod).unwrap();
+        std::fs::write(rod.join("file"), "x").unwrap();
+        std::fs::set_permissions(&rod, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let noexec = tmp.path().join("noexec");
+        std::fs::create_dir_all(noexec.join("x")).unwrap();
+        std::fs::set_permissions(&noexec, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let err1 = fs.delete_by_prefix(&uri(&rod)).unwrap_err().to_string();
+        let err2 = fs.delete_by_prefix(&uri(&noexec)).unwrap_err().to_string();
+        std::fs::set_permissions(&rod, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&noexec, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            err1,
+            format!("unlinkat {}/file: permission denied", rod.display())
+        );
+        assert_eq!(
+            err2,
+            format!("openfdat {}: permission denied", noexec.display())
+        );
+    }
+
+    /// A replaced file ends with the mode Go's write in place (O_TRUNC)
+    /// leaves, whatever the umask: the old permission bits, less any
+    /// setuid or setgid bits the kernel clears on a write (its rules for
+    /// that differ between systems, so a control file written as Go
+    /// writes gives the mode wanted).
+    #[cfg(unix)]
+    #[test]
+    fn put_keeps_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = FileSystem::new();
+        let modes = [0o600, 0o640, 0o664, 0o2640, 0o2650, 0o4755, 0o1644];
+        // An empty put writes nothing, so only the truncate can clear bits.
+        for (mode, data) in modes
+            .iter()
+            .flat_map(|&m| [(m, &b"new"[..]), (m, &b""[..])])
+        {
+            let f = tmp.path().join(format!("f{mode:o}-{}", data.len()));
+            std::fs::write(&f, "old").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+            let control = tmp.path().join(format!("c{mode:o}-{}", data.len()));
+            std::fs::write(&control, "old").unwrap();
+            std::fs::set_permissions(&control, std::fs::Permissions::from_mode(mode)).unwrap();
+            let mut w = OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&control)
+                .unwrap();
+            w.write_all(data).unwrap();
+            drop(w);
+            let want = std::fs::metadata(&control).unwrap().permissions().mode();
+            put(&fs, &uri(&f), data).unwrap();
+            assert_eq!(std::fs::read(&f).unwrap(), data);
+            let got = std::fs::metadata(&f).unwrap().permissions().mode();
+            assert_eq!(got, want, "{mode:o} {data:?}");
+        }
+    }
+}

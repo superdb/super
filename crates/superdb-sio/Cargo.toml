@@ -11,6 +11,8 @@ publish = false
 # Gzipped inputs (Go's compress/gzip), decompressed with the pure-Rust
 # miniz_oxide backend.
 flate2 = "1"
+# Go's errno names (goerr).
+libc = "0.2"
 stacker = "0.1"
 superdb = { path = "../superdb" }
 # Go's unicode tables (IsPrint, IsSpace) for Zeek and CSV.

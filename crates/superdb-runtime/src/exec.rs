@@ -82,8 +82,8 @@ impl Environment {
         let input = match self.sources.get(path) {
             Some(b) => Input::from_bytes(b.clone()),
             None => match Uri::parse(path).map_err(Error::new)? {
-                Uri::Remote(scheme) => {
-                    return Err(unsupported_error(&format!("{scheme} input")));
+                Uri::Remote(r) => {
+                    return Err(unsupported_error(&format!("{} input", r.scheme)));
                 }
                 Uri::Stdio { path, uri } if self.stream_stdin => {
                     Uri::stdio_input(&path, &uri).map_err(Error::new)?;
