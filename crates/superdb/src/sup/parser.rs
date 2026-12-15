@@ -27,7 +27,7 @@ enum ValueOrDecl {
 }
 
 impl<'r> Parser<'r> {
-    pub(crate) fn new(reader: impl Read + 'r) -> Parser<'r> {
+    pub(crate) fn new(reader: impl Read + Send + 'r) -> Parser<'r> {
         Parser {
             lexer: Lexer::new(reader),
             depth: 0,

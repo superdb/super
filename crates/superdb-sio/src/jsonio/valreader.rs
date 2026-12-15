@@ -2,6 +2,7 @@
 
 use std::io::{self, Read};
 
+use crate::sonic::ERR_EOF;
 use crate::sonic::skip::skip;
 
 /// The largest value the reader takes, after which it grows no further.
@@ -56,6 +57,10 @@ impl<R: Read> ValReader<R> {
                 && end == self.cursor().len()
                 && !self.eof
                 && is_number_start(self.cursor()[start as usize]);
+            if start < 0 && invalid_however_continued(self.cursor(), start, end) {
+                // Go reads on, up to 512 MiB, before failing.
+                return Err(self.parse_error());
+            }
             if start < 0 || cut_number {
                 if !has_filled && !self.eof {
                     self.fill()?;
@@ -67,7 +72,10 @@ impl<R: Read> ValReader<R> {
                     // value may be too large for it.
                     if self.cursor().len() == self.buf.len() {
                         if self.buf.len() < MAX_SIZE {
-                            self.buf.resize(MAX_SIZE, 0);
+                            // Go grows the buffer to its largest size at
+                            // once; doubling it ends the same way.
+                            let size = (self.buf.len() * 2).min(MAX_SIZE);
+                            self.buf.resize(size, 0);
                             has_filled = false;
                             continue;
                         }
@@ -152,6 +160,39 @@ fn is_number_start(c: u8) -> bool {
     c == b'-' || c.is_ascii_digit()
 }
 
+/// Whether `skip`'s failure (`ret`, at `pos`) on `b` holds however the
+/// input continues after `b`.  It doesn't if `skip` ran out of input, if
+/// `b` is only spaces (which Go accepts at the end of the input),
+/// perhaps followed by the start of a character that may be one, or if
+/// the token it failed on is a number running to the end of `b` (which
+/// `skip` reports as invalid, with `pos` just after the number's first
+/// byte).
+fn invalid_however_continued(b: &[u8], ret: i64, pos: usize) -> bool {
+    if ret == -ERR_EOF {
+        return false;
+    }
+    let rest = trim_space(b);
+    if rest.is_empty() {
+        return false;
+    }
+    if let Err(e) = std::str::from_utf8(rest)
+        && e.valid_up_to() == 0
+        && e.error_len().is_none()
+    {
+        // The start of a character cut off at the end of `b`, which may
+        // be a space (e.g., the first byte of U+00A0).
+        return false;
+    }
+    let Some(tok) = pos.checked_sub(1).and_then(|i| b.get(i..)) else {
+        return false;
+    };
+    let number_to_end = tok.first().is_some_and(|&c| is_number_start(c))
+        && tok
+            .iter()
+            .all(|&c| c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.' | b'e' | b'E'));
+    !number_to_end
+}
+
 /// Go's `bytes.TrimSpace`, which trims Unicode white space (by
 /// `unicode.IsSpace`) from both ends of UTF-8 text.
 fn trim_space(mut b: &[u8]) -> &[u8] {
@@ -231,6 +272,82 @@ mod tests {
                     }
                     assert_eq!(vals[1..], want, "num {num} k {k} rest {rest:?}");
                 }
+            }
+        }
+    }
+
+    /// A syntax error is reported without reading on, except where more
+    /// input could make the value valid or the rest only spaces.
+    #[test]
+    fn invalid_without_reading_on() {
+        for (b, definite) in [
+            (&b"a,b,c\nxyz"[..], true),
+            (b"[1,2,x]  ", true),
+            (b"trux", true),
+            (b"tru", false),
+            (b"1.5e", false),
+            (b"[1,2.", false),
+            (b"\x0c", false),
+            (b"\xc2\xa0", false),
+            (b"  \xc2", false),
+            (b"  \xe2\x80", false),
+            (b"  \xc2x", true),
+        ] {
+            let (ret, pos) = skip(b);
+            assert!(ret < 0, "{b:?}");
+            assert_eq!(invalid_however_continued(b, ret, pos), definite, "{b:?}");
+        }
+        // A reader of a long non-JSON input stops after its first buffer.
+        let input = "a,b,c\n".repeat(1 << 20);
+        let mut r = ValReader::new(input.as_bytes());
+        assert!(r.next().is_err());
+        assert_eq!(r.buf.len(), BUF_SIZE);
+    }
+
+    /// A document cut at any position against the end of the read buffer
+    /// reads as it does whole.
+    #[test]
+    fn cut_at_every_position() {
+        let docs: &[&[u8]] = &[
+            b"{}  \xc2\xa0",
+            b"{\"a\":[1,2.5e3,-4]}\xe2\x80\xa8\n",
+            b"[true,false,null] \x0c\x0b",
+            b"\"x\" 12.5 \xe3\x80\x80",
+            b"1 2 x",
+            b"{\"a\":1} {\"b\":tru}",
+        ];
+        let read = |b: &[u8]| -> Result<Vec<Vec<u8>>, String> {
+            let mut r = ValReader::new(b);
+            let mut out = Vec::new();
+            loop {
+                match r.next() {
+                    Ok(Some(v)) => out.push(v.to_vec()),
+                    Ok(None) => return Ok(out),
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        };
+        for doc in docs {
+            let want = read(doc);
+            for cut in 0..=doc.len() {
+                // Pad with spaces so the buffer ends `cut` bytes into doc.
+                let mut b = vec![b' '; BUF_SIZE - cut];
+                b.extend_from_slice(doc);
+                let got = read(&b).map(|vals| {
+                    vals.iter()
+                        .map(|v| v.trim_ascii_start().to_vec())
+                        .collect::<Vec<_>>()
+                });
+                let want = want.clone().map(|vals| {
+                    vals.iter()
+                        .map(|v| v.trim_ascii_start().to_vec())
+                        .collect::<Vec<_>>()
+                });
+                let err_kind = |r: &Result<Vec<Vec<u8>>, String>| match r {
+                    Ok(v) => Ok(v.clone()),
+                    Err(e) => Err(e.contains("invalid JSON value")),
+                };
+                assert_eq!(err_kind(&got), err_kind(&want), "doc {doc:?} cut {cut}");
             }
         }
     }

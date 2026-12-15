@@ -8,9 +8,15 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Gzipped inputs (Go's compress/gzip), decompressed with the pure-Rust
+# miniz_oxide backend.
+flate2 = "1"
 stacker = "0.1"
 superdb = { path = "../superdb" }
+# Go's unicode tables (IsPrint, IsSpace) for Zeek and CSV.
+superdb-regexp = { path = "../superdb-regexp" }
 
 [dev-dependencies]
+tempfile = "3"
 # For the interop test's ztest extraction (tests/interop.rs).
 xtask = { path = "../xtask" }

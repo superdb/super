@@ -22,6 +22,8 @@ pub struct FileScan {
     parent: BoxPuller,
     paths: Vec<String>,
     formats: Vec<String>,
+    /// The CSV delimiter, if not empty.
+    delim: String,
 
     current: Option<BoxPuller>,
     eos: bool,
@@ -37,6 +39,7 @@ impl FileScan {
         parent: BoxPuller,
         paths: Vec<String>,
         formats: Vec<String>,
+        delim: String,
     ) -> FileScan {
         FileScan {
             rctx: rctx.clone(),
@@ -44,6 +47,7 @@ impl FileScan {
             parent,
             paths,
             formats,
+            delim,
             current: None,
             eos: false,
             input_values_remaining: 0,
@@ -110,7 +114,7 @@ impl FileScan {
                 .map(String::as_str)
                 .unwrap_or("auto");
             self.next_path += 1;
-            self.current = Some(self.env.open(&self.rctx, path, format)?);
+            self.current = Some(self.env.open(&self.rctx, path, format, &self.delim)?);
             return Ok(true);
         }
         Ok(false)

@@ -168,6 +168,12 @@ fn preorder_err(idx: usize, start: usize, table: &BytesTable, err: Error) -> Err
     Error::new(format!("line {line_num}: {err}"))
 }
 
+impl<R: Read> crate::Reader for Reader<R> {
+    fn read(&mut self) -> Result<Option<Value>, Error> {
+        Reader::read(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

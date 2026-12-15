@@ -46,7 +46,7 @@ pub struct Reader<'r> {
 impl<'r> Reader<'r> {
     /// Returns a reader of the SUP values in `r`, whose types are created
     /// in `sctx`.
-    pub fn new(sctx: &Context, r: impl Read + 'r) -> Reader<'r> {
+    pub fn new(sctx: &Context, r: impl Read + Send + 'r) -> Reader<'r> {
         Reader {
             parser: parser::Parser::new(r),
             sctx: sctx.clone(),
@@ -135,6 +135,7 @@ pub fn format_type(t: &Type) -> String {
 pub struct Formatter {
     pretty: usize,
     decls: HashSet<String>,
+    superfused: bool,
 }
 
 impl Default for Formatter {
@@ -156,7 +157,16 @@ impl Formatter {
         Formatter {
             pretty,
             decls: HashSet::new(),
+            superfused: false,
         }
+    }
+
+    /// Returns the formatter showing values of super types as such
+    /// (`super(value,<type>)`) rather than as values of their subtypes,
+    /// as Go's `super -superfused` does.
+    pub fn superfused(mut self) -> Formatter {
+        self.superfused = true;
+        self
     }
 
     /// Returns the SUP text of `v`, preceded by declarations of the named
@@ -164,7 +174,7 @@ impl Formatter {
     /// line of its own.
     pub fn format(&mut self, v: &Value) -> String {
         let defused;
-        let v = if v.contains_super() {
+        let v = if !self.superfused && v.contains_super() {
             defused = v.defuse_for_display();
             &defused
         } else {

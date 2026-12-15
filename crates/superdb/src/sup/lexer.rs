@@ -189,7 +189,7 @@ pub(crate) fn unhex(b: u8) -> u8 {
 }
 
 pub(crate) struct Lexer<'r> {
-    reader: Box<dyn Read + 'r>,
+    reader: Box<dyn Read + Send + 'r>,
     buf: Vec<u8>,
     /// The cursor is `buf[pos..end]`.
     pos: usize,
@@ -198,7 +198,7 @@ pub(crate) struct Lexer<'r> {
 }
 
 impl<'r> Lexer<'r> {
-    pub(crate) fn new(reader: impl Read + 'r) -> Lexer<'r> {
+    pub(crate) fn new(reader: impl Read + Send + 'r) -> Lexer<'r> {
         Lexer {
             reader: Box::new(reader),
             buf: vec![0; READ_SIZE],
@@ -275,9 +275,17 @@ impl<'r> Lexer<'r> {
         Ok(self.cursor()[0])
     }
 
-    /// Go's `peek`: the next `n` bytes, or nothing at the end of the input.
+    /// Go's `peek`: the next `n` bytes, or nothing if fewer are left.
+    /// Go returns nothing only if the input ended before the read that
+    /// came up short, so its result depends on how the input arrives
+    /// (port/DIVERGENCES.md); here fewer than `n` bytes is nothing,
+    /// however they were read.
     pub(crate) fn peek(&mut self, n: usize) -> LexResult<Vec<u8>> {
-        no_eof(self.check(n).map(|_| self.cursor()[..n].to_vec()))
+        match self.check(n) {
+            Ok(()) => Ok(self.cursor()[..n].to_vec()),
+            Err(LexError::Eof | LexError::UnexpectedEof) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Go's `match`: skips white space and matches `b`.

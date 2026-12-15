@@ -327,7 +327,7 @@ fn is_complex_kind(v: &Value) -> bool {
 
 /// Go's `sup.FormatPrimitive`: the SUP of a primitive value without a type
 /// decorator.
-fn format_primitive(v: &Value) -> String {
+pub(crate) fn format_primitive(v: &Value) -> String {
     let s = superdb::sup::format_value(v);
     let name = match v {
         Value::Reserved(t, _) => t.to_string(),

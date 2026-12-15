@@ -20,9 +20,7 @@ mod mappaths;
 mod reader;
 mod stream;
 mod valreader;
-mod writer;
-
-use std::fmt;
+pub(crate) mod writer;
 
 pub use arraywriter::ArrayWriter;
 pub use mappaths::{MAX_MAP_KEY_FRACTION, MIN_MAP_KEYS, MIN_MAP_OBJECTS, MapPaths};
@@ -33,30 +31,7 @@ pub use writer::{Writer, WriterOpts};
 use crate::sonic::ParsingError;
 
 /// An error reading or writing JSON.  Its message is Go's.
-#[derive(Debug)]
-pub struct Error {
-    msg: String,
-}
-
-impl Error {
-    pub(crate) fn new(msg: impl Into<String>) -> Error {
-        Error { msg: msg.into() }
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.msg)
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<std::io::Error> for Error {
-    fn from(err: std::io::Error) -> Error {
-        Error::new(err.to_string())
-    }
-}
+pub use crate::Error;
 
 impl From<ParsingError> for Error {
     fn from(err: ParsingError) -> Error {

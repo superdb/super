@@ -7,11 +7,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use superdb_runtime::exec::{Environment, Query};
+use superdb_runtime::exec::{Environment, Query, sio_error};
 use superdb_runtime::vio::{Puller, Pusher, copy};
+use superdb_sio::Writer;
+use superdb_sio::anyio::{self, WriterOpts};
 use superdb_vector::Any;
 
-use super::{SpqResult, SpqRunner, ZTest, is_dynamic, shell};
+use super::flags::{self, Flags};
+use super::{SpqResult, SpqRunner, ZTest, shell};
 
 /// Runs SPQ-style tests in process on the Rust runtime.  Go compiles the
 /// query, as
@@ -28,51 +31,33 @@ use super::{SpqResult, SpqRunner, ZTest, is_dynamic, shell};
 /// optimized as Go's in-process run optimizes it, except with
 /// parallelism 1 rather than `GOMAXPROCS`, so a test's DAG doesn't
 /// depend on the machine.  The Rust runtime then runs the DAG with the
-/// input as "stdio:stdin" and writes its output as SUP (`-f=sup
-/// -pretty=0`).
+/// input as "stdio:stdin" and writes its output with superdb-sio's
+/// anyio writer, by default as SUP (`-f=sup -pretty=0`).
 ///
-/// A compile error is the query's error.  The only flags taken are
-/// `-dynamic` and `-i`; any other flag fails the test as unsupported.
-/// A panic in the runtime fails the test.
+/// A compile error is the query's error.  The test's flags are parsed
+/// as Go's `runInternal` parses them (see [`super::flags`]), except that
+/// `-splitsize` fails the test as unsupported.  A panic in the runtime
+/// fails the test.
 pub struct RustRuntime {
     /// The Go `super` binary that compiles queries.
     pub go_super: PathBuf,
 }
 
 impl RustRuntime {
-    /// The arguments of `super compile` for `z`, or the error for a flag
-    /// not supported yet.
-    fn compile_args(z: &ZTest) -> Result<Vec<String>, String> {
-        let flags: Vec<&str> = z.flags.split_whitespace().collect();
+    /// The arguments of `super compile` for `z` given its parsed flags.
+    fn compile_args(z: &ZTest, flags: &Flags) -> Vec<String> {
         let mut args: Vec<String> = ["compile", "-dag", "-O", "-P", "1", "-f", "bsup"]
             .map(String::from)
             .into();
-        if !is_dynamic(&flags) {
+        if !flags.dynamic {
             args.push("-static".into());
         }
-        let mut it = flags.iter();
-        while let Some(&f) = it.next() {
-            let name = f.trim_start_matches('-');
-            match name.split_once('=') {
-                _ if name == "dynamic" => {}
-                Some(("dynamic", _)) => {}
-                None if name == "i" => {
-                    let Some(&format) = it.next() else {
-                        return Err(format!("flag needs an argument: {f}"));
-                    };
-                    args.extend(["-i".into(), format.into()]);
-                }
-                Some(("i", format)) => args.extend(["-i".into(), format.into()]),
-                _ => {
-                    return Err(format!("not yet supported by the Rust runtime: flag {f}"));
-                }
-            }
-        }
+        args.extend(flags.compile.iter().cloned());
         args.push(z.spq.clone());
         if z.input.is_some() {
             args.push("stdio:stdin".into());
         }
-        Ok(args)
+        args
     }
 
     /// Compiles `z`'s query with Go.  Returns the DAG as BSUP, or the
@@ -111,8 +96,9 @@ impl RustRuntime {
 
 impl SpqRunner for RustRuntime {
     fn run(&self, z: &ZTest, timeout: Duration) -> Result<SpqResult, String> {
-        let args = match Self::compile_args(z) {
-            Ok(args) => args,
+        let words: Vec<&str> = z.flags.split_whitespace().collect();
+        let flags = match flags::parse(&words) {
+            Ok(flags) => flags,
             Err(e) => {
                 return Ok(SpqResult {
                     output: Vec::new(),
@@ -120,6 +106,7 @@ impl SpqRunner for RustRuntime {
                 });
             }
         };
+        let args = Self::compile_args(z, &flags);
         let dir = crate::cleanup::TempDir::new("ztest-rust").map_err(|e| e.to_string())?;
         let dag = match self.compile(z, args, dir.path(), timeout) {
             Ok(dag) => dag,
@@ -132,6 +119,7 @@ impl SpqRunner for RustRuntime {
             Err(Err(e)) => return Err(e),
         };
         let mut env = Environment::new();
+        env.reader_opts = flags.reader.clone();
         if let Some(input) = &z.input {
             env.add_source("stdio:stdin", input.clone());
         }
@@ -148,7 +136,7 @@ impl SpqRunner for RustRuntime {
             .spawn(move || {
                 let res = catch_unwind(AssertUnwindSafe(|| {
                     match superdb_dag::Main::from_bsup(&dag) {
-                        Ok(main) => run_query(&thread_rctx, Arc::new(env), &main),
+                        Ok(main) => run_query(&thread_rctx, Arc::new(env), &main, &flags.writer),
                         Err(e) => (
                             Vec::new(),
                             Some(format!("reading the DAG from super compile: {e}")),
@@ -184,15 +172,21 @@ impl SpqRunner for RustRuntime {
 /// memory, until it's used).
 const DAG_STACK_SIZE: usize = 512 << 20;
 
-/// Runs `main` and returns its output as SUP and its error, if any, as
-/// Go's `runInternal` does.
+/// Runs `main` and returns its output, written as `opts` say, and its
+/// error, if any, as Go's `runInternal` does.
 fn run_query(
     rctx: &Arc<superdb_runtime::Context>,
     env: Arc<Environment>,
     main: &superdb_dag::Main,
+    opts: &WriterOpts,
 ) -> (Vec<u8>, Option<String>) {
-    let mut w = SupWriter::default();
-    let err = match Query::new(rctx, env, main) {
+    let mut out = Vec::new();
+    let writer = match anyio::new_writer(&rctx.sctx, &mut out, opts) {
+        Ok(w) => w,
+        Err(e) => return (Vec::new(), Some(sio_error(e).to_string())),
+    };
+    let mut w = ValueWriter { writer };
+    let mut err = match Query::new(rctx, env, main) {
         Err(e) => Some(e),
         Ok(mut q) => {
             let err = copy(&mut w, &mut q).err();
@@ -201,24 +195,25 @@ fn run_query(
             err
         }
     };
-    (w.out, err.map(|e| e.to_string()))
+    if let Err(e) = w.writer.close() {
+        err.get_or_insert(sio_error(e));
+    }
+    drop(w);
+    (out, err.map(|e| e.to_string()))
 }
 
-/// Writes values as SUP, one per line (Go's `supio.Writer` with
-/// `-pretty=0`).
-#[derive(Default)]
-struct SupWriter {
-    f: superdb::sup::Formatter,
-    out: Vec<u8>,
+/// Writes the values of the vectors pushed to it with a writer of
+/// `superdb_sio` (as Go's writers do with `sbuf.WriteVec`).
+struct ValueWriter<'w> {
+    writer: anyio::BoxWriter<'w>,
 }
 
-impl Pusher for SupWriter {
+impl Pusher for ValueWriter<'_> {
     fn push(&mut self, vec: &Any) -> superdb_runtime::Result<()> {
         let vals = superdb_vector::to_values(vec)
             .map_err(|e| superdb_runtime::Error::new(e.to_string()))?;
         for v in vals {
-            self.out.extend_from_slice(self.f.format(&v).as_bytes());
-            self.out.push(b'\n');
+            self.writer.write(&v).map_err(sio_error)?;
         }
         Ok(())
     }

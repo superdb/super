@@ -81,7 +81,7 @@ impl fmt::Display for ParsingError {
 impl std::error::Error for ParsingError {}
 
 // The native error codes (native/types.h), negated in return values.
-const ERR_EOF: i64 = 1;
+pub(crate) const ERR_EOF: i64 = 1;
 const ERR_INVAL: i64 = 2;
 const ERR_ESCAPE: i64 = 3;
 const ERR_RECURSE_MAX: i64 = 7;

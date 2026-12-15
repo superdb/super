@@ -8,6 +8,8 @@
 
 pub mod tables;
 
+use std::sync::LazyLock;
+
 use tables::{CASE_RANGES, FOLD_ORBIT, GC_NAMES, GC_RUNS, SCRIPT_RUNS, Table, UPPER_LOWER};
 
 /// Go's `unicode.UpperCase`.
@@ -146,6 +148,32 @@ pub fn is_letter(c: char) -> bool {
 /// Go's `unicode.IsDigit`.
 pub fn is_digit(c: char) -> bool {
     in_categories(c, mask_of(&["Nd"]))
+}
+
+/// Go's `unicode.IsPrint`: letters, marks, numbers, punctuation,
+/// symbols, and the ASCII space (U+0020) but no other space.
+pub fn is_print(c: char) -> bool {
+    static MASK: LazyLock<u64> = LazyLock::new(|| {
+        mask_of(&[
+            "Lu", "Ll", "Lt", "Lm", "Lo", "Mc", "Me", "Mn", "Nd", "Nl", "No", "Pc", "Pd", "Pe",
+            "Pf", "Pi", "Po", "Ps", "Sc", "Sk", "Sm", "So",
+        ])
+    });
+    match c {
+        ' '..='~' => true,
+        '\0'..='\x7f' => false,
+        _ => in_categories(c, *MASK),
+    }
+}
+
+/// Go's `unicode.IsSpace`.
+pub fn is_space(c: char) -> bool {
+    static MASK: LazyLock<u64> = LazyLock::new(|| mask_of(&["Zs", "Zl", "Zp"]));
+    match c as u32 {
+        0x09..=0x0d | 0x20 | 0x85 | 0xa0 => true,
+        u if u < 0x100 => false,
+        _ => in_categories(c, *MASK),
+    }
 }
 
 /// The code points of `table` as sorted, disjoint, non-adjacent ranges.

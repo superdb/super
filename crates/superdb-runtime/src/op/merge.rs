@@ -679,9 +679,13 @@ mod tests {
             assert_eq!(drain(&mut h).unwrap(), [100, 101, 102]);
             assert_eq!(drain(&mut h).unwrap(), [300, 301, 302]);
             assert_eq!(drain(&mut h).unwrap(), Vec::<i64>::new());
-            // a's streams end by done.  b's first stream has likely ended
-            // before done.
-            assert_eq!(alog.dones.load(AtomicOrdering::SeqCst), 2);
+            // Each parent's streams end by done unless the parent had
+            // already sent the stream's end when done reached it, which
+            // isn't passed upstream.  b's first stream has likely ended
+            // before done; a's stream can too, if b's thread is slow
+            // enough that a reads all of it ahead.
+            let adones = alog.dones.load(AtomicOrdering::SeqCst);
+            assert!((1..=2).contains(&adones), "{adones}");
             let bdones = blog.dones.load(AtomicOrdering::SeqCst);
             assert!((1..=2).contains(&bdones), "{bdones}");
         });
