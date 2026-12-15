@@ -1,14 +1,93 @@
-//! Type tests (Go's `runtime/expr/typeassert.go`).
+//! Type assertions and type tests (Go's `runtime/expr/typeassert.go`).
 //!
-//! Only `IsType` and the type switch it uses are ported.  Go's
-//! `TypeAssert` evaluator, in the same file, isn't ported yet, so the type
-//! switch here takes no aligned vector.
+//! [`TypeAssert`] is the type assertion `e.(T)` and [`is_type`] the test
+//! the `is` function makes.  Go's type switch also takes an "aligned"
+//! vector for match expressions; match expressions aren't ported here, so
+//! [`type_switch`] takes none.
 
-use superdb_vector::types::{Type, TypeView, view};
-use superdb_vector::{APPLY_NONE, APPLY_RIP_OPTIONS, Any, Const, NoRip, under};
+use std::sync::Arc;
 
-use super::apply_all;
+use superdb_vector::types::{Primitive, Type, TypeView, view};
+use superdb_vector::{
+    APPLY_NONE, APPLY_RIP_OPTIONS, Any, Const, Error as ErrorVec, NoRip, NoneVec, type_value_value,
+    under,
+};
+
 use super::logic::flatten_bool;
+use super::{BoxEval, Evaluator, SuperDefuse, apply_all};
+use crate::context::Context;
+
+/// Go's `TypeAssert`: the type assertion `e.(T)`, whose value is the value
+/// of `e` where it has type `T` and none elsewhere.
+///
+/// A value whose type is `T` (or a member of `T` if `T` is a union type),
+/// including a union, option or named value, is the value.  Otherwise a
+/// union value is asserted on its member, an option value on its some
+/// value (and an option's none is none), and a super value on its subtype
+/// (see [`type_switch`]).  A type assertion doesn't convert values, so,
+/// e.g., `"1".(int64)` is none.  An error, missing or none value is passed
+/// through unless it has type `T`.
+pub struct TypeAssert {
+    sctx: superdb::Context,
+    expr: BoxEval,
+    typ: BoxEval,
+    defuse: SuperDefuse,
+}
+
+impl TypeAssert {
+    /// A type assertion of the values of `expr` to the type value `typ`
+    /// gives, which is a type expression and so constant.
+    pub fn new(rctx: &Arc<Context>, expr: BoxEval, typ: BoxEval) -> TypeAssert {
+        TypeAssert {
+            sctx: rctx.sctx.clone(),
+            expr,
+            typ,
+            defuse: SuperDefuse::new(rctx),
+        }
+    }
+
+    /// Go's `TypeAssert.assert`: the value at the outermost level of each
+    /// value whose type has the asserted type `target`.
+    fn assert(vec: &Any, target: &Type) -> Any {
+        type_switch(vec, &mut |levels: &[Any]| {
+            for level in levels {
+                if has_type(&level.typ(), target) {
+                    return level.clone();
+                }
+            }
+            let leaf = &levels[levels.len() - 1];
+            if pass_through(&leaf.typ()) {
+                return leaf.clone();
+            }
+            NoneVec::new(leaf.len()).into()
+        })
+    }
+}
+
+impl Evaluator for TypeAssert {
+    fn eval(&mut self, this: &Any) -> Any {
+        let vec = self.expr.eval(this);
+        let vec = self.defuse.eval(&vec);
+        let typ = self.typ.eval(this);
+        match &typ {
+            Any::Const(_) if typ.typ() == Type::TYPE => {
+                Self::assert(&vec, &type_value_value(&typ, 0))
+            }
+            _ => ErrorVec::new_string(&self.sctx, "type assertion: type value required", vec.len())
+                .into(),
+        }
+    }
+}
+
+/// Go's `passThrough`: whether a value of type `typ` is passed through by
+/// a type assertion whose type isn't `typ`: errors, missing and none.
+fn pass_through(typ: &Type) -> bool {
+    match view(typ.under()) {
+        TypeView::Error(_) => true,
+        TypeView::Primitive(p) => p == Primitive::Missing || p == Primitive::None,
+        _ => false,
+    }
+}
 
 /// Go's `IsType`: a Boolean vector that's true where a type assertion of
 /// `vec` to `target` succeeds and false elsewhere.  `vec` must be defused.
