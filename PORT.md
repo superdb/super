@@ -124,7 +124,7 @@ Go as a bug to fix before cutover, not a merge blocker during the port.
 
 Record every intended difference from Go, and every Go bug found while
 porting, in `port/DIVERGENCES.md`, with a repro.  Don't fix Go bugs in
-Go: Go is headed for a freeze.  Fix them in Rust, so the port behaves
+Go: Go is headed for retirement at cutover.  Fix them in Rust, so the port behaves
 correctly rather than copying Go's bug.  Where a ztest, a comparison
 harness or Go's own output encodes the bug, the Rust test lists that
 case as an expected difference, and a ztest goes on the skip list with
@@ -273,8 +273,8 @@ start.
 
 Rust compiler + Rust runtime = the Rust `super` binary.  Done when every
 `compiler/` and `runtime/` ztest passes with Rust compilation, plus the
-`cmd/super` ztests, script-style ztests and book examples.  Go is
-feature-frozen at the start of this phase (see Go freeze below).
+`cmd/super` ztests, script-style ztests and book examples.  Go keeps
+taking features (see Go development and repo endgame below).
 
 ### P4: Database and service
 
@@ -341,13 +341,12 @@ exactly:
    different model or a fresh agent) over the code for that phase.
    Verify every finding before patching, and patch on top of main.
 
-## Go freeze and repo endgame
+## Go development and repo endgame
 
-* **Until P3:** Go development continues.  Every Go change already
-  lands with ztests, so the pinned-SHA bump picks it up as new or
-  changed tests for the port.
-* **Start of P3: feature freeze.**  Go takes bug fixes only, each with a
-  ztest.  New features go into Rust only.
+* **Until cutover:** Go development continues, features included; Go
+  isn't frozen at P3.  Every Go change already lands with ztests, so
+  moving port/SUPER_PIN picks it up as new or changed tests, and the
+  port ports the new features after each pin bump.
 * **Cutover: hard freeze.**  Tag the last Go release, then rename the
   repos: superdb/super becomes superdb/super-go (archived), and this
   repo, superdb/super-rs, becomes superdb/super.  The Go repo has to be
