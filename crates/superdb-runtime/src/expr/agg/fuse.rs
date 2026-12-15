@@ -49,6 +49,10 @@ impl AggFunc for Fuse {
         true
     }
 
+    fn skips_filtered(&self) -> bool {
+        true
+    }
+
     fn resize(&mut self, n: u32) {
         extend(&mut self.types, n);
     }

@@ -84,6 +84,26 @@ pub trait AggFunc: Send {
     fn no_rip(&self) -> bool {
         false
     }
+    /// Whether the function's result depends on the order of its values
+    /// (collect, array_agg and collect_map), so the aggregate gives it
+    /// its values in input order.  Go gives every function a batch's
+    /// values grouped by the types of the keys and arguments, which is
+    /// fine for the rest, whose results don't depend on order or whose
+    /// order is undefined (port/DIVERGENCES.md, "aggregate: collect out
+    /// of order within a batch").
+    fn order_sensitive(&self) -> bool {
+        false
+    }
+    /// Whether the aggregate drops the values a filter clause drops
+    /// before giving the function its values, rather than giving it a
+    /// none for each (any and fuse, which would otherwise take a none
+    /// for a value: port/DIVERGENCES.md, "aggregate: any with a filter takes a
+    /// dropped value's none" and "aggregate: fuse with a filter fuses in
+    /// none").  The other
+    /// functions skip nones, as Go's do.
+    fn skips_filtered(&self) -> bool {
+        false
+    }
 }
 
 /// A boxed aggregate function.

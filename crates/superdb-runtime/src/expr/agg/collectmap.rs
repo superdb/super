@@ -117,6 +117,11 @@ fn append_map_val(b: &mut Builder, typ: &Type, val: &TypedBytes) {
 }
 
 impl AggFunc for CollectMap {
+    /// A later entry replaces an earlier one with the same key.
+    fn order_sensitive(&self) -> bool {
+        true
+    }
+
     fn resize(&mut self, n: u32) {
         while (self.maps.len() as u32) < n {
             self.maps.push(MapState::default());
