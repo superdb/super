@@ -101,16 +101,16 @@ impl ComplexCaster<'_> {
             // Casting none to a non-option type T is shorthand for casting
             // it to option(T) except for a union with a none member, which
             // is handled by to_union below, and a named option type, which
-            // is handled by to_option below.
+            // is handled by to_option below.  Since option(missing) isn't a
+            // type, casting none to missing is an error.
             if *to.under() == Type::NONE {
                 return NoneVec::new(n).into();
             }
+            if *to.under() == Type::MISSING {
+                return self.error(vec, &Type::MISSING);
+            }
             if !matches!(to.under(), Type::Option(_)) && !union_has(to, &Type::NONE) {
-                return match sctx.try_lookup_type_option(to) {
-                    Ok(option_type) => OptionVec::new_none(option_type, n).into(),
-                    // There's no option(missing).  (Go panics.)
-                    Err(_) => self.error(vec, to),
-                };
+                return OptionVec::new_none(sctx.lookup_type_option(to), n).into();
             }
         }
         match view(to) {
@@ -340,6 +340,10 @@ impl ComplexCaster<'_> {
     fn absent_field(&self, f: &Field, n: u32) -> Any {
         if let Type::Option(_) = f.ty {
             return OptionVec::new_none(f.ty.clone(), n).into();
+        }
+        if f.ty.is_option_type() {
+            // A named option type: cast none to it for its none.
+            return self.cast(&NoneVec::new(n).into(), &f.ty);
         }
         if self.opts.missing_to_null {
             if f.ty == Type::NULL {

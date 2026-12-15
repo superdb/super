@@ -389,7 +389,8 @@ fn nulls_errors_and_mismatches() {
         r#"error("cannot cast missing (consider ??)")"#
     );
     assert_eq!(cast1("none", "int64"), "none::int64");
-    // Go panics here (there is no option(missing)).
+    // There is no option(missing), so this is an error, as in Go since
+    // superdb/super#7817.
     assert_eq!(
         cast1("none", "missing"),
         r#"error({message:"cannot cast to missing",on:none})"#

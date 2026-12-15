@@ -102,43 +102,23 @@ impl Optimizer<'_> {
 
     pub(super) fn optimize_parallels(&self, seq: &mut Seq) {
         walk_par(seq, &mut |seq: &mut Seq| {
-            // Go inserts each returned op into the seq as it goes, which is
-            // quadratic in a long seq.  The op is a head right after a
-            // merge, which can't start a lift and comes after every op a
-            // later lift looks at, so they're inserted in one pass at the
-            // end instead.
-            let mut inserts: Vec<(usize, Op)> = Vec::new();
             for i in 0..seq.len().saturating_sub(1) {
-                if let Some(op) = self.lift_into_par_paths(&mut seq[i..]) {
-                    inserts.push((i + 2, op));
-                }
+                self.lift_into_par_paths(&mut seq[i..]);
             }
-            if inserts.is_empty() {
-                return;
-            }
-            let mut inserts = inserts.into_iter().peekable();
-            let mut out = Seq::with_capacity(seq.len() + inserts.len());
-            for (k, op) in std::mem::take(seq).into_iter().enumerate() {
-                out.extend(inserts.next_if(|(at, _)| *at == k).map(|(_, op)| op));
-                out.push(op);
-            }
-            out.extend(inserts.map(|(_, op)| op));
-            *seq = out;
         });
     }
 
     /// Examines `seq` to see if there's an opportunity to lift operations
     /// downstream from a parallel op into its parallel paths to enhance
-    /// concurrency.  If so, it modifies the sequential ops in place, and
-    /// returns an op to insert at `seq[2]` if there's one.
-    fn lift_into_par_paths(&self, seq: &mut [Op]) -> Option<Op> {
+    /// concurrency.  If so, it modifies the sequential ops in place.
+    fn lift_into_par_paths(&self, seq: &mut [Op]) {
         if seq.len() < 2 {
             // Need a parallel, an optional merge/combine, and something
             // downstream.
-            return None;
+            return;
         }
         if !matches!(seq[0], Op::ScatterOp(_) | Op::ForkOp(_)) {
-            return None;
+            return;
         }
         let (egress, merge) = match &seq[1] {
             Op::MergeOp(m) => (2, Some(m.clone())),
@@ -146,7 +126,7 @@ impl Optimizer<'_> {
             _ => (1, None),
         };
         if egress >= seq.len() {
-            return None;
+            return;
         }
         let (front, rest) = seq.split_at_mut(egress);
         let paths = match &mut front[0] {
@@ -154,6 +134,8 @@ impl Optimizer<'_> {
             Op::ForkOp(f) => &mut f.paths,
             _ => unreachable!(),
         };
+        // The ops to put in the place of the merge or combine (seq[1]) and
+        // of the op after it (seq[2]), if the lifted op calls for them.
         let mut replace: Option<(Op, Option<Op>)> = None;
         match &mut rest[0] {
             Op::AggregateOp(op) => {
@@ -165,7 +147,7 @@ impl Optimizer<'_> {
                 if op.partials_in || op.partials_out {
                     // Need an unmodified aggregate to split into its
                     // partials pieces.
-                    return None;
+                    return;
                 }
                 for path in paths.iter_mut() {
                     let mut partial: AggregateOp = (**op).clone();
@@ -182,7 +164,7 @@ impl Optimizer<'_> {
             }
             Op::SortOp(op) => {
                 if op.exprs.is_empty() {
-                    return None;
+                    return;
                 }
                 for path in paths.iter_mut() {
                     path.push(Op::SortOp(op.clone()));
@@ -195,17 +177,24 @@ impl Optimizer<'_> {
             }
             Op::TopOp(op) => {
                 if op.exprs.is_empty() {
-                    return None;
+                    return;
                 }
                 for path in paths.iter_mut() {
                     path.push(Op::TopOp(op.clone()));
                 }
-                let merge: Op = MergeOp {
-                    exprs: op.exprs.clone(),
+                if egress == 2 {
+                    // A merge or combine follows the parallel op.  Use its
+                    // slot and the top's for a merge on the top's keys and
+                    // a head.
+                    let merge: Op = MergeOp {
+                        exprs: op.exprs.clone(),
+                    }
+                    .into();
+                    let head: Op = HeadOp { count: op.limit }.into();
+                    replace = Some((merge, Some(head)));
                 }
-                .into();
-                let head: Op = HeadOp { count: op.limit }.into();
-                replace = Some((merge, Some(head)));
+                // With no merge or combine, leave the top in place to
+                // combine the paths' tops, as with head and tail.
             }
             // Copy the head or tail into the parallel path and leave the
             // original in place which will apply another head or tail after
@@ -227,14 +216,14 @@ impl Optimizer<'_> {
                     {
                         Ok(k) if !k[0].is_empty() => k,
                         // Bail if there's a merge with a non-key expression.
-                        _ => return None,
+                        _ => return,
                     };
                     match self.propagate_sort_key_op(op, &merge_key) {
                         Ok(key) if key[0] == merge_key[0] => {}
                         // This operator destroys the merge order so we
                         // cannot lift it up into the parallel legs in front
                         // of the merge.
-                        _ => return None,
+                        _ => return,
                     }
                 }
                 for path in paths.iter_mut() {
@@ -245,17 +234,12 @@ impl Optimizer<'_> {
             }
             _ => {}
         }
-        let (one, two) = replace?;
-        seq[1] = one;
-        match two {
-            // For a top right after the parallel op, Go writes the head
-            // over the op after the top (and panics if there's none).
-            // Here it goes after the merge.  See port/DIVERGENCES.md.
-            Some(head @ Op::HeadOp(_)) if egress == 1 => return Some(head),
-            Some(two) => seq[2] = two,
-            None => {}
+        if let Some((one, two)) = replace {
+            seq[1] = one;
+            if let Some(two) = two {
+                seq[2] = two;
+            }
         }
-        None
     }
 
     /// Returns the length of the largest path within `seq` from front to

@@ -1038,10 +1038,10 @@ impl Context {
         Ok(self.lookup_wrapped(TYPEDEF_OPTION, Kind::Option, inner, Type::Option))
     }
 
-    /// Go's `Optionize`: `t` if it's an option type and `option(t)`
-    /// otherwise.
+    /// Go's `Optionize`: `t` if it's an option type, named or not, and
+    /// `option(t)` otherwise.
     pub fn optionize(&self, t: &Type) -> Type {
-        if matches!(t, Type::Option(_)) {
+        if t.is_option_type() {
             return t.clone();
         }
         self.lookup_type_option(t)

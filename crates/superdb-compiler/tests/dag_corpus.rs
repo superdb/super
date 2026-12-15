@@ -881,29 +881,6 @@ const EXPECTED_OPTIMIZED: &[Pin] = &[
         rust: Rust::Dag(".body[2].exprs[0].order", "\"desc\"", "\"asc\""),
     },
     Pin {
-        query: "values 1 | fork (values 2) (values 3) | sort this | head 1 | values 5",
-        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
-        rust: Rust::Dags(&[
-            (".body[5].kind", "OutputOp", "ValuesOp"),
-            (".body.len", "6", "7"),
-        ]),
-    },
-    Pin {
-        query: "values 1 | fork (values 2) (values 3) | sort this | head 1",
-        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
-        rust: Rust::Dag(".body.len", "5", "6"),
-    },
-    Pin {
-        query: "values 1 | fork (values 2) (values 3) | sort this | tail 1",
-        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
-        rust: Rust::Dag(".body.len", "5", "6"),
-    },
-    Pin {
-        query: "fork ( values 1 | fork (values 2) (values 3) | sort this | head 1 ) (values 4)",
-        why: "optimizer: `sort | head` after a fork overwrites the next operator (Go bug)",
-        rust: Rust::Dag(".body[1].paths[0].len", "4", "5"),
-    },
-    Pin {
         query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y",
         why: "optimizer: a filter on a join input of one operator panics (Go bug)",
         rust: Rust::Sup(

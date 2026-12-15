@@ -32,7 +32,7 @@ pub(crate) const SUPER_FOOTER_TRAILER: usize = 8;
 /// The major version of BSUP implemented by this crate.
 pub const VERSION_MAJOR: u8 = 0;
 /// The minor version of BSUP implemented by this crate.
-pub const VERSION_MINOR: u16 = 32;
+pub const VERSION_MINOR: u16 = 33;
 
 pub(crate) const MAX_FRAME_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_META_SIZE: u64 = 100 * 1024 * 1024;
@@ -72,12 +72,12 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(version_bytes(), bytes(0, 32));
-        assert!(check_version(bytes(0, 32)).is_ok());
+        assert_eq!(version_bytes(), bytes(0, 33));
+        assert!(check_version(bytes(0, 33)).is_ok());
         // Like super, accept no other minor version while the major
         // version is 0.
-        assert!(check_version(bytes(0, 31)).is_err());
-        assert!(check_version(bytes(0, 33)).is_err());
+        assert!(check_version(bytes(0, 32)).is_err());
+        assert!(check_version(bytes(0, 34)).is_err());
         // BSUP 2.0 (super v0.5.0) and 1.0 (super v0.4.0).
         assert!(check_version(bytes(2, 0)).is_err());
         assert!(check_version(bytes(1, 0)).is_err());

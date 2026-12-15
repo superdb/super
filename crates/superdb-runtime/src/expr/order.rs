@@ -368,9 +368,67 @@ fn compare_ip_bodies(a: &[u8], b: &[u8]) -> Ordering {
     compare_ips(&scode::decode_ip(a).ok(), &scode::decode_ip(b).ok())
 }
 
-/// Go's `netip.Prefix.Compare`: by the bit length of the address, then
-/// by the prefix length, then by address.
+/// Go's `netip.Prefix.Compare` (as of Go 1.27, which builds super): by
+/// the address masked by the prefix (so by address family first, IPv4
+/// before IPv6), then by the prefix length, then by the address itself.
 pub fn compare_nets(a: &scode::Prefix, b: &scode::Prefix) -> Ordering {
     let (ak, bk) = (ip_key(Some(a.0)), ip_key(Some(b.0)));
-    ak.0.cmp(&bk.0).then(a.1.cmp(&b.1)).then(ak.1.cmp(&bk.1))
+    masked(ak, a.1)
+        .cmp(&masked(bk, b.1))
+        .then(a.1.cmp(&b.1))
+        .then(ak.cmp(&bk))
+}
+
+/// Returns the key of an address from `ip_key` with all but its first
+/// `bits` bits cleared, as Go's `netip.Prefix.Masked` does.
+fn masked((len, addr): (u32, u128), bits: u8) -> (u32, u128) {
+    // The address is in the low `len` bits of the u128.
+    let bits = u32::from(bits).min(len);
+    let host = if bits == len {
+        0
+    } else {
+        (u128::MAX >> (128 - len)) >> bits
+    };
+    (len, addr & !host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn net(s: &str) -> scode::Prefix {
+        let (addr, bits) = s.split_once('/').unwrap();
+        (addr.parse().unwrap(), bits.parse().unwrap())
+    }
+
+    /// Nets are ordered as Go 1.27's `netip.Prefix.Compare` orders them,
+    /// which is what super's comparisons, compare() and sort do.
+    #[test]
+    fn nets() {
+        let sorted = [
+            "10.0.0.0/8",
+            "10.0.0.0/16",
+            // By masked address before prefix length.
+            "11.0.0.0/8",
+            "192.168.0.0/16",
+            // IPv4 before IPv6.
+            "::/0",
+            "::1/128",
+            "2001:db8::/32",
+        ];
+        for (i, a) in sorted.iter().enumerate() {
+            for (j, b) in sorted.iter().enumerate() {
+                assert_eq!(compare_nets(&net(a), &net(b)), i.cmp(&j), "{a} vs {b}");
+            }
+        }
+        // An unmasked address sorts after the masked one with its prefix.
+        assert_eq!(
+            compare_nets(&net("10.1.0.0/8"), &net("10.0.0.0/8")),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_nets(&net("10.1.0.0/8"), &net("10.0.0.0/16")),
+            Ordering::Less
+        );
+    }
 }

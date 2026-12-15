@@ -94,7 +94,7 @@ fn zone_maps(bytes: &[u8]) -> Vec<Vec<String>> {
 /// by tests/data/gen.sh.)
 #[test]
 fn same_zone_maps() {
-    for stem in ["types", "mixed", "zones", "refs"] {
+    for stem in ["types", "mixed", "zones", "refs", "nans", "nets"] {
         let name = format!("{stem}.cols.bsup");
         let go = fs::read(data(&name)).unwrap();
         let (vals, _) = read(&name);

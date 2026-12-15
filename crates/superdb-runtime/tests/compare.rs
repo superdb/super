@@ -532,6 +532,27 @@ fn go_bugs_fixed() {
     }
 }
 
+/// A string cast to net is masked, so it compares equal to the masked
+/// net, where Go compares its unmasked address (see port/DIVERGENCES.md,
+/// "cast: a string cast to net keeps its unmasked address").
+#[test]
+fn string_to_net_masks() {
+    let Some(sup) = go_super() else {
+        eprintln!("SUPER not set; skipping");
+        return;
+    };
+    let query = "values s::net, s::net == 10.0.0.0/8, s::net > 10.0.0.0/8, s::net < 10.0.0.0/16, compare(s::net, 10.0.0.0/8)";
+    let input = "{s:\"10.1.2.3/8\"}";
+    let go = run_go(&sup, &["-s", "-c", query, "-"], input).unwrap();
+    assert_eq!(
+        go, "10.0.0.0/8\nfalse\ntrue\ntrue\n0\n",
+        "Go's output changed; check port/DIVERGENCES.md"
+    );
+    let main = compile(&sup, query).unwrap();
+    let got = run(&main, input).unwrap();
+    assert_eq!(got, ["10.0.0.0/8", "true", "false", "true", "0"]);
+}
+
 /// Code paths that the random values rarely reach, each with an input of
 /// its own, checked against Go and against the result Go gives.
 #[test]

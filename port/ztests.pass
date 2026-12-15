@@ -283,9 +283,14 @@ runtime/ztests/expr/cast/map-to-record.yaml/2  beaf72fa
 runtime/ztests/expr/cast/map-to-record.yaml/3  1aab1122
 runtime/ztests/expr/cast/map-to-record.yaml/4  9d24b8ee
 runtime/ztests/expr/cast/missing-option.yaml/1  508b94ce
+runtime/ztests/expr/cast/missing-option.yaml/2  3ca20053
 runtime/ztests/expr/cast/named.yaml/1  1f7e417f
 runtime/ztests/expr/cast/named.yaml/2  4c7b2ff9
 runtime/ztests/expr/cast/net.yaml  489e76ea
+runtime/ztests/expr/cast/none-missing.yaml/1  ff4ca8dc
+runtime/ztests/expr/cast/none-missing.yaml/2  2e1281c6
+runtime/ztests/expr/cast/none-missing.yaml/3  468fd967
+runtime/ztests/expr/cast/none-missing.yaml/4  412c4e0f
 runtime/ztests/expr/cast/none-option.yaml/4  1a7aa6be
 runtime/ztests/expr/cast/none-option.yaml/5  1d600353
 runtime/ztests/expr/cast/none.yaml/1  f3e2b7d3
@@ -404,7 +409,7 @@ runtime/ztests/expr/function/cidr_match.yaml/1  b5d5a538
 runtime/ztests/expr/function/cidr_match.yaml/2  c59a4553
 runtime/ztests/expr/function/coalesce-none.yaml  6315a884
 runtime/ztests/expr/function/coalesce.yaml  df949648
-runtime/ztests/expr/function/compare.yaml/1  89701329
+runtime/ztests/expr/function/compare.yaml/1  3d8aa945
 runtime/ztests/expr/function/compare.yaml/2  4f6a6aa5
 runtime/ztests/expr/function/concat.yaml/1  85888bd0
 runtime/ztests/expr/function/concat.yaml/2  bd3b3782
@@ -527,6 +532,7 @@ runtime/ztests/expr/function/type-constructors.yaml/5  9d0b4810
 runtime/ztests/expr/function/type-constructors.yaml/6  7eb0d17e
 runtime/ztests/expr/function/type-constructors.yaml/7  699f970d
 runtime/ztests/expr/function/type-constructors.yaml/8  3f4c1dec
+runtime/ztests/expr/function/type-constructors.yaml/9  44da8035
 runtime/ztests/expr/function/typename.yaml  3fadab14
 runtime/ztests/expr/function/typeof.yaml  a6b1341d
 runtime/ztests/expr/function/under.yaml/1  06ee4c31
@@ -586,6 +592,7 @@ runtime/ztests/expr/map-literal.yaml/3  16244a00
 runtime/ztests/expr/match.yaml/14  7ce56881
 runtime/ztests/expr/match.yaml/8  c4b54a12
 runtime/ztests/expr/named-option.yaml/1  598a701c
+runtime/ztests/expr/named-option.yaml/3  e37bfbcd
 runtime/ztests/expr/nested-error.yaml  48d69c2d
 runtime/ztests/expr/nested-union.yaml  50d517e3
 runtime/ztests/expr/net-compare.yaml  bc88c12d
@@ -838,6 +845,7 @@ runtime/ztests/op/sort/empty-input.yaml  d6b6f375
 runtime/ztests/op/sort/expr-len.yaml  930092f5
 runtime/ztests/op/sort/expr.yaml  fc6c71ba
 runtime/ztests/op/sort/guess-key-once.yaml  30963e4b
+runtime/ztests/op/sort/net.yaml  023e6826
 runtime/ztests/op/sort/numbers.yaml/1  711d74b3
 runtime/ztests/op/sort/numbers.yaml/2  b022206d
 runtime/ztests/op/sort/order-asc-nulls-default-reverse.yaml  725fba1e
@@ -1010,6 +1018,9 @@ sup/ztests/named-none.yaml/1  59737771
 sup/ztests/named-none.yaml/2  ab2d0c90
 sup/ztests/named-none.yaml/3  3d9ec095
 sup/ztests/negative-duration.yaml  30d09546
+sup/ztests/option-of-option.yaml/1  d81d550e
+sup/ztests/option-of-option.yaml/2  374cd2b2
+sup/ztests/option-of-option.yaml/3  e0098d0b
 sup/ztests/optional-none.yaml/1  b0463fd6
 sup/ztests/optional-none.yaml/2  5a602cc9
 sup/ztests/optional-none.yaml/3  dbf6121e

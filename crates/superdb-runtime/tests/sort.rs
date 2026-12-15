@@ -427,6 +427,44 @@ fn mixed_types() {
     check_all(cases, &[]);
 }
 
+/// Nets whose order differs if prefix length is compared before masked
+/// address: super (built with Go 1.27, whose `netip.Prefix.Compare`
+/// orders by masked address, with IPv4 first, then by prefix length)
+/// puts 10.0.0.0/16 before 11.0.0.0/8, and 2001::/16 before
+/// 2001:db8::/32 before 2001:db8:1::/48 but after ::1/128.
+const NETS: &[&str] = &[
+    "11.0.0.0/8",
+    "10.0.0.0/16",
+    "10.0.0.0/8",
+    "9.0.0.0/24",
+    "192.168.0.0/16",
+    "10.0.0.0/32",
+    "2001:db8:1::/48",
+    "2001:db8::/32",
+    "2001::/16",
+    "::1/128",
+    "::/0",
+];
+
+/// Sort, top and compare() order nets as Go does.
+#[test]
+fn nets() {
+    let input = records(NETS);
+    let mut cases = Vec::new();
+    for keys in ["v", "v desc"] {
+        for (q, r) in sort_and_top(keys, input.len()) {
+            cases.push(case(q, r, &input));
+        }
+    }
+    let pairs: Vec<String> = NETS
+        .iter()
+        .flat_map(|a| NETS.iter().map(move |b| format!("{{a:{a},b:{b}}}")))
+        .collect();
+    let q = "values compare(a, b), a < b, a == b";
+    cases.push(case(q, q, &pairs));
+    check_all(cases, &[]);
+}
+
 /// A deterministic pseudo-random sequence.
 struct Rng(u64);
 
