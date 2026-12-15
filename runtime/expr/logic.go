@@ -2,7 +2,6 @@ package expr
 
 import (
 	"slices"
-	"sync"
 
 	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/superdb/super"
@@ -279,7 +278,6 @@ type PredicateWalk struct {
 	pred func(...vector.Any) vector.Any
 
 	// sets caches the hash sets of constant lists (see constListSet).
-	mu   sync.Mutex
 	sets map[listKey]*listEntry
 }
 
@@ -392,8 +390,6 @@ func (p *PredicateWalk) constListSet(values vector.Any, offsets, index []uint32,
 		return nil
 	}
 	key := listKey{values, offsets[slot], offsets[slot+1]}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	entry, ok := p.sets[key]
 	if !ok {
 		if p.sets == nil || len(p.sets) > 16 {
@@ -421,11 +417,9 @@ type listEntry struct {
 
 // hashSet is the set of the elements of a list whose elements all have one
 // type whose values are equal (as == compares them) only if vhash.Table keys
-// them as equal.  Its table is not safe for concurrent lookups, so mu
-// guards them.
+// them as equal.
 type hashSet struct {
 	typ   super.Type
-	mu    sync.Mutex
 	table *vhash.Table
 }
 
@@ -497,8 +491,6 @@ func (s *hashSet) contains(lhs vector.Any) (vector.Any, bool) {
 	}
 	lhs = underVec(lhs)
 	out := vector.NewFalse(lhs.Len())
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for slot, id := range s.table.Find([]vector.Any{lhs}) {
 		if id != vhash.Miss {
 			out.Set(uint32(slot))
