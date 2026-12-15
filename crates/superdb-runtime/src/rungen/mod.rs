@@ -30,6 +30,7 @@ use crate::expr::logic::{And, Not, Or};
 use crate::expr::recordexpr::{RecordElem, RecordExpr};
 use crate::expr::slice::Slice;
 use crate::expr::sortcmp::{Comparator, SortExpr};
+use crate::expr::typeassert::TypeAssert;
 use crate::expr::{Arith, BoxEval, Conditional, Grow, Noneish, UnaryMinus};
 use crate::op::hashjoin::Style;
 use crate::op::{CachedSubquery, Subquery, Unnest};
@@ -467,6 +468,11 @@ impl Builder {
             Expr::UnaryExpr(e) => self.compile_unary(e),
             Expr::CondExpr(e) => self.compile_conditional(e),
             Expr::SubqueryExpr(e) => self.compile_subquery(e),
+            Expr::TypeAssertExpr(e) => {
+                let expr = self.compile_expr_opt(&e.expr)?;
+                let typ = self.compile_expr_opt(&e.r#type)?;
+                Ok(Box::new(TypeAssert::new(&self.rctx, expr, typ)))
+            }
             e => Err(unsupported_error(&format!(
                 "vector expression type {}",
                 e.kind()

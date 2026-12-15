@@ -7,6 +7,7 @@
 # Tests that run queries on the Rust runtime (Go compiles them), from P1,
 # P2 and aggregation.  Tests that pass only because Go rejects the query
 # are not listed.
+bsup/loader/ztests/assert-projection.yaml  9845d34c
 bsup/loader/ztests/super-projection.yaml  744659b4
 bsup/loader/ztests/type-only-dict.yaml  2afd9a9d
 bsup/loader/ztests/type-only-option-super.yaml  98930aaf
@@ -116,6 +117,7 @@ compiler/semantic/ztests/cast-type.yaml/6  2ea78a16
 compiler/semantic/ztests/cast-type.yaml/7  ac9a6df1
 compiler/semantic/ztests/cast-type.yaml/8  17052574
 compiler/semantic/ztests/cast-type.yaml/9  bd4fcef3
+compiler/semantic/ztests/checker-arith-union.yaml  9dd7dff6
 compiler/semantic/ztests/checker-compare-fused.yaml  a20f87ca
 compiler/semantic/ztests/checker-compare.yaml/1  5e61615b
 compiler/semantic/ztests/checker-compare.yaml/10  697e1f83
@@ -660,7 +662,9 @@ runtime/ztests/expr/derive-name-noneish.yaml/2  69c0aed9
 runtime/ztests/expr/dot-const.yaml  4c3b6463
 runtime/ztests/expr/dot-index.yaml  bcbf213e
 runtime/ztests/expr/dot-literal.yaml  bdf366e4
+runtime/ztests/expr/dot-map.yaml/1  5c394fcc
 runtime/ztests/expr/dot-map.yaml/2  5d905877
+runtime/ztests/expr/dot-map.yaml/3  4dd75def
 runtime/ztests/expr/dot-named-rec.yaml  0a9796ba
 runtime/ztests/expr/dot-record-type.yaml  66c11d5e
 runtime/ztests/expr/dot-type.yaml/1  05db0ed0
@@ -970,7 +974,18 @@ runtime/ztests/expr/subquery-empty.yaml/2  58a231f2
 runtime/ztests/expr/super-all.yaml/1  af76b174
 runtime/ztests/expr/super-all.yaml/2  a497fd01
 runtime/ztests/expr/type-any.yaml  678f3a09
+runtime/ztests/expr/type-assertion.yaml/1  f004593f
+runtime/ztests/expr/type-assertion.yaml/10  120bf0d5
+runtime/ztests/expr/type-assertion.yaml/11  d2f5335c
+runtime/ztests/expr/type-assertion.yaml/12  566285ee
+runtime/ztests/expr/type-assertion.yaml/2  902836e6
+runtime/ztests/expr/type-assertion.yaml/3  fd3d869a
+runtime/ztests/expr/type-assertion.yaml/4  5e542222
+runtime/ztests/expr/type-assertion.yaml/5  d6fca6fe
+runtime/ztests/expr/type-assertion.yaml/6  c16bbb2e
+runtime/ztests/expr/type-assertion.yaml/7  efdb2fb1
 runtime/ztests/expr/type-assertion.yaml/8  c3347016
+runtime/ztests/expr/type-assertion.yaml/9  7e408527
 runtime/ztests/expr/type-map.yaml  93b70ba9
 runtime/ztests/expr/udf-mutual-recursion.yaml/2  aad7ef6e
 runtime/ztests/expr/unary-minus.yaml  ff114caa

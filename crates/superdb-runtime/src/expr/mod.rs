@@ -35,7 +35,7 @@
 //! | [`search`]     | `search.go`, the regexp matcher in `matcher.go`  |
 //! | [`slice`]      | `slice.go`                                       |
 //! | [`superdefuse`]| `superdefuse.go`, `SuperChecker` in `runtime/sam/expr/function/defuse.go` |
-//! | [`typeassert`] | `IsType` in `typeassert.go`                      |
+//! | [`typeassert`] | `typeassert.go` (`TypeAssert`, `IsType`)         |
 //! | [`unaryminus`] | `unaryminus.go`                                  |
 
 pub mod agg;

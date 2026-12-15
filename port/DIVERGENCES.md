@@ -1446,7 +1446,12 @@ differences.
     and `[]` for the empty one.
   - downcast puts an error inside an option: on `{x?:"a"::(int64|string)}`,
     `values downcast(this, <{x?:int64}>)` prints a garbage integer.
-    Rust returns the error.
+    Rust returns the error.  With a union in the option the same bug
+    panics: `printf '{a?:"z"}\n' | super -s -c 'values downcast(this,<{a?:int64|bytes}>)' -`
+    gives "panic: invalid union tag" (in the SUP formatter, from
+    `TypeUnion.Untag`).  Rust returns
+    `error({message:"downcast: invalid subtype int64|bytes",on:"z"})`,
+    as Go does for `{a:"z"}`.
   - search skips a view's index on error and option vectors, which
     would give a result of the wrong length (found by reading).
   - grep with a pattern that is a literal containing a surrogate
@@ -1602,7 +1607,8 @@ differences.
   wraps negative, and `"1e30"::time` gives 2262-04-11T23:47:16.854775807Z.
   Rust makes each a cast error.  One consequence:
   `"9223372036854775807"::duration`, which Go reads as the float 2^63
-  and saturates, is an error in Rust.
+  and saturates, is an error in Rust.  On arm64, NaN (and the strings
+  "NaN" and "nan") casts to 0, 0s and 1970-01-01T00:00:00Z.
 - Why: a platform-dependent result is a bug, and a value the input
   doesn't hold is wrong.
 - Where: `crates/superdb-runtime/src/expr/cast/number.rs`,
@@ -1622,7 +1628,12 @@ differences.
   equal to it.
 - Where: `parse_prefix` in `crates/superdb-runtime/src/expr/cast/strconv.rs`;
   Go's `runtime/expr/cast/ip.go`.  Pinned by `string_to_net_masks` in
-  `crates/superdb-runtime/tests/compare.rs`.  Not yet fixed in Go.
+  `crates/superdb-runtime/tests/compare.rs`.  The hidden bits also
+  show in a cast back to string (`"10.1.2.3/8"::net::string` is
+  `"10.1.2.3/8"` in Go, `"10.0.0.0/8"` in Rust) and survive a trip
+  through BSUP; `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs` checks the cast.  Not yet
+  fixed in Go.
 
 ## math: results match Go on arm64
 
@@ -2458,6 +2469,81 @@ differences.
 - Where: `crates/superdb-runtime/src/expr/index.rs` (`lookup_map`);
   Go's `runtime/expr/index.go` (`lookupMap`).  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
+
+## upcast: a view of named values to an option type recurses forever (Go bug, fixed in Rust)
+
+- What: Go's upcast to an option type pushes a view of values of a
+  named type down with `PushViewOrConst`, which returns the view
+  unchanged, and calls itself on it again until the stack overflows.
+  Such a view appears when a batch casts values of a named type to
+  several types, e.g.
+
+      printf 'type mystr=string\n{a:"a"::mystr,b:<enum(x)>}\n{a:"a"::mystr,b:<option(int64)>}\n' |
+        super -s -c 'values upcast(a,b)' -
+
+  crashes ("goroutine stack exceeds 1000000000-byte limit"), though
+  each row alone gives an error.  The Rust port had the same loop (the
+  view under the name is pushed, but the name wrapped around it isn't),
+  and overflowed its stack too.  Rust now pushes the view under the
+  name, keeps the name, and gives each row's result alone:
+  `error({message:"upcast: value not a subtype of enum(x)",on:"a"::mystr})`
+  and the same for `option(int64)`.
+- Why: a crash is a bug, and a result must not depend on the batch.
+- Where: `crates/superdb-runtime/src/expr/function/fuse.rs`
+  (`Upcast::to_option`); Go's `runtime/expr/function/upcast.go`
+  (`toOption`).  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
+
+## downcast: a result per element panics in a batch (Go bug, fixed in Rust)
+
+- What: a consequence of the downcast bug in "functions: wrong
+  results" (a result per element instead of per list when every
+  element fails): with other results in the same record, the extra
+  results make Go's record expression panic.
+
+      printf '{a:[1.5::(float64|string),[1,"a"]],b:<[[int64]]>}\n{a:[[1],[2]],b:<[string]>}\n' |
+        super -s -c 'values {d:downcast(a,b),t:typeof(downcast(a,b))}' -
+
+  panics ("slice bounds out of range [:3] with capacity 2").  Rust gives
+  a result per row.
+- Where: `crates/superdb-runtime/src/expr/downcast.rs`; Go's
+  `runtime/expr/downcast.go`.  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
+
+## cast: an empty container cast to a string keeps its type
+
+- What: Go casts a value to a string by formatting it as SUP at the top
+  level, where it leaves out the type of an empty container (see "SUP:
+  an empty container at the top level loses its type"), so
+  `[]::[int64]` casts to `"[]"` and `map{}::map{string:int64}` to
+  `"map{}"`.  Rust's formatter keeps the type, so they cast to
+  `"[]::[int64]"` and `"map{}::map{string:int64}"`, which cast back to
+  the same values.  The same goes for casts to bytes and errors, and
+  for the ztests `runtime/ztests/expr/cast/map.yaml` and
+  `cast/record-to-map.yaml/1`, which print such empty containers at
+  the top level, so they're on the skip list.
+- Where: `crates/superdb/src/sup/formatter.rs`, used by
+  `crates/superdb-runtime/src/expr/cast/string.rs`.  The cast
+  differential test (`crates/superdb-runtime/tests/cast.rs`) lists the
+  case as an expected difference.
+
+## upcast: a union in an array to an array of a super type panics (Go bug, fixed in Rust)
+
+- What: Go's upcast of an array holding union values to an array of
+  `super(all)` panics:
+
+      echo '["a"::(int64|string)]' | super -s -c 'values upcast(this,<[super(all)]>)' -
+
+  gives "panic: interface conversion: vector.Any is *vector.Empty, not
+  *vector.Super" in `vbuild.MergeSameTypesInDynamic` (called from
+  `Upcast.deunionAndUpcast`), which merges the empty vector of the
+  union's unused tag with the super vector of the used one.  Rust gives
+  `["a"]`.
+- Why: a crash is a bug.
+- Where: `crates/superdb-runtime/src/expr/function/fuse.rs` (`Upcast`);
+  Go's `runtime/expr/function/upcast.go` (`deunionAndUpcast`) and
+  `vector/vbuild/merge.go`.  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
 
 ## arith: a narrow integer result out of its type's range (Go bug, fixed in Rust)
 

@@ -1,3 +1,5 @@
 # Ztests the Rust port deliberately won't pass, one per line as
 #   <test id> # <reason>
 # The team approves every entry.  See PORT.md, "Testing".
+runtime/ztests/expr/cast/map.yaml # Rust keeps the type of an empty container at the top level (port/DIVERGENCES.md, "SUP: an empty container at the top level loses its type")
+runtime/ztests/expr/cast/record-to-map.yaml/1 # Rust keeps the type of an empty container at the top level (port/DIVERGENCES.md, "SUP: an empty container at the top level loses its type")

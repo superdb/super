@@ -19,8 +19,8 @@ use superdb_vector::scode::Builder;
 use superdb_vector::types::{Type, TypeView, format_type, view};
 use superdb_vector::{
     APPLY_NONE, Any, ApplyOpt, Array, Const, Dynamic, Empty, Enum, Error as ErrorVec, Kind, Map,
-    Missing, OptionVec, Record, Set, Super, Union, deunion, is_super_all, new_value_builder, pick,
-    push_view_or_const, type_value_value, under, value_at,
+    Missing, Named, OptionVec, Record, Set, Super, Union, deunion, is_super_all, new_value_builder,
+    pick, push_view_or_const, type_value_value, under, value_at,
 };
 
 use super::{Function, Spec};
@@ -286,17 +286,31 @@ impl Upcast {
             }
             Any::Missing(_) => return Some(OptionVec::new_none(to.clone(), vec.len()).into()),
             Any::View(v) => {
-                let pushed = push_view_or_const(vec);
+                // Push the view under any names, keeping the names.  (Go
+                // pushes vec, which for a view of a named value returns
+                // the view, and so recurses until the stack overflows: see
+                // port/DIVERGENCES.md, "upcast: a view of named values
+                // to an option type recurses forever".)
+                let pushed = push_view_or_const(under(vec));
                 if !matches!(pushed, Any::View(_)) {
-                    return self.to_option(&pushed, to, inner);
+                    return self.to_option(&with_names(vec, pushed), to, inner);
                 }
-                let out = self.to_option(&v.any, to, inner)?;
+                let out = self.to_option(&with_names(vec, v.any.clone()), to, inner)?;
                 return Some(pick(&out, &v.index));
             }
             _ => {}
         }
         let vec = self.upcast(vec, inner)?;
         Some(OptionVec::new_some(to.clone(), vec).into())
+    }
+}
+
+/// `inner` wrapped in the named types around the vector under `vec`'s
+/// names (see [`under`]), outermost first.
+fn with_names(vec: &Any, inner: Any) -> Any {
+    match vec {
+        Any::Named(n) => Named::new(n.typ.clone(), with_names(&n.any, inner)).into(),
+        _ => inner,
     }
 }
 
