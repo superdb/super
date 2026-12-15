@@ -268,8 +268,9 @@ func (c *checker) unnestCheck(loc ast.Node, typ super.Type) (super.Type, bool) {
 	if isUnknown(typ) {
 		return c.unknown, true
 	}
-	if typ == super.TypeNone {
-		// A plain none produces no values.
+	if typ == super.TypeNone || typ == super.TypeMissing {
+		// A plain none or a missing value (e.g., an absent field)
+		// produces no values.
 		return nil, true
 	}
 	switch typ := coerce.Under(typ).(type) {

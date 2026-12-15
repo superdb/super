@@ -18,15 +18,18 @@ func (*This) Eval(val vector.Any) vector.Any {
 }
 
 type DotExpr struct {
-	sctx     *super.Context
-	defuse   *SuperDefuse
-	entity   Evaluator
-	key      string
-	noneish  bool
-	nullish  bool
-	okPush   bool
-	hasSuper samfunc.SuperChecker
-	mapKeyEq *Compare
+	sctx    *super.Context
+	defuse  *SuperDefuse
+	entity  Evaluator
+	key     string
+	noneish bool
+	nullish bool
+	// missingNone is true when an absent field evaluates to a plain none
+	// rather than an error (see UnnestMissingAsNone).
+	missingNone bool
+	okPush      bool
+	hasSuper    samfunc.SuperChecker
+	mapKeyEq    *Compare
 	// deref is true when this DotExpr's result is consumed only by
 	// another DotExpr, which rips super values and unions from its input
 	// before accessing a field.  This lets eval skip preserving the
@@ -46,6 +49,24 @@ func NewDotExpr(sctx *super.Context, record Evaluator, field string, noneish, nu
 		noneish:  noneish,
 		nullish:  nullish,
 		mapKeyEq: NewLenientCompare(sctx, "=="),
+	}
+}
+
+// UnnestMissingAsNone makes e, the expression of an unnest operator, evaluate
+// an absent field to a plain none, which unnest drops, so a missing value
+// produces no values (as null and a plain none do).  If e is a record
+// expression (for a named unnest or one with a with clause), it's the value
+// of the record's first field, the one unnested, that's changed.
+func UnnestMissingAsNone(e Evaluator) {
+	switch e := e.(type) {
+	case *DotExpr:
+		e.missingNone = true
+	case *recordExpr:
+		if len(e.elems) > 0 {
+			if f, ok := e.elems[0].(*FieldElem); ok {
+				UnnestMissingAsNone(f.Expr)
+			}
+		}
 	}
 }
 
@@ -151,12 +172,13 @@ func (d *DotExpr) eval(vecs ...vector.Any) vector.Any {
 
 // missing returns the result of accessing field d.key where it is missing
 // from the values of vec: null for nullish expressions, a plain none for
-// e?.f, which ?. has handled, and otherwise an error.
+// e?.f, which ?. has handled, or for the value of an unnest operator, and
+// otherwise an error.
 func (d *DotExpr) missing(vec vector.Any) vector.Any {
 	if d.nullish {
 		return vector.NewNull(vec.Len())
 	}
-	if d.noneish {
+	if d.noneish || d.missingNone {
 		return vector.NewNone(vec.Len())
 	}
 	return d.noFieldErr(vec)

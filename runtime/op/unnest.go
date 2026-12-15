@@ -52,8 +52,9 @@ func (u *Unnest) Pull(done bool) (vector.Any, error) {
 // flatten unnests vec, which is a record whose field named u.field is
 // unnested if record is true and otherwise an array or set, and returns the
 // unnested values and the offsets of the values of each slot of vec.  It
-// returns nil values for nulls and plain nones, which produce no values, and
-// nil offsets for errors, which map one-to-one to the slots of vec.
+// returns nil values for nulls, missing values, and plain nones, which
+// produce no values, and nil offsets for errors, which map one-to-one to the
+// slots of vec.
 func (u *Unnest) flatten(vec vector.Any, record bool) (vector.Any, []uint32) {
 	if dynamic, ok := vec.(*vector.Dynamic); ok {
 		return u.flattenDynamic(dynamic, record)
@@ -73,7 +74,10 @@ func (u *Unnest) flatten(vec vector.Any, record bool) (vector.Any, []uint32) {
 		vec = vector.Under(vector.Pick(c.Any, make([]uint32, c.Len())))
 	}
 	switch vec.Kind() {
-	case vector.KindNull:
+	case vector.KindNull, vector.KindMissing:
+		// A missing value (e.g., an absent field, which the unnested
+		// expression evaluates to a plain none; see
+		// expr.UnnestMissingAsNone) produces no values like a null.
 		return nil, nil
 	case vector.KindRecord:
 		if record {

@@ -439,6 +439,7 @@ func (b *Builder) compileVamLeaf(o dag.Op, parent vio.Puller) (vio.Puller, error
 		if err != nil {
 			return nil, err
 		}
+		expr.UnnestMissingAsNone(e)
 		return op.NewUnnest(b.sctx(), parent, e, o.Field), nil
 	case *dag.ValuesOp:
 		exprs, err := b.compileVamExprs(o.Exprs)

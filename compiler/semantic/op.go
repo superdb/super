@@ -2312,6 +2312,9 @@ func (t *translator) unnestExpr(o *ast.UnnestOp, inType super.Type) (sem.Expr, s
 	for _, a := range o.With {
 		name := t.assignedFieldName("unnest", a.LHS, a.RHS, names)
 		val, valType := t.expr(a.RHS, inType)
+		// A with value is copied into each output record, so it's
+		// checked as for a field of a record expression.
+		t.checker.result(a.RHS, valType)
 		elems = append(elems, &sem.FieldElem{Node: a.RHS, Name: name, Value: val})
 		fields = append(fields, super.NewField(name, valType))
 	}

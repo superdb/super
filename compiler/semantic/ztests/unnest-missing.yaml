@@ -1,0 +1,58 @@
+# The checker treats a missing value to unnest like a plain none (it
+# produces no values), including when it's always missing, but a with value
+# that may be missing is copied into each output record, so it's checked as
+# for a record field.
+spq: unnest a
+
+input: |
+  {a:[1]}
+  {b:2}
+
+output: |
+  1
+
+---
+
+spq: unnest missing
+
+input: |
+  1
+
+output: ""
+
+---
+
+spq: unnest a with x
+
+input: |
+  {a:[1],x:1}
+  {a:[2]}
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 15:
+  unnest a with x
+                ~
+
+---
+
+spq: unnest a with x.ok() | values this
+
+input: |
+  {a:[1],x:1}
+  {a:[2]}
+
+output: |
+  {a:1,x:1}
+  {a:2}
+
+---
+
+spq: unnest a with this?.x | values this
+
+input: |
+  {a:[1],x:1}
+  {a:[2]}
+
+output: |
+  {a:1,x:1}
+  {a:2}

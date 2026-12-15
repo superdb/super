@@ -1,0 +1,67 @@
+# Unnesting a missing value (an absent field) produces no values, like null
+# and a plain none, while other non-array values are errors.  These are
+# checked dynamically so the runtime sees every value.
+spq: unnest a
+
+flags: -dynamic
+
+input: |
+  {a:[1,2]}
+  {b:2}
+  {a:null}
+  {a:[3]}
+  {a:1}
+  {a:"x"}
+  {a:{b:1}}
+
+output: |
+  1
+  2
+  3
+  error({message:"unnest: encountered non-array value",on:1})
+  error({message:"unnest: encountered non-array value",on:"x"})
+  error({message:"unnest: encountered non-array value",on:{b:1}})
+
+---
+
+spq: unnest a with x | values this
+
+flags: -dynamic
+
+input: |
+  {a:[1],x:1}
+  {b:2,x:2}
+  {a:[3],x:3}
+
+output: |
+  {a:1,x:1}
+  {a:3,x:3}
+
+---
+
+spq: unnest y:=a with x | values this
+
+flags: -dynamic
+
+input: |
+  {a:[1],x:1}
+  {b:2,x:2}
+
+output: |
+  {y:1,x:1}
+
+---
+
+# A field that's missing from some records of a fused type.
+spq: fuse | unnest a
+
+flags: -dynamic
+
+input: |
+  {a:[1]}
+  {b:2}
+  {a:[3]}
+
+output: |
+  1
+  3

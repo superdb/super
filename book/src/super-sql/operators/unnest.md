@@ -41,8 +41,9 @@ produces
 ```
 
 The value of `<expr>` must be an array (or a set), whose elements form the
-derived sequence.  A `null` or a plain `none` value (e.g., from
-[ok](../functions/generics/ok.md) or `?.`) produces no values.
+derived sequence.  A `null`, a plain `none` (e.g., from
+[ok](../functions/generics/ok.md) or `?.`), or a missing value (e.g., an
+absent field) produces no values.
 
 To carry other values along with each unnested element, give the unnested
 value a name with `:=` or list the values in a `with` clause.  Then each
