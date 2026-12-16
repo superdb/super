@@ -23,6 +23,8 @@ pub enum ErrorKind {
     /// The engine doesn't support the call (Go's
     /// `storage.ErrNotSupported`).
     NotSupported,
+    /// A commit has no actions (Go's `commits.ErrEmptyTransaction`).
+    EmptyTransaction,
     /// A journal store's key is already taken (Go's
     /// `journal.ErrKeyExists`).
     KeyExists,

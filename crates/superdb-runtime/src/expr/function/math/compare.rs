@@ -57,7 +57,7 @@ impl Function for Compare {
 }
 
 /// A value: its type and body.
-pub(crate) type Val<'a> = (&'a Type, &'a [u8]);
+pub type Val<'a> = (&'a Type, &'a [u8]);
 
 /// Go's `Value.Under`: `v` with its named, ref, union and super types
 /// removed.  A value of a super type is its value in the fused type (Go's
@@ -77,7 +77,7 @@ fn under_value(mut v: Val<'_>) -> Val<'_> {
 }
 
 /// Go's `CompareValues`.
-pub(crate) fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
+pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
     // Recursive through the elements of arrays and sets, which may nest
     // deeply.
     superdb_vector::stack::grow(|| {

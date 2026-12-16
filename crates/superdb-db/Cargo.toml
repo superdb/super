@@ -19,7 +19,7 @@ superdb-dag = { path = "../superdb-dag" }
 superdb-runtime = { path = "../superdb-runtime" }
 # URIs (Go's storage.URI) and Go's wording of OS errors.
 superdb-sio = { path = "../superdb-sio" }
-# UUIDv7s for new table IDs (Go's uuid.NewV7).
+# UUIDv7s for new table, commit and data object IDs (Go's uuid.NewV7).
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]

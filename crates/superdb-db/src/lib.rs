@@ -15,17 +15,23 @@
 //!   stores of table and branch configs.
 //! * [`magic`]: the lake's `superdb.bsup` (from Go's `db/root.go`).
 //! * [`dbid`]: Go's `dbid`, IDs and `table@branch` names in text.
-//! * Later units add commits, data objects and `Root` (Go's
-//!   `db/commits`, `db/data` and `db`).
+//! * [`commits`], [`data`] and [`extent`]: commit objects, snapshots,
+//!   patches and their store; data objects and partitions; and spans of
+//!   sort keys (Go's `db/commits`, `db/data` and
+//!   `runtime/sam/expr/extent`).
+//! * A later unit adds `Root` (Go's `db`).
 //!
 //! The crate is synchronous: no async runtime, so it fits the runtime's
 //! threads and stays usable as a plain library.  Async code lives only in
 //! the service (`superdb-service`) and inside the S3 engine.
 
 pub mod branches;
+pub mod commits;
+pub mod data;
 pub mod database;
 pub mod dbid;
 pub mod error;
+pub mod extent;
 pub mod journal;
 pub mod magic;
 pub mod storage;
