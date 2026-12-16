@@ -3,7 +3,7 @@ package rungen
 import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/dag"
-	samexpr "github.com/superdb/super/runtime/sam/expr"
+	"github.com/superdb/super/pkg/regexplit"
 	"github.com/superdb/super/runtime/search"
 	"github.com/superdb/super/sup"
 	"golang.org/x/text/unicode/norm"
@@ -67,7 +67,7 @@ func CompileSearch(sctx *super.Context, e dag.Expr) (search.Expr, error) {
 		if _, ok := e.Expr.(*dag.ThisExpr); !ok {
 			return nil, nil
 		}
-		literal, fold, ok := samexpr.ParseLiteral(e.Pattern)
+		literal, fold, ok := regexplit.Literal(e.Pattern)
 		if !ok {
 			return nil, nil
 		}
@@ -75,7 +75,7 @@ func CompileSearch(sctx *super.Context, e dag.Expr) (search.Expr, error) {
 			return search.NewExprForString(literal), nil
 		}
 		expr := search.NewExprForStringCase(literal)
-		if odd := samexpr.OddFoldVariants(literal); expr != nil && len(odd) > 0 {
+		if odd := regexplit.OddFoldVariants(literal); expr != nil && len(odd) > 0 {
 			expr = search.NewOrExpr(expr, search.NewExprForAnyString(odd))
 		}
 		return expr, nil

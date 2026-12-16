@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/superdb/super"
+	"github.com/superdb/super/pkg/regexplit"
 	"github.com/superdb/super/pkg/stringsearch"
 	"github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/vector"
@@ -268,7 +269,7 @@ func (r *regexpMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
 // NewRegexpMatcher returns a StringMatcher for strings that re matches.  It
 // avoids the regexp engine when re is a literal or a case-insensitive literal.
 func NewRegexpMatcher(re *regexp.Regexp) StringMatcher {
-	literal, fold, ok := expr.ParseLiteral(re.String())
+	literal, fold, ok := regexplit.Literal(re.String())
 	switch {
 	case !ok:
 		return &regexpMatcher{re}
@@ -281,7 +282,7 @@ func NewRegexpMatcher(re *regexp.Regexp) StringMatcher {
 	} else {
 		m = NewContainsFoldMatcher(literal)
 	}
-	if variants := expr.OddFoldVariants(literal); len(variants) > 0 {
+	if variants := regexplit.OddFoldVariants(literal); len(variants) > 0 {
 		f := &foldFallbackMatcher{StringMatcher: m, re: re}
 		for _, v := range variants {
 			f.variants = append(f.variants, []byte(v))
