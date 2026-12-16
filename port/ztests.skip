@@ -7,4 +7,5 @@ runtime/ztests/expr/cast/record-to-map.yaml/1 # Rust keeps the type of an empty 
 runtime/ztests/op/aggregate/grouped-partials.yaml # Go reorders collect's values by type within a batch when another function rips them, and collect_map keeps the last value Go sees; see port/DIVERGENCES.md, "aggregate: collect out of order within a batch"
 runtime/ztests/op/aggregate/per-group-types.yaml/1 # Go reorders collect's values by type within a batch when another function rips them; see port/DIVERGENCES.md, "aggregate: collect out of order within a batch"
 runtime/ztests/op/distinct.yaml/4 # Rust formats -0 as `-0.`, where Go formats it as `0.` (port/DIVERGENCES.md, "SUP formats -0.0 as `0.` (Go bug)")
+runtime/ztests/op/infer.yaml/7 # Rust casts the strings "192.168.1.x" to the ip member of int64|ip, where Go refuses and infer gives its cast error (port/DIVERGENCES.md, "cast: best fit in a union")
 sio/anyio/ztests/huge.yaml # Rust detects the format of an 11 MiB stream that Go's smaller replay buffer gives up on (port/DIVERGENCES.md, "anyio: detection replays more of a stream than Go's")

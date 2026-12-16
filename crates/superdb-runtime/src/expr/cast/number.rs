@@ -10,11 +10,11 @@ use crate::context::Context;
 use crate::expr::coerce::{is_float, is_number, is_signed, is_unsigned};
 
 /// Go's `castToNumber`.
-pub fn cast_to_number(_rctx: &Context, vec: &Any, typ: &Type, index: Option<&[u32]>) -> Res {
+pub fn cast_to_number(rctx: &Context, vec: &Any, typ: &Type, index: Option<&[u32]>) -> Res {
     let from = vec.typ();
     let id = from.id();
     if id == Primitive::String.id() {
-        return cast_string_to_number(vec, typ, index);
+        return cast_string_to_number(rctx, vec, typ, index);
     }
     if !is_number(id) && id != Primitive::Bool.id() {
         return Res::fail();
@@ -228,8 +228,10 @@ fn from_float_overflow_check(to: &Type) -> Option<FloatRange> {
     }
 }
 
-/// Go's `castStringToNumber`.
-fn cast_string_to_number(vec: &Any, typ: &Type, index: Option<&[u32]>) -> Res {
+/// Go's `castStringToNumber`.  A string in a time format not yet ported
+/// makes the cast unsupported, except when `rctx` is probing a union's
+/// members (see [`Context::probe`]), where only that string fails.
+fn cast_string_to_number(rctx: &Context, vec: &Any, typ: &Type, index: Option<&[u32]>) -> Res {
     let Any::String(svec) = vec else {
         return Res::fail();
     };
@@ -264,6 +266,7 @@ fn cast_string_to_number(vec: &Any, typ: &Type, index: Option<&[u32]>) -> Res {
                     Parsed::Time(ts) => Some(ts),
                     Parsed::Fail => float_to_int64(b),
                     Parsed::Overflow => None,
+                    Parsed::Unsupported if rctx.probing() => None,
                     Parsed::Unsupported => {
                         return Res::unsupported("casting a string in this format to a timestamp");
                     }

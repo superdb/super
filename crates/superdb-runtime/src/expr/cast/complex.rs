@@ -13,7 +13,7 @@ use superdb_vector::{
     APPLY_NONE, APPLY_RIP_OPTIONS, APPLY_RIP_UNIONS, Any, Array, Const, Dynamic, Empty, Enum,
     Error as ErrorVec, Map, Missing, Named, NoneVec, Null, OptionVec, Record, StringVec, Super,
     Union, combine, flatten_unions, new_value_builder, normalize_set, pick, push_view_or_const,
-    stack, under as vunder, value_at,
+    stack, type_at, under as vunder, value_at,
 };
 
 use crate::context::Context;
@@ -532,11 +532,109 @@ impl ComplexCaster<'_> {
                 );
             }
             let Some(tag) = best_union_match(&from, types) else {
-                return self.error(vec, to);
+                return self.to_union_fit(vec, to);
             };
             return self.union_of(&self.cast(vec, &types[tag]), to, tag);
         };
         self.union_of(vec, to, tag)
+    }
+
+    /// Casts `vec`, whose type isn't a member of the union `to` and
+    /// matches no member structurally, value by value to the one member
+    /// the value fits: the member to which the value's cast succeeds.  A
+    /// value that fits no member, or more than one, is an error.  An
+    /// error type is never fit by a cast, since a failed cast is an error
+    /// too.  (Go returns an error for every value here; see "cast: best
+    /// fit in a union" in port/DIVERGENCES.md.)
+    fn to_union_fit(&self, vec: &Any, to: &Type) -> Any {
+        let types = union_members(to);
+        let n = vec.len();
+        // The casts run in a probe, so a value whose cast to one member
+        // isn't ported (e.g., a string in a time format dateparse doesn't
+        // have yet) doesn't fit that member, rather than failing the query.
+        let probe = self.rctx.probe();
+        let prober = ComplexCaster {
+            rctx: &probe,
+            opts: self.opts,
+        };
+        let casts: Vec<Option<Any>> = types
+            .iter()
+            .map(|typ| (!matches!(typ.under(), Type::Error(_))).then(|| prober.cast(vec, typ)))
+            .collect();
+        self.rctx.unsupported_in(&probe);
+        // fit[i] is the tag of the member value i fits, if exactly one.
+        const NONE: u32 = u32::MAX;
+        const MANY: u32 = u32::MAX - 1;
+        let mut fit = vec![NONE; n as usize];
+        for (tag, (typ, cast)) in types.iter().zip(&casts).enumerate() {
+            let Some(cast) = cast else {
+                continue;
+            };
+            for (i, f) in fit.iter_mut().enumerate() {
+                if *f != MANY && *type_at(cast, i as u32).under() == *typ.under() {
+                    *f = if *f == NONE { tag as u32 } else { MANY };
+                }
+            }
+        }
+        // A string whose cast to a timestamp isn't ported (dateparse
+        // doesn't have its layout yet) may or may not fit a timestamp
+        // member, so which members it fits isn't known: it's an error, as
+        // in Go, rather than a pick that might be wrong.
+        if *vec.typ().under() == Type::STRING && types.iter().any(|t| *t.under() == Type::TIMESTAMP)
+        {
+            let mut b = Builder::new();
+            for (i, f) in fit.iter_mut().enumerate() {
+                if *f != MANY && unported_time(value_at(&mut b, vec, i as u32).1) {
+                    *f = MANY;
+                }
+            }
+        }
+        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); types.len()];
+        let mut errs = Vec::new();
+        for (i, &f) in fit.iter().enumerate() {
+            match f {
+                NONE | MANY => errs.push(i as u32),
+                tag => rows[tag as usize].push(i as u32),
+            }
+        }
+        if errs.len() == n as usize {
+            return self.error(vec, to);
+        }
+        let vals = types
+            .iter()
+            .zip(&casts)
+            .zip(&rows)
+            .map(|((typ, cast), rows)| {
+                let Some(cast) = cast.as_ref().filter(|_| !rows.is_empty()) else {
+                    return Empty::new(typ.clone()).into();
+                };
+                let vec = pick(cast, rows);
+                match &vec {
+                    // The picked values are all of the member's
+                    // underlying type, which may still span pieces (e.g.,
+                    // named and unnamed).
+                    Any::Dynamic(d) if d.values.len() == 1 => retype(&d.values[0], typ),
+                    Any::Dynamic(_) => {
+                        let mut b = new_value_builder(typ);
+                        let mut sb = Builder::new();
+                        for i in 0..vec.len() {
+                            sb.truncate();
+                            vec.serialize(&mut sb, i);
+                            b.write(scode::body(sb.bytes()));
+                        }
+                        b.build(self.sctx())
+                    }
+                    _ => retype(&vec, typ),
+                }
+            })
+            .collect();
+        let tags = fit.iter().filter(|&&f| f < MANY).copied().collect();
+        let union: Any = Union::new(to.clone(), tags, vals).into();
+        if errs.is_empty() {
+            return union;
+        }
+        let tags = fit.iter().map(|&f| u32::from(f >= MANY)).collect();
+        Dynamic::new(tags, vec![union, self.error(&pick(vec, &errs), to)]).into()
     }
 
     /// Go's `unionOf`: the values of `vec` as values of the union type
@@ -860,6 +958,11 @@ fn new_list(typ: &Type, offsets: Vec<u32>, vals: Any) -> Any {
         return normalize_set(typ.clone(), offsets, vals).into();
     }
     Array::new(typ.clone(), offsets, vals).into()
+}
+
+/// Whether casting the string `b` to a timestamp isn't ported.
+fn unported_time(b: &[u8]) -> bool {
+    super::dateparse::parse_any(b) == super::dateparse::Parsed::Unsupported
 }
 
 /// Go's `retype`: `vec` as a vector of `typ`, which has the same

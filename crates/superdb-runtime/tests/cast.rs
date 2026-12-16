@@ -643,8 +643,14 @@ fn fields(line: &str) -> Vec<(String, String)> {
 ///   of a named type, Go leaves out the decorators of union values,
 ///   which Rust writes, so values of named types are compared without
 ///   their decorators.
+/// - "cast: best fit in a union": where Go has an error casting a value
+///   to a union type, Rust may have a value (see [`union_fits_match`]),
+///   which [`union_best_fit`] checks.
 fn expected_difference(want: &str, got: &str) -> bool {
     if got.ends_with(":error(\"empty type name\")") {
+        return true;
+    }
+    if want.contains('|') && union_fits_match(got, want) {
         return true;
     }
     let got = without_empty_decorators(got, false);
@@ -773,6 +779,91 @@ fn holes_match(got: &str, want: &str) -> bool {
     }
 }
 
+/// Whether Rust's output field `got` matches Go's `want` value by value,
+/// except that where `want` has an error casting a value to a union
+/// type, `got` may have any value that isn't an error.  At least one such
+/// error must be in `want`.  The type of a container holding such values
+/// differs, so decorators may be left out of the comparison, and a value
+/// cast to a string is compared as the value.
+fn union_fits_match(got: &str, want: &str) -> bool {
+    /// The field `f` with the string that's its value, if it is one,
+    /// replaced by the string's contents, without decorators.
+    fn unquoted(f: &str) -> String {
+        match f.split_once(":\"") {
+            Some((name, rest)) if rest.ends_with('"') && !name.contains('"') => {
+                let inner = rest[..rest.len() - 1].replace("\\\"", "\"");
+                without_decorators(&format!("{name}:{inner}"))
+            }
+            _ => without_decorators(f),
+        }
+    }
+    fn walk(mut g: &str, mut w: &str) -> bool {
+        let mut fits = 0;
+        loop {
+            if let Some(n) = union_cast_error_len(w)
+                && !g.starts_with(&w[..n])
+            {
+                if g.starts_with(CAST_ERROR) || g.starts_with("error(") {
+                    return false;
+                }
+                (g, w) = (&g[value_len(g)..], &w[n..]);
+                fits += 1;
+                continue;
+            }
+            match (g.chars().next(), w.chars().next()) {
+                (None, None) => return fits > 0,
+                (Some(a), Some(b)) if a == b => {
+                    (g, w) = (&g[a.len_utf8()..], &w[b.len_utf8()..]);
+                }
+                _ => return false,
+            }
+        }
+    }
+    walk(got, want)
+        || walk(
+            &without_final_decorator(got),
+            &without_final_decorator(want),
+        )
+        || walk(&unquoted(got), &unquoted(want))
+}
+
+/// The length of the error casting a value to a union type at the start
+/// of `s`, if there's one.
+fn union_cast_error_len(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix(CAST_ERROR)?;
+    let end = rest.find('"')?;
+    if !rest[..end].contains('|') {
+        return None;
+    }
+    Some("error".len() + group_len(&s["error".len()..]))
+}
+
+/// The length of the value, with any decorators, at the start of `s`,
+/// which ends at a `,` or a closing bracket outside its groups and
+/// strings (or at the end of `s`).
+fn value_len(s: &str) -> usize {
+    let (mut depth, mut in_string, mut escaped) = (0, false, false);
+    for (i, c) in s.char_indices() {
+        if in_string {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ',' | ')' | ']' | '}' if depth == 0 => return i,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    s.len()
+}
+
 /// The start of Rust's cast errors.
 const CAST_ERROR: &str = "error({message:\"cannot cast to ";
 
@@ -814,13 +905,16 @@ fn saturated_len(s: &str) -> Option<usize> {
         s.strip_prefix(v)
             .filter(|a| !a.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '.'))
     })?;
-    // Skip a decorator, which is a primitive or named type, a union in
-    // parentheses or a record.
-    let after = match after.strip_prefix("::") {
-        Some(t) if t.starts_with(['(', '{']) => &t[group_len(t)..],
-        Some(t) => t.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_'),
-        None => after,
-    };
+    // Skip the decorators, each a primitive or named type, a union in
+    // parentheses or a record (e.g., a named type in a union).
+    let mut after = after;
+    while let Some(t) = after.strip_prefix("::") {
+        after = if t.starts_with(['(', '{']) {
+            &t[group_len(t)..]
+        } else {
+            t.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        };
+    }
     Some(s.len() - after.len())
 }
 
@@ -1058,18 +1152,29 @@ fn arm64_formats(s: &str, from: &str, to: &str) -> String {
 /// Checks each query on `input` against Go.  Each Go failure (e.g., a
 /// panic) is a difference to explain, as are differences in the output.
 fn check(sup: &Path, queries: &[String], input: &[String]) -> Vec<String> {
+    let pairs: Vec<(String, String)> = queries.iter().map(|q| (q.clone(), q.clone())).collect();
+    check_pairs(sup, &pairs, input)
+}
+
+/// Like [`check`] but for pairs of queries: the first runs on the Rust
+/// runtime and the second, which gives the output expected of the first,
+/// on Go's.
+fn check_pairs(sup: &Path, queries: &[(String, String)], input: &[String]) -> Vec<String> {
     let text = format!("{PRELUDE}{}", input.join("\n"));
     if let Some(dir) = std::env::var_os("CAST_DUMP") {
         let path = Path::new(&dir).join(format!("input-{}.sup", input.len()));
         std::fs::write(path, &text).unwrap();
     }
     let mut failures = Vec::new();
-    for query in queries {
-        let query = &if query.starts_with("type ") {
-            query.clone()
-        } else {
-            format!("{TYPEDEFS}{query}")
+    for (query, go_query) in queries {
+        let with_typedefs = |q: &String| {
+            if q.starts_with("type ") {
+                q.clone()
+            } else {
+                format!("{TYPEDEFS}{q}")
+            }
         };
+        let (query, go_query) = (&with_typedefs(query), &with_typedefs(go_query));
         let main = match compile(sup, query) {
             Ok(m) => m,
             Err(e) => {
@@ -1089,7 +1194,7 @@ fn check(sup: &Path, queries: &[String], input: &[String]) -> Vec<String> {
             .filter(|l| !l.starts_with("type "))
             .map(|l| as_go_formats(l))
             .collect();
-        let want = match run_go(sup, &["-s", "-c", query, "-"], &text) {
+        let want = match run_go(sup, &["-s", "-c", go_query, "-"], &text) {
             Ok(out) => out
                 .lines()
                 .filter(|l| !l.starts_with("type "))
@@ -1099,7 +1204,7 @@ fn check(sup: &Path, queries: &[String], input: &[String]) -> Vec<String> {
                 // Find the rows that make Go fail, one at a time.
                 let bad = input.iter().find(|row| {
                     let text = format!("{PRELUDE}{row}");
-                    run_go(sup, &["-s", "-c", query, "-"], &text).is_err()
+                    run_go(sup, &["-s", "-c", go_query, "-"], &text).is_err()
                 });
                 failures.push(format!(
                     "{query}: Go fails ({}) on row {bad:?}",
@@ -1333,6 +1438,112 @@ fn random_values() {
     );
 }
 
+/// The union types [`union_best_fit`] casts to.  `iu` is a named union
+/// (`int64|string`), so a member may be a union.
+const UNIONS: &[&str] = &[
+    "int64|ip",
+    "int8|uint8",
+    "int64|string",
+    "float64|string",
+    "int64|float64",
+    "bool|ip",
+    "duration|ip",
+    "net|int64",
+    "uuid|int64",
+    "port|myip",
+    "int64|ip|null",
+    "{a:int64}|string",
+    "[int64]|ip",
+    "iu|ip",
+    // Error members, which a cast never fits.
+    "int64|ip|error({message:string,on:string})",
+    "int64|error(string)",
+    "ip|error(int64)",
+];
+
+/// The union types with a timestamp member that [`union_best_fit`] casts
+/// to, on the rows whose cast to a timestamp Rust supports and on a few
+/// strings that neither Go nor Rust takes as times.  (A string in a
+/// layout Rust's dateparse doesn't have yet is a union error in Rust,
+/// which Go may take as a time; `union_best_fit` in `cast/tests.rs`
+/// checks those.)
+const TIME_UNIONS: &[&str] = &["timestamp|ip", "timestamp|int64", "timestamp|bool|net"];
+
+/// The query Go runs to give what a cast of `a` to the union `u`, one of
+/// [`UNIONS`], is expected to give (port/DIVERGENCES.md, "cast: best fit
+/// in a union"): Go's cast, unless that is Go's error casting to the
+/// union, in which case the value cast to the one member its cast to
+/// succeeds for, or that error if there are none or several.
+fn best_fit_oracle(u: &str) -> String {
+    let cast = format!("a::({u})");
+    let members: Vec<&str> = u.split('|').collect();
+    let fits: Vec<String> = members
+        .iter()
+        .map(|m| format!("(case when has_error(a::{m}) then 0 else 1 end)"))
+        .collect();
+    let picks: Vec<String> = members
+        .iter()
+        .map(|m| format!("when not has_error(a::{m}) then (a::{m})::({u})"))
+        .collect();
+    format!(
+        "case when is_error(a) then {cast} \
+         when is_error({cast}) and under({cast}).message like 'cannot cast to %|%' \
+         and {} == 1 then (case {} end) else {cast} end",
+        fits.join(" + "),
+        picks.join(" ")
+    )
+}
+
+/// Casts to union types, where Rust picks the member a value fits and Go
+/// has an error, checked against Go's casts to each member, on atoms and
+/// random values of mixed types in several batches.
+#[test]
+fn union_best_fit() {
+    let Some(sup) = go_super() else {
+        eprintln!("SUPER not set; skipping");
+        return;
+    };
+    let typedefs = "type iu=int64|string ";
+    let fields = |unions: &[&str], f: &dyn Fn(&str) -> String| {
+        let fields: Vec<String> = unions
+            .iter()
+            .enumerate()
+            .map(|(i, u)| format!("u{i}:{}", f(u)))
+            .collect();
+        format!("{TYPEDEFS}{typedefs}values {{{}}}", fields.join(","))
+    };
+    let pair = |unions: &[&str]| {
+        (
+            fields(unions, &|u| format!("a::({u})")),
+            fields(unions, &best_fit_oracle),
+        )
+    };
+    let mut input: Vec<String> = ATOMS
+        .iter()
+        .chain(EMPTIES)
+        .map(|a| format!("{{a:{a},b:<int64>,n:\"myint\"}}"))
+        .filter(|row| parses(row))
+        .collect();
+    input.extend(rows(7, 400));
+    let mut failures = check_pairs(&sup, &[pair(UNIONS)], &input);
+    let main = compile(&sup, &format!("{TYPEDEFS}values a::timestamp")).unwrap();
+    let n = input.len();
+    input.retain(|row| run(&main, &format!("{PRELUDE}{row}")).is_ok());
+    assert!(
+        input.len() * 4 > n * 3,
+        "{} of {n} rows are supported",
+        input.len()
+    );
+    // Strings Rust's dateparse doesn't have the layout of yet and Go's
+    // doesn't take as times either, among the others, so they fit no
+    // timestamp member in both and must not fail the query.
+    for (i, s) in ["word1", "a1", "x1y", "10 apples"].iter().enumerate() {
+        input.insert(i * 50, format!("{{a:{}}}", quote(s)));
+    }
+    failures.extend(check_pairs(&sup, &[pair(TIME_UNIONS)], &input));
+    report(failures);
+}
+
 /// The Go bugs this port fixes that the tests above leave out or can't
 /// tell from the platform's conversions: each query, its input and
 /// [`expected_difference`] lines each Rust cast error up with one of Go's
@@ -1404,6 +1615,46 @@ fn expected_differences() {
     for (got, want) in bad {
         assert!(!expected_difference(&want, &got), "{got} vs {want}");
     }
+    // "cast: best fit in a union": a value where Go has an error casting
+    // to a union, alone, in a container and in a string.
+    let uerr = |on: &str| format!("error({{message:\"cannot cast to int64|ip\",on:{on}}})");
+    let ok = [
+        (
+            "u:5::(int64|ip)".to_string(),
+            format!("u:{}", uerr("\"5\"")),
+        ),
+        (
+            "u:[5,1.2.3.4]::[int64|ip]".to_string(),
+            format!("u:[{},{}]", uerr("\"5\""), uerr("\"1.2.3.4\"")),
+        ),
+        (
+            format!(
+                "u:[5,{}]::[int64|ip|error({{message:string,on:string}})]",
+                uerr("\"x\"")
+            ),
+            format!("u:[{},{}]", uerr("\"5\""), uerr("\"x\"")),
+        ),
+        (
+            "u:\"[5]::[int64|ip]\"".to_string(),
+            format!("u:\"[{}]\"", uerr("\"5\"").replace('"', "\\\"")),
+        ),
+    ];
+    for (got, want) in ok {
+        assert!(expected_difference(&want, &got), "{got} vs {want}");
+    }
+    let bad = [
+        // An error of another kind, or a cast error to a type that isn't
+        // a union.
+        ("u:5".to_string(), format!("u:{}", err("\"5\""))),
+        ("u:error(\"x\")".to_string(), format!("u:{}", uerr("\"5\""))),
+        // A different value elsewhere.
+        ("u:[5,6]".to_string(), format!("u:[{},7]", uerr("\"5\""))),
+        // Rust's error where Go has a value.
+        (format!("u:{}", uerr("\"5\"")), "u:5".to_string()),
+    ];
+    for (got, want) in bad {
+        assert!(!expected_difference(&want, &got), "{got} vs {want}");
+    }
 }
 
 /// Rust's output, which differs from Go's (see port/DIVERGENCES.md).
@@ -1463,6 +1714,34 @@ fn go_bugs_fixed() {
             "values downcast(this,<{a?:int64|bytes}>)",
             "{a?:\"z\"}",
             vec!["error({message:\"downcast: invalid subtype int64|bytes\",on:\"z\"})".to_string()],
+        ),
+        // "cast: best fit in a union".
+        (
+            "values a::(int64|ip)",
+            "{a:\"5\"}\n{a:\"192.168.1.1\"}\n{a:\"x\"}\n{a:5}",
+            vec![
+                "5::(int64|ip)".to_string(),
+                "192.168.1.1::(int64|ip)".to_string(),
+                err("int64|ip", "\"x\""),
+                "5::(int64|ip)".to_string(),
+            ],
+        ),
+        (
+            "values a::(int8|uint8), a::(ip|string), a::(bool|ip)",
+            "{a:200}",
+            vec![
+                "200::uint8::(uint8|int8)".to_string(),
+                "\"200\"::(string|ip)".to_string(),
+                "true::(bool|ip)".to_string(),
+            ],
+        ),
+        (
+            "values a::(int64|float64)",
+            "{a:\"5\"}\n{a:\"5.5\"}",
+            vec![
+                err("int64|float64", "\"5\""),
+                "5.5::(int64|float64)".to_string(),
+            ],
         ),
         // "upcast: a union in an array to an array of a super type panics".
         (

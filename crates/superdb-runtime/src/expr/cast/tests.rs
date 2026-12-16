@@ -201,6 +201,14 @@ fn vector_shapes() {
         "{type:string,ref:string}|{type:string,action:string,repo:option(string)}|{type:string,num:int64,ref:option(string)}",
         "{a:int64}|{a:string}",
         "{a:int64}|{b:string,c:int64}",
+        // Unions of members to which a value's cast may succeed.
+        "int64|ip",
+        "int8|uint8",
+        "int64|float64",
+        "bool|ip",
+        "ip|string",
+        "foo|ip",
+        "[int64]|ip",
         "[int64]|[string]",
         "super(all)",
         "enum(x,a)",
@@ -581,4 +589,243 @@ fn has_error_recursive_type() {
     });
     let got = rx.recv_timeout(std::time::Duration::from_secs(10));
     assert_eq!(got, Ok((false, true)));
+}
+
+/// A cast to a union type picks the member the value fits: the member
+/// itself, or the one member to which the value's cast succeeds
+/// (port/DIVERGENCES.md, "cast: best fit in a union").
+#[test]
+fn union_best_fit() {
+    let cases = [
+        // A value of a member's type is that member.
+        ("5", "int64|string", "5::(int64|string)"),
+        ("\"5\"", "int64|string", "\"5\"::(int64|string)"),
+        // Strings to the one member they parse as.
+        ("\"5\"", "int64|ip", "5::(int64|ip)"),
+        ("\"192.168.1.1\"", "int64|ip", "192.168.1.1::(int64|ip)"),
+        ("\"10.0.0.0/8\"", "int64|net", "10.0.0.0/8::(int64|net)"),
+        ("\"1s\"", "duration|ip", "1s::(duration|ip)"),
+        ("\"true\"", "bool|ip", "true::(bool|ip)"),
+        ("\"5.5\"", "int64|float64", "5.5::(int64|float64)"),
+        (
+            "\"2020-01-01\"",
+            "timestamp|ip",
+            "2020-01-01T00:00:00Z::(timestamp|ip)",
+        ),
+        // Numbers to the one member they're in range of, or to string.
+        ("200", "int8|uint8", "200::uint8::(uint8|int8)"),
+        ("-1", "int8|uint8", "-1::int8::(uint8|int8)"),
+        ("300", "int8|string", "\"300\"::(int8|string)"),
+        ("5", "ip|string", "\"5\"::(string|ip)"),
+        ("1", "bool|ip", "true::(bool|ip)"),
+        // A named member, and a member that's a named union.
+        ("\"5\"", "port|ip", "5::port::(port|ip)"),
+        ("\"5\"", "iu|ip", "\"5\"::iu::(iu|ip)"),
+        ("0x31", "iu|ip", "\"1\"::iu::(iu|ip)"),
+        // Several members of the inner union fit.
+        (
+            "5.",
+            "iu|ip",
+            "error({message:\"cannot cast to iu|ip\",on:5.})",
+        ),
+        // A null member doesn't fit a string.
+        ("\"5\"", "int64|ip|null", "5::(int64|ip|null)"),
+        // A complex value that matches no member structurally.
+        ("[1]", "string|ip", "\"[1]\"::(string|ip)"),
+        // No member fits.
+        (
+            "\"x\"",
+            "int64|ip",
+            "error({message:\"cannot cast to int64|ip\",on:\"x\"})",
+        ),
+        (
+            "\"300\"",
+            "uint8|ip",
+            "error({message:\"cannot cast to uint8|ip\",on:\"300\"})",
+        ),
+        // Several members fit, which the book leaves open: an error, as
+        // in Go.
+        (
+            "\"5\"",
+            "int64|float64",
+            "error({message:\"cannot cast to int64|float64\",on:\"5\"})",
+        ),
+        (
+            "1",
+            "int8|uint8",
+            "error({message:\"cannot cast to uint8|int8\",on:1})",
+        ),
+        (
+            "5",
+            "int32|string",
+            "error({message:\"cannot cast to int32|string\",on:5})",
+        ),
+        // A string whose cast to a timestamp isn't ported fits no
+        // timestamp member, whose fit isn't known, and doesn't fail the
+        // query; one that's a time fits.
+        (
+            "\"word1\"",
+            "timestamp|ip",
+            "error({message:\"cannot cast to timestamp|ip\",on:\"word1\"})",
+        ),
+        (
+            "\"10.1.2.3\"",
+            "timestamp|ip",
+            "error({message:\"cannot cast to timestamp|ip\",on:\"10.1.2.3\"})",
+        ),
+        (
+            "\"2020-01-01\"",
+            "timestamp|ip",
+            "2020-01-01T00:00:00Z::(timestamp|ip)",
+        ),
+        // A cast never fits an error member.
+        (
+            "\"5\"",
+            "int64|ip|error({message:string,on:string})",
+            "5::(int64|ip|error({message:string,on:string}))",
+        ),
+        (
+            "\"x\"",
+            "int64|ip|error({message:string,on:string})",
+            "error({message:\"cannot cast to int64|ip|error({message:string,on:string})\",on:\"x\"})",
+        ),
+        (
+            "\"x\"",
+            "int64|error(string)",
+            "error({message:\"cannot cast to int64|error(string)\",on:\"x\"})",
+        ),
+        (
+            "5",
+            "ip|error(int64)",
+            "error({message:\"cannot cast to ip|error(int64)\",on:5})",
+        ),
+        // Unchanged: null, errors and a union of a type and null.
+        ("null", "int64|ip", "null::(int64|ip|null)"),
+        ("error(\"e\")", "int64|ip", "error(\"e\")"),
+        ("\"5\"", "int64|null", "5::(int64|null)"),
+        (
+            "\"x\"",
+            "int64|null",
+            "error({message:\"cannot cast to int64\",on:\"x\"})",
+        ),
+    ];
+    for (val, typ, want) in cases {
+        let rctx = rctx();
+        let sctx = &rctx.sctx;
+        sctx.lookup_type_named("port", &Type::UINT16).unwrap();
+        let iu = parse_type(sctx, "int64|string").unwrap();
+        sctx.lookup_type_named("iu", &iu).unwrap();
+        let typ = parse_type(sctx, typ).unwrap();
+        let got = format_at(&cast_vec(&rctx, &singleton(&rctx, val), &typ), 0);
+        assert_eq!(got, want, "{val}::({typ})");
+        assert!(rctx.check_unsupported().is_ok(), "{val}::({typ})");
+    }
+}
+
+/// Casts to union types of values of mixed types in many vectors of
+/// different lengths and mixes: each value's cast is the one expected,
+/// and the same as when it's cast alone.
+#[test]
+fn union_best_fit_mixed_batches() {
+    let values = [
+        "\"5\"",
+        "\"192.168.1.1\"",
+        "\"x\"",
+        "200",
+        "\"2020-01-01\"",
+        "\"word1\"",
+        "\"1.2.3.4\"",
+        "1.5",
+        "null",
+    ];
+    let err = |t: &str, on: &str| format!("error({{message:\"cannot cast to {t}\",on:{on}}})");
+    let cases: [(&str, [String; 9]); 4] = [
+        (
+            "int64|ip",
+            [
+                "5::(int64|ip)".into(),
+                "192.168.1.1::(int64|ip)".into(),
+                err("int64|ip", "\"x\""),
+                "200::(int64|ip)".into(),
+                err("int64|ip", "\"2020-01-01\""),
+                err("int64|ip", "\"word1\""),
+                "1.2.3.4::(int64|ip)".into(),
+                "1::(int64|ip)".into(),
+                "null::(int64|ip|null)".into(),
+            ],
+        ),
+        // Strings whose cast to a timestamp isn't ported yet ("word1", and
+        // the IPs, which Go's dateparse may take as times) are errors.
+        (
+            "timestamp|ip",
+            [
+                "1970-01-01T00:00:00.000000005Z::(timestamp|ip)".into(),
+                err("timestamp|ip", "\"192.168.1.1\""),
+                err("timestamp|ip", "\"x\""),
+                "1970-01-01T00:00:00.0000002Z::(timestamp|ip)".into(),
+                "2020-01-01T00:00:00Z::(timestamp|ip)".into(),
+                err("timestamp|ip", "\"word1\""),
+                err("timestamp|ip", "\"1.2.3.4\""),
+                "1970-01-01T00:00:00.000000001Z::(timestamp|ip)".into(),
+                "null::(timestamp|ip|null)".into(),
+            ],
+        ),
+        // A cast never fits an error member.
+        (
+            "int64|ip|error(string)",
+            [
+                "5::(int64|ip|error(string))".into(),
+                "192.168.1.1::(int64|ip|error(string))".into(),
+                err("int64|ip|error(string)", "\"x\""),
+                "200::(int64|ip|error(string))".into(),
+                err("int64|ip|error(string)", "\"2020-01-01\""),
+                err("int64|ip|error(string)", "\"word1\""),
+                "1.2.3.4::(int64|ip|error(string))".into(),
+                "1::(int64|ip|error(string))".into(),
+                "null::(int64|ip|null|error(string))".into(),
+            ],
+        ),
+        (
+            "int8|uint8",
+            [
+                err("uint8|int8", "\"5\""),
+                err("uint8|int8", "\"192.168.1.1\""),
+                err("uint8|int8", "\"x\""),
+                "200::uint8::(uint8|int8)".into(),
+                err("uint8|int8", "\"2020-01-01\""),
+                err("uint8|int8", "\"word1\""),
+                err("uint8|int8", "\"1.2.3.4\""),
+                err("uint8|int8", "1.5"),
+                "null::(uint8|int8|null)".into(),
+            ],
+        ),
+    ];
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    for (t, want) in &cases {
+        let typ = parse_type(sctx, t).unwrap();
+        for (v, want) in values.iter().zip(want) {
+            let got = format_at(&cast_vec(&rctx, &singleton(&rctx, v), &typ), 0);
+            assert_eq!(&got, want, "{v}::({t}) alone");
+        }
+        // Batches of different lengths, each starting at a different
+        // value, so every batch mixes the types differently.
+        for batch in 0..20usize {
+            let n = 1 + batch * 7;
+            let mut b = DynamicValueBuilder::new();
+            let order: Vec<usize> = (0..n).map(|i| (i * 4 + batch) % values.len()).collect();
+            for &k in &order {
+                b.write_value(sctx, &parse_value(sctx, values[k]).unwrap());
+            }
+            let out = cast_vec(&rctx, &b.build(sctx), &typ);
+            assert_eq!(out.len(), n as u32);
+            for (i, &k) in order.iter().enumerate() {
+                assert_eq!(format_at(&out, i as u32), want[k], "{}::({t})", values[k]);
+            }
+        }
+    }
+    assert!(
+        rctx.check_unsupported().is_ok(),
+        "a cast to a union refused as unsupported"
+    );
 }
