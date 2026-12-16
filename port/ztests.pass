@@ -1341,7 +1341,6 @@ runtime/ztests/op/infer.yaml/3  48dae6ed
 runtime/ztests/op/infer.yaml/4  3f0589f3
 runtime/ztests/op/infer.yaml/5  d2e9c7cf
 runtime/ztests/op/infer.yaml/6  f243d2ab
-runtime/ztests/op/infer.yaml/7  a906993d
 runtime/ztests/op/infer.yaml/8  2418ba6f
 runtime/ztests/op/join-empty-inner.yaml  70548f3d
 runtime/ztests/op/join-error.yaml  2b0a790d
