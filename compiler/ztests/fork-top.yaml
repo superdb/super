@@ -3,6 +3,8 @@
 # operator after the top with a head or, if there was none, panic.
 script: |
   super compile -C -O 'fork (values 1) (values 2) | top 1 this | values this+1'
+  echo ===
+  super compile -C -O 'fork (values 1) (values 2) | sort this | skip 1 | head 1 | values this+1'
 
 outputs:
   - name: stdout
@@ -18,6 +20,21 @@ outputs:
           | top 1 this asc nulls last
         )
       | top 1 this asc nulls last
+      | values this+1
+      | output main
+      ===
+      null
+      | fork
+        (
+          values 1
+          | top 2 this asc nulls last
+        )
+        (
+          values 2
+          | top 2 this asc nulls last
+        )
+      | top 2 this asc nulls last
+      | skip 1
       | values this+1
       | output main
 
