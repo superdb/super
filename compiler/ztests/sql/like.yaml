@@ -33,7 +33,8 @@ outputs:
 
 ---
 
-# LIKE matches strings only: it doesn't look into records or arrays.
+# LIKE matches strings only: it doesn't look into records or arrays, whose
+# values are a type mismatch.
 spq: values x LIKE '%b%'
 
 input: |
@@ -43,8 +44,8 @@ input: |
 
 output: |
   true
-  false
-  false
+  error("type mismatch: {y:string} ~ string")
+  error("type mismatch: [string] ~ string")
 
 ---
 

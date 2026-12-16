@@ -147,8 +147,9 @@ type (
 	}
 	// StringMatchExpr is true for strings that equal Literal or have it as
 	// a prefix, as a suffix, or anywhere, as Op ("equal", "prefix",
-	// "suffix", or "contains") says, and false for values that aren't
-	// strings.  The optimizer creates it from a simple RegexpMatchExpr.
+	// "suffix", or "contains") says, and a type mismatch for values that
+	// aren't strings.  The optimizer creates it from a simple
+	// RegexpMatchExpr.
 	StringMatchExpr struct {
 		Kind    string `json:"kind" unpack:""`
 		Op      string `json:"op"`

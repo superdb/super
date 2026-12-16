@@ -86,8 +86,8 @@ func stringMatchOf(pattern string) (string, string, bool) {
 	var op string
 	switch {
 	case begin && end:
-		// XXX This could be == if a match of a value that isn't a string
-		// were a type mismatch, as a comparison is, rather than false.
+		// XXX This could be == now that a match of a value that isn't a
+		// string is a type mismatch, as a comparison is.
 		op = "equal"
 	case begin:
 		op = "prefix"

@@ -559,7 +559,7 @@ func (b *Builder) compileVamRegexpMatch(match *dag.RegexpMatchExpr) (expr.Evalua
 	if err != nil {
 		return nil, err
 	}
-	return expr.NewStringMatch(b.sctx(), "regexp", expr.NewRegexpMatcher(re), e), nil
+	return expr.NewStringMatch(b.sctx(), "~", expr.NewRegexpMatcher(re), e), nil
 }
 
 func (b *Builder) compileVamStringMatch(match *dag.StringMatchExpr) (expr.Evaluator, error) {
@@ -582,7 +582,7 @@ func (b *Builder) compileVamStringMatch(match *dag.StringMatchExpr) (expr.Evalua
 	}
 	// StringMatchExpr comes from a RegexpMatchExpr, so it reports errors
 	// the same way.
-	return expr.NewStringMatch(b.sctx(), "regexp", m, e), nil
+	return expr.NewStringMatch(b.sctx(), "~", m, e), nil
 }
 
 func (b *Builder) compileVamRegexpSearch(search *dag.RegexpSearchExpr) (expr.Evaluator, error) {
