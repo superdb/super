@@ -414,8 +414,12 @@ func (t *translator) expr(e ast.Expr, inType super.Type) (sem.Expr, super.Type) 
 		if e.Op == "+" {
 			return operand, typ
 		}
-		if e.Op == "-" {
+		switch e.Op {
+		case "-":
 			typ = t.checker.negate(e.Operand, typ)
+		case "!":
+			t.checker.boolean(e, typ)
+			typ = super.TypeBool
 		}
 		return sem.NewUnaryExpr(e, e.Op, operand), typ
 	case nil:
