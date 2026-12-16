@@ -423,6 +423,21 @@ const CASES: &[Case] = &[
         &["-s", "-c", "from 'file:/dev/stdin'"],
         "{b:1}\n",
     ),
+    // debug writes to standard error with a plain SUP writer, which
+    // doesn't defuse, and debugs nothing on a done pull.
+    case("debug-super", &["-s", "-c", "values 1::any | debug this"]),
+    case(
+        "debug-head-0",
+        &["-s", "-c", "values 1 | debug {d:this} | head 0"],
+    ),
+    case(
+        "debug-fork-head-0",
+        &[
+            "-s",
+            "-c",
+            "values 1 | debug {d:this} | fork (head 0) (head 0)",
+        ],
+    ),
     // Go reads -I files by the path as given.
     case("I-nosuch-parent", &["-s", "-I", "nosuch/../q.spq"]),
     case("I-link-parent", &["-s", "-I", "lnk/../q.spq"]),

@@ -311,6 +311,9 @@ impl Optimizer<'_> {
                 | Op::ForkOp(_)
                 | Op::HeadOp(_)
                 | Op::ScatterOp(_)
+                // Go leaves skip out, so each branch skips (see
+                // port/DIVERGENCES.md).
+                | Op::SkipOp(_)
                 | Op::TailOp(_)
                 | Op::UniqOp(_)
                 | Op::FuseOp(_)

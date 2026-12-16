@@ -366,6 +366,27 @@ impl Builder {
                 ))
             }
             Op::TailOp(o) => Box::new(Tail::new(need(parent)?, o.count)),
+            Op::SkipOp(o) => Box::new(crate::op::Skip::new(need(parent)?, o.count)),
+            Op::UniqOp(o) => Box::new(crate::op::Uniq::new(&self.rctx, need(parent)?, o.cflag)),
+            Op::DistinctOp(o) => {
+                let e = self.compile_tuple_key(&o.expr, o.tuple)?;
+                Box::new(crate::op::Distinct::new(&self.rctx, need(parent)?, e))
+            }
+            Op::DebugOp(o) => {
+                let e = self.compile_expr_opt(&o.expr)?;
+                // Go's compileVamExprWithEmpty: no filter, no evaluator.
+                let filter = match &o.filter {
+                    Some(f) => Some(self.compile_expr(f)?),
+                    None => None,
+                };
+                Box::new(crate::op::Debug::new(
+                    &self.rctx,
+                    e,
+                    filter,
+                    Some(self.outputs.clone()),
+                    need(parent)?,
+                ))
+            }
             Op::UnnestOp(o) => {
                 let e = self.compile_expr_opt(&o.expr)?;
                 Box::new(Unnest::new(&self.rctx, need(parent)?, e, &o.field))

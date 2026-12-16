@@ -57,3 +57,44 @@ fn join_filter_on_this_stays_a_filter() {
     let join = text.find("JoinOp\"").expect("no join");
     assert!(filter > join, "the filter moved before the join: {text}");
 }
+
+/// The kinds of the ops in the paths of `main`'s scatters, or `None` if it
+/// has no scatter.
+fn scattered_kinds(main: &Main) -> Option<Vec<&'static str>> {
+    let mut kinds = None;
+    for op in &main.body {
+        if let superdb_dag::Op::ScatterOp(s) = op {
+            let k: &mut Vec<_> = kinds.get_or_insert_with(Vec::new);
+            k.extend(s.paths.iter().flatten().map(|op| op.kind()));
+        }
+    }
+    kinds
+}
+
+/// The operators whose output depends on the order or the whole of their
+/// input end the parallel section, so they run once, after the paths are
+/// combined.  Go runs skip in each path (see port/DIVERGENCES.md).
+#[test]
+fn order_sensitive_ops_end_the_parallel_section() {
+    let parallelized = |query: &str| {
+        let mut main = analyze(query);
+        compiler::optimize(&mut main, &env(), 4).unwrap();
+        let kinds = scattered_kinds(&main).unwrap_or_default();
+        (kinds, sup(&main))
+    };
+    // Without such an operator, the put and count run in parallel.
+    let (kinds, text) = parallelized("from 'x.json' | put b:=upper(s) | count()");
+    assert!(kinds.contains(&"PutOp"), "{text}");
+    for (op, kind) in [
+        ("skip 3", "SkipOp"),
+        ("head 3", "HeadOp"),
+        ("tail 3", "TailOp"),
+        ("uniq", "UniqOp"),
+        ("distinct this", "DistinctOp"),
+    ] {
+        let query = format!("from 'x.json' | put b:=upper(s) | {op} | count()");
+        let (kinds, text) = parallelized(&query);
+        assert!(text.contains(kind), "{op}: {text}");
+        assert!(!kinds.contains(&kind), "{op} is scattered: {text}");
+    }
+}

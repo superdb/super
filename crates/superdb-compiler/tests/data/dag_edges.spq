@@ -123,6 +123,7 @@ with c as (select * from bad with ordinality) select * from c | from :branches
 from 'x.json' | sort a | tail 2000000
 from 'x.json' | sort a | tail 5
 from 'x.json' | sort a | head 1048577
+from 'x.json' | skip 3 | count()
 values 1 | fork (values 2) (values 3) | sort this | head 1 | values 5
 values 1 | fork (values 2) (values 3) | sort this | head 1
 values 1 | fork (values 2) (values 3) | sort this | tail 1

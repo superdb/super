@@ -350,6 +350,7 @@ compiler/ztests/dot-union.yaml/2  ce8a7d42
 compiler/ztests/dot-union.yaml/3  0af1497e
 compiler/ztests/dotted-path-op.yaml  e868c475
 compiler/ztests/enum-named.yaml  556ff384
+compiler/ztests/equal-compare.yaml  805fcd12
 compiler/ztests/extract.yaml  f9c497de
 compiler/ztests/f-string.yaml  0bc74be3
 compiler/ztests/filter-on-func.yaml  22b2f127
@@ -457,6 +458,7 @@ compiler/ztests/sql/cte.yaml/3  bd94ae96
 compiler/ztests/sql/cte.yaml/4  b66de81e
 compiler/ztests/sql/deep-star-cross-join.yaml/1  271bb33f
 compiler/ztests/sql/deep-star-cross-join.yaml/2  228bf573
+compiler/ztests/sql/distinct.yaml  e2cfa7cb
 compiler/ztests/sql/drop.yaml  d8314cac
 compiler/ztests/sql/embedded-pipe.yaml  25b218dc
 compiler/ztests/sql/exists-empty.yaml  7f43f8b5
@@ -469,6 +471,10 @@ compiler/ztests/sql/group-by-not-ordinal.yaml  f66b0a4c
 compiler/ztests/sql/group-by-option.yaml/1  61e64a99
 compiler/ztests/sql/group-by-option.yaml/2  56f1fd63
 compiler/ztests/sql/group-by-option.yaml/3  c75db224
+compiler/ztests/sql/group-by-option.yaml/4  61fb1b2b
+compiler/ztests/sql/group-by-option.yaml/5  81e0406a
+compiler/ztests/sql/group-by-option.yaml/6  40239592
+compiler/ztests/sql/group-by-option.yaml/7  607d0b97
 compiler/ztests/sql/group-by-ordinal.yaml  8c0d3df5
 compiler/ztests/sql/groupby.yaml  9e5fd121
 compiler/ztests/sql/having-agg.yaml  acfc148e
@@ -545,6 +551,7 @@ compiler/ztests/sql/this.yaml  384ccfbd
 compiler/ztests/sql/timestamp-and-date.yaml  f626e656
 compiler/ztests/sql/unary-plus.yaml  cd133b7d
 compiler/ztests/sql/union-all.yaml  340c8190
+compiler/ztests/sql/union-distinct.yaml  69aaa614
 compiler/ztests/sql/union-error.yaml  8215af7c
 compiler/ztests/sql/union-join.yaml  6fff1dfe
 compiler/ztests/sql/union-limit-precedence.yaml  541e4d53
@@ -1250,6 +1257,17 @@ runtime/ztests/op/cut-nested.yaml  922fdf8d
 runtime/ztests/op/cut-none.yaml  7c389290
 runtime/ztests/op/cut-to-root-error.yaml  c00976bd
 runtime/ztests/op/cut.yaml  d4752f7b
+runtime/ztests/op/debug-filter.yaml  c88a7f48
+runtime/ztests/op/debug-into.yaml  264575e4
+runtime/ztests/op/debug-none.yaml  ac4dc95e
+runtime/ztests/op/debug-subquery.yaml  223de5d6
+runtime/ztests/op/debug.yaml  b3bf789c
+runtime/ztests/op/distinct-option.yaml  a16af65e
+runtime/ztests/op/distinct.yaml/1  9d9a402f
+runtime/ztests/op/distinct.yaml/2  571e02be
+runtime/ztests/op/distinct.yaml/3  b55d7ce4
+runtime/ztests/op/distinct.yaml/5  bb59a940
+runtime/ztests/op/distinct.yaml/6  d238e145
 runtime/ztests/op/drop-boo.yaml  4fbf07b7
 runtime/ztests/op/drop-foo-both.yaml  8d07b452
 runtime/ztests/op/drop-foo.yaml  ca5400fd
@@ -1298,6 +1316,7 @@ runtime/ztests/op/merge-order-desc-nulls-default.yaml  2569c15e
 runtime/ztests/op/merge-order-desc-nulls-first.yaml  3d730c2e
 runtime/ztests/op/merge-order-desc-nulls-last.yaml  2569c15e
 runtime/ztests/op/merge.yaml  9bf260e7
+runtime/ztests/op/optional-fields.yaml/1  6c344fb5
 runtime/ztests/op/optional-fields.yaml/2  87829052
 runtime/ztests/op/optional-fields.yaml/3  8580fa47
 runtime/ztests/op/optional-fields.yaml/4  01808e96
@@ -1345,6 +1364,7 @@ runtime/ztests/op/rename-non-record.yaml  72be07dd
 runtime/ztests/op/rename-share.yaml  dd9f34ac
 runtime/ztests/op/shapes-expr.yaml  bf17c0fa
 runtime/ztests/op/shapes.yaml  4aec8ee2
+runtime/ztests/op/skip.yaml  c0d72bc1
 runtime/ztests/op/sort/different-order-keys.yaml  fdcc4a18
 runtime/ztests/op/sort/empty-input.yaml  d6b6f375
 runtime/ztests/op/sort/expr-len.yaml  930092f5
@@ -1431,6 +1451,8 @@ runtime/ztests/op/top-order-desc-nulls-first-reverse.yaml  160f703a
 runtime/ztests/op/top-order-desc-nulls-first.yaml  5c0c2658
 runtime/ztests/op/top-order-desc-nulls-last-reverse.yaml  662ee53e
 runtime/ztests/op/top-order-desc-nulls-last.yaml  02f6e43d
+runtime/ztests/op/uniq-subquery.yaml  ca292211
+runtime/ztests/op/uniq.yaml  67aff982
 runtime/ztests/op/unnest-const.yaml/1  eff636f9
 runtime/ztests/op/unnest-const.yaml/2  d11803cc
 runtime/ztests/op/unnest-empty-array.yaml/1  406f571c
@@ -1464,6 +1486,7 @@ runtime/ztests/op/unnest-union.yaml/1  54823085
 runtime/ztests/op/unnest-union.yaml/2  df4eb90e
 runtime/ztests/op/unnest-union.yaml/3  18021e3a
 runtime/ztests/op/unnest-union.yaml/4  7a8e9bfa
+runtime/ztests/op/unnest-uniq.yaml  ad5b049f
 runtime/ztests/op/unnest-where.yaml  9602f7ce
 runtime/ztests/op/unnest.yaml/1  d050d132
 runtime/ztests/op/unnest.yaml/10  64e78d91

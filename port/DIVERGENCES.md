@@ -1162,6 +1162,26 @@ differences.
   `crates/superdb-compiler/src/optimizer/mod.rs`;
   `tests/data/dag_edges.spq`.
 
+## optimizer: skip runs in each parallel path (Go bug, fixed in Rust)
+
+- What: Go's `concurrentPath` doesn't end the parallel section at a
+  `skip`, as it does at `head`, `tail`, `uniq` and `distinct`, so a
+  parallelized scan runs `skip` in each path, each skipping the first
+  values of its own share of the input:
+  `seq 1 3000 > s.txt; super -s -c 'skip 1023 | count()' s.txt` gives
+  1977, 1677, 977 or others from run to run (`super compile -C -dag -O
+  -P 4 'from s.txt | skip 1023 | count()'` shows the scatter).  Rust
+  ends the section at `skip`, so it runs once on the whole input.
+  (The Rust runtime runs a single path for now, which hid the bug.)
+- Why: the query returns the wrong values.
+- Where: `concurrent_path` in
+  `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
+  `compiler/optimizer/parallelize.go`.  Checked by
+  `order_sensitive_ops_end_the_parallel_section` in
+  `crates/superdb-compiler/tests/optimizer_units.rs`; `dag_corpus.rs`
+  pins the difference from Go's parallelized DAG
+  (`tests/data/dag_edges.spq`).  Not yet fixed in Go.
+
 ## optimizer: a filter on a join input of one operator panics (Go bug)
 
 - What: Go's `liftFilterIntoJoin` moves a filter that refers to one
@@ -3196,3 +3216,38 @@ differences.
   (`Call.Eval`) and `vector/apply.go` (`rip`).  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/udf.rs`.  Not yet
   fixed in Go.
+
+## uniq: done returns the pending run, and `uniq | head` in a subquery loses later rows, or hangs (Go bug, fixed in Rust)
+
+- What: Go's `Uniq` holds the last run of a stream until the stream
+  ends.  When it's pulled with done, it passes done upstream and then
+  returns that pending run instead of EOS, and sets a flag that makes
+  its next pull return EOS without pulling.  A subquery whose body is
+  `uniq | head` (head passes done once it has its values) then gets
+  the wrong result for the next row, and hangs on the row after that:
+
+      super -s -c 'values [1,1,2],[3,4] | values [(unnest this | uniq | head 1)]'
+      super -s -c 'values [1,1,2],[3,4],[5,6] | values [(unnest this | uniq | head 1)]'
+
+  The first gives `[1]` and `[]` in Go, and the second hangs.  Rust's
+  uniq answers done as the other operators do: it discards the pending
+  run, passes done upstream and returns EOS, giving `[1]` and `[3]`,
+  and `[1]`, `[3]` and `[5]`.
+- Where: `crates/superdb-runtime/src/op/uniq.rs`; Go's
+  `runtime/op/uniq.go`.  Checked by `go_bugs` in
+  `crates/superdb-runtime/tests/streamops.rs`.
+
+## debug: a filter that's false for a whole vector panics (Go bug, fixed in Rust)
+
+- What: when `debug <expr> filter (<cond>)` gets a vector in which
+  `<cond>` is true for no value, Go evaluates `<expr>` on a nil vector,
+  which panics for any expression but `this`.  Whether it panics thus
+  depends on how the input is split into vectors:
+
+      super -s -c 'values 1,2 | debug {x:this} filter (this>5)'
+
+  Rust sends no debug values for such a vector and passes the input
+  through, giving `1` and `2`.
+- Where: `crates/superdb-runtime/src/op/debug.rs`; Go's
+  `runtime/op/debug.go`.  Checked by `go_bugs` in
+  `crates/superdb-runtime/tests/streamops.rs`.

@@ -172,3 +172,33 @@ fn sigint_cancels_the_query() {
         assert_eq!(stderr(&out), "", "sig={sig} ignore={ignore:?}");
     }
 }
+
+/// debug values go to standard error without being defused (Go writes
+/// them with a plain supio writer), and a done pull debugs nothing.
+#[test]
+fn debug_writes_to_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |q: &str| {
+        let out = super_cmd(dir.path())
+            .args(["-s", "-c", q])
+            .output()
+            .expect("run super");
+        assert!(out.status.success(), "{}", stderr(&out));
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr(&out),
+        )
+    };
+    assert_eq!(
+        run("values 1::any | debug this"),
+        ("1\n".into(), "1::any\n".into())
+    );
+    assert_eq!(
+        run("values 1 | debug {d:this} | head 0"),
+        (String::new(), String::new())
+    );
+    assert_eq!(
+        run("values 1 | debug {d:this} | fork (head 0) (head 0)"),
+        (String::new(), String::new())
+    );
+}

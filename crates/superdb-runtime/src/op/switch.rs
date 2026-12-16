@@ -86,6 +86,8 @@ impl Forwarder for SwitchForwarder {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use superdb_vector::{Dynamic, Error as ErrorVec};
 
     use super::*;
@@ -100,6 +102,29 @@ mod tests {
             let bits: Vec<bool> = int_values(vec).into_iter().map(f).collect();
             bools(&bits)
         }))
+    }
+
+    /// Every case sends done before the router's thread starts (e.g.,
+    /// `switch case ... (head 0) case ... (head 0)`): the source gets done
+    /// once, without being pulled for values, and the next stream goes to
+    /// the cases.
+    #[test]
+    fn every_case_done_before_start() {
+        within(10, || {
+            let rctx = rctx();
+            let (src, log) = Streams::new(vec![vec![ints(&[1, 2])], vec![ints(&[3, 4])]]);
+            let s = Switch::new(&rctx, Box::new(src));
+            let mut even = s.add_case(pred(|x| x % 2 == 0));
+            let mut odd = s.add_case(pred(|x| x % 2 == 1));
+            assert!(even.pull(true).unwrap().is_none());
+            assert!(odd.pull(true).unwrap().is_none());
+            assert_eq!(log.dones.load(Ordering::SeqCst), 1);
+            assert_eq!(log.pulls.load(Ordering::SeqCst), 0);
+            let other = std::thread::spawn(move || drain(&mut odd));
+            assert_eq!(drain(&mut even).unwrap(), [4]);
+            assert_eq!(other.join().unwrap().unwrap(), [3]);
+            assert_eq!(log.dones.load(Ordering::SeqCst), 1);
+        });
     }
 
     /// Each value goes to the first case whose predicate is true, and to
