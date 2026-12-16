@@ -124,6 +124,14 @@ impl<R: Read> Reader<R> {
         &self.zone_maps
     }
 
+    /// Returns the number of items of the frames read so far that haven't
+    /// been returned, which [`Reader::next_item`] returns without reading
+    /// more of the input.  A reader of a stream (e.g., query results over
+    /// HTTP) can batch them without waiting for the next frame.
+    pub fn buffered(&self) -> usize {
+        self.queue.len()
+    }
+
     /// Returns the context of the types of the values.
     pub fn context(&self) -> &Context {
         &self.sctx

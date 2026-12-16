@@ -401,6 +401,13 @@ impl<W: Write> Writer<W> {
     pub fn get_ref(&self) -> &W {
         self.w.as_ref().expect("writer is present until finished")
     }
+
+    /// Returns a mutable reference to the underlying writer (e.g., to
+    /// flush it after a control message).  Writing to it directly corrupts
+    /// the output.
+    pub fn get_mut(&mut self) -> &mut W {
+        self.w.as_mut().expect("writer is present until finished")
+    }
 }
 
 /// Returns a column frame of the values in `roots` (see
