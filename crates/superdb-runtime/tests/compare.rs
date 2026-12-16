@@ -15,7 +15,8 @@
 //! listed in [`expected_difference`].
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
-//! they pass without checking anything.
+//! they pass without checking anything.  SUPER_TEST_SCALE=full checks
+//! more random inputs.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -467,7 +468,7 @@ fn atom_pairs() {
 /// Random nested values.
 #[test]
 fn random_values() {
-    check_seeds(1..9, 300);
+    check_seeds(superdb_testutil::scaled(1..4, 1..9), 300);
 }
 
 /// The Go bugs this port fixes, which [`QUERIES`] avoid: the queries,

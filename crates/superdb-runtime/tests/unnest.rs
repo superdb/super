@@ -8,7 +8,8 @@
 //! runtime's batches (100 values each) and most batches mix types.
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
-//! they pass without checking anything.
+//! they pass without checking anything.  SUPER_TEST_SCALE=full checks
+//! more random inputs.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -386,7 +387,7 @@ fn random_inputs() {
     let Some(sup) = go_super() else {
         return;
     };
-    for seed in [1, 2, 3] {
+    for &seed in superdb_testutil::scaled(&[1][..], &[1, 2, 3]) {
         check_all(&sup, &all_queries(), &input(3000, seed), "sup");
     }
 }

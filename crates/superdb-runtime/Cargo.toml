@@ -26,6 +26,8 @@ superdb-vector = { path = "../superdb-vector" }
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
+# The scale of the randomized tests (SUPER_TEST_SCALE).
+superdb-testutil = { path = "../superdb-testutil" }
 # Tests that compile queries with the Rust compiler, where Go's DAG has a
 # compiler bug.
 superdb-compiler = { path = "../superdb-compiler" }

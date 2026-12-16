@@ -106,16 +106,71 @@ jobs:
 
   # Every crate in the workspace on current stable Rust, which the crates
   # other than superdb may require, with the same checks as a deep review:
-  # formatting, clippy with warnings as errors, and the tests, with SUPER
-  # set so the tests that run super check something.
-  #
+  # formatting and clippy with warnings as errors (in lint), and the tests,
+  # with SUPER set so the tests that run super check something (in
+  # workspace).
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Check formatting
+      run: cargo fmt --all --check
+
+    - name: Clippy
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+    - name: Inform Slack users of failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs lint failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
   # The port's tests read super's source tree (SUPER_SRC) as well as run its
   # binary, so pull requests and merges test against the commit pinned in
   # port/SUPER_PIN, and a change in super shows up only when the pin is
   # bumped on purpose.  The nightly run, runs after a merge in super, and runs
   # by hand test super's main (or the given ref) instead, to show drift early.
+  #
+  # The tests run in three jobs at once, each building and testing some of
+  # the crates, since most of their time is spent running super, once per
+  # query or input, which one runner's four cores can't keep up with.  The
+  # randomized tests run at their small scale (SUPER_TEST_SCALE unset; see
+  # PORT.md); deep reviews run them at full scale.  The groups are balanced
+  # by test time; "rest" takes every crate not named, so a new crate is
+  # tested without changing this.
   workspace:
+    name: workspace (${{ matrix.group }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - group: runtime
+          crates: -p superdb-runtime
+        - group: compiler
+          crates: -p superdb-compiler -p superdb-dag
+        - group: rest
+          crates: --workspace --exclude superdb-runtime --exclude superdb-compiler --exclude superdb-dag
+    env:
+      # Line tables keep file and line numbers in panics and backtraces,
+      # and build faster and smaller than full debug info.
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
     steps:
     - uses: actions/checkout@v5
       with:
@@ -151,29 +206,51 @@ jobs:
 
     - name: Install Rust
       run: |
-        rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        rustup toolchain install stable --profile minimal
         echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: super-rs
+        key: ${{ matrix.group }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Build super
       run: |
         make -C super build
         super/dist/super -version
 
-    - name: Check formatting
+    - name: Build the tests
       working-directory: super-rs
-      run: cargo fmt --all --check
+      run: |
+        cargo --version
+        cargo test ${{ matrix.crates }} --no-run
 
-    - name: Clippy
-      working-directory: super-rs
-      run: cargo clippy --workspace --all-targets -- -D warnings
+    # The memory and disk around the tests, and the memory every 30
+    # seconds during them, so a runner that dies (as one out of memory
+    # does, with no output from the tests) leaves a trace in the log.
+    - name: Memory and disk before testing
+      run: |
+        free -m
+        df -h
 
     - name: Test
       working-directory: super-rs
       run: |
-        cargo --version
         export SUPER="$GITHUB_WORKSPACE/super/dist/super"
         export SUPER_SRC="$GITHUB_WORKSPACE/super"
-        cargo test --workspace --no-fail-fast
+        (while sleep 30; do echo "memory: $(free -m | awk '/^Mem:/ {print $3 " MB used, " $7 " MB available"}')"; done) &
+        monitor=$!
+        status=0
+        cargo test ${{ matrix.crates }} --no-fail-fast || status=$?
+        kill $monitor
+        exit $status
+
+    - name: Memory and disk after testing
+      if: always()
+      run: |
+        free -m
+        df -h
 
     - name: Inform Slack users of test failures
       uses: tiloio/slack-webhook-action@v1.1.2
@@ -183,5 +260,5 @@ jobs:
         slack_json: |
           {
             "username": "super-rs",
-            "text": "super-rs tests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            "text": "super-rs tests (${{ matrix.group }}) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }

@@ -1,7 +1,7 @@
 //! Aggregation over random inputs on the Rust runtime, checked against
 //! Go's `super`.
 //!
-//! Each input is a few thousand values, so it spans many batches (100
+//! Each input is a thousand values or more, so it spans many batches (100
 //! values each, in Go and in the port).  Its group-by keys mix types:
 //! numbers, strings, nulls, missing fields, errors, unions, named types,
 //! NaNs and containers.  Its aggregated values mix nulls, missing fields,
@@ -43,6 +43,9 @@
 //! order of its own.  On arm64, Go fuses multiplies and adds, which
 //! changes the last bits of median and quantile, so they aren't compared
 //! with Go there (see [`go_comparable`]).
+//!
+//! Each test checks one random input of 1,000 values, or several of a few
+//! thousand with SUPER_TEST_SCALE=full.
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.  Set AGGREGATE_RANDOM_DUMP to a
@@ -974,11 +977,13 @@ fn is_result_name(name: &str) -> bool {
 }
 
 /// Generates an input of `n` values from `xs` for each seed and checks
-/// it, the seeds in parallel.
+/// it, the seeds in parallel.  Only the first seed runs, on 1,000 values,
+/// except with SUPER_TEST_SCALE=full.
 fn check(xs: &[&str], seeds: &[u64], n: usize, ints: bool) {
     let Some(sup) = go_super() else {
         return;
     };
+    let (seeds, n) = superdb_testutil::scaled((&seeds[..1], 1000), (seeds, n));
     let failures = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for &seed in seeds {
