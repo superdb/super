@@ -340,7 +340,9 @@ impl Builder {
                 let e = self.compile_expr_opt(&o.expr)?;
                 Box::new(Filter::new(need(parent)?, e))
             }
+            Op::FuseOp(o) => Box::new(crate::op::Fuse::new(&self.rctx, need(parent)?, o.complete)),
             Op::HeadOp(o) => Box::new(Head::new(need(parent)?, o.count)),
+            Op::InferOp(o) => Box::new(crate::op::Infer::new(&self.rctx, need(parent)?, o.limit)),
             Op::MaterializedScan(o) => self.compile_materialized_scan(o.tag)?,
             Op::NullScan(_) => null_puller(),
             Op::OutputOp(o) => match parent {

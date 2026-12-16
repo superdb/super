@@ -181,6 +181,7 @@ impl Formatter {
             v
         };
         let mut f = formatter::Fmt::new(self.pretty);
+        f.defused = !self.superfused;
         if formatter::value_type_decls(&mut f, &mut self.decls, v) {
             formatter::type_value_decls(&mut f, &mut self.decls, v);
         }
@@ -1103,6 +1104,59 @@ mod tests {
                 ("[super(1::(int64|string),<string>)]", "subtype \"string\""),
             ],
         );
+    }
+
+    // A some defused to a union with no option member is its value in the
+    // union, as in Go, not the option.
+    #[test]
+    fn some_defused_to_union_without_option() {
+        let c = Context::new();
+        for (text, want) in [
+            (
+                "super(some(0)::(int64|string|option(int64)),<int64|string>)",
+                "0::(int64|string)",
+            ),
+            (
+                "super(some({a:1})::({a:int64}|string|option({a:int64})),<{a:int64}|string>)",
+                "{a:1}::(string|{a:int64})",
+            ),
+            (
+                "super([some(1)]::[int64|option(int64)],<[int64|string]>)",
+                "[1]::[int64|string]",
+            ),
+            (
+                "super(error(some(1))::error(int64|option(int64)),<error(int64|string)>)",
+                "error(1::(int64|string))",
+            ),
+            (
+                "super(some(some(1)::(int64|option(int64)))::option(int64|option(int64)),<int64|string>)",
+                "1::(int64|string)",
+            ),
+        ] {
+            let v = parse_value(&c, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(format_value(&v), want, "{text}");
+        }
+    }
+
+    // A set or map defused to a subtype with a union is sorted again by
+    // its elements' or keys' encodings as values of the union, as in Go.
+    #[test]
+    fn set_and_map_sorted_after_defuse() {
+        let c = Context::new();
+        for (text, want) in [
+            (
+                "super(set[super(0::uint8::({x:int64}|uint8|duration),<uint8>),super(1s::({x:int64}|uint8|duration),<duration>),super({x:2}::({x:int64}|uint8|duration),<{x:int64}>)],<set[{x:int64}|uint8|duration]>)",
+                "set[0::uint8,{x:2},1s]",
+            ),
+            (
+                "super(map{super(0::uint8::({x:int64}|uint8|duration),<uint8>):1,super(1s::({x:int64}|uint8|duration),<duration>):2,super({x:2}::({x:int64}|uint8|duration),<{x:int64}>):3},<map{{x:int64}|uint8|duration:int64}>)",
+                "map{0::uint8:1,{x:2}:3,1s:2}",
+            ),
+        ] {
+            let v = parse_value(&c, text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(format_value(&v), want, "{text}");
+            assert_eq!(format_value(&v.defuse(&c).unwrap()), want, "{text}");
+        }
     }
 
     // Go's isShortType takes any type that isn't a record, array, set,

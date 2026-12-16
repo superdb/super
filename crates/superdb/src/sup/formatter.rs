@@ -264,6 +264,12 @@ pub(super) struct Fmt {
     pub(super) out: String,
     /// The memo of [`Ty::implied`] for the value being formatted.
     implied: HashMap<usize, bool>,
+    /// Whether the values formatted are defused for display (see
+    /// [`Value::defuse_for_display`]), so a type with super types in it
+    /// is the fused type of values of its subtypes.  When false, values
+    /// of super types are formatted as they are, as Go's `-superfused`
+    /// does.
+    pub(super) defused: bool,
 }
 
 impl Fmt {
@@ -273,6 +279,7 @@ impl Fmt {
             newline: if pretty > 0 { "\n" } else { "" },
             out: String::new(),
             implied: HashMap::new(),
+            defused: true,
         }
     }
 
@@ -306,8 +313,8 @@ impl Fmt {
             Value::Array(_, vals) | Value::Set(_, vals) => vals.is_empty(),
             Value::Map(k, t, entries) => {
                 entries.is_empty()
-                    && !ElemHelper::new(k).is_union()
-                    && !ElemHelper::new(t).is_union()
+                    && !ElemHelper::new(k, self.defused).is_union()
+                    && !ElemHelper::new(t, self.defused).is_union()
             }
             _ => false,
         };
@@ -432,7 +439,7 @@ impl Fmt {
     /// Go's `formatter.decorate`.
     fn decorate(&mut self, ty: Ty, empty: bool, is_typed_none: bool, indent: usize) {
         if (!empty && ty.implied(&mut self.implied))
-            || (empty && inner_empty_type(ty))
+            || (empty && inner_empty_type(ty, self.defused))
             || (ty.is_option() && ty.name().is_none() && !is_typed_none)
         {
             return;
@@ -461,7 +468,7 @@ impl Fmt {
             };
             // A value defused for display keeps the type of a none, whose
             // super types defuse to their fused types.
-            if has_super(inner) {
+            if self.defused && has_super(inner) {
                 if let Some(d) = Defused::of(inner) {
                     if matches!(d, Defused::Union(_) | Defused::T(Type::Union(_))) {
                         self.build("option");
@@ -599,7 +606,7 @@ impl Fmt {
         }
         let indent = indent + self.tab;
         let mut sep = self.newline.to_string();
-        let mut helper = ElemHelper::new(elem);
+        let mut helper = ElemHelper::new(elem, self.defused);
         for v in vals {
             self.build(&sep);
             self.indent(indent, "");
@@ -630,8 +637,8 @@ impl Fmt {
         self.build("map{");
         let indent = indent + self.tab;
         let mut sep = self.newline.to_string();
-        let mut keys = ElemHelper::new(kt);
-        let mut vals = ElemHelper::new(vt);
+        let mut keys = ElemHelper::new(kt, self.defused);
+        let mut vals = ElemHelper::new(vt, self.defused);
         for (k, v) in entries {
             self.build(&sep);
             self.indent(indent, "");
@@ -988,10 +995,11 @@ impl<'a> Defused<'a> {
     }
 }
 
-/// Go's `innerEmptyType`.  A value defused for display keeps the fused
-/// element type of a container, which defuses to none when it's empty.
-fn inner_empty_type(ty: Ty) -> bool {
-    let none = |t: &Type| *t == Type::NONE || has_super(t);
+/// Go's `innerEmptyType`.  A value defused for display (if `defused`)
+/// keeps the fused element type of a container, which defuses to none
+/// when it's empty.
+fn inner_empty_type(ty: Ty, defused: bool) -> bool {
+    let none = |t: &Type| *t == Type::NONE || defused && has_super(t);
     match ty {
         Ty::Arr(t) | Ty::Set(t) => none(t),
         Ty::T(Type::Array(t) | Type::Set(t)) => none(t),
@@ -1011,11 +1019,13 @@ struct ElemHelper<'a> {
 }
 
 impl<'a> ElemHelper<'a> {
-    fn new(t: &'a Type) -> ElemHelper<'a> {
+    /// A helper for elements of type `t` of a value that is defused for
+    /// display if `defused`.
+    fn new(t: &'a Type, defused: bool) -> ElemHelper<'a> {
         // A value defused for display keeps the fused element type of a
         // container, which defuses to the union of the types of its
         // elements, each of which is seen.
-        if has_super(t) {
+        if defused && has_super(t) {
             return ElemHelper {
                 named: false,
                 members: None,
@@ -1203,14 +1213,14 @@ pub(super) fn value_type_decls(f: &mut Fmt, decls: &mut HashSet<String>, v: &Val
             has
         }
         Value::Error(x) => value_type_decls(f, decls, x),
-        Value::Array(t, vals) | Value::Set(t, vals) if has_super(t) => {
+        Value::Array(t, vals) | Value::Set(t, vals) if f.defused && has_super(t) => {
             let mut has = false;
             for x in vals {
                 has |= value_type_decls(f, decls, unwrap(x));
             }
             has
         }
-        Value::Map(k, t, entries) if has_super(k) || has_super(t) => {
+        Value::Map(k, t, entries) if f.defused && (has_super(k) || has_super(t)) => {
             // As Go's || (in type_decls), the value's declarations are
             // skipped if the key's type has type values.
             let mut has = false;
@@ -1224,7 +1234,7 @@ pub(super) fn value_type_decls(f: &mut Fmt, decls: &mut HashSet<String>, v: &Val
             }
             has
         }
-        Value::Option(t, Some(x)) if has_super(t) => value_type_decls(f, decls, x),
+        Value::Option(t, Some(x)) if f.defused && has_super(t) => value_type_decls(f, decls, x),
         v => type_decls(f, decls, Ty::of(v)),
     })
 }

@@ -400,19 +400,25 @@ const ARRAY_QUERIES: &[&str] = &[
 
 #[test]
 fn random_values() {
-    // 1,200 values: twelve batches.
-    check_all(RANDOM_QUERIES, &random_input(1200, 0x5eed));
+    // 1,200 values (twelve batches), or 600 at the small scale.
+    let n = superdb_testutil::scaled(600, 1200);
+    check_all(RANDOM_QUERIES, &random_input(n, 0x5eed));
 }
 
+/// A second seed, at full scale only (see `superdb_testutil::SCALE_VAR`).
 #[test]
 fn random_values_other_seed() {
+    if !superdb_testutil::full_scale() {
+        return;
+    }
     check_all(RANDOM_QUERIES, &random_input(1530, 0xbeef_cafe));
 }
 
 #[test]
 fn random_arrays_in_subqueries() {
-    // 400 arrays: four batches.
-    check_all(ARRAY_QUERIES, &random_arrays(400, 0xa77a));
+    // 400 arrays (four batches), or 200 at the small scale.
+    let n = superdb_testutil::scaled(200, 400);
+    check_all(ARRAY_QUERIES, &random_arrays(n, 0xa77a));
 }
 
 /// Checks that shifting where the batches begin and end doesn't change

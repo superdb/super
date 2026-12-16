@@ -11,8 +11,10 @@
 //! | [`filescan`] | `filescan.go`                   |
 //! | [`filter`]   | `filter.go`                     |
 //! | [`fork`]     | `fork.go`                       |
+//! | [`fuse`]     | `fuse.go`                       |
 //! | [`hashjoin`] | `hashjoin.go`                   |
 //! | [`head`]     | `head.go`                       |
+//! | [`infer`]    | `infer.go`, `inferer.go`        |
 //! | [`jointable`]| `jointable.go`                  |
 //! | [`materialized`] | `materialized.go`           |
 //! | [`merge`]    | `merge.go`                      |
@@ -41,8 +43,10 @@ pub mod exprswitch;
 pub mod filescan;
 pub mod filter;
 pub mod fork;
+pub mod fuse;
 pub mod hashjoin;
 pub mod head;
+pub mod infer;
 #[cfg(test)]
 mod join_tests;
 pub(crate) mod jointable;
@@ -74,8 +78,10 @@ pub use exprswitch::ExprSwitch;
 pub use filescan::FileScan;
 pub use filter::Filter;
 pub use fork::Fork;
+pub use fuse::Fuse;
 pub use hashjoin::HashJoin;
 pub use head::Head;
+pub use infer::Infer;
 pub use merge::Merge;
 pub use mux::{Mux, Outputs};
 pub use nestedloopjoin::NestedLoopJoin;
