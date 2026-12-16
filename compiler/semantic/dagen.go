@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shellyln/go-sql-like-expr/likeexpr"
+	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/ast"
 	"github.com/superdb/super/compiler/dag"
 	"github.com/superdb/super/compiler/semantic/sem"
@@ -434,6 +436,9 @@ func (d *dagen) expr(e sem.Expr) dag.Expr {
 			Elems: d.arrayElems(e.Elems),
 		}
 	case *sem.BinaryExpr:
+		if e.Op == "like" {
+			return d.like(e)
+		}
 		return &dag.BinaryExpr{
 			Kind: "BinaryExpr",
 			Op:   e.Op,
@@ -694,4 +699,21 @@ func (d *dagen) checkOutputs(isLeaf, addMain bool, seq dag.Seq) dag.Seq {
 		}
 	}
 	return seq
+}
+
+// like turns LIKE, whose right-hand side the translator made a string
+// literal, into the regexp match that implements it.  LIKE tests a string, so
+// it's a match (like ~) and not a search, which would look into records,
+// arrays, and other values.
+func (d *dagen) like(e *sem.BinaryExpr) dag.Expr {
+	lit := e.RHS.(*sem.PrimitiveExpr)
+	val, err := sup.ParseValue(super.NewContext(), lit.Value)
+	if err != nil {
+		panic(err)
+	}
+	return &dag.RegexpMatchExpr{
+		Kind:    "RegexpMatchExpr",
+		Pattern: "(?s)" + likeexpr.ToRegexp(val.AsString(), '\\', false),
+		Expr:    d.expr(e.LHS),
+	}
 }

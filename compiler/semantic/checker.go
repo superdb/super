@@ -481,10 +481,7 @@ func (c *checker) expr(typ super.Type, e sem.Expr) super.Type {
 	case *sem.RecordExpr:
 		return c.recordElems(typ, e.Elems)
 	case *sem.RegexpMatchExpr:
-		if !hasString(c.expr(typ, e.Expr)) {
-			c.error(e.Expr, errors.New("string match must apply to type string"))
-		}
-		return super.TypeBool
+		return c.stringMatch(e.Node, c.expr(typ, e.Expr))
 	case *sem.RegexpSearchExpr:
 		if !hasString(c.expr(typ, e.Expr)) {
 			c.error(e.Expr, errors.New("string match must apply to type string"))
@@ -692,7 +689,7 @@ var errOption = errors.New("option value not handled (consider ??)")
 func (c *checker) binary(op string, loc, lloc, rloc ast.Node, lhs, rhs super.Type) super.Type {
 	lhs = defuse(lhs)
 	rhs = defuse(rhs)
-	if op != "==" && op != "!=" && op != "??" {
+	if op != "==" && op != "!=" && op != "??" && op != "like" {
 		// The options of an ordering operator are checked by comparison.
 		ordering := op == "<" || op == "<=" || op == ">" || op == ">="
 		// in compares an option on its left-hand side by its payload
@@ -724,6 +721,8 @@ func (c *checker) binary(op string, loc, lloc, rloc ast.Node, lhs, rhs super.Typ
 		return super.TypeBool
 	case "==", "!=", "<", "<=", ">", ">=":
 		return c.comparison(op, loc, lhs, rhs)
+	case "like":
+		return c.comparison("LIKE", loc, lhs, rhs)
 	case "+":
 		return c.plus(loc, lhs, rhs)
 	case "-":
@@ -1705,6 +1704,12 @@ func passesComparison(typ super.Type) bool {
 	return false
 }
 
+// stringMatch checks the operand of a regexp match (~) as it checks the
+// left-hand side of a comparison (==) with a string.
+func (c *checker) stringMatch(loc ast.Node, typ super.Type) super.Type {
+	return c.comparison("~", loc, typ, super.TypeString)
+}
+
 // comparison checks the operands of a comparison operator, which the runtime
 // compares only when coerce.ComparisonType has a type for them.  Otherwise the
 // comparison is a runtime error so every type of a union operand must be
@@ -1714,7 +1719,8 @@ func passesComparison(typ super.Type) bool {
 // that both be options.
 func (c *checker) comparison(op string, loc ast.Node, lhs, rhs super.Type) super.Type {
 	lhs, rhs = defuse(lhs), defuse(rhs)
-	equality := op == "==" || op == "!="
+	// A regexp match (~ or LIKE) tests an option's payload as == does.
+	equality := op == "==" || op == "!=" || op == "~" || op == "LIKE"
 	// A null, an error, or missing is the result of a comparison with an
 	// option, so only the other types of the operands matter here.
 	passes := func(t super.Type) bool {

@@ -1,4 +1,8 @@
+# The input mixes types, which static checking rejects, so this needs
+# -dynamic.
 spq: values this ~ '^foo.*bar$'
+
+flags: -dynamic
 
 input: |
   "foo"
