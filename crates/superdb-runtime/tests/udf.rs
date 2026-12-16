@@ -3,7 +3,7 @@
 //!
 //! Each query is compiled by Go (`super compile`, as the ztest runner
 //! does), run on the Rust runtime, and its output compared with Go running
-//! the query itself.  The inputs are thousands of random records with
+//! the query itself.  The inputs are a thousand or more random records with
 //! fields of mixed types (ints, floats, strings, null, errors, arrays and
 //! absent fields), so they span many of the runtime's batches (100 values
 //! each) and most batches mix types.  Small inputs put values at the batch
@@ -11,16 +11,22 @@
 //! mutual recursion, recursion past the depth limit, closures over
 //! constants, functions in aggregates and subqueries, lambdas, `map`,
 //! user-defined operators and materialized queries) and random (functions
-//! whose bodies are random expressions calling one another).
+//! whose bodies are random expressions calling one another).  Go
+//! compiles each query once for all its inputs.
+//!
+//! Normally, the hand-written queries run on one random input of 1,000
+//! records and 100 random queries run; with SUPER_TEST_SCALE=full, they
+//! run on two of 2,500 and 600 run.
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
 use superdb_dag as dag;
 use superdb_runtime::exec::{Environment, Query};
@@ -77,6 +83,63 @@ fn compile(sup: &Path, query: &str) -> Result<dag::Main, String> {
         return Err(String::from_utf8_lossy(&bsup.stderr).trim_end().to_string());
     }
     Ok(dag::Main::from_bsup(&bsup.stdout).expect("reading DAG"))
+}
+
+/// A query compiled by Go, shared by every input and test that runs it.
+struct Compiled {
+    main: Result<dag::Main, String>,
+    /// How many runs of the query on the Rust runtime may still start
+    /// (see [`MAX_RUST_RUNS`]).
+    permits: Mutex<usize>,
+    released: Condvar,
+}
+
+/// The most runs of one query on the Rust runtime at once.  Some
+/// queries take gigabytes (fn loop(v): loop(v+1) takes 4.5 GB on two
+/// values), and [`check_all`] queues the checks of a query on all its
+/// inputs together, so without a bound six copies of one ran at once and
+/// exhausted CI's 16 GB runner.  Two is as many as ran at once before
+/// the checks shared a queue (one in each of two tests).  Go's runs
+/// aren't bounded.
+const MAX_RUST_RUNS: usize = 2;
+
+impl Compiled {
+    /// Runs `main` on `input` on the Rust runtime, waiting while
+    /// [`MAX_RUST_RUNS`] other runs of the query are going.
+    fn run(&self, main: &dag::Main, input: &str) -> Result<Vec<String>, String> {
+        let mut permits = self.permits.lock().unwrap();
+        while *permits == 0 {
+            permits = self.released.wait(permits).unwrap();
+        }
+        *permits -= 1;
+        drop(permits);
+        let out = run(main, input);
+        *self.permits.lock().unwrap() += 1;
+        self.released.notify_one();
+        out
+    }
+}
+
+/// Go's DAG for `query`, as [`compile`] gives it, compiled once for all
+/// the inputs and tests that run it.
+fn compile_cached(sup: &Path, query: &str) -> Arc<Compiled> {
+    type Cache = HashMap<String, Arc<Compiled>>;
+    static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
+    if let Some(c) = CACHE.lock().unwrap().get(query) {
+        return c.clone();
+    }
+    // Compiled without the lock held, so other queries compile meanwhile.
+    let c = Arc::new(Compiled {
+        main: compile(sup, query),
+        permits: Mutex::new(MAX_RUST_RUNS),
+        released: Condvar::new(),
+    });
+    CACHE
+        .lock()
+        .unwrap()
+        .entry(query.to_string())
+        .or_insert(c)
+        .clone()
 }
 
 /// Runs `main` on `input` and returns its output as SUP lines.
@@ -359,7 +422,8 @@ struct Case {
 /// case ran, which it doesn't if Go can't compile it.
 fn check(sup: &Path, c: &Case, input: &str) -> Result<bool, String> {
     let query = &c.query;
-    let main = match compile(sup, query) {
+    let compiled = compile_cached(sup, query);
+    let main = match &compiled.main {
         Ok(main) => main,
         Err(e) if c.must_compile => return Err(format!("Go fails to compile {query}: {e}")),
         // A random query can fail to compile (e.g., a type error found
@@ -367,7 +431,7 @@ fn check(sup: &Path, c: &Case, input: &str) -> Result<bool, String> {
         Err(_) => return Ok(false),
     };
     let go = run_go(sup, &["-i", "sup", "-s", "-c", query, "-"], input);
-    let got = run(&main, input);
+    let got = compiled.run(main, input);
     let (mut want, mut got) = match (go, got) {
         (Ok(want), Ok(got)) => (want.lines().map(String::from).collect::<Vec<_>>(), got),
         (Err(want), Err(got)) if want == got => return Ok(true),
@@ -429,17 +493,25 @@ fn go_top_level_form(line: String) -> String {
     line
 }
 
-/// Checks every case on `input`, in parallel, and returns how many ran.
-fn check_all(sup: &Path, cases: &[Case], input: &str) -> usize {
+/// Checks every case on every input, in parallel, and returns how many
+/// checks ran.  The checks of one case on all the inputs are next to one
+/// another in the queue, so that a slow case runs on several of them at
+/// once (Go on all, the Rust runtime on up to [`MAX_RUST_RUNS`]) rather
+/// than holding up each input in turn.
+fn check_all(sup: &Path, cases: &[Case], inputs: &[String]) -> usize {
+    let jobs: Vec<(&Case, &str)> = cases
+        .iter()
+        .flat_map(|c| inputs.iter().map(move |i| (c, i.as_str())))
+        .collect();
     let next = AtomicUsize::new(0);
     let ran = AtomicUsize::new(0);
-    let failures = std::sync::Mutex::new(Vec::new());
+    let failures = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..8 {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(c) = cases.get(i) else {
+                    let Some(&(c, input)) = jobs.get(i) else {
                         return;
                     };
                     match check(sup, c, input) {
@@ -475,9 +547,11 @@ fn hand_written_queries() {
     let Some(sup) = go_super() else {
         return;
     };
-    for seed in [1, 2] {
-        check_all(&sup, &hand_written(), &input(2500, seed));
-    }
+    // Recursions to the depth limit take milliseconds a value, in Go and
+    // in the Rust runtime, so the normal scale checks a smaller input.
+    let (n, seeds) = superdb_testutil::scaled((1000, &[1][..]), (2500, &[1, 2]));
+    let inputs: Vec<String> = seeds.iter().map(|&seed| input(n, seed)).collect();
+    check_all(&sup, &hand_written(), &inputs);
 }
 
 /// A single input value, and inputs of one value per batch boundary.
@@ -486,9 +560,11 @@ fn small_inputs() {
     let Some(sup) = go_super() else {
         return;
     };
-    for n in [1, 99, 100, 101, 201] {
-        check_all(&sup, &hand_written(), &input(n, 7));
-    }
+    let inputs: Vec<String> = [1, 99, 100, 101, 201]
+        .into_iter()
+        .map(|n| input(n, 7))
+        .collect();
+    check_all(&sup, &hand_written(), &inputs);
 }
 
 #[test]
@@ -497,14 +573,14 @@ fn random_queries() {
         return;
     };
     let mut r = Rng(0x5eed);
-    let cases: Vec<Case> = (0..600)
+    let cases: Vec<Case> = (0..superdb_testutil::scaled(100, 600))
         .map(|_| Case {
             query: random_query(&mut r),
             ordered: true,
             must_compile: false,
         })
         .collect();
-    let ran = check_all(&sup, &cases, &input(1500, 3));
+    let ran = check_all(&sup, &cases, &[input(1500, 3)]);
     // Most random queries compile.
     assert!(
         ran >= cases.len() / 2,

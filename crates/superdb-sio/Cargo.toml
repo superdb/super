@@ -19,6 +19,8 @@ superdb = { path = "../superdb" }
 superdb-regexp = { path = "../superdb-regexp" }
 
 [dev-dependencies]
+# The scale of the randomized tests (SUPER_TEST_SCALE).
+superdb-testutil = { path = "../superdb-testutil" }
 tempfile = "3"
 # For the interop test's ztest extraction (tests/interop.rs).
 xtask = { path = "../xtask" }

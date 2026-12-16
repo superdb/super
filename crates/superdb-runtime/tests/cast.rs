@@ -24,9 +24,10 @@
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.  For a deeper search, set
-//! CAST_SEEDS to the number of seeds [`random_values`] checks (4 by
-//! default) and CAST_FIRST to the first; set CAST_DUMP to a directory to
-//! write each input and the full list of differences there.
+//! CAST_SEEDS to the number of seeds [`random_values`] checks (2 by
+//! default, 4 with SUPER_TEST_SCALE=full) and CAST_FIRST to the first;
+//! set CAST_DUMP to a directory to write each input and the full list of
+//! differences there.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1312,8 +1313,10 @@ fn random_values() {
         return;
     };
     let queries = Arc::new(queries());
-    // CAST_SEEDS=n checks n seeds instead of 4, for a deeper search.
-    let seeds: u64 = std::env::var("CAST_SEEDS").map_or(4, |n| n.parse().unwrap());
+    // CAST_SEEDS=n checks n seeds instead of 2 (4 at full scale), for a
+    // deeper search.
+    let seeds: u64 =
+        std::env::var("CAST_SEEDS").map_or(superdb_testutil::scaled(2, 4), |n| n.parse().unwrap());
     let first: u64 = std::env::var("CAST_FIRST").map_or(1, |n| n.parse().unwrap());
     let threads: Vec<_> = (first..first + seeds)
         .map(|seed| {

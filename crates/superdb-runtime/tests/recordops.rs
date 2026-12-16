@@ -15,7 +15,8 @@
 //! [`DIVERGENT`] and port/DIVERGENCES.md).
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
-//! they pass without checking anything.
+//! they pass without checking anything.  SUPER_TEST_SCALE=full checks
+//! more random inputs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write;
@@ -600,6 +601,9 @@ fn random_records() {
 
 #[test]
 fn random_records_other_seed() {
+    if !superdb_testutil::full_scale() {
+        return;
+    }
     let input = random_input(1200, 77, LIKE_GO);
     check_all(RANDOM_QUERIES, &input);
 }
@@ -610,7 +614,7 @@ fn random_renames() {
         named_records: false,
         ..LIKE_GO
     };
-    for seed in [0x5eed, 77] {
+    for &seed in superdb_testutil::scaled(&[0x5eed][..], &[0x5eed, 77]) {
         let input = random_input(1200, seed, shapes);
         check_all(RENAME_QUERIES, &input);
     }

@@ -25,7 +25,8 @@
 //! listed in [`expected_difference`].
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
-//! they pass without checking anything.
+//! they pass without checking anything.  SUPER_TEST_SCALE=full checks
+//! more random inputs.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -614,7 +615,7 @@ fn check_seeds(seeds: std::ops::Range<u64>, n: usize) {
 /// Random searches and matches over random nested values.
 #[test]
 fn random_searches() {
-    check_seeds(1..13, 350);
+    check_seeds(superdb_testutil::scaled(1..5, 1..13), 350);
 }
 
 /// Every search term on every atom, one atom per row, so every term

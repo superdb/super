@@ -109,6 +109,26 @@ new one fails against a broken implementation before relying on it.
 Check once that the runner itself can fail, with a deliberately wrong
 expected output in its own test suite.
 
+**Differential tests** run queries and inputs through both the Rust code
+and Go's `super`, found by the `SUPER` environment variable (and its
+source tree by `SUPER_SRC`, default `~/repo/super-pin`).  Without
+`SUPER` they pass without checking anything.  Many generate random
+queries or inputs from fixed seeds.
+
+**Test scale** (`SUPER_TEST_SCALE`): the randomized differential tests
+run a small number of random cases by default, which CI and everyday
+`cargo test` use.  `SUPER_TEST_SCALE=full` runs all of them (more seeds,
+inputs and random queries), several times as many Go runs:
+
+    SUPER=~/repo/super-pin/dist/super SUPER_SRC=~/repo/super-pin \
+        SUPER_TEST_SCALE=full cargo test --workspace
+
+Deep reviews run at full scale.  Hand-written cases and corpus cases
+(ztests, book examples) always run in full.  A new randomized test
+takes its counts from `superdb_testutil::scaled(small, full)`; keep
+its small count to a few seconds of CI time.  Prefer fewer Go runs to
+fewer cases: compile a query once for all its inputs.
+
 **Differential fuzzing** (later): generate queries and inputs, run both
 Go and Rust `super`, and compare outputs.  This catches what the ztests
 miss.

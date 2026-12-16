@@ -20,7 +20,8 @@
 //! checked on their own in [`go_bugs_fixed`].
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
-//! they pass without checking anything.
+//! they pass without checking anything.  SUPER_TEST_SCALE=full checks
+//! more random inputs.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -437,7 +438,7 @@ fn random_pairs() {
         eprintln!("SUPER not set; skipping");
         return;
     };
-    let threads: Vec<_> = (1..7)
+    let threads: Vec<_> = superdb_testutil::scaled(1..4, 1..7)
         .map(|seed| {
             let sup = sup.clone();
             std::thread::spawn(move || check(&sup, QUERIES, &rows(seed, 400)))
