@@ -122,7 +122,9 @@ values a.b ?? 2
 Because an option might be none, the type checker requires that an option be
 unwrapped before it is used as an operand of arithmetic and most other
 operators, e.g., `a+1` is an error when `a` is an optional field but
-`(a ?? 0) + 1` is fine.
+`(a ?? 0) + 1` is fine.  The same goes for a condition, e.g., in a filter,
+`where a` is an error when `a` is an optional bool but `where a ?? false` is
+fine.
 
 A few operations work on options directly:
 * `==`, `!=`, and `in` compare an option with a value that isn't an option by
