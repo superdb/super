@@ -4,3 +4,36 @@ error: |
   type mismatch: int64|{x:{w:int64},z:int64} + int64 at line 1, column 48:
   values {x:{y:1,w:1},z:1},1 | drop x.y | values this+1
                                                  ~~~~~~
+
+---
+
+# A field that only some of the record types in a union have is dropped from
+# those.
+spq: |
+  type Circ={radius:int64,color:string}
+  type Sq={side:int64,color:string}
+  type Dim=Circ|Sq
+  values {dim:{side:2,color:"blue"}::Sq::Dim}
+  | drop dim.side
+  | values dim+1
+
+error: |
+  type mismatch: Circ|{color:string} + int64 at line 6, column 10:
+  | values dim+1
+           ~~~~~
+
+---
+
+# A named union in a union, such as a nullable Dim.
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  values {o:{side:2}::Sq::Dim::(Dim|null)}
+  | drop o.side
+  | values o+1
+
+error: |
+  type mismatch: Circ|null|{} + int64 at line 6, column 10:
+  | values o+1
+           ~~~

@@ -18,6 +18,11 @@ fields, e.g., `drop b` on `map{"a":1,"b":2}` is `map{"a":1}`, though a map
 whose keys are all dropped remains an empty map.  Other non-record values
 are copied unmodified.
 
+In a [union](../types/union.md), a field is dropped from each record type
+that has it, and the union's other values are copied unmodified, as are maps
+in a union, including maps in its records.  A record in a union whose fields
+are all dropped becomes an empty record.
+
 ## Examples
 
 ---
@@ -44,4 +49,18 @@ drop a,b
 # expected output
 1
 {c:3}
+```
+
+---
+
+_A field is dropped from each record type in a union_
+```mdtest-spq
+# spq
+drop shape.color
+# input
+{shape:{radius:1,color:"red"}::({radius:int64,color:string}|{side:int64,color:string})}
+{shape:{side:2,color:"blue"}::({radius:int64,color:string}|{side:int64,color:string})}
+# expected output
+{shape:{radius:1}::({radius:int64}|{side:int64})}
+{shape:{side:2}::({radius:int64}|{side:int64})}
 ```

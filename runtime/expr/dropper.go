@@ -1,16 +1,22 @@
 package expr
 
 import (
+	"slices"
+
 	"github.com/superdb/super"
 	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/vector"
+	"github.com/superdb/super/vector/vbuild"
 )
 
 // Dropper drops one or more fields in a record.  If it drops all fields of a
 // top-level record, the record is replaced by an empty record.  If it drops all
-// fields of a nested record, the nested record is dropped.  The keys of a map
-// with string keys are dropped like fields but a map that loses all of its
-// keys remains an (empty) map.  Dropper does not modify other values.
+// fields of a nested record, the nested record is dropped.  In a union, it
+// drops the fields from each record type that has them, and a record that
+// loses all of its fields becomes an empty record.  The keys of a map with
+// string keys are dropped like fields but a map that loses all of its keys
+// remains an (empty) map.  Dropper does not modify other values, including a
+// map in a union (see drop).
 type Dropper struct {
 	sctx   *super.Context
 	defuse *SuperDefuse
@@ -37,10 +43,10 @@ func (d *Dropper) eval(vecs ...vector.Any) vector.Any {
 		}
 		return vec
 	}
-	if vec.Type().Kind() != super.RecordKind {
+	if k := vec.Type().Kind(); k != super.RecordKind && k != super.UnionKind {
 		return vec
 	}
-	if vec2, ok := d.drop(vec, d.fm); ok {
+	if vec2, ok := d.drop(vec, d.fm, false); ok {
 		if vec2 == nil {
 			// Dropped all fields.
 			return vector.NewRecord(d.sctx.MustLookupTypeRecord(nil), nil, vec.Len())
@@ -50,10 +56,15 @@ func (d *Dropper) eval(vecs ...vector.Any) vector.Any {
 	return vec
 }
 
-// drop drops the fields in fm from vec.  It returns nil, false if vec is not a
-// record or no fields were dropped; nil, true if all fields were dropped; and
-// non-nil, true if some fields were dropped or modified.
-func (d *Dropper) drop(val vector.Any, fm fieldsMap) (vector.Any, bool) {
+// drop drops the fields in fm from val.  It returns false if nothing was
+// dropped or modified, in which case the caller keeps val; nil, true if val is
+// a record and all of its fields were dropped; and non-nil, true otherwise.
+//
+// inUnion is true inside a union, where a map is left as is: dropping inside
+// a map's values changes its type only if it has the key, so the union's type
+// would depend on the values in each batch, and the type checker doesn't look
+// inside maps either.
+func (d *Dropper) drop(val vector.Any, fm fieldsMap, inUnion bool) (vector.Any, bool) {
 	switch val := vector.Under(val).(type) {
 	case *vector.Record:
 		var vecFields []vector.Any
@@ -67,7 +78,7 @@ func (d *Dropper) drop(val vector.Any, fm fieldsMap) (vector.Any, bool) {
 					changed = true
 					continue
 				}
-				if val, ok := d.drop(valField, ff); ok {
+				if val, ok := d.drop(valField, ff, inUnion); ok {
 					changed = true
 					if val == nil {
 						// Drop field since we dropped all its subfields.
@@ -91,20 +102,61 @@ func (d *Dropper) drop(val vector.Any, fm fieldsMap) (vector.Any, bool) {
 		}
 		typ := d.sctx.MustLookupTypeRecord(typFields)
 		return vector.NewRecord(typ, vecFields, val.Len()), true
+	case *vector.Union:
+		dynamic := val.Dynamic()
+		vals := slices.Clone(dynamic.Values)
+		var changed bool
+		for k, vec := range vals {
+			if newVec, ok := d.drop(vec, fm, true); ok {
+				if newVec == nil {
+					// Dropped all fields of a record in the union.
+					newVec = vector.NewRecord(d.sctx.MustLookupTypeRecord(nil), nil, vec.Len())
+				}
+				vals[k] = newVec
+				changed = true
+			}
+		}
+		if !changed {
+			return val, false
+		}
+		// A changed union in this one, such as a named union, is replaced
+		// by its members.
+		out := vbuild.MergeSameTypesInDynamic(vector.FlattenUnions(vector.NewDynamic(dynamic.Tags, vals)))
+		if dynamic, ok := out.(*vector.Dynamic); ok {
+			out = vector.NewUnionFromDynamic(d.sctx, dynamic)
+		}
+		return out, true
+	case *vector.Empty:
+		// An empty vector, such as a union member with no values in this
+		// batch, still needs its type changed like the members with values.
+		switch typ := super.TypeUnder(val.Type()).(type) {
+		case *super.TypeRecord:
+			fields := make([]vector.Any, len(typ.Fields))
+			for k, f := range typ.Fields {
+				fields[k] = vector.NewEmpty(f.Type)
+			}
+			return d.drop(vector.NewRecord(typ, fields, 0), fm, inUnion)
+		case *super.TypeUnion:
+			vals := make([]vector.Any, len(typ.Types))
+			for k, t := range typ.Types {
+				vals[k] = vector.NewEmpty(t)
+			}
+			return d.drop(vector.NewUnion(typ, nil, vals), fm, inUnion)
+		}
 	case *vector.Map:
-		if m, ok := stringKeyedMap(val); ok {
+		if m, ok := stringKeyedMap(val); ok && !inUnion {
 			return d.dropMap(m, fm)
 		}
 	case *vector.Dict:
-		if newVec, ok := d.drop(val.Any, fm); ok {
+		if newVec, ok := d.drop(val.Any, fm, inUnion); ok {
 			return vector.NewDict(newVec, val.Index, val.Counts), true
 		}
 	case *vector.View:
-		if newVec, ok := d.drop(val.Any, fm); ok {
+		if newVec, ok := d.drop(val.Any, fm, inUnion); ok {
 			return vector.Pick(newVec, val.Index), true
 		}
 	case *vector.Const:
-		if newVec, ok := d.drop(val.Any, fm); ok {
+		if newVec, ok := d.drop(val.Any, fm, inUnion); ok {
 			if newVec == nil {
 				return nil, true
 			}
@@ -172,7 +224,7 @@ func (d *Dropper) dropMap(m *vector.Map, fm fieldsMap) (vector.Any, bool) {
 			if part == nil {
 				continue
 			}
-			out, ok := d.drop(part, fm[key])
+			out, ok := d.drop(part, fm[key], false)
 			switch {
 			case !ok:
 				out = part
