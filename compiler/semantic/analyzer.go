@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"uuid"
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/ast"
@@ -44,6 +45,7 @@ func Analyze(ctx context.Context, p *parser.AST, env *exec.Environment, extInput
 			seq.Prepend(&sem.NullScan{})
 		}
 	}
+	t.undoSemiJoins()
 	main := newDagen(t.reporter).assemble(seq, t.getTypes(), t.resolver.funcs, t.materializedDefs)
 	if env.FuseInput {
 		dag.WalkT(reflect.ValueOf(main), fuseInput)
@@ -84,6 +86,14 @@ type translator struct {
 	// of aggregate functions, which differs from the type an aggregate
 	// output is otherwise checked against (see the aggregate operator).
 	aggArgType super.Type
+	// derefTypes holds the type of the argument of each deref and resolve
+	// call for the semi-join rewrite (see semiJoin).
+	derefTypes map[*sem.CallExpr]super.Type
+	// semiJoins are the semi-joins of semiJoin, which are undone for a
+	// table that the query puts rows into (see undoSemiJoins).
+	semiJoins []semiJoinRec
+	// putTables are the tables that the query puts rows into.
+	putTables map[uuid.UUID]bool
 }
 
 type materializedDef struct {

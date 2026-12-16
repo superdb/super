@@ -16,8 +16,8 @@ A table's primary key is its primary sort key
 (see [Tables](intro.md)), and a key matches a row's key only if their types
 and values are the same, except that a [ref](../../types/ref.md) matches as
 its key.
-If more than one row has the key, the row of the most recently
-committed data wins.
+If more than one row has the key, which of them is returned is undefined
+(see [Tables](intro.md)).
 
 The `table` argument names a table that's resolved when the query is compiled:
 * a table name as an identifier or a string, e.g., `msgs` or `"msgs"`,

@@ -12,7 +12,9 @@ deref(ref: any) -> any
 
 The `deref` function returns the row of a table that `ref`, a
 [ref](../../types/ref.md), refers to, i.e., the row whose primary key is
-`ref`'s key, or `none` if the table has no such row.  The table is the one
+`ref`'s key, or `none` if the table has no such row.  If more than one row
+has the key, which of them is returned is undefined (see [Tables](intro.md)),
+and it may differ between `deref` calls in a query.  The table is the one
 whose ID is in `ref`'s type, and `deref` reads its `main` branch as of its
 commit when the query first reads the table, which is the commit the query's
 [put](put.md) calls check when they put rows into `main`.  Rows that the
@@ -30,6 +32,12 @@ named type by its underlying value, and a null or an error is returned as is.
 A value that's not a ref is an error (reported when the query is compiled if
 its type is known), as is a ref to a table that doesn't exist (e.g., one that
 has been dropped).
+
+A filter that tests only the row a ref refers to, as in
+`where grep("cancel", deref(r)?.msg)`, is run as a semi-join when `r`'s refs
+are to one table and the test is false for `none`: the table is searched once
+for the keys of the rows that pass the test, and only the refs with those
+keys are dereferenced.
 
 Since `deref` may return `none`, access a field of its result with `?.` or
 supply a default with `??`.  To replace every ref in a value with its row,

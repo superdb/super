@@ -1070,7 +1070,7 @@ func (t *translator) semOp(o ast.Op, seq sem.Seq, inType super.Type) (sem.Seq, s
 	case *ast.WhereOp:
 		e, typ := t.expr(o.Expr, inType)
 		t.checker.boolean(o.Expr, typ)
-		return append(seq, &sem.FilterOp{Node: o, Expr: e}), t.checker.narrow(inType, e)
+		return append(seq, &sem.FilterOp{Node: o, Expr: t.semiJoin(e)}), t.checker.narrow(inType, e)
 	case *ast.TopOp:
 		limit := 1
 		if o.Limit != nil {

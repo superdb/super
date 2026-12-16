@@ -762,6 +762,10 @@ func (t *translator) semPut(call *ast.CallExpr, inType super.Type) (sem.Expr, su
 	}
 	row, rowType := t.expr(call.Args[1], inType)
 	t.checker.notMissing(row, rowType)
+	if t.putTables == nil {
+		t.putTables = make(map[uuid.UUID]bool)
+	}
+	t.putTables[tbl.id] = true
 	args := append(tbl.args(call.Args[0], t.defs), row)
 	typ := t.checker.unknown
 	if keyPath, ok := t.env.TableKey(t.ctx, tbl.id); ok {
@@ -811,6 +815,10 @@ func (t *translator) semDeref(call *ast.CallExpr, inType super.Type) (sem.Expr, 
 	ref, refType := t.expr(call.Args[0], inType)
 	t.checker.notMissing(ref, refType)
 	e := sem.NewCall(call, "deref", []sem.Expr{ref})
+	if t.derefTypes == nil {
+		t.derefTypes = make(map[*sem.CallExpr]super.Type)
+	}
+	t.derefTypes[e] = refType
 	if refType == nil || hasUnknown(refType) {
 		return e, t.checker.unknown
 	}
@@ -850,6 +858,10 @@ func (t *translator) semResolve(call *ast.CallExpr, inType super.Type) (sem.Expr
 	val, valType := t.expr(call.Args[0], inType)
 	t.checker.notMissing(val, valType)
 	e := sem.NewCall(call, "resolve", []sem.Expr{val})
+	if t.derefTypes == nil {
+		t.derefTypes = make(map[*sem.CallExpr]super.Type)
+	}
+	t.derefTypes[e] = valType
 	if valType == nil || hasUnknown(valType) {
 		return e, t.checker.unknown
 	}
