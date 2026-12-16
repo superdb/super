@@ -368,19 +368,20 @@ func (c *canon) arrayElems(elems []ast.ArrayElem) {
 }
 
 func (c *canon) binary(e *ast.BinaryExpr, parent string) {
-	switch e.Op {
+	// The parser keeps IN and LIKE in the case they were written in.
+	switch op := strings.ToLower(e.Op); op {
 	case ".":
 		if !isThis(e.LHS) {
 			c.expr(e.LHS, "")
 			c.write(".")
 		}
 		c.expr(e.RHS, "")
-	case "and", "or", "in":
-		parens := needsparens(parent, e.Op)
+	case "and", "or", "in", "not in", "like", "not like":
+		parens := needsparens(parent, op)
 		c.maybewrite("(", parens)
-		c.expr(e.LHS, e.Op)
-		c.write(" %s ", e.Op)
-		c.expr(e.RHS, e.Op)
+		c.expr(e.LHS, op)
+		c.write(" %s ", op)
+		c.expr(e.RHS, op)
 		c.maybewrite(")", parens)
 	default:
 		parens := needsparens(parent, e.Op)
@@ -407,7 +408,7 @@ func precedence(op string) int {
 		return 3
 	case "+", "-":
 		return 4
-	case "<", "<=", ">", ">=", "==", "!=", "in":
+	case "<", "<=", ">", ">=", "==", "!=", "in", "not in", "like", "not like":
 		return 5
 	case "and":
 		return 6
