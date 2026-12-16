@@ -3389,6 +3389,135 @@ differences.
   supported rather than guessing.
 - Where: `crates/superdb-runtime/src/op/infer.rs` (`is_time`).
 
+## db merge: both branches delete an object, and Go corrupts the branch (Go bug, fixed in Rust)
+
+- What: when a branch and the branch merged into it both delete the
+  same data object (e.g., both deleted or compacted it), Go's merge
+  succeeds and commits a second delete of the object, after which the
+  target branch's snapshot can't be built: every read of it fails.  In
+  a lake with two objects on `main` and a branch `child` of it:
+
+      super db delete -use t1@main <id>
+      super db delete -use t1@child <id>
+      super db merge -use t1@child main
+      super db -s -c "from t1@main:objects"
+
+  Go prints `"child": merged into branch "main"` and then fails with
+  `<id>: delete of a non-existent data object: write conflict`, and
+  `main` stays broken.  Rust's `diff` (which merge runs on the
+  patches `patch_of_path` gives) fails with `delete conflict: <id>`, so
+  the merge, when P4-3b ports it, will fail with Go's wrapping, `error
+  merging "child" into "main": delete conflict: <id>`, and leave `main`
+  as it was.
+- Why: Go's `commits.Diff` checks that the parent patch's view has each
+  object the child deletes, but a patch's view (`Patch.Lookup`) still
+  has the objects the patch deletes from its base, so the check never
+  fails for an object of the common base.  Rust's `diff` also checks
+  the parent patch's deletions.  Patch views otherwise keep Go's
+  meaning, which `diff`'s adds rely on (an object the parent deleted
+  and the child kept isn't added back).  Go's other error in `Diff`,
+  "parent branch deletes object that child branch adds", formats the
+  ID with `%d` (a list of bytes); Rust prints the UUID.  It can't
+  happen in either.
+- Where: `crates/superdb-db/src/commits/patch.rs` (`diff`); Go's
+  `db/commits/patch.go` and `db/branch.go` (`merge`).  Merge itself
+  comes in P4-3b.
+
+## db commits: snapshots and commit objects list data objects in ID order
+
+- What: a snapshot lists its data objects (`Select`, `SelectAll`, the
+  `.snap.bsup` and `.base.bsup` files) and a patch's commit object
+  lists its adds in order of their IDs, which for UUIDv7s is the order
+  they were made.  Go keeps them in a map, so its order is random from
+  run to run.  `:objects` sorts by span either way, and ties (objects
+  with the same bounds) come out in ID order in Rust and in a random
+  order in Go.
+- Why: deterministic files and output.
+- Where: `crates/superdb-db/src/commits/snapshot.rs`; Go's
+  `db/commits/snapshot.go` and `patch.go`.
+
+## db data: object sort order compares bounds by value only
+
+- What: the lister's order of data objects (Go's `sortObjects`) sorts by
+  first bound and then last bound.  Go's less function also compares
+  the bounds' encodings (`bytes.Equal` on their bodies, ignoring their
+  types): first bounds that aren't less but encode differently (e.g.,
+  `1` and `1.`, or `-0.` and `0.`) are unordered without looking at the
+  last bounds, and bounds of different types with equal encodings count
+  as equal: every empty body (`0`, `""`, `0x`), and integers of
+  different types (`1` and `2::uint64` both encode as 2).  So Go's
+  order depends on encodings,
+  and Rust compares bounds only by value.  E.g., with `super db create
+  -orderby k t`, loading `{k:0} {k:"zz"}` and then `{k:""}`, Go lists
+  the object `{min:"",max:""}` before `{min:0,max:"zz"}` (the first
+  bounds encode alike, so Go falls back to the last bounds, `""` before
+  `"zz"`), and Rust lists the object with min `0` first (numbers before
+  strings).
+- Why: Go's function isn't a consistent order, which Rust's sort may
+  reject with a panic.
+- Where: `crates/superdb-db/src/data.rs` (`sort_objects`); Go's
+  `runtime/op/lister.go`.
+
+## db data: dead code left out
+
+- What: Go's `data.FileKind` and `data.FileMatch` and `Object.Remove`
+  aren't ported.  `FileMatch`'s regexp expects 27-character KSUIDs and
+  returns a kind that's never `data` or `meta`; `Remove` deletes by the
+  prefix `data/<id>`, which names no file, so it deletes nothing on
+  files.  Nothing in Go calls any of them.  Go's `Snapshot` also tracks
+  a set of vectors that nothing reads; Rust's has none.
+- Where: `crates/superdb-db/src/data.rs` and `commits/snapshot.rs`; Go's
+  `db/data/object.go` and `db/commits/snapshot.go`.
+
+## db revert: the earliest commit after a vacate can't be reverted (Go bug, fixed in Rust)
+
+- What: after a vacate, the earliest commit left has no commit object
+  for its parent, only the parent's base snapshot.  Go's
+  `PatchOfCommit` patches an empty snapshot there, as for a branch's
+  first commit, so any delete in the commit fails.  Load two objects,
+  delete one (commit D), then
+
+      super db vacate -f -use t1@D
+      super db revert -use t1 D
+
+  Go fails with `commit not found: <id>`.  Rust's `patch_of_commit`
+  patches the snapshot at the parent (its base), so the revert of D
+  adds the object back.
+- Where: `crates/superdb-db/src/commits/store.rs` (`patch_of_commit`);
+  Go's `db/commits/store.go`.  Revert itself comes in P4-3b.
+
+## db patches: an object deleted and added back (Go bug, fixed in Rust)
+
+- What: a revert of a delete adds back an object with the ID it had.
+  A patch that plays both the delete and the re-add (Go's `Patch`)
+  fails with `commit object already exists`, because the object is
+  still in the patch's base.  So once main has a delete and its revert,
+  every merge into main over those commits fails.  With a branch
+  `child` of `main`:
+
+      super db delete -use t2 <id>
+      super db revert -use t2 <commit of the delete>
+      super db load -use t2@child more.sup
+      super db merge -use t2@child main
+
+  Go fails with `commit object already exists`.  Rust's patch treats
+  the re-add as undoing the delete.  A patch's second delete of an
+  object it deleted already fails in Rust with `commit object not
+  found`; Go records it twice, and the commit made from the patch then
+  fails with `delete of a non-existent data object`.
+- Where: `crates/superdb-db/src/commits/patch.rs` (`add_data_object`,
+  `delete_object`); Go's `db/commits/patch.go`.
+
+## db delete: an object named twice is deleted twice (Go bug, fixed in Rust)
+
+- What: `super db delete -use t1 X X` commits two deletes of X, after
+  which every read of the branch fails with `X: delete of a
+  non-existent data object: write conflict`.  Rust's `new_deletes`
+  (Go's `NewDeletesObject`) deletes each ID once, so the delete
+  command, when P4-3b ports it, deletes X once.
+- Where: `crates/superdb-db/src/commits/object.rs` (`new_deletes`);
+  Go's `db/commits/object.go`.
+
 ## db: an empty superdb.bsup panics (Go bug, fixed in Rust)
 
 - What: Go's `readMagic` dereferences the first value of the lake's
