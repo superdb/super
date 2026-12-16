@@ -1,9 +1,13 @@
+# A case that's an error passes the error on.  The type checker rejects
+# a case that isn't a boolean, so this is checked dynamically.
 spq: |
   switch
     case a == 1 ( put v:='one' )
     case a / 0 ( put v:='xxx' )
     case a % 0 ( put v:='yyy' )
   | sort this
+
+flags: -dynamic
 
 input: |
   {a:1,s:"a"}

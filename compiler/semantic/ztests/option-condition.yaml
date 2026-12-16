@@ -1,0 +1,111 @@
+# A condition that may be an option must handle it with ??.
+spq: where x | values id
+
+input: |
+  {id:1,x?:true}
+  {id:2,x?:false}
+  {id:3,x?:none::bool}
+
+error: |
+  option(bool): option value not handled (consider ??) at line 1, column 7:
+  where x | values id
+        ~
+
+---
+
+spq: where not x | values id
+
+input: |
+  {id:1,x?:true}
+  {id:2,x?:false}
+  {id:3,x?:none::bool}
+
+error: |
+  option(bool): option value not handled (consider ??) at line 1, column 7:
+  where not x | values id
+        ~~~~~
+
+---
+
+spq: |
+  values x ? id : -id
+
+input: |
+  {id:1,x?:true}
+  {id:2,x?:false}
+  {id:3,x?:none::bool}
+
+error: |
+  option(bool): option value not handled (consider ??) at line 1, column 8:
+  values x ? id : -id
+         ~
+
+---
+
+spq: switch case x (values id)
+
+input: |
+  {id:1,x?:true}
+  {id:2,x?:false}
+  {id:3,x?:none::bool}
+
+error: |
+  option(bool): option value not handled (consider ??) at line 1, column 13:
+  switch case x (values id)
+              ~
+
+---
+
+spq: aggregate count() filter (x)
+
+input: |
+  {id:1,x?:true}
+  {id:2,x?:false}
+  {id:3,x?:none::bool}
+
+error: |
+  option(bool): option value not handled (consider ??) at line 1, column 27:
+  aggregate count() filter (x)
+                            ~
+
+---
+
+spq: select id from (values {id:1,x?:true},{id:2,x?:false}) where x
+
+error: |
+  option(bool): option value not handled (consider ??) at line 1, column 62:
+  select id from (values {id:1,x?:true},{id:2,x?:false}) where x
+                                                               ~
+
+---
+
+# Each case of a switch without an expression is a condition.
+spq: switch case id (values id)
+
+input: |
+  {id:1}
+
+error: |
+  boolean type required, encountered type "int64" at line 1, column 13:
+  switch case id (values id)
+              ~~
+
+---
+
+# With ??, a none is false.
+spq: |
+  fork
+    ( where x ?? false | values {where:id} )
+    ( where not (x ?? true) | values {not:id} )
+    ( aggregate c:=count() filter (x ?? false) | values {filter:c} )
+  | sort this
+
+input: |
+  {id:1,x?:true}
+  {id:2,x?:false}
+  {id:3,x?:none::bool}
+
+output: |
+  {filter:1}
+  {not:2}
+  {where:1}

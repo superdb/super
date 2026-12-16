@@ -1420,6 +1420,10 @@ func (c *checker) fuse(types []super.Type) super.Type {
 }
 
 func (c *checker) boolean(loc ast.Node, typ super.Type) bool {
+	if hasOption(typ) {
+		c.error(loc, fmt.Errorf("%s: %w", c.formatType(typ), errOption))
+		return false
+	}
 	ok := typeCheck(typ, func(typ super.Type) bool {
 		return typ == super.TypeBool || typ == super.TypeNull
 	})
