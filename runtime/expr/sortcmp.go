@@ -6,6 +6,7 @@ import (
 
 	"github.com/superdb/super"
 	"github.com/superdb/super/order"
+	"github.com/superdb/super/pkg/field"
 	samexpr "github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/runtime/sam/expr/coerce"
 	"github.com/superdb/super/scode"
@@ -22,6 +23,55 @@ type SortExpr struct {
 
 func NewSortExpr(eval Evaluator, o order.Which, n order.Nulls) SortExpr {
 	return SortExpr{eval, o, n}
+}
+
+// GuessSortExpr returns the sort expression of a sort or top with no sort
+// expressions, whose key is guessed from typ, the type of the first value it
+// receives.  The key is evaluated as the same field given as a sort
+// expression would be.  It sorts in descending order if reverse is true and
+// otherwise in ascending order, with nulls last.
+func GuessSortExpr(sctx *super.Context, typ super.Type, reverse bool) SortExpr {
+	o := order.Asc
+	if reverse {
+		o = order.Desc
+	}
+	return NewSortExpr(NewDottedExpr(sctx, guessSortKey(typ).Chain()), o, order.NullsLast)
+}
+
+// guessSortKey returns the first integer field of typ or, if there is none,
+// its first float field, its first field that isn't a timestamp, or ts.  It
+// returns this if typ isn't a record type.
+func guessSortKey(typ super.Type) field.Path {
+	recType := super.TypeRecordOf(typ)
+	if recType == nil {
+		// A nil field.Path is equivalent to "this".
+		return nil
+	}
+	if f := firstMatchingField(recType, super.IsInteger); f != nil {
+		return f
+	}
+	if f := firstMatchingField(recType, super.IsFloat); f != nil {
+		return f
+	}
+	isNotTime := func(id int) bool { return id != super.IDTimestamp }
+	if f := firstMatchingField(recType, isNotTime); f != nil {
+		return f
+	}
+	return field.Path{"ts"}
+}
+
+func firstMatchingField(typ *super.TypeRecord, pred func(id int) bool) field.Path {
+	for _, f := range typ.Fields {
+		if pred(f.Type.ID()) {
+			return field.Path{f.Name}
+		}
+		if typ := super.TypeRecordOf(f.Type); typ != nil {
+			if ff := firstMatchingField(typ, pred); ff != nil {
+				return append(field.Path{f.Name}, ff...)
+			}
+		}
+	}
+	return nil
 }
 
 // NewMissingIfError returns an evaluator for e that evaluates to missing

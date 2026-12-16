@@ -1,0 +1,42 @@
+# Sort and top evaluate a guessed sort key as they do the same field given as
+# a sort expression, so values that lack it are ordered by the errors
+# accessing it yields.  The values come from the query since fusing them as
+# input would make the first value a union, for which the key guessed is this.
+
+spq: values {a:3},{b:1},"x",{a:1} | sort
+
+output: |
+  {a:1}
+  {a:3}
+  "x"
+  {b:1}
+
+---
+
+spq: values {a:3},{b:1},"x",{a:1} | top 4
+
+output: |
+  {a:1}
+  {a:3}
+  "x"
+  {b:1}
+
+---
+
+spq: values {a:3},{b:1},"x",{a:1} | sort -r
+
+output: |
+  {b:1}
+  "x"
+  {a:3}
+  {a:1}
+
+---
+
+spq: values {a:3},{b:1},"x",{a:1} | top -r 4
+
+output: |
+  {b:1}
+  "x"
+  {a:3}
+  {a:1}
