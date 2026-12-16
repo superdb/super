@@ -275,7 +275,7 @@ Ported to `superdb-runtime` so far (rungen rejects anything else with a
   (#29), count, file scan, filter, head, null scan, output, pass, tail,
   values (#21), sort, top (#30), hash and nested loop joins (#31),
   unnest, including `unnest ... into (...)`, put, drop, rename, cut
-  (#34), uniq, skip, distinct, debug.
+  (#34), uniq, skip, distinct, debug, fuse, superfuse and infer.
 * Expressions: `this` and dotted paths, primitive, record and type
   literals, `and`, `or`, `!`, the comparisons `==` `!=` `<` `<=` `>`
   `>=` (#21), `in`, array, set and map expressions, indexing and
@@ -289,10 +289,10 @@ Ported to `superdb-runtime` so far (rungen rejects anything else with a
 * Search and pattern matching: `search` terms (strings, globs,
   regexps, numbers, IPs, nets and other values), grep, `~` and `like`
   (regexp and string matches), match expressions and type assertions.
-* Not yet: fuse and infer, the robot and HTTP scans, the `parse_uri`,
-  `get` and `deref` functions, and the database's operators and scans
-  (load, delete and table scans; see P4), among others; `cargo xtask
-  ztest` lists each failing test's first unsupported part.
+* Not yet: the robot and HTTP scans, the `parse_uri`, `get` and
+  `deref` functions, and the database's operators and scans (load,
+  delete and table scans; see P4), among others; `cargo xtask ztest`
+  lists each failing test's first unsupported part.
 
 Detailed rows for whichever streams are starting go here when they
 start.

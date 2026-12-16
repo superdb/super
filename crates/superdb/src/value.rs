@@ -844,7 +844,12 @@ impl Defuser<'_> {
                     let kind = inner.kind();
                     match members.iter().find(|m| m.kind() == kind && !m.is_named()) {
                         Some(m) => Value::Union(sub.clone(), Box::new(self.defuse_to(inner, m))),
-                        None => d,
+                        // A union with no option member takes a some's
+                        // value, as a type without the option does (below).
+                        None => match inner {
+                            Value::Option(_, Some(x)) => self.defuse_to(x, sub),
+                            _ => d,
+                        },
                     }
                 }
                 (Value::Record(fields), Type::Record(sf)) => Value::Record(
@@ -861,18 +866,28 @@ impl Defuser<'_> {
                     (**e).clone(),
                     vals.iter().map(|v| self.defuse_to(v, e)).collect(),
                 ),
+                // The elements of a set and the keys of a map are sorted
+                // again, since their encodings change with their types.
                 (Value::Set(_, vals), Type::Set(e)) => Value::Set(
                     (**e).clone(),
-                    vals.iter().map(|v| self.defuse_to(v, e)).collect(),
+                    sort_set(vals.iter().map(|v| self.defuse_to(v, e)).collect()),
                 ),
-                (Value::Map(_, _, entries), Type::Map(kv)) => Value::Map(
-                    kv.0.clone(),
-                    kv.1.clone(),
-                    entries
+                (Value::Map(_, _, entries), Type::Map(kv)) => {
+                    let entries: Vec<(Value, Value)> = entries
                         .iter()
                         .map(|(k, v)| (self.defuse_to(k, &kv.0), self.defuse_to(v, &kv.1)))
-                        .collect(),
-                ),
+                        .collect();
+                    let entries = match normalize_map(entries.clone()) {
+                        Ok(entries) => entries,
+                        Err(err) => {
+                            if self.sctx.is_some() && self.err.is_none() {
+                                self.err = Some(err);
+                            }
+                            entries
+                        }
+                    };
+                    Value::Map(kv.0.clone(), kv.1.clone(), entries)
+                }
                 (Value::Option(_, Some(x)), Type::Option(t)) => {
                     Value::Option((**t).clone(), Some(Box::new(self.defuse_to(x, t))))
                 }

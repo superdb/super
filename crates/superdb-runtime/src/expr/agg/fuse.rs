@@ -11,13 +11,12 @@ use superdb_vector::{Any, Kind, TypeValue, push_view_or_const, type_value_value}
 use super::{AggFunc, combine_nulls, extend};
 use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::expr::superdefuse::SuperChecker;
+use crate::expr::SuperDefuse;
 
 /// The fused type of the values of each group (Go's `fuse`), or with
 /// `complete`, their super type (superfuse).
 pub struct Fuse {
-    rctx: Arc<Context>,
-    has_super: SuperChecker,
+    defuse: SuperDefuse,
     complete: bool,
     /// The (group, type) pairs in `types` or partials.
     seen: HashSet<(u32, Type)>,
@@ -29,8 +28,7 @@ impl Fuse {
     /// Go's `newFuse`.
     pub fn new(rctx: &Arc<Context>, complete: bool) -> Fuse {
         Fuse {
-            rctx: rctx.clone(),
-            has_super: SuperChecker::default(),
+            defuse: SuperDefuse::new(rctx),
             complete,
             seen: HashSet::new(),
             types: Vec::new(),
@@ -58,17 +56,12 @@ impl AggFunc for Fuse {
     }
 
     fn consume(&mut self, groups: &[u32], vec: &Any) {
-        // Only the types of the superdefused values are needed (Go's
-        // SuperDefuse.Types).
+        // Only the types of the superdefused values are needed, which
+        // SuperDefuse::types computes without the values' data (which
+        // might not be loaded).
+        let types = self.defuse.types(vec);
         for (slot, &g) in groups.iter().enumerate() {
-            let typ = match vec {
-                Any::Dynamic(d) => d.type_of(slot as u32),
-                vec => vec.typ(),
-            };
-            if self.has_super.check(&typ) {
-                self.rctx.unsupported("defusing super values");
-                return;
-            }
+            let typ = type_value_value(&types, slot as u32);
             self.consume_type(g, typ);
         }
     }

@@ -3251,3 +3251,77 @@ differences.
 - Where: `crates/superdb-runtime/src/op/debug.rs`; Go's
   `runtime/op/debug.go`.  Checked by `go_bugs` in
   `crates/superdb-runtime/tests/streamops.rs`.
+
+## fuse and superfuse: a map of super values (Go bug, fixed in Rust)
+
+- What: Go's fuse and superfuse operators superdefuse their input, and
+  Go's superdefuse drops the entries of a map whose values are of super
+  types and gives it a union type with duplicate members (see
+  "Defusing a map loses its entries").  So
+
+      echo 'map{"k0":super(1::(int64|string),<int64>),"k1":4}' | super -s -c superfuse -
+
+  panics ("NewUnion: multiple vectors with the same type int64"), and
+  `fuse` gives `map{}`.  Rust gives `map{"k0":1,"k1":4}` for both.
+- Where: `crates/superdb-runtime/src/op/fuse.rs`, which uses the Rust
+  `SuperDefuse`; Go's `runtime/op/fuse.go` and
+  `runtime/expr/superdefuse.go`.  Checked by `divergent` in
+  `crates/superdb-runtime/tests/fuse.rs`.  Not yet fixed in Go.
+
+## fuse and superfuse: types fused in the order of their first values
+
+- What: Go fuses the types of each defused vector in the order of its
+  Dynamic's pieces; Rust fuses them in the order of the values that
+  first have them, so the sequence doesn't depend on how the input is
+  split into vectors.  Go's fuser is designed so that its result depends
+  only on the set of types fused, so the output is the same; this only
+  keeps the Rust fuser's input independent of batch boundaries.
+- Where: `crates/superdb-runtime/src/op/fuse.rs` (`value_types`).
+
+## infer: output order is random and depends on batches (Go bug, fixed in Rust)
+
+- What: Go's infer writes the values it held back for several types
+  (until a type's queue reaches the limit, or the input ends) in the
+  order of a Go map's iteration, which is random: run several times,
+
+      printf '{a:"1"}\n{b:"2"}\n{c:"3"}\n{d:"4"}\n{e:"5"}\n' | super -s -c infer -
+
+  writes `{a:1} ... {e:5}` sometimes and `{e:5} {a:1} ...` or
+  `{c:3} {d:4} {e:5} {a:1} {b:2}` other times.  With a limit, Go also
+  drains a full queue only after the rest of its batch, so where a
+  type's values come out among the others depends on the batch
+  boundaries.  Rust writes values whose type's target is known at once,
+  a type's queue as soon as it reaches the limit, and the queues left
+  at the end of the input in the order of their types' first values, so
+  the order depends only on the input.  The values written are the same.
+- Where: `crates/superdb-runtime/src/op/infer.rs` (`Converter`); Go's
+  `runtime/op/infer.go` (`drain`).  Checked by `batch_boundaries` and
+  `order` in `op/infer.rs`.  Not yet fixed in Go.
+
+## infer: an option's none adds an empty string (Go bug, fixed in Rust)
+
+- What: Go's inferer loads an option's none as an empty string (it
+  compares the type `TypeOption.Decode` returns with `missing`, but a
+  none decodes to a nil type), so a string field with a none is never
+  inferred:
+
+      printf '{x?:"1"}\n{x?:none::string}\n{x?:"2"}\n' | super -s -c infer -
+
+  leaves the strings as they are.  Rust skips the none and gives
+  `{x?:1}`, `{x?:none::int64}` and `{x?:2}`.
+- Where: `crates/superdb-runtime/src/op/infer.rs` (`Inferer::load`);
+  Go's `runtime/op/inferer.go`.  Checked by `option_none_has_no_string`
+  in `op/infer.rs` and `divergent` in
+  `crates/superdb-runtime/tests/fuse.rs`.  Not yet fixed in Go.
+
+## infer: times in layouts the port of dateparse leaves out
+
+- What: infer tries strings as times with `dateparse.ParseAny`, whose
+  Rust port covers the common layouts (see
+  `crates/superdb-runtime/src/expr/cast/dateparse.rs`, which now also
+  has `Jan 2, 2006`, `Jan 2 2006` and `January 2, 2006`).  When none of
+  a field's strings certainly fails to parse but one is in a layout not
+  ported (e.g., an IPv4 address among networks, which `ParseAny` reads
+  as a date of dotted numbers, or not), the query fails as not yet
+  supported rather than guessing.
+- Where: `crates/superdb-runtime/src/op/infer.rs` (`is_time`).

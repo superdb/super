@@ -22,7 +22,9 @@
 //!   `15:04[:05[.999999999]]`, and `1/2/2006` or `1/2/06` optionally
 //!   followed by a space and `15:04[:05]`;
 //! * `2 Jan 2006` or `2 Jan 06` optionally followed by a space or `, ` and
-//!   `15:04[:05]`, and `2 January 2006`.
+//!   `15:04[:05]`, and `2 January 2006`;
+//! * `Jan 2, 2006` or `Jan 2 2006` (or with a two-digit year), and
+//!   `January 2, 2006` or `January 2 2006`.
 
 /// The result of [`parse_any`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +57,7 @@ pub fn parse_any(b: &[u8]) -> Parsed {
             // A time needs a year, so a layout of only words fails (or
             // gives year 0, which is out of range).
             if s.chars().any(char::is_numeric) {
-                return Parsed::Unsupported;
+                return month_day_year(s.as_bytes());
             }
             return Parsed::Fail;
         }
@@ -367,6 +369,62 @@ fn day_month_year(b: &[u8]) -> Parsed {
     parse(&mut c).unwrap_or(Parsed::Unsupported)
 }
 
+/// `Jan 2, 2006`, `Jan 2, 06`, `Jan 2 2006` or `Jan 2 06` (with a
+/// three-letter month), or `January 2, 2006` or `January 2 2006` (with a
+/// full month name), with no time.  Other layouts that start with a word
+/// are unsupported, since ParseAny's handling of them (weekdays, times,
+/// day suffixes like `2nd`, and day numbers of more than two digits) isn't
+/// ported.
+fn month_day_year(b: &[u8]) -> Parsed {
+    const MONTHS: [&[u8]; 12] = [
+        b"january",
+        b"february",
+        b"march",
+        b"april",
+        b"may",
+        b"june",
+        b"july",
+        b"august",
+        b"september",
+        b"october",
+        b"november",
+        b"december",
+    ];
+    let mut c = Cursor { b, k: 0 };
+    let parse = |c: &mut Cursor| -> Option<Parsed> {
+        let n = c.b.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+        let word = c.b[..n].to_ascii_lowercase();
+        // ParseAny takes a word of three letters for a month abbreviation
+        // and a longer one for a full month name.
+        let month = if n == 3 {
+            MONTHS.iter().position(|m| m[..3] == word[..])?
+        } else {
+            MONTHS.iter().position(|m| *m == word)?
+        } as i64
+            + 1;
+        c.k = n;
+        if !c.eat(b' ') {
+            return None;
+        }
+        let (day, _) = c.num(1, 2)?;
+        c.eat(b',');
+        if !c.eat(b' ') {
+            return None;
+        }
+        let year = match c.num(2, 4)? {
+            (y, 4) => y,
+            // A two-digit year goes only with a month abbreviation here.
+            (y, 2) if n == 3 => two_digit_year(y),
+            _ => return None,
+        };
+        if !c.done() {
+            return None;
+        }
+        Some(civil(year, month, day, 0, 0, 0, 0, 0))
+    };
+    parse(&mut c).unwrap_or(Parsed::Unsupported)
+}
+
 /// Go's `time.Parse` of a two-digit year.
 fn two_digit_year(y: i64) -> i64 {
     if y >= 69 { 1900 + y } else { 2000 + y }
@@ -491,6 +549,19 @@ mod tests {
         assert_eq!(t("12 february 2006"), Parsed::Time(1139702400000000000));
         assert_eq!(t("12 FEBRUARY 2006"), Parsed::Time(1139702400000000000));
         assert_eq!(t("2 May 2006"), Parsed::Time(1146528000000000000));
+        assert_eq!(t("Jun 1, 2025"), Parsed::Time(1748736000000000000));
+        assert_eq!(t("jUn 12, 2025"), Parsed::Time(1749686400000000000));
+        assert_eq!(t("Jun 01 2025"), Parsed::Time(1748736000000000000));
+        assert_eq!(t("Jun 1, 25"), Parsed::Time(1748736000000000000));
+        assert_eq!(t("Jun 1 25"), Parsed::Time(1748736000000000000));
+        assert_eq!(t("Jun 1, 69"), Parsed::Time(-18489600000000000));
+        assert_eq!(t("Feb 12 2006"), Parsed::Time(1139702400000000000));
+        assert_eq!(t("Feb 29, 2024"), Parsed::Time(1709164800000000000));
+        assert_eq!(t("May 1 2025"), Parsed::Time(1746057600000000000));
+        assert_eq!(t("June 1 2025"), Parsed::Time(1748736000000000000));
+        assert_eq!(t("JUNE 01, 2025"), Parsed::Time(1748736000000000000));
+        assert_eq!(t("September 30, 2025"), Parsed::Time(1759190400000000000));
+        assert_eq!(t("December 31, 1969"), Parsed::Time(-86400000000000));
         assert_eq!(t("20060102150405"), Parsed::Time(1136214245000000000));
         assert_eq!(t("1332151919"), Parsed::Time(1332151919000000000));
         assert_eq!(t("1332151919000"), Parsed::Time(1332151919000000000));
@@ -517,16 +588,28 @@ mod tests {
             "2006-02-30",
             "2006-01-02T25:04:05Z",
             "1,5",
+            "Feb 29, 2023",
+            "Jun 0, 2025",
         ] {
             assert_eq!(t(s), Parsed::Fail, "{s}");
         }
-        for s in ["0000", "9999999999999", "9999999999999999999", "2300-01-01"] {
+        for s in [
+            "0000",
+            "9999999999999",
+            "9999999999999999999",
+            "2300-01-01",
+            "Apr 12, 2262",
+        ] {
             assert_eq!(t(s), Parsed::Overflow, "{s}");
         }
         for s in [
             "1.5",
             "1:2",
-            "Feb 12 2006",
+            "Jun 1, 2025 10:00",
+            "Jun 001, 2025",
+            "Juni 1, 2025",
+            "Sept 1, 2025",
+            "Mon Jan 2 15:04:05 2006",
             "2006-01-02T15:04:05Z07:00",
             "2006-01-02T15:04:05 PST",
             "2006-01-02 15",
