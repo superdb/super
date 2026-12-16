@@ -4,9 +4,7 @@ import (
 	"slices"
 
 	"github.com/superdb/super"
-	"github.com/superdb/super/order"
 	"github.com/superdb/super/runtime/expr"
-	"github.com/superdb/super/runtime/sam/op/sort"
 	"github.com/superdb/super/scode"
 	"github.com/superdb/super/vector"
 	"github.com/superdb/super/vector/vio"
@@ -111,12 +109,8 @@ func (t *Top) consume(vec vector.Any) {
 func (t *Top) newComparator(vec vector.Any) *expr.Comparator {
 	exprs := t.exprs
 	if len(exprs) == 0 {
-		path := sort.GuessSortKey(vector.ValueAt(scode.NewBuilder(), vec, 0))
-		o := order.Asc
-		if t.guessReverse {
-			o = order.Desc
-		}
-		exprs = []expr.SortExpr{expr.NewSortExpr(expr.NewDottedExpr(t.sctx, path.Chain()), o, order.NullsLast)}
+		typ := vector.ValueAt(scode.NewBuilder(), vec, 0).Type()
+		exprs = []expr.SortExpr{expr.GuessSortExpr(t.sctx, typ, t.guessReverse)}
 	}
 	return expr.NewComparator(exprs...)
 }

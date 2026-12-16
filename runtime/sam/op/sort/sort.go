@@ -4,9 +4,8 @@ import (
 	"sync"
 
 	"github.com/superdb/super"
-	"github.com/superdb/super/order"
-	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/runtime"
+	vexpr "github.com/superdb/super/runtime/expr"
 	"github.com/superdb/super/runtime/sam/expr"
 	"github.com/superdb/super/runtime/sam/op"
 	"github.com/superdb/super/runtime/sam/op/spill"
@@ -116,7 +115,7 @@ func (o *Op) run() {
 		var delta int
 		out, delta = o.append(out, batch)
 		if o.comparator == nil && len(out) > 0 {
-			o.comparator = NewComparator(o.rctx.Sctx, o.fieldResolvers, out[0], o.guessReverse)
+			o.comparator = NewComparator(o.rctx.Sctx, o.fieldResolvers, out[0].Type(), o.guessReverse)
 		}
 		nbytes += delta
 		if nbytes < MemMaxBytes {
@@ -188,47 +187,12 @@ func (o *Op) append(out []super.Value, batch sbuf.Batch) ([]super.Value, int) {
 	return out, nbytes
 }
 
-func NewComparator(sctx *super.Context, exprs []expr.SortExpr, guessVal super.Value, guessReverse bool) *expr.Comparator {
+// NewComparator returns a comparator for exprs or, if there are none, for a
+// sort key guessed from guessType as vexpr.GuessSortExpr does.
+func NewComparator(sctx *super.Context, exprs []expr.SortExpr, guessType super.Type, guessReverse bool) *expr.Comparator {
 	if len(exprs) == 0 {
-		e := expr.NewDottedExpr(sctx, GuessSortKey(guessVal))
-		o := order.Asc
-		if guessReverse {
-			o = order.Desc
-		}
-		exprs = []expr.SortExpr{expr.NewSortExpr(e, o, order.NullsLast)}
+		e := vexpr.GuessSortExpr(sctx, guessType, guessReverse)
+		exprs = []expr.SortExpr{expr.NewSortExpr(vexpr.NewSamEvaluator(sctx, e.Evaluator), e.Order, e.Nulls)}
 	}
 	return expr.NewComparator(exprs...)
-}
-
-func GuessSortKey(val super.Value) field.Path {
-	recType := super.TypeRecordOf(val.Type())
-	if recType == nil {
-		// A nil field.Path is equivalent to "this".
-		return nil
-	}
-	if f := firstMatchingField(recType, super.IsInteger); f != nil {
-		return f
-	}
-	if f := firstMatchingField(recType, super.IsFloat); f != nil {
-		return f
-	}
-	isNotTime := func(id int) bool { return id != super.IDTimestamp }
-	if f := firstMatchingField(recType, isNotTime); f != nil {
-		return f
-	}
-	return field.Path{"ts"}
-}
-
-func firstMatchingField(typ *super.TypeRecord, pred func(id int) bool) field.Path {
-	for _, f := range typ.Fields {
-		if pred(f.Type.ID()) {
-			return field.Path{f.Name}
-		}
-		if typ := super.TypeRecordOf(f.Type); typ != nil {
-			if ff := firstMatchingField(typ, pred); ff != nil {
-				return append(field.Path{f.Name}, ff...)
-			}
-		}
-	}
-	return nil
 }

@@ -3,12 +3,9 @@ package rungen
 import (
 	"fmt"
 
-	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/dag"
 	"github.com/superdb/super/runtime/expr"
 	samexpr "github.com/superdb/super/runtime/sam/expr"
-	"github.com/superdb/super/scode"
-	"github.com/superdb/super/vector"
 )
 
 func (b *Builder) compileExpr(e dag.Expr) (samexpr.Evaluator, error) {
@@ -16,21 +13,7 @@ func (b *Builder) compileExpr(e dag.Expr) (samexpr.Evaluator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &samEvaluator{sctx: b.sctx(), vamEval: vamEval}, nil
-}
-
-type samEvaluator struct {
-	sctx    *super.Context
-	vamEval expr.Evaluator
-	builder scode.Builder
-}
-
-func (v *samEvaluator) Eval(val super.Value) super.Value {
-	b := vector.NewValueBuilder(val.Type())
-	b.Write(val.Bytes())
-	vec := b.Build(v.sctx)
-	vec = v.vamEval.Eval(vec)
-	return vector.ValueAt(&v.builder, vec, 0).Copy()
+	return expr.NewSamEvaluator(b.sctx(), vamEval), nil
 }
 
 func (b *Builder) compileLval(e dag.Expr) (*samexpr.Lval, error) {
