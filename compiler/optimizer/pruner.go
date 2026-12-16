@@ -1,13 +1,12 @@
 package optimizer
 
 import (
-	"regexp/syntax"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/superdb/super/compiler/dag"
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/field"
+	"github.com/superdb/super/pkg/regexplit"
 	"github.com/superdb/super/sup"
 )
 
@@ -171,7 +170,7 @@ func newMetadataPruner(pred dag.Expr) dag.Expr {
 		// Only a match can use the zone map.  A RegexpSearchExpr also
 		// matches strings nested in a value, which its min and max
 		// don't bound.
-		return metaPrunerPrefix(e.Expr, regexpPrefix(e.Pattern))
+		return metaPrunerPrefix(e.Expr, regexplit.Prefix(e.Pattern))
 	case *dag.StringMatchExpr:
 		switch e.Op {
 		case "equal":
@@ -204,27 +203,6 @@ func metaPrunerPrefix(e dag.Expr, prefix string) dag.Expr {
 	return dag.NewBinaryExpr("and",
 		compare("<=", min, zoneMapThis("max", this)),
 		compare(">", max, zoneMapThis("min", this)))
-}
-
-// regexpPrefix returns the prefix of the provided regular expression (if one
-// exists) only if the regular expression matches the beginning of a string.
-func regexpPrefix(s string) string {
-	re, err := syntax.Parse(s, syntax.Perl)
-	if err != nil {
-		return ""
-	}
-	re = re.Simplify()
-	if re.Op == syntax.OpConcat &&
-		len(re.Sub) >= 2 &&
-		re.Sub[0].Op == syntax.OpBeginText &&
-		re.Sub[1].Op == syntax.OpLiteral &&
-		re.Sub[1].Flags&syntax.FoldCase == 0 &&
-		// The regexp matches U+FFFD against any invalid UTF-8 byte, so a
-		// prefix containing it doesn't bound the matching strings.
-		!slices.Contains(re.Sub[1].Rune, utf8.RuneError) {
-		return string(re.Sub[1].Rune)
-	}
-	return ""
 }
 
 func regexpMaxPrefix(s string) string {
