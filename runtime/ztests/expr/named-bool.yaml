@@ -1,0 +1,51 @@
+# A value of a named bool type is a boolean in a condition.
+spq: |
+  fork
+    ( where x | values {where:id} )
+    ( where not x | values {not:id} )
+    ( aggregate c:=count() filter (x) | values {filter:c} )
+    ( values {cond:x ? id : -id} )
+    ( switch case x (values {case:id}) )
+  | sort this
+
+input: |
+  type B=bool
+  {id:1,x:true::B}
+  {id:2,x:false::B}
+
+output: |
+  {case:1}
+  {cond:1}
+  {cond:-2}
+  {filter:1}
+  {not:2}
+  {where:1}
+
+---
+
+spq: type B=bool select id from (values {id:1,x:true::B},{id:2,x:false::B}) where x
+
+output: |
+  {id:1}
+
+---
+
+# ...including when the query's types aren't checked.
+spq: |
+  fork
+    ( where x | values {where:id} )
+    ( aggregate c:=count() filter (x) | values {filter:c} )
+    ( switch case x (values {case:id}) )
+  | sort this
+
+flags: -dynamic
+
+input: |
+  type B=bool
+  {id:1,x:true::B}
+  {id:2,x:false::B}
+
+output: |
+  {case:1}
+  {filter:1}
+  {where:1}
