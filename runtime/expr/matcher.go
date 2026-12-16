@@ -133,34 +133,6 @@ func (c *containsMatcher) Match(vec *vector.String, index []uint32) *vector.Bool
 	return out
 }
 
-// NewEqualMatcher returns a StringMatcher for strings equal to lit.
-func NewEqualMatcher(lit string) StringMatcher {
-	return &equalMatcher{[]byte(lit)}
-}
-
-type equalMatcher struct {
-	lit []byte
-}
-
-func (e *equalMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
-	out := vector.NewFalse(matchLen(vec, index))
-	table := vec.Table()
-	if index != nil {
-		for k := range out.Len() {
-			if bytes.Equal(table.Bytes(index[k]), e.lit) {
-				out.Set(k)
-			}
-		}
-	} else {
-		for k := range out.Len() {
-			if bytes.Equal(table.Bytes(k), e.lit) {
-				out.Set(k)
-			}
-		}
-	}
-	return out
-}
-
 // NewPrefixMatcher returns a StringMatcher for strings starting with lit.
 func NewPrefixMatcher(lit string) StringMatcher {
 	return &prefixMatcher{[]byte(lit)}

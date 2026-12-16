@@ -1,5 +1,5 @@
 # A regexp match or LIKE whose pattern is a literal, maybe anchored, becomes
-# equal, prefix, suffix, or contains.  Other patterns stay regexps.
+# ==, prefix, suffix, or contains.  Other patterns stay regexps.
 script: |
   for e in \
     "x LIKE '%ab%'" \
@@ -30,11 +30,11 @@ outputs:
       | values contains(x, "ab")
       | values prefix(x, "ab")
       | values suffix(x, "ab")
-      | values equal(x, "ab")
+      | values x=="ab"
       | values contains(x, "ab")
       | values prefix(x, "ab")
       | values suffix(x, "ab")
-      | values equal(x, "ab")
+      | values x=="ab"
       | values prefix(x, "ab")
       | values contains(x, "a.b")
       | values !contains(x, "ab")

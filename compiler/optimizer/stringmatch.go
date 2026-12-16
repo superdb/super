@@ -7,13 +7,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/superdb/super/compiler/dag"
+	"github.com/superdb/super/sup"
 )
 
 // rewriteStringMatches replaces each RegexpMatchExpr in main whose pattern is
-// a literal that the string must equal, start with, end with, or contain with
-// a StringMatchExpr, which is cheaper than running a regexp and which the
-// pruner understands.  SQL LIKE patterns such as 'abc', 'abc%', and '%abc%'
-// all qualify.
+// a literal that the string must start with, end with, or contain with a
+// StringMatchExpr, and one whose pattern is a literal the string must equal
+// with ==.  These are cheaper than running a regexp, and the pruner
+// understands them.  SQL LIKE patterns such as 'abc', 'abc%', and '%abc%' all
+// qualify.
 func rewriteStringMatches(main *dag.Main) {
 	dag.WalkT(reflect.ValueOf(main), func(e dag.Expr) dag.Expr {
 		match, ok := e.(*dag.RegexpMatchExpr)
@@ -24,6 +26,11 @@ func rewriteStringMatches(main *dag.Main) {
 		if !ok {
 			return e
 		}
+		if op == "==" {
+			// A match of a value that isn't a string is a type
+			// mismatch, as == is.
+			return dag.NewBinaryExpr("==", match.Expr, &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(literal)})
+		}
 		return &dag.StringMatchExpr{
 			Kind:    "StringMatchExpr",
 			Op:      op,
@@ -33,7 +40,7 @@ func rewriteStringMatches(main *dag.Main) {
 	})
 }
 
-// stringMatchOf returns the operation ("equal", "prefix", "suffix", or
+// stringMatchOf returns the operation ("==", "prefix", "suffix", or
 // "contains") and literal equivalent to matching the regular expression
 // pattern, if there is one.  Patterns of the forms lit, ^lit, lit$, and ^lit$
 // qualify, as do those with .* before or after lit.  lit can't ignore case or
@@ -86,9 +93,7 @@ func stringMatchOf(pattern string) (string, string, bool) {
 	var op string
 	switch {
 	case begin && end:
-		// XXX This could be == now that a match of a value that isn't a
-		// string is a type mismatch, as a comparison is.
-		op = "equal"
+		op = "=="
 	case begin:
 		op = "prefix"
 	case end:

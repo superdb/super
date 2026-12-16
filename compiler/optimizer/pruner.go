@@ -173,13 +173,7 @@ func newMetadataPruner(pred dag.Expr) dag.Expr {
 		// don't bound.
 		return metaPrunerPrefix(e.Expr, regexpPrefix(e.Pattern))
 	case *dag.StringMatchExpr:
-		switch e.Op {
-		case "equal":
-			if this, ok := e.Expr.(*dag.ThisExpr); ok {
-				lit := &dag.PrimitiveExpr{Kind: "PrimitiveExpr", Value: sup.QuotedString(e.Literal)}
-				return metadataPrunerPred("==", this, lit)
-			}
-		case "prefix":
+		if e.Op == "prefix" {
 			return metaPrunerPrefix(e.Expr, e.Literal)
 		}
 		return nil
