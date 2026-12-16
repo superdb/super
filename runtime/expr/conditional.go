@@ -100,9 +100,9 @@ func boolMaskRidx(ridx []uint32, bools, errs *roaring.Bitmap, vec vector.Any) {
 		}
 		return
 	}
-	switch vec := vec.(type) {
+	switch vec := vector.Under(vec).(type) {
 	case *vector.Const:
-		if vec.Type().ID() != super.IDBool || !vector.BoolValue(vec, 0) {
+		if super.TypeUnder(vec.Type()) != super.TypeBool || !vector.BoolValue(vec, 0) {
 			return
 		}
 		if ridx != nil {
