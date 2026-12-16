@@ -3389,6 +3389,106 @@ differences.
   supported rather than guessing.
 - Where: `crates/superdb-runtime/src/op/infer.rs` (`is_time`).
 
+## client: removing a remote branch (Go bug, fixed in Rust)
+
+- What: Go's `api/client` `RemoveBranch` returns the error
+  `TBD remote.RemoveBranch`, so `super db -attach URL branch -d b`
+  fails although the service has a `DELETE /table/{t}/branch/{b}`
+  route.  The Rust client sends the DELETE.
+- Where: `crates/superdb-client/src/client.rs` (`remove_branch`); Go's
+  `db/remote.go`.  Checked by `database_calls_against_go_service` in
+  `crates/superdb-client/tests/go_service.rs`.  Not yet fixed in Go.
+
+## client: remote query stats count the response stream (Go bug, fixed in Rust)
+
+- What: Go's query scanner adds the bytes, values and frames of the
+  response stream it reads to the `QueryStats` the service sends, so
+  `-stats` against a service double counts (e.g., `values_scanned 7`
+  for a query over 2 values).  Rust reports only the service's stats.
+- Where: `crates/superdb-client/src/queryio.rs` (`Scanner`); Go's
+  `api/queryio/scanner.go`.  Checked by
+  `database_calls_against_go_service`.  Not yet fixed in Go.
+
+## client: event stream parsing (Go bug, fixed in Rust)
+
+- What: Go's `EventsClient.Recv` reads the SSE data line with
+  `Fscanf("%s")`, but the service writes each event as SUP spanning a
+  type declaration line and a value line, so every event fails to
+  parse.  Rust reads every data line up to the blank line ending the
+  event and parses them as SUP.
+- Where: `crates/superdb-client/src/client.rs` (`EventsClient::recv`);
+  Go's `api/client/events.go`.  Checked by `events` in `client.rs` and
+  `events_from_go_service`.  Not yet fixed in Go.
+
+## client: service version (Go bug, fixed in Rust)
+
+- What: Go's `Connection.Version` decodes the response as BSUP, but
+  the service always answers `/version` with JSON, so it fails.  Rust
+  decodes by the response's content type.
+- Where: `crates/superdb-client/src/client.rs` (`version`); Go's
+  `api/client/connection.go`.  Checked by
+  `database_calls_against_go_service`.  Not yet fixed in Go.
+
+## client: table names with quotes (Go bug, fixed in Rust)
+
+- What: Go looks up a table by name with a query that puts the name
+  in single quotes without escaping it, so a name with `'` or `\`
+  fails.  Rust escapes them.
+- Where: `crates/superdb-client/src/client.rs` (`lookup_tables`,
+  `sql_quote`); Go's `api/client/connection.go`.  Checked by
+  `quoting` and `database_calls_against_go_service`.  Not yet fixed
+  in Go.
+
+## client: token refresh and bad URLs (Go bug, fixed in Rust)
+
+- What: on a 401 "invalid token" with no credentials store, Go's
+  `refreshAuthToken` dereferences a nil store and panics; Rust fails
+  with `auth credentials not set for database: URL`.  Go's
+  `normalizeURI` panics (`MustParseURI`) on a URL it cannot parse;
+  Rust returns the error.
+- Where: `crates/superdb-client/src/client.rs` (`refresh_auth_token`),
+  `crates/superdb-client/src/auth0.rs` (`Store`); Go's
+  `api/client/connection.go` and `api/client/auth0/store.go`.
+  Checked by `invalid_token_without_store`.  Not yet fixed in Go.
+
+## client: "invalid token" from the auth method (Go bug, fixed in Rust)
+
+- What: on a 401 "invalid token", Go's `Do` refreshes the token by
+  asking for the auth method through `Do` again, so a service that
+  answers `/auth/method` with "invalid token" too sends the client into
+  recursion until the stack overflows.  Rust asks for the auth method
+  without the refresh and fails with `status code 401: invalid token`.
+- Where: `crates/superdb-client/src/client.rs` (`send_inner`,
+  `refresh_auth_token`); Go's `api/client/connection.go`.  Checked by
+  `invalid_token_everywhere` in `client.rs`.  Not yet fixed in Go.
+
+## client: load input errors (Go bug, fixed in Rust)
+
+- What: when the input to a remote load fails to parse, Go sends what
+  it read so far and reports the service's answer, usually
+  `status code 400: no records in request`, hiding the parse error.
+  Rust reports the input's error.
+- Where: `crates/superdb-client/src/client.rs` (`LoadBody`, `load`);
+  Go's `api/client/connection.go`.  Checked by
+  `database_calls_against_go_service`.  Not yet fixed in Go.
+
+## dbio: values that are not database types (Go bug, fixed in Rust)
+
+- What: Go's `db` output format switches on the unmarshaled value's
+  type, comparing `data.Partition` with a pointer case, so partitions
+  print `database format: unknown type: *data.Partition`.  Values that
+  unmarshal to anything else not in the switch (primitives, arrays,
+  nulls) print `database format: unknown type: int64` and the like.
+  Rust formats partitions and writes other values as SUP.
+- Where: `crates/superdb-client/src/dbio.rs`; Go's `sio/dbio/writer.go`.
+  Checked by `formats_like_go` in `dbio.rs`.  Not yet fixed in Go.
+
+## queryio: JSON output of super values
+
+- What: the service's JSON and NDJSON query output defuses values
+  first, as the Rust `json` writer expects.
+- Where: `crates/superdb-client/src/queryio.rs` (`Writer`).
+
 ## db merge: both branches delete an object, and Go corrupts the branch (Go bug, fixed in Rust)
 
 - What: when a branch and the branch merged into it both delete the
