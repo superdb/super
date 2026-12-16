@@ -98,7 +98,8 @@ outputs:
     data: |
       let 0/subquery = materialized (
         null
-        | values {now:now()}
+        | values {out:{now:now()}}
+        | values out
       )
       null
       | values {}, {}
