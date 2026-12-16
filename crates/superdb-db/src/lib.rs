@@ -9,16 +9,26 @@
 //!   engine comes in P4-11.
 //! * [`database`]: Go's `runtime.Database`, the interface through which
 //!   the CLI reaches a database, local or remote.
-//! * Later units add the journal, the table and branch stores, commits,
-//!   data objects and `Root` (Go's `db/journal`, `db/tables`,
-//!   `db/branches`, `db/commits`, `db/data`, `db` and `dbid`).
+//! * [`journal`]: Go's `db/journal`, the append-only logs of metadata
+//!   entries, and the key-to-entry store kept in one.
+//! * [`tables`] and [`branches`]: Go's `db/tables` and `db/branches`, the
+//!   stores of table and branch configs.
+//! * [`magic`]: the lake's `superdb.bsup` (from Go's `db/root.go`).
+//! * [`dbid`]: Go's `dbid`, IDs and `table@branch` names in text.
+//! * Later units add commits, data objects and `Root` (Go's
+//!   `db/commits`, `db/data` and `db`).
 //!
 //! The crate is synchronous: no async runtime, so it fits the runtime's
 //! threads and stays usable as a plain library.  Async code lives only in
 //! the service (`superdb-service`) and inside the S3 engine.
 
+pub mod branches;
 pub mod database;
+pub mod dbid;
 pub mod error;
+pub mod journal;
+pub mod magic;
 pub mod storage;
+pub mod tables;
 
 pub use error::{Error, ErrorKind, Result};

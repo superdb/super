@@ -23,6 +23,22 @@ pub enum ErrorKind {
     /// The engine doesn't support the call (Go's
     /// `storage.ErrNotSupported`).
     NotSupported,
+    /// A journal store's key is already taken (Go's
+    /// `journal.ErrKeyExists`).
+    KeyExists,
+    /// A journal store has no such key (Go's `journal.ErrNoSuchKey`).
+    NoSuchKey,
+    /// A journal store's entry failed the caller's constraint (Go's
+    /// `journal.ErrConstraint`).
+    Constraint,
+    /// A table of that name exists (Go's `tables.ErrExists`).
+    TableExists,
+    /// No such table (Go's `tables.ErrNotFound`).
+    TableNotFound,
+    /// A branch of that name exists (Go's `branches.ErrExists`).
+    BranchExists,
+    /// No such branch (Go's `branches.ErrNotFound`).
+    BranchNotFound,
     /// Any other failure.
     Other,
 }

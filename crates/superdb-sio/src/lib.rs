@@ -29,6 +29,9 @@ pub mod sonic;
 pub mod supio;
 pub mod uri;
 mod util;
+
+/// Go's `strconv.Quote` (`%q`), for errors worded as Go's.
+pub use util::go_quote;
 pub mod zeekio;
 
 use superdb::Value;
