@@ -829,15 +829,30 @@ const EXPECTED: &[Pin] = &[
 
 /// Pins for the parallelized DAG that differ from those in
 /// [`EXPECTED_OPTIMIZED`]: the same Go bugs, seen in a parallel path.
-const EXPECTED_PARALLELIZED: &[Pin] = &[Pin {
-    query: "from 'x.json' | sort a | tail 2000000",
-    why: "optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)",
-    rust: Rust::Dags(&[
-        (".body[1].paths[0][0].exprs[0].order", "\"desc\"", "\"asc\""),
-        (".body[1].paths[1][0].exprs[0].order", "\"desc\"", "\"asc\""),
-        (".body[2].exprs[0].order", "\"desc\"", "\"asc\""),
-    ]),
-}];
+const EXPECTED_PARALLELIZED: &[Pin] = &[
+    Pin {
+        query: "from 'x.json' | sort a | tail 2000000",
+        why: "optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)",
+        rust: Rust::Dags(&[
+            (".body[1].paths[0][0].exprs[0].order", "\"desc\"", "\"asc\""),
+            (".body[1].paths[1][0].exprs[0].order", "\"desc\"", "\"asc\""),
+            (".body[2].exprs[0].order", "\"desc\"", "\"asc\""),
+        ]),
+    },
+    Pin {
+        query: "from 'x.json' | skip 3 | count()",
+        why: "optimizer: skip runs in each parallel path (Go bug)",
+        // Go's scatter of skip and a partial count, combine and count
+        // are Rust's skip and count.
+        rust: Rust::Dags(&[
+            (".body[1].kind", "ScatterOp", "SkipOp"),
+            (".body[2].kind", "CombineOp", "AggregateOp"),
+            (".body[3].kind", "AggregateOp", "ValuesOp"),
+            (".body[4].kind", "ValuesOp", "OutputOp"),
+            (".body.len", "6", "5"),
+        ]),
+    },
+];
 
 /// Pins for the optimized DAG that differ from those in [`EXPECTED`]: the
 /// same Go bugs, seen after the optimizer has moved things around.

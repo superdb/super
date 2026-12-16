@@ -9,7 +9,7 @@ use superdb_compiler::compiler as comp;
 use superdb_compiler::parser::AST;
 use superdb_runtime::exec::{Environment, Query};
 use superdb_runtime::vio::Puller;
-use superdb_sio::anyio::{self, ReaderOpts, WriterOpts};
+use superdb_sio::anyio::{self, ReaderOpts};
 use superdb_vector::{Any, unlabel};
 
 use crate::emitter::Output;
@@ -86,7 +86,7 @@ pub fn run(
     let mut err = match Query::new(&rctx, Arc::new(env), main) {
         Err(e) => Some(e.to_string()),
         Ok(mut q) => {
-            let res = copy_mux(&rctx.sctx, &mut q, out);
+            let res = copy_mux(&mut q, out);
             if crate::signals::signaled() {
                 // A signal canceled the query.  Stopping it would wait for
                 // its threads, one of which may be blocked reading an
@@ -114,7 +114,7 @@ pub fn run(
 
 /// Go's `vio.CopyMux` with outputs "main" (to `out`) and "debug" (to
 /// standard error).
-fn copy_mux(sctx: &superdb::Context, q: &mut Query, out: &mut dyn Output) -> Result<(), String> {
+fn copy_mux(q: &mut Query, out: &mut dyn Output) -> Result<(), String> {
     let mut debug: Option<anyio::BoxWriter<'static>> = None;
     let res = loop {
         let vec = match q.pull(false) {
@@ -133,21 +133,18 @@ fn copy_mux(sctx: &superdb::Context, q: &mut Query, out: &mut dyn Output) -> Res
         match label {
             "main" => out.write_batch(&vals)?,
             "debug" => {
-                if debug.is_none() {
-                    let opts = WriterOpts {
-                        format: "sup".into(),
-                        sup: superdb_sio::supio::WriterOpts {
+                // Go writes debug values with a plain supio writer, which
+                // doesn't defuse them as the main output's writer does.
+                // (Rust's SUP formatter defuses unless it's superfused.)
+                let w = debug.get_or_insert_with(|| {
+                    Box::new(superdb_sio::supio::Writer::new(
+                        std::io::stderr(),
+                        superdb_sio::supio::WriterOpts {
                             pretty: 0,
-                            superfused: false,
+                            superfused: true,
                         },
-                        ..WriterOpts::default()
-                    };
-                    debug = Some(
-                        anyio::new_writer(sctx, std::io::stderr(), &opts)
-                            .map_err(|e| e.to_string())?,
-                    );
-                }
-                let w = debug.as_mut().expect("debug writer");
+                    ))
+                });
                 for v in &vals {
                     w.write(v).map_err(|e| e.to_string())?;
                 }

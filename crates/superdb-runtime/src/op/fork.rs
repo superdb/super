@@ -207,6 +207,93 @@ mod tests {
         });
     }
 
+    /// Every branch sends done before the router's thread starts: the
+    /// source gets done once, without being pulled for values, and the
+    /// next stream goes to every branch.
+    #[test]
+    fn every_branch_done_before_start() {
+        within(10, || {
+            let rctx = rctx();
+            let (src, log) = Streams::new(vec![vec![ints(&[1])], vec![ints(&[2])]]);
+            let fork = Fork::new(&rctx, Box::new(src));
+            let mut a = fork.add_branch();
+            let mut b = fork.add_branch();
+            assert!(a.pull(true).unwrap().is_none());
+            assert_eq!(log.dones.load(Ordering::SeqCst), 0);
+            assert!(b.pull(true).unwrap().is_none());
+            assert_eq!(log.dones.load(Ordering::SeqCst), 1);
+            assert_eq!(log.pulls.load(Ordering::SeqCst), 0);
+            let other = std::thread::spawn(move || drain(&mut b));
+            assert_eq!(drain(&mut a).unwrap(), [2]);
+            assert_eq!(other.join().unwrap().unwrap(), [2]);
+            assert_eq!(log.dones.load(Ordering::SeqCst), 1);
+        });
+    }
+
+    /// One branch sends done before the router's thread starts, and
+    /// another starts it: the first gets nothing of the current stream,
+    /// and both get the next one.  The source never gets done.
+    #[test]
+    fn one_branch_done_before_start() {
+        within(10, || {
+            let rctx = rctx();
+            let (src, log) = Streams::new(vec![vec![ints(&[1]), ints(&[2])], vec![ints(&[3])]]);
+            let fork = Fork::new(&rctx, Box::new(src));
+            let mut a = fork.add_branch();
+            let mut b = fork.add_branch();
+            assert!(a.pull(true).unwrap().is_none());
+            let other = std::thread::spawn(move || (drain(&mut b), drain(&mut b)));
+            assert_eq!(drain(&mut a).unwrap(), [3]);
+            let (b1, b2) = other.join().unwrap();
+            assert_eq!(b1.unwrap(), [1, 2]);
+            assert_eq!(b2.unwrap(), [3]);
+            assert_eq!(log.dones.load(Ordering::SeqCst), 0);
+        });
+    }
+
+    /// An error from the source when it's passed done before the router's
+    /// thread starts goes to every branch, and the router ends: no branch
+    /// reads the source's values after it.
+    #[test]
+    fn parent_error_on_done_before_start() {
+        within(10, || {
+            let rctx = rctx();
+            let src = Failing {
+                vec: ints(&[1]),
+                n: 1,
+                on_done: true,
+            };
+            let fork = Fork::new(&rctx, Box::new(src));
+            let mut routes = [fork.add_branch(), fork.add_branch()];
+            assert!(routes[0].pull(true).unwrap().is_none());
+            assert_eq!(
+                routes[1].pull(true).unwrap_err().message(),
+                "failed on done"
+            );
+            for i in [0, 1, 0] {
+                let err = routes[i].pull(false).unwrap_err();
+                assert_eq!(err.message(), "failed on done");
+            }
+        });
+    }
+
+    /// A panic in the source when it's passed done before the router's
+    /// thread starts becomes an error on every branch.
+    #[test]
+    fn parent_panic_on_done_before_start() {
+        within(10, || {
+            let rctx = rctx();
+            let fork = Fork::new(&rctx, Box::new(Panicker));
+            let mut a = fork.add_branch();
+            let mut b = fork.add_branch();
+            assert!(a.pull(true).unwrap().is_none());
+            assert_eq!(b.pull(true).unwrap_err().message(), "panic: boom");
+            for r in [&mut a, &mut b] {
+                assert_eq!(r.pull(false).unwrap_err().message(), "panic: boom");
+            }
+        });
+    }
+
     /// When the router's thread fails to start, every branch gets that
     /// error, not just the first one pulled.
     #[test]

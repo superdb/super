@@ -13,7 +13,10 @@
 //! Go's, a route that has just returned end of stream ignores `done`, so
 //! a consumer that passes it on between streams doesn't hang (see
 //! port/DIVERGENCES.md, "runtime: done after EOS or head 0 in a branch
-//! hangs a fork or switch").
+//! hangs a fork or switch").  And a route pulled with `done` before the
+//! router's thread has started is blocked without starting it, so when
+//! every route wants nothing (e.g., `fork (head 0) (head 0)`), the parent
+//! gets `done` without first being pulled for values.
 //!
 //! The router doesn't buffer, so a consumer that waits for one route
 //! before it reads another can hang (Go's fork into merge).  The
@@ -168,7 +171,8 @@ struct Core<F> {
 }
 
 /// A router's state: not started (with what its thread will run),
-/// started, or failed to start.
+/// started, or failed (to start, or its parent failed when passed done
+/// before it started).
 enum State<F> {
     Ready(Core<F>),
     Started,
@@ -180,6 +184,14 @@ trait Start: Send + Sync {
     /// Starts the thread if it hasn't started, and returns the error from
     /// starting it, on this call and every later one.
     fn start(&self) -> Result<()>;
+
+    /// Takes done from route `i` if the thread hasn't started, and returns
+    /// what the route returns, or `None` if the thread has started (or
+    /// failed to).  Once every route has sent done this way, the parent
+    /// gets done here, so a router whose routes want nothing never pulls
+    /// its parent for values.  If that fails, the router fails: every
+    /// route gets the error from then on.
+    fn done_before_start(&self, i: usize) -> Option<Result<Option<Any>>>;
 }
 
 impl<F: Forwarder> Start for Mutex<State<F>> {
@@ -215,6 +227,40 @@ impl<F: Forwarder> Start for Mutex<State<F>> {
             State::Failed(err) => {
                 *state = State::Failed(err.clone());
                 Err(err)
+            }
+        }
+    }
+
+    fn done_before_start(&self, i: usize) -> Option<Result<Option<Any>>> {
+        let mut state = self.lock().unwrap();
+        let State::Ready(core) = &mut *state else {
+            return None;
+        };
+        let routes = &mut core.routes;
+        if !routes.ends[i].blocked {
+            routes.ends[i].blocked = true;
+            routes.nblocked += 1;
+        }
+        if routes.nblocked < routes.len() {
+            return Some(Ok(None));
+        }
+        // As in run_loop: every route has sent done, so send it upstream,
+        // catching a panic as run does.  The lock is held across the pull,
+        // as start holds it while spawning.  That's safe: the parent is
+        // upstream of every route, so it never waits on this lock, and any
+        // other route's consumer that waits on it would otherwise wait on
+        // the parent anyway, since every route is blocked until the
+        // parent's done is through.
+        routes.unblock();
+        let res = catch_unwind(AssertUnwindSafe(|| core.parent.pull(true)))
+            .unwrap_or_else(|panic| Err(Error::new(format!("panic: {}", panic_message(&panic)))));
+        match res {
+            Ok(_) => Some(Ok(None)),
+            Err(err) => {
+                // As in run_loop, every route gets the error and the router
+                // ends: each route's next start returns it.
+                *state = State::Failed(err.clone());
+                Some(Err(err))
             }
         }
     }
@@ -273,6 +319,7 @@ impl<F: Forwarder> Router<F> {
         let State::Ready(core) = &mut *state else {
             panic!("router started");
         };
+        let index = core.routes.ends.len();
         core.routes.ends.push(RouteEnd {
             tx,
             done_rx,
@@ -284,6 +331,7 @@ impl<F: Forwarder> Router<F> {
             start: self.core.clone(),
             rx,
             done_tx,
+            index,
             at_eos: false,
         }
     }
@@ -351,12 +399,17 @@ pub struct Route {
     start: Arc<dyn Start>,
     rx: Receiver<Msg>,
     done_tx: Sender<()>,
+    /// The route's number.
+    index: usize,
     /// The last message this route returned was EOS.
     at_eos: bool,
 }
 
 impl Puller for Route {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
+        if done && let Some(res) = self.start.done_before_start(self.index) {
+            return res;
+        }
         self.start.start()?;
         if done {
             if self.at_eos {
