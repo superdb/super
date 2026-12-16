@@ -142,3 +142,44 @@ func isAnyStar(re *syntax.Regexp, nl bool) bool {
 	op := re.Sub[0].Op
 	return op == syntax.OpAnyChar || !nl && op == syntax.OpAnyCharNotNL
 }
+
+// Required returns the longest literal that every string pattern matches
+// contains, or "" if there isn't one.  Testing for it is much cheaper than
+// running the regexp, and the regexp engine doesn't do it when the pattern
+// doesn't start with a literal (as a LIKE pattern such as '%foo%bar%'
+// doesn't).
+func Required(pattern string) string {
+	re, ok := parse(pattern)
+	if !ok {
+		return ""
+	}
+	var longest string
+	for _, lit := range required(re, nil) {
+		if len(lit) > len(longest) {
+			longest = lit
+		}
+	}
+	return longest
+}
+
+// required appends to lits the usable literals that every match of re
+// contains.
+func required(re *syntax.Regexp, lits []string) []string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		if lit, ok := exact(re); ok {
+			lits = append(lits, lit)
+		}
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			lits = required(sub, lits)
+		}
+	case syntax.OpCapture, syntax.OpPlus:
+		lits = required(re.Sub[0], lits)
+	case syntax.OpRepeat:
+		if re.Min > 0 {
+			lits = required(re.Sub[0], lits)
+		}
+	}
+	return lits
+}

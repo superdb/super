@@ -11,7 +11,7 @@ import (
 
 var matcherInputs = []string{
 	"", "a", "abc", "xabcx", "ABC", "xAbCx", "foo\nbar", "\xff", "é", "É",
-	"K", "k", "K", "xKx",
+	"K", "k", "K", "xKx", "xbyc", "ababc", "\xffx",
 }
 
 // checkMatcher checks that m, applied by matchStrings, matches the strings in
@@ -56,8 +56,10 @@ func TestRegexpMatcher(t *testing.T) {
 	// Patterns that take each path of NewRegexpMatcher: the regexp engine,
 	// a literal, a case-insensitive ASCII literal, a case-insensitive literal
 	// that needs full case folding, and one with odd fold variants (Kelvin
-	// sign for k).
-	for _, p := range []string{"^a.*c$", "abc", "(?i)abc", "(?i)é", "(?i)k", "(?s)foo.bar"} {
+	// sign for k).  Then the regexp engine after a required literal, and
+	// with a U+FFFD that matches invalid UTF-8 and so can't be required.
+	for _, p := range []string{"^a.*c$", "abc", "(?i)abc", "(?i)é", "(?i)k", "(?s)foo.bar",
+		"(?s)^.*?b.*?c.*?$", "(ab)+c", "[a-z]?\\x{FFFD}x"} {
 		re := regexp.MustCompile(p)
 		t.Run(p, func(t *testing.T) {
 			checkMatcher(t, NewRegexpMatcher(re), re.MatchString)

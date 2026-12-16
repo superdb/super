@@ -251,15 +251,23 @@ func (a *asciiContainsFoldMatcher) Match(vec *vector.String, index []uint32) *ve
 	return out
 }
 
+// regexpMatcher runs re on the strings that contain lit, a literal that every
+// match of re contains (see regexplit.Required), or on all strings if lit is
+// nil.
 type regexpMatcher struct {
-	re *regexp.Regexp
+	re  *regexp.Regexp
+	lit []byte
 }
 
 func (r *regexpMatcher) Match(vec *vector.String, index []uint32) *vector.Bool {
 	out := vector.NewFalse(matchLen(vec, index))
 	table := vec.Table()
 	for k := range out.Len() {
-		if r.re.Match(table.Bytes(matchSlot(index, k))) {
+		s := table.Bytes(matchSlot(index, k))
+		if r.lit != nil && !bytes.Contains(s, r.lit) {
+			continue
+		}
+		if r.re.Match(s) {
 			out.Set(k)
 		}
 	}
@@ -272,7 +280,11 @@ func NewRegexpMatcher(re *regexp.Regexp) StringMatcher {
 	literal, fold, ok := regexplit.Literal(re.String())
 	switch {
 	case !ok:
-		return &regexpMatcher{re}
+		m := &regexpMatcher{re: re}
+		if lit := regexplit.Required(re.String()); lit != "" {
+			m.lit = []byte(lit)
+		}
+		return m
 	case !fold:
 		return NewContainsMatcher(literal)
 	}
