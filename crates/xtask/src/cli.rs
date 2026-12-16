@@ -119,6 +119,12 @@ pub fn main() -> ExitCode {
     let res = match cli.cmd {
         Cmd::Ztest(args) => ztest(args),
     };
+    // If a signal interrupted the run, the tests it killed failed, and
+    // this thread may get here before the handler's thread exits.  Exit
+    // as the handler would, not with the run's status.
+    if let Some(sig) = crate::cleanup::interrupted() {
+        std::process::exit(crate::cleanup::exit_status(sig));
+    }
     match res {
         Ok(code) => code,
         Err(e) => {

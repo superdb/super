@@ -9,6 +9,11 @@
 //! Spawning a test and creating a directory happen under this module's
 //! lock, after a check that shutdown hasn't begun, so nothing can start
 //! between the handler's cleanup and the runner's exit.
+//!
+//! The killed tests fail, and the runner's main thread may see that and
+//! finish before the handler's thread exits.  So the main thread asks
+//! [`interrupted`] before it returns, and exits with the signal's status
+//! too, rather than the status of a run that merely had failures.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -20,13 +25,14 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
 struct Live {
-    shutting_down: bool,
+    /// The signal that began shutdown, once it has begun.
+    signal: Option<i32>,
     pgids: BTreeSet<i32>,
     dirs: BTreeSet<PathBuf>,
 }
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
-    shutting_down: false,
+    signal: None,
     pgids: BTreeSet::new(),
     dirs: BTreeSet::new(),
 });
@@ -42,7 +48,7 @@ const SHUTTING_DOWN: &str = "interrupted";
 /// records that group until [`forget_group`].
 pub fn spawn_group(cmd: &mut Command) -> Result<Child, String> {
     let mut live = live();
-    if live.shutting_down {
+    if live.signal.is_some() {
         return Err(SHUTTING_DOWN.into());
     }
     let child = cmd
@@ -66,7 +72,7 @@ pub struct TempDir {
 impl TempDir {
     pub fn new(prefix: &str) -> io::Result<TempDir> {
         let mut live = live();
-        if live.shutting_down {
+        if live.signal.is_some() {
             return Err(io::Error::other(SHUTTING_DOWN));
         }
         let dir = tempfile::Builder::new().prefix(prefix).tempdir()?;
@@ -88,11 +94,14 @@ impl Drop for TempDir {
     }
 }
 
-/// Kills every live test process group and removes every live temporary
-/// directory, and keeps new ones from starting.
-pub fn shut_down() {
+/// Records that `signal` began shutdown, kills every live test process
+/// group, removes every live temporary directory, and keeps new ones from
+/// starting.  The signal is recorded before any test is killed, so a
+/// runner that sees a test die from this can tell why (see
+/// [`interrupted`]).
+pub fn shut_down(signal: i32) {
     let mut live = live();
-    live.shutting_down = true;
+    live.signal = Some(signal);
     for &pgid in &live.pgids {
         let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
     }
@@ -111,10 +120,21 @@ pub fn install_handler() -> io::Result<()> {
     let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM])?;
     std::thread::spawn(move || {
         if let Some(sig) = signals.forever().next() {
-            shut_down();
+            shut_down(sig);
             eprintln!("\nxtask: interrupted; killed running tests");
-            std::process::exit(128 + sig);
+            std::process::exit(exit_status(sig));
         }
     });
     Ok(())
+}
+
+/// The signal that interrupted the runner, if one has.
+pub fn interrupted() -> Option<i32> {
+    live().signal
+}
+
+/// The exit status for a run interrupted by `signal`: 128 plus the signal
+/// number, as a shell reports a process killed by that signal.
+pub fn exit_status(signal: i32) -> i32 {
+    128 + signal
 }
