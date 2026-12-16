@@ -1415,7 +1415,12 @@ func (t *translator) switchOp(op *ast.SwitchOp, seq sem.Seq, inType super.Type) 
 	for _, c := range op.Cases {
 		var e sem.Expr
 		if c.Expr != nil {
-			e, _ = t.expr(c.Expr, inType)
+			var typ super.Type
+			e, typ = t.expr(c.Expr, inType)
+			if op.Expr == nil {
+				// Each case is a condition.
+				t.checker.boolean(c.Expr, typ)
+			}
 		} else if op.Expr == nil {
 			e = sem.NewLiteral(op, super.True, t.defs)
 		}
