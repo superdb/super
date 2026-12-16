@@ -205,6 +205,28 @@ func EvalAtCompileTime(sctx *super.Context, main *dag.MainExpr) (val super.Value
 	return EvalAtCompileTimeWithEnv(context.Background(), sctx, nil, main)
 }
 
+// EvalOn evaluates e on this, as at run time, so the optimizer can learn what
+// e does for particular values.  types holds the named types e may refer to
+// (see dag.Main), and e must not call a user-defined function or read data.
+// An error is returned if e can't be compiled or panics.
+func EvalOn(sctx *super.Context, types []byte, e dag.Expr, this vector.Any) (vec vector.Any, err error) {
+	b := NewBuilder(runtime.NewContext(context.Background(), sctx), nil)
+	b.outputs = nil
+	if err := b.init(types, nil, nil); err != nil {
+		return nil, err
+	}
+	evaluator, err := b.compileVamExpr(e)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			vec, err = nil, fmt.Errorf("evaluating %T: %v", e, r)
+		}
+	}()
+	return evaluator.Eval(this), nil
+}
+
 // EvalAtCompileTimeWithEnv is like EvalAtCompileTime but env provides access
 // to data so the expression may contain subqueries that read data, as with
 // the query of a type declaration.
