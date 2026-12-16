@@ -1,0 +1,13 @@
+# An unsigned integer too large for the signed type of the other operand
+# yields an error for that value rather than panicking.  Comparisons and
+# in against such values are checked too.
+
+spq: values [u+1, u%10, u%10==0, u>5, u in [5,7], u>i]
+
+input: |
+  {u:5::uint64,i:5}
+  {u:9223372036854775808::uint64,i:-1}
+
+output: |
+  [6,5,false,false,true,false]
+  [error({message:"+: error value encountered",on:error({message:"cannot cast to int64",on:9223372036854775808::uint64})}),error({message:"%: error value encountered",on:error({message:"cannot cast to int64",on:9223372036854775808::uint64})}),error({message:"==: error value encountered",on:error({message:"%: error value encountered",on:error({message:"cannot cast to int64",on:9223372036854775808::uint64})})}),true,false,true]

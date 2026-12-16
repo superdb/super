@@ -94,6 +94,9 @@ values 1::int8, 1::int16 | aggregate sum(this)
 the input values to `sum()` are coerced to `int64` and the result is
 `2::int64`.
 
+When a `uint64` value too large for `int64` is combined with a signed value,
+the result for that value is an error rather than the query stopping.
+
 >[!NOTE]
 > Further details of coercion rules are forthcoming in a future
 > version of this documentation.
