@@ -819,6 +819,25 @@ func isRecordType(typ super.Type) bool {
 	return ok
 }
 
+func isUnionType(typ super.Type) bool {
+	_, ok := coerce.Under(typ).(*super.TypeUnion)
+	return ok
+}
+
+// unionMembers returns types with each union in it, such as a named union,
+// replaced by that union's members.
+func unionMembers(types []super.Type) []super.Type {
+	var out []super.Type
+	for _, t := range types {
+		if u, ok := coerce.Under(t).(*super.TypeUnion); ok {
+			out = append(out, unionMembers(u.Types)...)
+		} else {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // hasField reports whether typ is a record type with a field named field or
 // is a type other than a record type, i.e., whether a field access on a value
 // of type typ is something other than a record without the field.
@@ -1530,12 +1549,17 @@ func (c *checker) deref(loc ast.Node, inType super.Type, field string, noneish b
 		}
 		return fieldType
 	case *super.TypeUnion:
+		union := typ
+		if slices.ContainsFunc(typ.Types, isUnionType) {
+			// Check a union in this one, such as a named union, by its members.
+			typ = c.t.sctx.MustLookupTypeUnion(super.UniqueTypes(unionMembers(typ.Types)))
+		}
 		if hasNone(typ) {
 			// The value may be a bare none (e.g., it's from ok()), which
 			// has no type to carry, so e?.f is a bare none when e is and
 			// e.f doesn't handle none.
 			if !noneish {
-				c.error(loc, fmt.Errorf("%s: %w", c.formatType(typ), errNone))
+				c.error(loc, fmt.Errorf("%s: %w", c.formatType(union), errNone))
 				return c.unknown
 			}
 			rest, ok := c.withoutTypes(typ, isNoneType)
