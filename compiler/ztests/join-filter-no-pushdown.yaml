@@ -1,0 +1,61 @@
+# A conjunct of a filter after a join that refers to only one of the join's
+# inputs stays after the join if evaluating it on the input could change its
+# result or effect, as for a match, whose cases refer to their input as this
+# or, for a named match, by its name (here, the same as alias a), a subquery,
+# whose this is another value, a lambda or user-defined function, which
+# might not be deterministic, now and uuid, which aren't, and get, put,
+# deref, and resolve, which read or change a table (see
+# function.IsVolatile).
+script: |
+  for where in "match a:=a.x when int64 a > 1 else false end" "match a.n when {a:int64} then a > 1 else false end" "(unnest a.arr | where a > 1 | head 1 | values true) ?? false"; do
+    echo "// $where"
+    super -s -c "from 'l.sup' | join (from 'r.sup') as {a,b} on a.id=b.id | where $where | sort a.id | values a.id"
+    super compile -C -O -c "from 'l.sup' | join (from 'r.sup') as {a,b} on a.id=b.id | where $where" | grep '^| where'
+  done
+  echo ===
+  for where in "f(a.x) > 1" "(lambda y: y > 1)(a.x)" "a.t < now()" "a.x < len(uuid()::string)"; do
+    super compile -C -O -c "fn f(x): (x) from 'l.sup' | join (from 'r.sup') as {a,b} on a.id=b.id | where $where" | grep '^| where'
+  done
+  echo ===
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k t
+  super db -s -c "values {id:1},{id:2} | join (values {id:2}) as {a,b} on a.id=b.id | where not is_error(put(t, {k:a.id})) | values a.id"
+  super db -s -c "from t"
+  super db compile -C -O -c "values {id:1,r:put(t, {k:1})} | join (values {id:1}) as {a,b} on a.id=b.id | where get(t, a.id) IS NOT NULL and deref(a.r) IS NOT NULL and resolve(a.r) IS NOT NULL" | grep '^| where' | sed -E 's/"[0-9a-f-]{36}"/<id>/g'
+
+inputs:
+  - name: l.sup
+    data: |
+      {id:1,x:1,n:{a:5},arr:[{a:5},{a:0}],t:2020-01-01T00:00:00Z}
+      {id:2,x:2,n:{a:0},arr:[{a:0}],t:2020-01-02T00:00:00Z}
+      {id:3,x:3,n:{a:7},arr:[],t:2200-01-01T00:00:00Z}
+  - name: r.sup
+    data: |
+      {id:1}
+      {id:2}
+      {id:3}
+
+outputs:
+  - name: stdout
+    data: |
+      // match a:=a.x when int64 a > 1 else false end
+      2
+      3
+      | where match a.x when <int64> input {a:a.x.(int64)} then a>1 else input {a:a.x} false end
+      // match a.n when {a:int64} then a > 1 else false end
+      1
+      3
+      | where match a.n when <{a:int64}> then a>1 else false end
+      // (unnest a.arr | where a > 1 | head 1 | values true) ?? false
+      1
+      | where (
+      ===
+      | where 0(a.x)>1
+      | where 0(a.x)
+      | where a.t<now()
+      | where a.x<len(cast(uuid(), <string>))
+      ===
+      2
+      {k:2}
+      | where resolve(a.r) IS NOT NULL and deref(a.r) IS NOT NULL and get(<id>, "main", <id>, a.id) IS NOT NULL
