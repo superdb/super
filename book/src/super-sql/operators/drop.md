@@ -20,10 +20,12 @@ fields, e.g., `drop b` on `map{"a":1,"b":2}` is `map{"a":1}`, though a map
 whose keys are all dropped remains an empty map.  Other non-record values
 are copied unmodified.
 
-When a [union](../types/union.md) has a type that can have the field, each of
-the union's values is replaced by the value under the union, whether or not it
-has the field, and the field is dropped from that value.  A value that's
-`missing` or `none` under the union is dropped.
+When any type in a [union](../types/union.md) can have the field, each of the
+union's values is replaced by its
+[underlying value](../types/union.md#union-value-semantics), even one that
+doesn't have the field, and the field is dropped from that.  If the underlying
+value is `missing` or `none`, there's no value left, so the field that held the
+union is dropped too.
 
 ## Examples
 
@@ -55,7 +57,7 @@ drop a,b
 
 ---
 
-_Drop a field from the values under a union_
+_Drop a field from the values of a union_
 ```mdtest-spq
 # spq
 drop shape.color
