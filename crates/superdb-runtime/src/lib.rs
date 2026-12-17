@@ -44,6 +44,7 @@ pub mod error;
 pub mod exec;
 pub mod expr;
 pub mod op;
+pub mod projection;
 pub mod rungen;
 pub mod vhash;
 pub mod vio;

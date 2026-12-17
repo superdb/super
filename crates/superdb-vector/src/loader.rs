@@ -13,8 +13,7 @@
 //! frame's shadows could serve several queries (Go's vcache shares them).
 //!
 //! Go panics on malformed data found while loading; here [`FrameLoader::load`]
-//! returns an error.  Rust has no vector of a ref type (see the crate's
-//! gaps), so loading one is an error too.
+//! returns an error.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -193,7 +192,7 @@ pub enum Shadow {
         name: String,
         values: Box<Shadow>,
     },
-    /// A vector of a ref type (which this crate has no vector for).
+    /// A vector of a ref type (a [`Named`] vector of the ref type).
     Ref {
         node: Node,
         table: [u8; 16],
@@ -1186,10 +1185,18 @@ impl FrameLoader {
                     Err(_) => vec,
                 }
             }
-            Shadow::Ref { .. } => {
-                return Err(Error::Unsupported(
-                    "vectors of ref types (the BSUP loader)".into(),
-                ));
+            Shadow::Ref { table, values, .. } => {
+                let vec = self.project(values, projection)?;
+                if !projection.nodes().is_empty()
+                    && !projection.has_types()
+                    && !projection.has_asserts()
+                {
+                    // As for a named type, the projection may change the
+                    // key type.
+                    return Ok(vec);
+                }
+                let typ = self.sctx.lookup_type_ref(table, &vec.typ());
+                Named::new(typ, vec).into()
             }
             Shadow::Super {
                 all,

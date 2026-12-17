@@ -17,6 +17,7 @@ mod emitter;
 mod goerr;
 mod goflag;
 mod query;
+mod rlimit;
 mod root;
 mod signals;
 mod terminal;
@@ -46,6 +47,7 @@ fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
+    rlimit::raise_open_files();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let res = std::thread::Builder::new()
         .name("super".into())

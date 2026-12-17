@@ -1544,6 +1544,42 @@ fn union_best_fit() {
     report(failures);
 }
 
+/// Casts to ref types, alone and inside records, arrays and unions.
+#[test]
+fn ref_casts() {
+    let Some(sup) = go_super() else {
+        eprintln!("SUPER not set; skipping");
+        return;
+    };
+    let r = "ref(01a28436-7d1d-74f9-bc57-a9bad9142fbd,int64)";
+    let queries: Vec<String> = [
+        "values {v:a::R}",
+        "values {v:[a,a]::[R]}",
+        "values {v:{r:a}::{r:R}}",
+        "values {v:{r:a}::{r:R}, t:typeof({r:a}::{r:R})}",
+        "values {v:a::(R|null)}",
+        "values {v:a::(R|string)}",
+        "values {v:[a]::[R|null]}",
+        "values {v:[a]::[R|string]}",
+        "values {v:{r:a}::{r:R|null}}",
+        "values {v:cast(a, <R|string>)}",
+        "values {v:cast(a, <[R]>)}",
+        "values {v:null::R}",
+        "values {v:null::[R]}",
+        "values {v:a::R::int64}",
+        "values {v:typeof(a::R)}",
+        "values {v:typeof([a]::[R|null])}",
+    ]
+    .iter()
+    .map(|q| q.replace('R', r))
+    .collect();
+    let input: Vec<String> = ["1", "-7", "\"5\"", "\"x\"", "null", "1.5", "[1]"]
+        .iter()
+        .map(|a| format!("{{a:{a}}}"))
+        .collect();
+    report(check(&sup, &queries, &input));
+}
+
 /// The Go bugs this port fixes that the tests above leave out or can't
 /// tell from the platform's conversions: each query, its input and
 /// [`expected_difference`] lines each Rust cast error up with one of Go's

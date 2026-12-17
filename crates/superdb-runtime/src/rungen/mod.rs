@@ -7,10 +7,12 @@
 //! never runs with part of its DAG ignored.
 
 mod aggregate;
+mod db;
 mod recordops;
 mod search;
 mod udf;
 
+pub use db::{Database, DbBuilder, no_database};
 pub use udf::QueryState;
 
 use std::collections::HashMap;
@@ -64,6 +66,9 @@ pub struct Builder {
     state: Option<udf::QueryState>,
     /// What the query's deleters match (Go's `deletes`).
     deletes: Arc<crate::exec::Deletes>,
+    /// The builder of the query's database operators, once one is needed,
+    /// which the builders of recursive calls share.
+    db: Arc<std::sync::OnceLock<Arc<dyn DbBuilder>>>,
 }
 
 impl Builder {
@@ -79,7 +84,27 @@ impl Builder {
             udf_depths: HashMap::new(),
             state: None,
             deletes: Arc::default(),
+            db: Arc::default(),
         }
+    }
+
+    /// The query's context.
+    pub fn rctx(&self) -> &Arc<Context> {
+        &self.rctx
+    }
+
+    /// The builder of the query's database operators (see [`Database`]).
+    fn db(&mut self) -> Result<Arc<dyn DbBuilder>> {
+        if let Some(db) = self.db.get() {
+            return Ok(db.clone());
+        }
+        let Some(database) = &self.env.db else {
+            return Err(no_database());
+        };
+        Ok(self
+            .db
+            .get_or_init(|| database.new_builder(&self.rctx))
+            .clone())
     }
 
     /// The data objects the query's deleters match (Go's `Deletes`).
@@ -191,11 +216,42 @@ impl Builder {
                 );
                 Ok(vec![Box::new(join)])
             }
+            Op::ScatterOp(o) => {
+                let parent = self.combine(parents);
+                self.compile_scatter(o, parent)
+            }
             o => {
                 let parent = self.combine(parents);
                 Ok(self.compile_leaf(o, parent)?.into_iter().collect())
             }
         }
+    }
+
+    /// Go's `compileVamScatter`: each path pulls from the one parent, so
+    /// the paths share its vectors between them (e.g., the partitions of a
+    /// table that its scanners scan in parallel).  Go gives the paths of a
+    /// file scan concurrent pullers of their own; here they share the scan.
+    fn compile_scatter(
+        &mut self,
+        scatter: &dag::ScatterOp,
+        parent: Option<BoxPuller>,
+    ) -> Result<Vec<BoxPuller>> {
+        let parent = parent.ok_or_else(|| {
+            Error::new("internal error: scatter operator requires a single parent")
+        })?;
+        let parents: Vec<BoxPuller> = if scatter.paths.len() > 1 {
+            crate::vio::SharedPuller::new(parent, scatter.paths.len())
+                .into_iter()
+                .map(|p| Box::new(p) as BoxPuller)
+                .collect()
+        } else {
+            vec![parent]
+        };
+        let mut exits = Vec::new();
+        for (seq, p) in scatter.paths.iter().zip(parents) {
+            exits.extend(self.compile_seq(seq, vec![p])?);
+        }
+        Ok(exits)
     }
 
     /// Go's `combineVam`.
@@ -324,6 +380,10 @@ impl Builder {
         parent: Option<BoxPuller>,
     ) -> Result<Option<BoxPuller>> {
         use dag::Op;
+        if db::is_db_op(o) {
+            let db = self.db()?;
+            return db.compile_op(self, o, parent).map(Some);
+        }
         let p: BoxPuller = match o {
             Op::AggregateOp(o) => self.compile_aggregate(o, need(parent)?)?,
             Op::CountOp(o) => {
@@ -431,7 +491,9 @@ impl Builder {
         Ok(Some(p))
     }
 
-    fn compile_expr_opt(&mut self, e: &Option<dag::Expr>) -> Result<BoxEval> {
+    /// Compiles `e`, which may be absent (Go's "null expression not
+    /// allowed").
+    pub fn compile_expr_opt(&mut self, e: &Option<dag::Expr>) -> Result<BoxEval> {
         match e {
             Some(e) => self.compile_expr(e),
             None => Err(Error::new("null expression not allowed")),
@@ -571,12 +633,21 @@ impl Builder {
         Ok(to_value(&vec, 0)?)
     }
 
-    /// Go's `lookupType`.
+    /// Go's `evalAtCompileTime`: the value of `e`, a constant expression
+    /// (null if it's absent).
+    pub fn eval_at_compile_time_expr(&mut self, e: Option<&dag::Expr>) -> Result<superdb::Value> {
+        let Some(e) = e else {
+            return Ok(superdb::Value::Null);
+        };
+        let mut e = self.compile_expr(e)?;
+        self.eval_at_compile_time(&mut e)
+    }
+
     /// Go's `compilePushdown`, for the BSUP reader: the projection, with
     /// the types of its assertions resolved in the query's type context,
     /// and the data filter.  The search filter only lets Go's reader skip
     /// frames, and the meta filter is for tables, so they're left out.
-    fn compile_pushdown(
+    pub fn compile_pushdown(
         &mut self,
         p: &superdb_dag::op::Pushdown,
     ) -> Result<crate::bsupio::Pushdown> {
@@ -616,6 +687,7 @@ impl Builder {
         })
     }
 
+    /// Go's `lookupType`.
     fn lookup_type(&mut self, id: i64) -> Result<superdb::Type> {
         if let Some(p) = u32::try_from(id).ok().and_then(superdb::Primitive::from_id) {
             return Ok(superdb::Type::Primitive(p));
@@ -635,11 +707,50 @@ impl Builder {
             })
     }
 
+    /// The first part of Go's `compileTableArgs` for the call `f`
+    /// (get or put): its table, ref and commit arguments, which must be
+    /// strings known at compile time.
+    pub fn table_arg_strings(&mut self, f: &str, call: &dag::CallExpr) -> Result<[String; 3]> {
+        if call.args.len() != 4 {
+            return Err(Error::new(format!(
+                "internal error: {f} requires table, ref, commit, and value arguments"
+            )));
+        }
+        let mut vals: [String; 3] = Default::default();
+        for (val, arg) in vals.iter_mut().zip(&call.args) {
+            match &self.eval_at_compile_time_expr(Some(arg))? {
+                superdb::Value::String(s) => *val = s.clone(),
+                _ => {
+                    return Err(Error::new(format!(
+                        "internal error: {f} table arguments must be strings"
+                    )));
+                }
+            }
+        }
+        Ok(vals)
+    }
+
     /// Go's `compileVamCall`.
     fn compile_call(&mut self, call: &dag::CallExpr) -> Result<BoxEval> {
         let is_udf = self.defs.is_func(&call.tag);
+        if !is_udf && call.tag == "deref" && self.env.db.is_none() {
+            let [arg] = call.args.as_slice() else {
+                return Err(Error::new("internal error: deref requires one argument"));
+            };
+            let arg = self.compile_expr(arg)?;
+            let resolve = Arc::new(crate::expr::deref::NoDatabase);
+            return Ok(Box::new(crate::expr::deref::Deref::new(
+                &self.rctx, resolve, arg,
+            )));
+        }
+        if !is_udf && matches!(call.tag.as_str(), "get" | "put") && self.env.db.is_none() {
+            // Go checks the table arguments before it finds no database.
+            self.table_arg_strings(&call.tag, call)?;
+            return Err(no_database());
+        }
         if !is_udf && matches!(call.tag.as_str(), "get" | "put" | "deref") {
-            return Err(unsupported_error(&format!("function {}", call.tag)));
+            let db = self.db()?;
+            return db.compile_call(self, call);
         }
         let func: Box<dyn function::Function> = if is_udf {
             Box::new(self.compile_udf(&call.tag)?)

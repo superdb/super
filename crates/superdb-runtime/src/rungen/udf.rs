@@ -140,6 +140,7 @@ impl Builder {
             udf_depths: self.udf_depths.clone(),
             state: None,
             deletes: self.deletes.clone(),
+            db: self.db.clone(),
         }
     }
 

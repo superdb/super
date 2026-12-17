@@ -9,7 +9,7 @@ use superdb_vector::{
     new_value_builder, pick, to_value, types::encode_value,
 };
 
-use super::{cast, has_ref, to};
+use super::{cast, to};
 use crate::context::Context;
 use crate::expr::apply_all;
 use crate::expr::literalcast::cast_to_named;
@@ -557,7 +557,6 @@ fn type_predicates() {
     assert!(super::has_error(&named));
     assert!(super::has_error(&t("[int64|error(string)]")));
     assert!(!super::has_error(&t("{a:[int64],b:map{string:int64}}")));
-    assert!(!has_ref(&named));
     assert!(super::admits_null(&t("int64|null")));
     assert!(super::admits_null(&t("null")));
     assert!(!super::admits_null(&t("int64|string")));

@@ -282,8 +282,8 @@ pub fn new_map_like(
     let key_type = key_type.clone();
     let mut key_vec: Any = keys.into();
     if key_type != Type::STRING {
-        // A named string type.  (Go also handles a ref type here, but this
-        // runtime has no vectors of ref types yet.)
+        // A named string type or a ref type (whose vectors are named
+        // vectors here).
         key_vec = Named::new(key_type.clone(), key_vec).into();
     }
     let typ = sctx.lookup_type_map(&key_type, &values.typ());

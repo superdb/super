@@ -285,6 +285,27 @@ impl Partition {
     }
 }
 
+impl Partition {
+    /// Unmarshals a `data.Partition` value as Go's unmarshaler does.
+    pub fn from_value(v: &Value) -> Result<Partition> {
+        let rec = Fields::of(v, "data.Partition")?;
+        let objects = match rec.get("objects") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(_, vals)) => Some(
+                vals.iter()
+                    .map(Object::from_value)
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Some(_) => return Err(rec.bad("objects")),
+        };
+        Ok(Partition {
+            min: rec.super_value("min")?,
+            max: rec.super_value("max")?,
+            objects,
+        })
+    }
+}
+
 impl Marshal for Partition {
     fn lookup_type(m: &Marshaler) -> superdb::Result<Type> {
         m.lookup_type_record(vec![

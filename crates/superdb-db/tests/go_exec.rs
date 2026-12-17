@@ -8,10 +8,6 @@
 //! IDs), and then Go reads both lakes and must see the same tables, values,
 //! data objects and commit messages.
 //!
-//! Queries that scan a table (`from t`, meta scans, delete-where's
-//! deleter) need the runtime's database operators (P4-4a); the tests that
-//! need them are ignored until then.
-//!
 //! The tests run `$SUPER` (the pinned Go `super`) with `HOME` and the
 //! lakes in a temporary directory.  Without `$SUPER` they check nothing.
 
@@ -501,7 +497,6 @@ fn scripts_without_database() {
 
 /// Go's scripts that scan tables (and Go's `from t` after Rust's INSERT).
 #[test]
-#[ignore = "needs the runtime's table scan (P4-4a)"]
 fn scripts_that_scan_tables() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
@@ -572,7 +567,6 @@ fn local_queries() {
 /// `Local`'s queries of tables (the CLI's `super db -c` and the
 /// service's queries).
 #[test]
-#[ignore = "needs the runtime's table and meta scans (P4-4a)"]
 fn local_table_queries() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
@@ -799,7 +793,6 @@ impl Compiler for LoadOnFirstDelete {
 /// between the delete's read of the branch and its commit, so the delete
 /// compiles its filter again from the same AST and commits on the retry.
 #[test]
-#[ignore = "needs the runtime's deleter (DeleterScan) and ScatterOp (P4-4a)"]
 fn delete_where_through_compiler() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
@@ -884,13 +877,9 @@ fn delete_query_copies_ast() {
         .new_delete_query(&ctx, &ast, &head)
         .err()
         .map(|e| e.to_string());
-    assert_eq!(first, second);
+    assert_eq!(first, None);
+    assert_eq!(second, None);
     assert_eq!(before, format!("{:?}", ast.parsed()));
-    if let Some(e) = &first {
-        // Until the runtime has its deleter, the DAG compiles but can't
-        // be built.
-        assert!(e.contains("not yet supported"), "{e}");
-    }
     // Not a single filter, as Go reports it.
     let ast = parse_text("x > 1 | head 1").unwrap();
     let e = comp.new_delete_query(&ctx, &ast, &head).err().unwrap();
