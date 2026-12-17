@@ -24,8 +24,9 @@ When any type in a [union](../types/union.md) can have the field, each of the
 union's values is replaced by its
 [underlying value](../types/union.md#union-value-semantics), even one that
 doesn't have the field, and the field is dropped from that.  If the underlying
-value is `missing` or `none`, there's no value left, so the field that held the
-union is dropped too.
+value is `missing` or `none`, there's nothing left to keep, so the field whose
+value is the union is removed entirely, e.g., `drop c.p` on
+`{id:1,c:none::({p:int64}|none)}` is `{id:1}`.
 
 ## Examples
 
