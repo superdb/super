@@ -2922,11 +2922,15 @@ differences.
 
 - What: `super` optimizes a query with parallelism 1, so its DAG has no
   scatter.  Go uses the number of CPUs (`runtime.GOMAXPROCS`).
-  `super compile -P n` still parallelizes as Go does.
+  `super compile -P n` still parallelizes as Go does.  The same goes
+  for queries against a database (the default parallelism of
+  `Compiler::new_query`) and for delete-where, whose deleter Go
+  replicates once per CPU and Rust once.
 - Why: the Rust runtime has no scatter operator yet.  Query results are
   the same, except for the order of values where Go's own order varies
   from run to run.
-- Where: `crates/super/src/query.rs` (`PARALLELISM`).
+- Where: `crates/super/src/query.rs` and `crates/superdb-db/src/exec/mod.rs`
+  (`PARALLELISM`).
 
 ## super: -color applies only to JSON output
 
@@ -3932,6 +3936,27 @@ differences.
   loop in `loadMessage` does.
 - Where: `crates/superdb-db/src/branch.rs` (`print_objects`); Go's
   `db/branch.go`.
+
+## db stats: the span of a time key whose max is null (Go bug, fixed in Rust)
+
+- What: a table's or branch's stats have the span of time its data
+  objects cover when they're keyed by time.  When an object's max key
+  is null (or isn't a time), Go reports a garbage span; Rust reports
+  no span, as it does for tables not keyed by time.  After
+
+      super db create -q -orderby ts t
+      echo '{ts:2024-01-01T00:00:00Z} {ts:null}' | super db load -q -use t -
+
+  Go's stats for t have span
+  `{ts:1970-01-01T00:00:00Z,dur:1704067200000000001}`; Rust's have
+  `span:null`.
+- Why: Go's `GetTableStats` and `GetBranchStats` check only that the
+  key span's `First()` is a time, then decode its `Last()` with
+  `DecodeTime` whatever its type: a null decodes as time 0, which is
+  then swapped in as the start.
+- Where: `crates/superdb-db/src/exec/stats.rs` (`table_stats`); Go's
+  `runtime/exec/stats.go`.  Pinned by `table_stats` in
+  `crates/superdb-db/tests/go_exec.rs`.
 
 ## db writes: objects of a failed or retried write stay in storage (Go bug, fixed in Rust)
 

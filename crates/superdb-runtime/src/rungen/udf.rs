@@ -139,6 +139,7 @@ impl Builder {
             defs: self.defs.clone(),
             udf_depths: self.udf_depths.clone(),
             state: None,
+            deletes: self.deletes.clone(),
         }
     }
 

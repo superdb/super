@@ -216,9 +216,10 @@ pub fn fused_type(sctx: &Context, objects: &[&Object]) -> Result<Option<Type>> {
 /// the last keys, and last keys with the same bodies as equal whatever
 /// their types.  That isn't a consistent order (Rust's sort may panic on
 /// one), so this compares keys only by value.
-pub fn sort_objects(objects: &mut [Object], order: Which) {
+pub fn sort_objects<T: std::borrow::Borrow<Object>>(objects: &mut [T], order: Which) {
     let cmp = ValueCompare::nulls_max(order);
     objects.sort_by(|a, b| {
+        let (a, b) = (a.borrow(), b.borrow());
         let (afrom, ato, bfrom, bto) = match order {
             Which::Asc => (&a.min, &a.max, &b.min, &b.max),
             Which::Desc => (&a.max, &a.min, &b.max, &b.min),
@@ -226,6 +227,16 @@ pub fn sort_objects(objects: &mut [Object], order: Which) {
         cmp.compare(afrom, bfrom)
             .then_with(|| cmp.compare(ato, bto))
     });
+}
+
+/// Orders objects as Go's `NewListerFromObjects` does: by ID (which is
+/// write order), then, if the table has a sort key in `order`, by key
+/// range (see [`sort_objects`]), keeping write order for equal ranges.
+pub fn lister_order<T: std::borrow::Borrow<Object>>(objects: &mut [T], order: Option<Which>) {
+    objects.sort_by_key(|a| a.borrow().id);
+    if let Some(order) = order {
+        sort_objects(objects, order);
+    }
 }
 
 /// A logical view of the values in a span of sort keys, stored in one or
