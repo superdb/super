@@ -181,6 +181,9 @@ impl HashJoin {
 
     fn next(&mut self) -> Result<Option<Any>> {
         loop {
+            // Probing a batch whose keys match many build rows is long
+            // work, so the join checks for cancellation before each one.
+            self.rctx.err()?;
             let run = self.run.as_mut().expect("join run");
             if let Some(vec) = run.out.pop_front() {
                 return Ok(Some(vec));
@@ -225,6 +228,7 @@ impl HashJoin {
         // Apply's.
         let mut pairs: Vec<(Option<Any>, Option<Any>)> = Vec::new();
         let run = self.run.as_mut().expect("join run");
+        let rctx = &self.rctx;
         apply(
             APPLY_RIP_UNIONS,
             &mut |vecs: &[Any]| {
@@ -255,6 +259,7 @@ impl HashJoin {
                 };
                 let (mut probe_idx, mut build_idx, mut unmatched) =
                     (Vec::new(), Vec::new(), Vec::new());
+                let mut next_check = CANCEL_CHECK;
                 for (i, &id) in ids.iter().enumerate() {
                     if id == MISS {
                         unmatched.push(i as u32);
@@ -269,6 +274,16 @@ impl HashJoin {
                     for &row in t.group(id) {
                         probe_idx.push(i as u32);
                         build_idx.push(row);
+                    }
+                    // A key matching many build rows makes this loop long
+                    // (a batch times the matches), so it checks for
+                    // cancellation now and then.
+                    if probe_idx.len() >= next_check {
+                        next_check = probe_idx.len() + CANCEL_CHECK;
+                        if let Err(e) = rctx.err() {
+                            err = Some(e);
+                            return none;
+                        }
                     }
                 }
                 if !probe_idx.is_empty() {
@@ -378,6 +393,9 @@ pub(crate) fn make_records(rctx: &Context, names: &[&str], vecs: Vec<Any>) -> Re
         None => Ok(out.expect("records")),
     }
 }
+
+/// About how many pairs a probe finds between checks for cancellation.
+const CANCEL_CHECK: usize = 1 << 16;
 
 impl Puller for HashJoin {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {

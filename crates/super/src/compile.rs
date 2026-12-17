@@ -16,7 +16,7 @@ use crate::query::Inputs;
 use crate::root::Root;
 
 /// Go's `compile.HiddenFlags`.
-const HIDDEN_FLAGS: &str = "inputcap,framecap,noheader,rows,split,splitsize,unbuffered";
+pub const HIDDEN_FLAGS: &str = "inputcap,framecap,noheader,rows,split,splitsize,unbuffered";
 
 /// The spec of `super compile`.
 pub fn spec() -> Spec {
@@ -53,7 +53,7 @@ impl Command for Compile {
     fn run(&self, args: &[String]) -> Result<(), Error> {
         let output = &self.shared.output;
         Root::of(&self.parent).cli.init(&[&|| output.init()])?;
-        self.shared.run(args)
+        self.shared.run(args, None, false)
     }
 }
 
@@ -81,8 +81,15 @@ impl Shared {
         self.as_query = fs.bool_var("C", false, "display DAG or AST as query text");
     }
 
-    /// Go's `Shared.Run` without a database (`super db compile` is P4).
-    fn run(&self, args: &[String]) -> Result<(), Error> {
+    /// Go's `Shared.Run`.  `super db compile` passes the attached lake,
+    /// `db`, a function that opens it (Go's `OpenDirect`), and
+    /// `describe`.
+    pub fn run(
+        &self,
+        args: &[String],
+        db: Option<&dyn Fn() -> Result<superdb_db::Root, String>>,
+        describe: bool,
+    ) -> Result<(), Error> {
         let mut inputs = self.query.inputs();
         if inputs.is_empty() && args.is_empty() {
             return Err("no query specified".into());
@@ -95,10 +102,14 @@ impl Shared {
             });
             files = rest.to_vec();
         }
+        let root = match db {
+            Some(open) => Some(std::sync::Arc::new(open()?)),
+            None => None,
+        };
         let mut ast = parser::parse_files(&inputs).map_err(|e| e.to_string())?;
         let parallel = self.parallel.get();
         let optimize = self.optimize.get() || parallel > 0;
-        let dag = self.dag.get() || optimize;
+        let dag = self.dag.get() || optimize || describe;
         if !dag {
             if self.as_query.get() {
                 crate::terminal::print_text(&superdb_compiler::sfmt::ast(ast.parsed()));
@@ -115,8 +126,15 @@ impl Shared {
             static_: self.input.static_.get(),
             ignore_open_errors: false,
         };
-        let env = qin.compiler_env(&qin.sources());
+        let mut env = qin.compiler_env(&qin.sources());
+        env.db = root.map(|r| comp::CatalogRef(r as std::sync::Arc<dyn comp::Catalog>));
         let mut main = comp::analyze(&ast, &env, false).map_err(|e| e.to_string())?;
+        if describe {
+            let info = superdb_compiler::describe::analyze_dag(&main, &env)?;
+            let val = superdb::marshal::marshal(&superdb::Context::new(), &info)
+                .map_err(|e| e.to_string())?;
+            return self.write_value(val);
+        }
         if optimize {
             comp::optimize(&mut main, &env, parallel.max(0) as usize)?;
         }

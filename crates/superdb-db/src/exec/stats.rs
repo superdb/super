@@ -19,19 +19,39 @@ pub struct NanoSpan {
     pub dur: i64,
 }
 
+/// Go's `nano.Duration`, an int64 of nanoseconds that the marshaler
+/// names (as "nano.Duration" with package names).
+struct NanoDuration(i64);
+
+impl Marshal for NanoDuration {
+    fn lookup_type(m: &Marshaler) -> superdb::Result<superdb::Type> {
+        m.lookup_type::<i64>()
+    }
+
+    fn encode_any(&self, m: &Marshaler) -> superdb::Result<Value> {
+        m.encode_value(&self.0)
+    }
+
+    fn go_type() -> Option<GoType> {
+        Some(GoType {
+            name: "Duration",
+            path: "github.com/superdb/super/pkg/nano",
+        })
+    }
+}
+
 impl Marshal for NanoSpan {
     fn lookup_type(m: &Marshaler) -> superdb::Result<superdb::Type> {
-        // Go's nano.Duration is an int64.
         m.lookup_type_record(vec![
             ("ts", m.lookup_type::<Timestamp>()?),
-            ("dur", m.lookup_type::<i64>()?),
+            ("dur", m.lookup_type::<NanoDuration>()?),
         ])
     }
 
     fn encode_any(&self, m: &Marshaler) -> superdb::Result<Value> {
         m.encode_record(vec![
             ("ts", m.encode_value(&Timestamp(self.ts))?),
-            ("dur", m.encode_value(&self.dur)?),
+            ("dur", m.encode_value(&NanoDuration(self.dur))?),
         ])
     }
 

@@ -119,6 +119,9 @@ impl NestedLoopJoin {
     /// body of Go's `join`).
     fn next(&mut self) -> Result<Option<Any>> {
         loop {
+            // The loops can run long without output (a condition that
+            // rarely holds), so they check for cancellation each turn.
+            self.rctx.err()?;
             let run = self.run.as_mut().expect("join run");
             if let Some(k) = run.drain {
                 let Some(hits) = &run.inner_hits else {

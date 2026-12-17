@@ -209,6 +209,7 @@ impl Puller for Top {
             return Ok(None);
         }
         loop {
+            self.rctx.err()?;
             let Some(vec) = self.parent.pull(done)? else {
                 self.merge();
                 self.pinned = 0;

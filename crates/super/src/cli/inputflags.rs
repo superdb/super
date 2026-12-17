@@ -17,9 +17,21 @@ pub struct Flags {
     json_input_cap_bytes: Rc<Cell<i64>>,
     json_maps: Rc<Cell<bool>>,
     format: Rc<RefCell<String>>,
+    /// The default of `-i` (Go sets `ReaderOpts.Format` before
+    /// `SetFlags`, as `super db load` does with "auto").
+    default_format: String,
 }
 
 impl Flags {
+    /// Flags whose `-i` defaults to `format` (Go sets
+    /// `ReaderOpts.Format` before `SetFlags`).
+    pub fn with_default_format(format: &str) -> Flags {
+        Flags {
+            default_format: format.into(),
+            ..Default::default()
+        }
+    }
+
     /// Defines the flags in `fs` (Go's `SetFlags`).
     pub fn set_flags(&mut self, fs: &mut FlagSet) {
         let opts = self.opts.clone();
@@ -38,7 +50,7 @@ impl Flags {
         self.dynamic = fs.bool_var("dynamic", false, "disable static type checking of inputs");
         self.format = fs.string_var(
             "i",
-            "",
+            &self.default_format,
             "format of input data [auto,arrows,bsup,csv,json,line,parquet,sup,tsv,zeek]",
         );
         self.input_cap = fs.int_var("inputcap", 0, "limit size of batched units of input");

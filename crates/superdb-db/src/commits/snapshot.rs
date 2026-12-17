@@ -19,7 +19,10 @@ fn write_conflict(id: Uuid, what: &str) -> Error {
 /// Go's `ErrNotFound` ("commit object not found", which Go also uses for
 /// data objects missing from a snapshot), wrapped with the ID.
 pub(crate) fn not_found(id: Uuid) -> Error {
-    Error::other(format!("{id}: commit object not found"))
+    Error::new(
+        crate::error::ErrorKind::CommitNotFound,
+        format!("{id}: commit object not found"),
+    )
 }
 
 /// A set of data objects that can be looked up and selected by span (Go's

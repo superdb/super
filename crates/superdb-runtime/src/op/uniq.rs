@@ -115,6 +115,7 @@ impl Puller for Uniq {
             return Ok(None);
         }
         loop {
+            self.rctx.err()?;
             let Some(vec) = self.parent.pull(false)? else {
                 let Some((typ, body)) = self.last.take() else {
                     return Ok(None);

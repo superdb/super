@@ -98,6 +98,19 @@ impl Environment {
             .map_err(|e| e.prefixed(path))
     }
 
+    /// [`Environment::open`] without the path in front of its errors, as
+    /// Go's `anyio.Open` reports them (`super db load` prints the path in
+    /// front of an open error itself, and none in front of a read error).
+    pub fn open_unprefixed(
+        &self,
+        rctx: &Arc<Context>,
+        path: &str,
+        format: &str,
+    ) -> Result<BoxPuller> {
+        let path = superdb_sio::uri::input_path(path);
+        self.open_reader(rctx, path, format, "", &Pushdown::default())
+    }
+
     fn open_reader(
         &self,
         rctx: &Arc<Context>,
@@ -142,8 +155,16 @@ impl Environment {
             opts.csv.delim = char::from(c);
         }
         let input = anyio::gunzip(input).map_err(sio_error)?;
+        // Go's anyio.NewReader sets the batch size of value readers
+        // (sbuf.PullerBatchValues) to -inputcap when it detects the
+        // format.
+        let batch = if opts.format == "auto" && opts.input_cap != 0 {
+            opts.input_cap
+        } else {
+            BATCH_VALUES
+        };
         match anyio::open(&rctx.sctx, input, &opts).map_err(sio_error)? {
-            anyio::Opened::Values(reader) => Ok(Box::new(ValuesReader::new(rctx, reader))),
+            anyio::Opened::Values(reader) => Ok(Box::new(ValuesReader::new(rctx, reader, batch))),
             anyio::Opened::Bsup(input) => Ok(Box::new(crate::bsupio::Reader::new(
                 rctx,
                 input,
@@ -246,15 +267,18 @@ struct ValuesReader {
     /// The error that ended the input, to return after the values before
     /// it.
     err: Option<Error>,
+    /// The number of values in a batch.
+    batch: usize,
 }
 
 impl ValuesReader {
-    fn new(rctx: &Arc<Context>, reader: anyio::BoxReader) -> ValuesReader {
+    fn new(rctx: &Arc<Context>, reader: anyio::BoxReader, batch: usize) -> ValuesReader {
         ValuesReader {
             rctx: rctx.clone(),
             sctx: rctx.sctx.clone(),
             reader: Some(reader),
             err: None,
+            batch,
         }
     }
 }
@@ -274,7 +298,7 @@ impl Puller for ValuesReader {
         };
         let mut b = DynamicValueBuilder::new();
         let mut n = 0;
-        while n < BATCH_VALUES {
+        while n < self.batch {
             match reader.read() {
                 Ok(Some(v)) => {
                     // write_value translates types from self.sctx.

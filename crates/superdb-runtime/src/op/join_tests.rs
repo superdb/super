@@ -484,3 +484,23 @@ fn join_thread_fails_to_start() {
         );
     }
 }
+
+/// Canceling the context stops a join that has more to emit: its next
+/// pull fails rather than go on (a key that matches every build row, or
+/// a condition that always holds, makes for long work between pulls of
+/// its parents, which are what would otherwise notice).
+#[test]
+fn cancel_stops_a_join_mid_run() {
+    // Every left row matches every right row: k is equal and a < b.
+    let left: String = (0..500).map(|_| "{k:1,a:0}\n").collect();
+    let right: String = (0..500).map(|_| "{k:1,b:1}\n").collect();
+    for kind in [Kind::Hash, Kind::Loop] {
+        let rctx = rctx();
+        let side = |text: &str| -> BoxPuller { Box::new(VecPuller::new(batches(&rctx, text, 50))) };
+        let mut j = join(&rctx, kind, Style::Inner, side(&left), side(&right));
+        assert!(j.pull(false).unwrap().is_some(), "{kind:?}");
+        rctx.cancel();
+        let err = j.pull(false).unwrap_err();
+        assert_eq!(err.to_string(), "context canceled", "{kind:?}");
+    }
+}

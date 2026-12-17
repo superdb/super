@@ -141,7 +141,10 @@ impl Writeable for Patch {
         // An object the patch deleted already is gone.  (Go deletes it
         // again, and the commit then fails.)
         if !self.base.exists(id) || self.deleted_objects.contains(&id) {
-            return Err(Error::other("commit object not found"));
+            return Err(Error::new(
+                crate::error::ErrorKind::CommitNotFound,
+                "commit object not found",
+            ));
         }
         // Keep the deletions from the base for the commit object's
         // delete actions.

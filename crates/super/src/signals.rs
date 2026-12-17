@@ -20,13 +20,16 @@ use std::sync::{Arc, Mutex};
 static PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
 /// A signal has arrived.
 static SIGNALED: AtomicBool = AtomicBool::new(false);
+/// The first signal that arrived, or 0.
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
 /// The running query's context, if any.
 static QUERY: Mutex<Option<Arc<superdb_runtime::Context>>> = Mutex::new(None);
 
-extern "C" fn handler(_: libc::c_int) {
+extern "C" fn handler(sig: libc::c_int) {
     let fd = PIPE_WRITE.load(Ordering::Relaxed);
     if fd >= 0 {
-        let b = 0u8;
+        // The signal's number (SIGINT and SIGTERM fit in a byte).
+        let b = sig as u8;
         // SAFETY: write(2) is async-signal-safe and the buffer is valid.
         // A full pipe (many signals) drops the byte, which is fine.
         unsafe {
@@ -86,6 +89,7 @@ fn watch_pipe(fd: libc::c_int) {
             return;
         }
     }
+    SIGNAL.store(i32::from(b), Ordering::SeqCst);
     SIGNALED.store(true, Ordering::SeqCst);
     if let Some(rctx) = QUERY.lock().unwrap().as_ref() {
         rctx.cancel();
@@ -106,4 +110,15 @@ pub fn watch(rctx: &Arc<superdb_runtime::Context>) {
 /// Reports whether a signal has canceled (or will cancel) the query.
 pub fn signaled() -> bool {
     SIGNALED.load(Ordering::SeqCst)
+}
+
+/// Go's text for the first signal that arrived, as in the cause of its
+/// signal context ("terminated", "interrupt"), or `None` if none has.
+pub fn signal_name() -> Option<&'static str> {
+    match SIGNAL.load(Ordering::SeqCst) {
+        0 => None,
+        libc::SIGINT => Some("interrupt"),
+        libc::SIGTERM => Some("terminated"),
+        _ => Some("signal"),
+    }
 }
