@@ -1277,18 +1277,22 @@ func (c *checker) dropPath(typ super.Type, drop path) super.Type {
 	if len(drop.elems) == 0 {
 		return nil
 	}
-	// Drop is a little tricky since it passes through non-record values so
-	// we need to preserve any union type presented to its input. pickRec returns
-	// a copy of the types slice so we can modify it.
-	types, pick := pickRec(typ)
-	if types == nil {
-		// drop passes through non-records
-		return typ
+	switch typ := deoption(coerce.Under(typ)).(type) {
+	case *super.TypeRecord:
+		return c.dropPathFromRecord(typ, drop)
+	case *super.TypeUnion:
+		if slices.ContainsFunc(typ.Types, canHaveFields) {
+			return c.dropPathFromUnion(typ, drop)
+		}
 	}
-	rec := coerce.Under(types[pick]).(*super.TypeRecord)
+	// drop passes through non-records
+	return typ
+}
+
+func (c *checker) dropPathFromRecord(rec *super.TypeRecord, drop path) super.Type {
 	off, ok := rec.IndexOfField(drop.elems[0])
 	if !ok {
-		if !hasUnknown(typ) {
+		if !hasUnknown(rec) {
 			c.error(drop.loc, fmt.Errorf("no such field %q", drop.elems[0]))
 		}
 		return c.unknown
@@ -1300,26 +1304,48 @@ func (c *checker) dropPath(typ super.Type, drop path) super.Type {
 	} else {
 		fields[off].Type = childType
 	}
-	types[pick] = c.t.sctx.MustLookupTypeRecord(fields)
-	if len(types) > 1 {
-		return c.union(super.Flatten(types))
-	}
-	return types[0]
+	return c.t.sctx.MustLookupTypeRecord(fields)
 }
 
-func pickRec(typ super.Type) ([]super.Type, int) {
-	switch typ := deoption(coerce.Under(typ)).(type) {
-	case *super.TypeRecord:
-		return []super.Type{typ}, 0
-	case *super.TypeUnion:
-		types := slices.Clone(typ.Types)
-		for k := range types {
-			if _, ok := coerce.Under(types[k]).(*super.TypeRecord); ok {
-				return types, k
-			}
+// dropPathFromUnion drops the path from each record in union that has it,
+// including records in a union in this one, such as a named union.  Drop
+// passes through the union's other values, so it's an error only if no record
+// has the path and there's no map with string keys, which can have any key.
+func (c *checker) dropPathFromUnion(union *super.TypeUnion, drop path) super.Type {
+	types := slices.Clone(union.Types)
+	var errs errlist
+	var dropped bool
+	for k, typ := range types {
+		if !canHaveFields(typ) {
+			continue
 		}
+		c.pushErrs()
+		typ = c.dropPath(typ, drop)
+		if e := c.popErrs(); len(e) > 0 {
+			if errs == nil {
+				errs = e
+			}
+			continue
+		}
+		types[k] = typ
+		dropped = true
 	}
-	return nil, 0
+	if !dropped {
+		if !hasUnknown(union) {
+			c.keepErrs(errs)
+		}
+		return c.unknown
+	}
+	return c.unionOf(super.Flatten(types))
+}
+
+// canHaveFields returns true if typ is a record type, a map type with string
+// keys, or a union with either.
+func canHaveFields(typ super.Type) bool {
+	if u, ok := coerce.Under(typ).(*super.TypeUnion); ok {
+		return slices.ContainsFunc(u.Types, canHaveFields)
+	}
+	return isRecordType(typ) || isStringKeyedMap(typ)
 }
 
 func deoption(typ super.Type) super.Type {
