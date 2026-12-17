@@ -37,3 +37,15 @@ error: |
   type mismatch: Circ|null|{} + int64 at line 6, column 10:
   | values o+1
            ~~~
+
+---
+
+# A map with string keys in a union can have any key, so dropping a field that
+# no record type in the union has isn't an error.
+spq: |
+  values {x:map{"a":1,"b":2}::(map{string:int64}|{b:int64})},{x:{b:1}::(map{string:int64}|{b:int64})}
+  | drop x.a
+
+output: |
+  {x:map{"b":2}}
+  {x:{b:1}}

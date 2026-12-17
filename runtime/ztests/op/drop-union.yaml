@@ -1,6 +1,5 @@
-# drop drops a field from each record type in a union that has it.  The
-# values are in separate batches, so each batch has no values of one of the
-# record types, which must still change type the same way.
+# drop drops a field from each record type in a union that has it and takes the
+# values out of the union.
 spq: |
   type Circ={radius:int64,color:string}
   type Sq={side:int64,color:string}
@@ -9,12 +8,13 @@ spq: |
   | drop dim.color
 
 output: |
-  {id:1,dim:{radius:1}::({radius:int64}|{side:int64})}
-  {id:2,dim:{side:2}::({radius:int64}|{side:int64})}
+  {id:1,dim:{radius:1}}
+  {id:2,dim:{side:2}}
 
 ---
 
-# A field that only some of the record types have is dropped from those.
+# A value without the field is taken out of the union too, so a Circ is no longer
+# a Dim.
 spq: |
   type Circ={radius:int64,color:string}
   type Sq={side:int64,color:string}
@@ -25,8 +25,8 @@ spq: |
 
 output: |
   type Circ={radius:int64,color:string}
-  <Circ|{color:string}>
-  <Circ|{color:string}>
+  <Circ>
+  <{color:string}>
 
 ---
 
@@ -42,12 +42,12 @@ input: |
 
 output: |
   type Circ={radius:int64,color:string}
-  {id:1,dim:{radius:1,color:"red"}::Circ::(Circ|{color:string})}
-  {id:2,dim:{color:"blue"}::(Circ|{color:string})}
+  {id:1,dim:{radius:1,color:"red"}::Circ}
+  {id:2,dim:{color:"blue"}}
 
 ---
 
-# Record types that become the same type are merged.
+# Values that end up with the same type.
 spq: |
   type Circ={radius:int64,color:string}
   type Sq={side:int64,color:string}
@@ -61,20 +61,31 @@ output: |
 
 ---
 
-# A named union in a union, such as a nullable Dim.  A record whose fields are
-# all dropped becomes an empty record.
+# A union that drop doesn't reach into is left as is, whether it's next to the
+# dropped field's union or inside one of its records.
 spq: |
-  type Circ={radius:int64}
-  type Sq={side:int64}
-  type Dim=Circ|Sq
-  values {id:1,o:{radius:1}::Circ::Dim::(Dim|null)},{id:2,o:{side:2}::Sq::Dim::(Dim|null)},{id:3,o:null::(Dim|null)}
-  | drop o.side
+  values {x:{a:1,u:5::(int64|string)}::({a:int64,u:int64|string}|int64),y:"s"::(int64|string)}
+  | drop x.a
 
 output: |
-  type Circ={radius:int64}
-  {id:1,o:{radius:1}::Circ::(Circ|null|{})}
-  {id:2,o:{}::(Circ|null|{})}
-  {id:3,o:null::(Circ|null|{})}
+  {x:{u:5::(int64|string)},y:"s"::(int64|string)}
+
+---
+
+# A union is left as is if none of its types can have the field.
+spq: |
+  type Circ={radius:int64,color:string}
+  type Sq={side:int64,color:string}
+  type Dim=Circ|Sq
+  values {id:1,dim:{radius:1,color:"red"}::Circ::Dim},{id:2,dim:{side:2,color:"blue"}::Sq::Dim}
+  | drop dim.color.hue
+
+output: |
+  type Circ={radius:int64,color:string}
+  type Sq={side:int64,color:string}
+  type Dim=Circ|Sq
+  {id:1,dim:{radius:1,color:"red"}::Circ::Dim}
+  {id:2,dim:{side:2,color:"blue"}::Sq::Dim}
 
 ---
 
@@ -93,40 +104,79 @@ error: |
 
 ---
 
-# A union at the top level, with a value that isn't a record.
+# A named union in a union, such as a nullable Dim.  A record whose fields are
+# all dropped is dropped, as it is outside a union.
 spq: |
-  type Circ={radius:int64,color:string}
-  type Sq={side:int64,color:string}
+  type Circ={radius:int64}
+  type Sq={side:int64}
   type Dim=Circ|Sq
-  values {radius:1,color:"red"}::Circ::Dim,{side:2,color:"blue"}::Sq::Dim,1
-  | drop color
+  values {id:1,o:{radius:1}::Circ::Dim::(Dim|null)},{id:2,o:{side:2}::Sq::Dim::(Dim|null)},{id:3,o:null::(Dim|null)}
+  | drop o.side
 
 output: |
-  {radius:1}::({radius:int64}|{side:int64})
-  {side:2}::({radius:int64}|{side:int64})
+  type Circ={radius:int64}
+  {id:1,o:{radius:1}::Circ}
+  {id:2}
+  {id:3,o:null}
+
+---
+
+# That can leave the record the union was in, or a record in the union, with no
+# fields.
+spq: |
+  values {x:{a:{b:1}}::({a:{b:int64}}|int64)},{x:2::({a:{b:int64}}|int64)}
+  | drop x.a.b
+
+output: |
+  {}
+  {x:2}
+
+---
+
+# A union at the top level, with a value that isn't a record and a record whose
+# fields are all dropped.
+spq: |
+  type Circ={radius:int64,color:string}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  values {radius:1,color:"red"}::Circ::Dim,{side:2}::Sq::Dim,1
+  | drop color,side
+
+output: |
+  {radius:1}
+  {}
   1
 
 ---
 
-# A record that's absent from some values after fuse.
+# A record that's absent from some values after fuse is still absent.
 spq: values {c:{p:1,q:1}},{d:1} | fuse | drop c.p
 
 output: |
-  {c:{q:1}::(missing|{q:int64}),d:missing::(int64|missing)}
-  {c:missing::(missing|{q:int64}),d:1::(int64|missing)}
+  {c:{q:1},d:missing::(int64|missing)}
+  {d:1::(int64|missing)}
 
 ---
 
-# A map in a union is left as is, including one in a record in a union.
-# Dropping inside a map's values changes its type only if it has the key, so
-# the union's type would depend on the values in each batch.
+# A none in a union is absent too.
+spq: |
+  values {x:{a:1,b:2}::({a:int64,b:int64}|none)},{x:none::({a:int64,b:int64}|none)}
+  | drop x.a
+
+output: |
+  {x:{b:2}}
+  {}
+
+---
+
+# A map in a union and a map in a record in a union.
 spq: |
   values {x:1::(int64|map{string:{b:int64,c:int64}})},{x:map{"a":{b:1,c:2}}::(int64|map{string:{b:int64,c:int64}})}
   | drop x.a.b
 
 output: |
-  {x:1::(int64|map{string:{b:int64,c:int64}})}
-  {x:map{"a":{b:1,c:2}}::(int64|map{string:{b:int64,c:int64}})}
+  {x:1}
+  {x:map{"a":{c:2}}}
 
 ---
 
@@ -135,20 +185,30 @@ spq: |
   | drop x.m.a.b
 
 output: |
-  {x:{m:map{"a":{b:1,c:2}}}::(int64|{m:map{string:{b:int64,c:int64}}})}
-  {x:1::(int64|{m:map{string:{b:int64,c:int64}}})}
+  {x:{m:map{"a":{c:2}}}}
+  {x:1}
 
 ---
 
-# A nested record whose fields are all dropped is removed from a record in a
-# union, as it is elsewhere, so here the record becomes an empty record.
+# A union in a map's values.  A key is dropped if all the fields of its value
+# are.
 spq: |
-  values {x:{a:{b:1}}::({a:{b:int64}}|int64)},{x:2::({a:{b:int64}}|int64)}
-  | drop x.a.b
+  values {m:map{"a":{u:{b:1}::({b:int64}|int64)},"c":{u:2::({b:int64}|int64)}}}
+  | drop m.a.u.b,m.c.u.b
 
 output: |
-  {x:{}::(int64|{})}
-  {x:2::(int64|{})}
+  {m:map{"c":{u:2}}}
+
+---
+
+# A missing in a union in a map's values.
+spq: drop m.a.b
+
+input: |
+  {m:map{"a":missing::({b:int64}|missing),"c":1}}
+
+output: |
+  {m:map{"c":1}}
 
 ---
 
@@ -158,4 +218,4 @@ spq: |
   | drop x.a.b, x.a
 
 output: |
-  {x:{c:1}::(int64|{c:int64})}
+  {x:{c:1}}

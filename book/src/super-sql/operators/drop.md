@@ -11,17 +11,19 @@ drop <field> [, <field> ...]
 
 The `drop` operator removes one or more fields from records in the input sequence
 and copies the modified records to its output.  If a field to be dropped
-is not present, then no effect for the field occurs.
+is not present, then no effect for the field occurs.  A nested record whose
+fields are all dropped is itself dropped, though a top-level record becomes an
+empty record.
 
 The keys of a [map](../types/map.md) with string keys are dropped like
 fields, e.g., `drop b` on `map{"a":1,"b":2}` is `map{"a":1}`, though a map
 whose keys are all dropped remains an empty map.  Other non-record values
 are copied unmodified.
 
-In a [union](../types/union.md), a field is dropped from each record type
-that has it, and the union's other values are copied unmodified, as are maps
-in a union, including maps in its records.  A record in a union whose fields
-are all dropped becomes an empty record.
+When a [union](../types/union.md) has a type that can have the field, each of
+the union's values is replaced by the value under the union, whether or not it
+has the field, and the field is dropped from that value.  A value that's
+`missing` or `none` under the union is dropped.
 
 ## Examples
 
@@ -53,14 +55,14 @@ drop a,b
 
 ---
 
-_A field is dropped from each record type in a union_
+_Drop a field from the values under a union_
 ```mdtest-spq
 # spq
 drop shape.color
 # input
-{shape:{radius:1,color:"red"}::({radius:int64,color:string}|{side:int64,color:string})}
-{shape:{side:2,color:"blue"}::({radius:int64,color:string}|{side:int64,color:string})}
+{shape:{radius:1,color:"red"}::({radius:int64,color:string}|{side:int64})}
+{shape:{side:2}::({radius:int64,color:string}|{side:int64})}
 # expected output
-{shape:{radius:1}::({radius:int64}|{side:int64})}
-{shape:{side:2}::({radius:int64}|{side:int64})}
+{shape:{radius:1}}
+{shape:{side:2}}
 ```

@@ -1262,7 +1262,7 @@ func (c *checker) dropPath(typ super.Type, drop path) super.Type {
 	case *super.TypeRecord:
 		return c.dropPathFromRecord(typ, drop)
 	case *super.TypeUnion:
-		if slices.ContainsFunc(typ.Types, hasRecord) {
+		if slices.ContainsFunc(typ.Types, canHaveFields) {
 			return c.dropPathFromUnion(typ, drop)
 		}
 	}
@@ -1291,13 +1291,13 @@ func (c *checker) dropPathFromRecord(rec *super.TypeRecord, drop path) super.Typ
 // dropPathFromUnion drops the path from each record in union that has it,
 // including records in a union in this one, such as a named union.  Drop
 // passes through the union's other values, so it's an error only if no record
-// has the path.
+// has the path and there's no map with string keys, which can have any key.
 func (c *checker) dropPathFromUnion(union *super.TypeUnion, drop path) super.Type {
 	types := slices.Clone(union.Types)
 	var errs errlist
 	var dropped bool
 	for k, typ := range types {
-		if !hasRecord(typ) {
+		if !canHaveFields(typ) {
 			continue
 		}
 		c.pushErrs()
@@ -1320,16 +1320,13 @@ func (c *checker) dropPathFromUnion(union *super.TypeUnion, drop path) super.Typ
 	return c.unionOf(super.Flatten(types))
 }
 
-// hasRecord returns true if typ is a record type or a union with a record
-// type.
-func hasRecord(typ super.Type) bool {
-	switch typ := coerce.Under(typ).(type) {
-	case *super.TypeRecord:
-		return true
-	case *super.TypeUnion:
-		return slices.ContainsFunc(typ.Types, hasRecord)
+// canHaveFields returns true if typ is a record type, a map type with string
+// keys, or a union with either.
+func canHaveFields(typ super.Type) bool {
+	if u, ok := coerce.Under(typ).(*super.TypeUnion); ok {
+		return slices.ContainsFunc(u.Types, canHaveFields)
 	}
-	return false
+	return isRecordType(typ) || isStringKeyedMap(typ)
 }
 
 func deoption(typ super.Type) super.Type {
