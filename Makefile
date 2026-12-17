@@ -1,0 +1,58 @@
+# A cheat sheet of the cargo commands for common tasks.  Cargo and
+# `cargo xtask` do the work; these targets only name the commands.
+#
+# The tests compare against Go's super.  SUPER is the Go binary and
+# SUPER_SRC its source tree, checked out at the commit in port/SUPER_PIN.
+# Without them, the comparison tests pass without checking anything.
+# Override them on the command line, e.g. `make test SUPER=...`.
+
+SUPER ?= $(HOME)/repo/super-pin/dist/super
+SUPER_SRC ?= $(HOME)/repo/super-pin
+# Where install-superust puts the binary.
+BINDIR ?= $(HOME)/.cargo/bin
+
+GO_ENV = SUPER=$(SUPER) SUPER_SRC=$(SUPER_SRC)
+
+.PHONY: build install install-superust fmt fmt-check lint test test-full \
+	ztest test-ci clean
+
+# Release build of super at target/release/super.
+build:
+	cargo build --release -p super
+
+# Install super in $(BINDIR) as `super`.  This shadows Go's super if
+# $(BINDIR) comes first in PATH; see install-superust.
+install:
+	cargo install --path crates/super
+
+# Install super in $(BINDIR) as `superust`, alongside Go's super.
+install-superust: build
+	mkdir -p $(BINDIR)
+	cp target/release/super $(BINDIR)/superust
+
+fmt:
+	cargo fmt --all
+
+fmt-check:
+	cargo fmt --all --check
+
+lint:
+	cargo clippy --workspace --all-targets -- -D warnings
+
+# Randomized tests run at a small, random scale.
+test:
+	$(GO_ENV) cargo test --workspace
+
+# Randomized tests run at full scale, as deep reviews do.
+test-full:
+	$(GO_ENV) SUPER_TEST_SCALE=full cargo test --workspace
+
+# The ztests and book examples, checked against port/ztests.pass.
+ztest:
+	SUPER=$(SUPER) cargo xtask ztest --check
+
+# What CI runs.
+test-ci: fmt-check lint test ztest
+
+clean:
+	cargo clean
