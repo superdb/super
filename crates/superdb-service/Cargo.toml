@@ -8,3 +8,38 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# The HTTP server (P4-PLAN.md, decision 1): axum on tokio, in this crate
+# only.  Queries and lake operations run on threads of their own.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+http-body = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "server-graceful"] }
+tower-service = "0.3"
+futures-util = { version = "0.3", default-features = false }
+# The channel between a query's puller and its writer.
+crossbeam-channel = "0.5"
+# JWT validation (Go's golang-jwt with RS256 keys from a JWKS file).
+jsonwebtoken = "9"
+libc = "0.2"
+base64 = "0.22"
+# JSON bodies: errors, /version, the commit header, the JWKS file.
+serde = "1"
+serde_json = "1"
+superdb = { path = "../superdb" }
+# The API types and the query results writer (P4-9).
+superdb-client = { path = "../superdb-client" }
+superdb-compiler = { path = "../superdb-compiler" }
+superdb-dag = { path = "../superdb-dag" }
+# The lake and exec (P4-3b, P4-6).
+superdb-db = { path = "../superdb-db" }
+superdb-runtime = { path = "../superdb-runtime" }
+superdb-sio = { path = "../superdb-sio" }
+superdb-vector = { path = "../superdb-vector" }
+# Parquet loads are copied to a temporary file to seek in.
+tempfile = "3"
+# Request IDs (Go's uuid.NewV7).
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+ureq = "3"

@@ -175,6 +175,51 @@ fn open_writer(
     }))
 }
 
+/// Go's `NewFileFromPath` for the `db` format (Go's `sio/dbio`, which
+/// `anyio` can't name since superdb-client depends on superdb-sio): the
+/// database's values in lines for people, others as SUP.
+pub fn open_db_file(
+    sctx: &Context,
+    path: &str,
+    unbuffered: bool,
+    opts: superdb_client::dbio::WriterOpts,
+) -> Result<Box<dyn Output>, String> {
+    let (stream, is_tty) = open_stream(path)?;
+    let stream: Box<dyn Write + Send> = if !unbuffered && !is_tty {
+        Box::new(BufWriter::with_capacity(64 * 1024, stream))
+    } else {
+        stream
+    };
+    let shared = Shared(Arc::new(Mutex::new(stream)));
+    let writer: BoxWriter<'static> = Box::new(DbWriter {
+        sctx: sctx.clone(),
+        writer: superdb_client::dbio::Writer::new(shared.clone(), opts),
+    });
+    Ok(Box::new(FlushingOutput {
+        inner: WriterOutput { writer },
+        stream: shared,
+    }))
+}
+
+/// Go's `defuser` around a `dbio.Writer`.
+struct DbWriter {
+    sctx: Context,
+    writer: superdb_client::dbio::Writer<Shared>,
+}
+
+impl superdb_sio::Writer for DbWriter {
+    fn write(&mut self, val: &Value) -> Result<(), superdb_sio::Error> {
+        let val = val
+            .defuse(&self.sctx)
+            .map_err(|e| superdb_sio::Error::new(e.to_string()))?;
+        superdb_sio::Writer::write(&mut self.writer, &val)
+    }
+
+    fn close(&mut self) -> Result<(), superdb_sio::Error> {
+        superdb_sio::Writer::close(&mut self.writer)
+    }
+}
+
 /// Go's `sio.Extension`: the file extension of an output format, or ""
 /// for a format `-split` can't write.
 fn extension(format: &str) -> &'static str {

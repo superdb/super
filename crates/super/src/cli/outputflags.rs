@@ -37,6 +37,9 @@ pub struct Flags {
     opts: RefCell<WriterOpts>,
     /// The output file after `init` ("" for standard output).
     file: RefCell<String>,
+    /// The branch or commit the `db` format marks as HEAD (Go's
+    /// `WriterOpts.DB.Head`).
+    pub db_head: RefCell<String>,
 }
 
 impl Flags {
@@ -213,8 +216,16 @@ impl Flags {
                 .map(|s| Box::new(s) as Box<dyn emitter::Output>);
         }
         let mut opts = opts;
-        if file.is_empty() && self.color.get() && terminal::stdout_is_terminal() {
+        let color = file.is_empty() && self.color.get() && terminal::stdout_is_terminal();
+        if color {
             opts.json.color = true;
+        }
+        if opts.format == "db" {
+            let db = superdb_client::dbio::WriterOpts {
+                head: self.db_head.borrow().clone(),
+                color,
+            };
+            return emitter::open_db_file(sctx, &file, unbuffered, db);
         }
         emitter::open_file(sctx, &file, unbuffered, &opts)
     }

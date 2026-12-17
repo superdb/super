@@ -12,13 +12,21 @@ name = "super"
 path = "src/main.rs"
 
 [dependencies]
+crossbeam-channel = "0.5"
 libc = "0.2"
+serde_json = "1"
 superdb = { path = "../superdb" }
+superdb-client = { path = "../superdb-client" }
 superdb-compiler = { path = "../superdb-compiler" }
 superdb-dag = { path = "../superdb-dag" }
+superdb-db = { path = "../superdb-db" }
 superdb-runtime = { path = "../superdb-runtime" }
+superdb-service = { path = "../superdb-service" }
 superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
+# super db manage's YAML configuration.
+yaml-rust2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 libc = "0.2"

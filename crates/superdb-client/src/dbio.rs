@@ -287,13 +287,15 @@ fn format_columns(fields: &[superdb::Field]) -> String {
     format!("({})", cols.join(", "))
 }
 
-/// Go's `formatDataObject` with no prefix.
+/// Go's `formatDataObject` with no prefix.  A key that is missing is
+/// absent from the object once defused (as Go's writer is, behind a
+/// defuser), so an absent `min` or `max` is missing, which Go prints.
 fn format_data_object(b: &mut String, object: &Value, indent: usize) -> Result<(), String> {
     let id = get_uuid(object, "id")?;
     let size = get_i64(object, "size")?;
     let count = get_u64(object, "count")?;
-    let min = field(object, "min").cloned().unwrap_or(Value::Null);
-    let max = field(object, "max").cloned().unwrap_or(Value::Null);
+    let min = field(object, "min").cloned().unwrap_or(Value::Missing);
+    let max = field(object, "max").cloned().unwrap_or(Value::Missing);
     let tab = " ".repeat(indent);
     b.push_str(&tab);
     b.push_str(&id.to_string());
@@ -310,8 +312,8 @@ fn format_data_object(b: &mut String, object: &Value, indent: usize) -> Result<(
 
 /// Go's `formatPartition`.
 fn format_partition(b: &mut String, p: &Value) -> Result<(), String> {
-    let min = field(p, "min").cloned().unwrap_or(Value::Null);
-    let max = field(p, "max").cloned().unwrap_or(Value::Null);
+    let min = field(p, "min").cloned().unwrap_or(Value::Missing);
+    let max = field(p, "max").cloned().unwrap_or(Value::Missing);
     let objects = match field(p, "objects").map(Value::under) {
         None => Vec::new(),
         Some(Value::Array(_, objs)) => objs.clone(),
@@ -358,7 +360,7 @@ pub fn abbrev_bytes(v: i64) -> String {
 }
 
 /// Go's `nano.Ts.String`: RFC 3339 in UTC without fractional seconds.
-fn format_rfc3339(ts: i64) -> String {
+pub fn format_rfc3339(ts: i64) -> String {
     let secs = ts.div_euclid(1_000_000_000) * 1_000_000_000;
     superdb::sup::format_value(&Value::Timestamp(secs))
 }

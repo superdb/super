@@ -277,7 +277,9 @@ impl Pusher for Writer {
 
 /// Writes `vals` to `out` as one super frame of column frames of at most
 /// `frame_cap` values each (Go's `ColumnWriter.WriteSuperFrame`), and
-/// returns `out`, the bytes written, and the fused type of the values.
+/// returns `out`, the size of the frames (Go's `WriteSuperFrame` size,
+/// which leaves out the super footer, as the object's size does), and
+/// the fused type of the values.
 fn write_column_frames(
     out: Box<dyn storage::Writer>,
     vals: &[Value],
@@ -307,8 +309,10 @@ fn write_column_frames(
             w.end_frame().map_err(sup_error)?;
         }
     }
+    w.end_frame().map_err(sup_error)?;
+    let size = w.get_ref().n;
     let counter = w.finish().map_err(sup_error)?;
-    Ok((counter.w, counter.n, fuser.fused_type()))
+    Ok((counter.w, size, fuser.fused_type()))
 }
 
 /// Counts the bytes written through it.

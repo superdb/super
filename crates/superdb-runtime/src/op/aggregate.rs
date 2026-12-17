@@ -139,6 +139,9 @@ impl Puller for Aggregate {
             return Ok(self.next());
         }
         loop {
+            // A parent that doesn't check its context for a while (e.g., a
+            // join's output) still lets cancellation through.
+            self.state.shared.rctx.err()?;
             let Some(vec) = self.parent.pull(false)? else {
                 self.state.index.clear();
                 self.results = Some(std::mem::take(&mut self.state.tables).into());

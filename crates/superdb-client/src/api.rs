@@ -745,13 +745,14 @@ pub(crate) fn get_i64(v: &Value, name: &str) -> Result<i64, String> {
 pub(crate) fn get_u64(v: &Value, name: &str) -> Result<u64, String> {
     match field(v, name).map(Value::under) {
         None => Ok(0),
-        Some(x) => as_i64(x)
-            .and_then(|i| u64::try_from(i).ok())
-            .or(match x {
-                Value::Uint64(u) => Some(*u),
-                _ => None,
-            })
-            .ok_or_else(|| mismatch(name, "uint64", x)),
+        // Go's unmarshaler puts only unsigned values in a uint64.
+        Some(x) => match *x {
+            Value::Uint8(u) => Ok(u.into()),
+            Value::Uint16(u) => Ok(u.into()),
+            Value::Uint32(u) => Ok(u.into()),
+            Value::Uint64(u) => Ok(u),
+            _ => Err(mismatch(name, "uint64", x)),
+        },
     }
 }
 
@@ -769,11 +770,17 @@ pub(crate) fn get_vec<T>(
     name: &str,
     f: impl Fn(&Value) -> Option<T>,
 ) -> Result<Vec<T>, String> {
+    // The elements' Go type, for an error.
+    let elem = if std::any::type_name::<T>().ends_with("Uuid") {
+        "uuid"
+    } else {
+        "string"
+    };
     match field(v, name).map(Value::under) {
         None => Ok(Vec::new()),
         Some(Value::Array(_, vals) | Value::Set(_, vals)) => vals
             .iter()
-            .map(|e| f(e.under()).ok_or_else(|| mismatch(name, "element", e)))
+            .map(|e| f(e.under()).ok_or_else(|| mismatch(name, elem, e)))
             .collect(),
         Some(other) => Err(mismatch(name, "array", other)),
     }
@@ -793,11 +800,20 @@ fn as_i64(v: &Value) -> Option<i64> {
     })
 }
 
-fn mismatch(name: &str, want: &str, got: &Value) -> String {
-    format!(
-        "cannot unmarshal field {name:?}: want {want}, got {}",
-        superdb::sup::format_value(got)
-    )
+/// Go's unmarshaler's error for a value of the field `name` that isn't
+/// the `want` it needs.
+fn mismatch(_name: &str, want: &str, got: &Value) -> String {
+    let (go_type, go_kind) = match want {
+        "array" => return "not an array".into(),
+        "uuid" => ("uuid.UUID", "array"),
+        other => (other, other),
+    };
+    let typ = got.typ(&superdb::Context::new());
+    let typ = match &typ {
+        superdb::Type::Primitive(_) => superdb::sup::format_type(&typ),
+        _ => format!("{:?}", typ.kind()).to_lowercase(),
+    };
+    format!("incompatible type translation: Super type {typ}, Go type {go_type}, Go kind {go_kind}")
 }
 
 pub(crate) fn uuid_of(v: &Value) -> Option<Uuid> {
@@ -818,10 +834,8 @@ pub(crate) fn string_of(v: &Value) -> Option<String> {
 fn record(v: &Value) -> Result<&Value, String> {
     match v.under() {
         r @ Value::Record(_) => Ok(r),
-        other => Err(format!(
-            "cannot unmarshal {} into a struct",
-            superdb::sup::format_value(other)
-        )),
+        // Go's unmarshaler's error.
+        _ => Err("cannot unmarshal value into Go struct".into()),
     }
 }
 
@@ -972,6 +986,91 @@ impl FromValue for QueryStats {
             start_time: get_i64(v, "start_time")?,
             update_time: get_i64(v, "update_time")?,
             progress: progress_from(vals),
+        })
+    }
+}
+
+// The request bodies, which the service decodes (Go's handlers unmarshal
+// them with super.Unmarshal).
+
+impl FromValue for QueryRequest {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        let v = record(v)?;
+        Ok(QueryRequest {
+            query: get_string(v, "query")?,
+            args: field(v, "args")
+                .map(|_| get_vec(v, "args", string_of))
+                .transpose()?,
+        })
+    }
+}
+
+impl FromValue for TablePostRequest {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        let v = record(v)?;
+        let sort_keys = match field(v, "sort_keys").map(Value::under) {
+            None => Vec::new(),
+            Some(Value::Array(_, keys)) => keys
+                .iter()
+                .map(sort_key_of)
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(other) => return Err(mismatch("sort_keys", "array", other)),
+        };
+        Ok(TablePostRequest {
+            name: get_string(v, "name")?,
+            sort_keys,
+            object_cap: get_u64(v, "object_cap")?,
+            frame_cap: get_u64(v, "frame_cap")?,
+            typ: get_string(v, "type")?,
+            sql: get_bool(v, "sql")?,
+        })
+    }
+}
+
+/// An `order.SortKey` record: `{order:"asc"|"desc",path:[string]}`.
+fn sort_key_of(v: &Value) -> Result<SortKey, String> {
+    let v = record(v)?;
+    // Go's order.Which is a string unmarshaled as is; only "desc" sorts
+    // down.
+    let order = match get_string(v, "order")?.as_str() {
+        "desc" => superdb_dag::Which::Desc,
+        _ => superdb_dag::Which::Asc,
+    };
+    Ok(SortKey::new(order, get_vec(v, "path", string_of)?))
+}
+
+impl FromValue for TablePutRequest {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        Ok(TablePutRequest {
+            name: get_string(record(v)?, "name")?,
+        })
+    }
+}
+
+impl FromValue for BranchPostRequest {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        let v = record(v)?;
+        Ok(BranchPostRequest {
+            name: get_string(v, "name")?,
+            commit: get_string(v, "commit")?,
+        })
+    }
+}
+
+impl FromValue for CompactRequest {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        Ok(CompactRequest {
+            object_ids: get_vec(record(v)?, "object_ids", uuid_of)?,
+        })
+    }
+}
+
+impl FromValue for DeleteRequest {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        let v = record(v)?;
+        Ok(DeleteRequest {
+            object_ids: get_vec(v, "object_ids", string_of)?,
+            where_: get_string(v, "where")?,
         })
     }
 }

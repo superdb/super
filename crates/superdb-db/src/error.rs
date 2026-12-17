@@ -41,6 +41,9 @@ pub enum ErrorKind {
     BranchExists,
     /// No such branch (Go's `branches.ErrNotFound`).
     BranchNotFound,
+    /// No such commit or data object (Go's `commits.ErrNotFound`, "commit
+    /// object not found"), which the service reports as 404.
+    CommitNotFound,
     /// No lake at the path (Go's `db.ErrNotExist`).
     DatabaseNotExist,
     /// A lake is already at the path (Go's `db.ErrExist`).

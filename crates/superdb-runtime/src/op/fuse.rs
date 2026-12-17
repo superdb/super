@@ -69,6 +69,7 @@ impl Fuse {
         let mut fuser = Fuser::new(&self.rctx.sctx);
         let mut vecs = VecDeque::new();
         while let Some(vec) = self.parent.pull(false)? {
+            self.rctx.err()?;
             let defused = self.defuser.eval(&vec);
             for t in value_types(&defused) {
                 fuser
