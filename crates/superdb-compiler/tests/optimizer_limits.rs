@@ -280,8 +280,10 @@ fn optimizer_time_is_linear() {
 /// deepest nesting outgrows a CPU's caches, so that 8x the depth can take
 /// over 20x the time on a machine with small caches (as in CI).  Their
 /// allocations are checked instead (see optimizer_allocations_are_linear).
-/// Scan derefs needs about 7 KB a level, 54 MB at 8000 levels.
-const MEMORY_BOUND: &[&str] = &["scan derefs"];
+/// Scan derefs needs about 7 KB a level, 54 MB at 8000 levels.  Plain
+/// derefs is the same shape without the scan: about 13x on an M-series
+/// laptop, but a steady 22-23x on CI's runners since 2026-12-16.
+const MEMORY_BOUND: &[&str] = &["scan derefs", "derefs"];
 
 /// Optimizing a query eight times as deep makes about eight times as many
 /// allocations, except for the shapes that are quadratic in Go too.  Unlike
