@@ -5,7 +5,7 @@
 //! and checker are one [`Translator`] here, with the checker's methods in
 //! `checker.rs` and `narrow.rs`.
 
-mod astloc;
+pub mod astloc;
 mod checker;
 mod coerce;
 mod compare;

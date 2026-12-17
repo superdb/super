@@ -44,6 +44,11 @@ pub struct Environment {
     /// from this process's standard input, as a stream (as the `super`
     /// command does).  Otherwise it is a file of that name.
     pub stream_stdin: bool,
+    /// Refuse local files and standard input that weren't added as
+    /// sources, as Go's remote storage engine does (`NewRemoteEngine`,
+    /// which Go's compiler for an attached database uses so that a query
+    /// can't read the files of the process running it).
+    pub remote_only: bool,
 }
 
 impl Environment {
@@ -101,6 +106,12 @@ impl Environment {
         let input = match self.sources.get(path) {
             Some(b) => Input::from_bytes(b.clone()),
             None => match Uri::parse(path).map_err(Error::new)? {
+                Uri::File(_) if self.remote_only => {
+                    return Err(Error::new("scheme \"file\" not allowed"));
+                }
+                Uri::Stdio { .. } if self.remote_only => {
+                    return Err(Error::new("scheme \"stdio\" not allowed"));
+                }
                 Uri::Remote(r) => {
                     return Err(unsupported_error(&format!("{} input", r.scheme)));
                 }
@@ -316,6 +327,8 @@ impl Puller for ErrorPrefix {
 pub struct Query {
     rctx: Arc<Context>,
     mux: Mux,
+    /// The data objects a delete-where query's deleter matched.
+    deletes: Arc<Deletes>,
     /// What the query's functions and materialized queries build, which
     /// they refer to weakly (see [`QueryState`]).
     _state: Option<QueryState>,
@@ -330,8 +343,37 @@ impl Query {
         Ok(Query {
             rctx: rctx.clone(),
             mux: Mux::new(rctx, outputs, leaves),
+            deletes: b.deletes().clone(),
             _state: b.take_state(),
         })
+    }
+
+    /// The data objects that the query's deleters matched (Go's
+    /// `Builder.Deletes`), complete once the query has been pulled to its
+    /// end.
+    pub fn deletes(&self) -> &Arc<Deletes> {
+        &self.deletes
+    }
+}
+
+/// The IDs of the data objects that the deleters of a delete-where query
+/// matched (Go's `sync.Map` of deletes in `rungen.Builder`), which a
+/// deleter adds to as it scans and the commit reads at the end.
+#[derive(Debug, Default)]
+pub struct Deletes(std::sync::Mutex<Vec<superdb_dag::Uuid>>);
+
+impl Deletes {
+    /// Adds `id`, unless it's already there.
+    pub fn add(&self, id: superdb_dag::Uuid) {
+        let mut ids = self.0.lock().unwrap();
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+
+    /// The IDs added, in the order they were first added.
+    pub fn ids(&self) -> Vec<superdb_dag::Uuid> {
+        self.0.lock().unwrap().clone()
     }
 }
 

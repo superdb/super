@@ -4,9 +4,9 @@
 //! Go's `db` package calls the compiler through this interface to run a
 //! delete-where (a query that splits the objects a filter matches) and a
 //! compaction (a merge of objects in sort order), and `db/api` calls it to
-//! run queries.  The compiler and the runtime's database operators sit
-//! above this crate (P4-4a and P4-5 in port/P4-PLAN.md), so they plug in
-//! here by implementing [`Compiler`].
+//! run queries.  [`crate::exec::QueryCompiler`] implements it with
+//! superdb-compiler and superdb-runtime (Go's `compiler.NewCompilerForDB`
+//! is [`crate::exec::new_compiler_for_db`]); tests may plug in stand-ins.
 //!
 //! [`Database`]: crate::database::Database
 
@@ -51,7 +51,8 @@ pub trait Compiler: Send + Sync {
 
     /// Go's `NewDeleteQuery`: compiles `ast`, a single filter, as a
     /// delete-where on the commit `head.branch` (a commit ID) of table
-    /// `head.table` (a name).
+    /// `head.table` (an ID, which delete-where passes so that a rename
+    /// can't break it, or a name).
     ///
     /// Go converts its AST in place, which breaks a retry of the commit
     /// (see port/DIVERGENCES.md); here the AST is borrowed, so convert a

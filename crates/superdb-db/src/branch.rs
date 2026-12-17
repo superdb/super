@@ -320,7 +320,13 @@ impl Branch {
         }
         // Scan the objects and write them back to the table, which gives
         // them new IDs.
-        let original = compact.select_all();
+        // Go's object scanner orders the caller's objects in place, as its
+        // lister does, and the commit message lists them in that order.
+        let mut original = compact.select_all();
+        crate::data::lister_order(
+            &mut original,
+            self.table.config.sort_keys.first().map(|k| k.order),
+        );
         // As Go, the scanner runs in its own context.
         let qctx = ChildContext::new(rctx);
         let mut q = c.new_object_scanner(qctx.ctx(), self.table.id(), &original)?;

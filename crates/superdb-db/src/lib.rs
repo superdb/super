@@ -32,6 +32,10 @@
 //!   filter, compactions and queries reach the query compiler above this
 //!   crate.
 //! * [`api`]: Go's `db/api`, a local lake as a [`database::Database`].
+//! * [`exec`]: the attached-database parts of Go's `runtime/exec`
+//!   (scripts of SQL statements, INSERT, table stats) and the query
+//!   compiler that implements [`compiler::Compiler`] (Go's
+//!   `compiler.NewCompilerForDB`).
 //!
 //! The crate is synchronous: no async runtime, so it fits the runtime's
 //! threads and stays usable as a plain library.  Async code lives only in
@@ -48,6 +52,7 @@ pub mod data;
 pub mod database;
 pub mod dbid;
 pub mod error;
+pub mod exec;
 pub mod extent;
 pub mod journal;
 mod lru;

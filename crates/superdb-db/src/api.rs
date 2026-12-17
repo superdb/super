@@ -36,8 +36,8 @@ pub struct Local {
     compiler: Arc<dyn Compiler>,
 }
 
-/// Makes the compiler of a lake (Go's `compiler.NewCompilerForDB`), which
-/// comes from above this crate.
+/// Makes the compiler of a lake: [`crate::exec::new_compiler_for_db`]
+/// (Go's `compiler.NewCompilerForDB`) or a test's stand-in.
 pub type NewCompiler<'a> = &'a dyn Fn(&Arc<Root>) -> Arc<dyn Compiler>;
 
 /// Go's `OpenDirect`: opens the lake at `path`.

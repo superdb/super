@@ -62,6 +62,8 @@ pub struct Builder {
     /// [`Builder::take_state`]).  Builders that compile the bodies of
     /// recursive calls while the query runs have none.
     state: Option<udf::QueryState>,
+    /// What the query's deleters match (Go's `deletes`).
+    deletes: Arc<crate::exec::Deletes>,
 }
 
 impl Builder {
@@ -76,7 +78,13 @@ impl Builder {
             defs: udf::Defs::default(),
             udf_depths: HashMap::new(),
             state: None,
+            deletes: Arc::default(),
         }
+    }
+
+    /// The data objects the query's deleters match (Go's `Deletes`).
+    pub fn deletes(&self) -> &Arc<crate::exec::Deletes> {
+        &self.deletes
     }
 
     fn sctx(&self) -> &superdb::Context {
