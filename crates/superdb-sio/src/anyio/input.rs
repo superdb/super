@@ -8,6 +8,14 @@ pub trait ReadSeek: Read + Seek + Send {}
 
 impl<T: Read + Seek + Send> ReadSeek for T {}
 
+/// The bytes of an [`Input`]: a reader that can seek, or a stream.
+pub enum Source {
+    /// A reader that can seek, from its current position.
+    Seek(Box<dyn ReadSeek>),
+    /// A stream.
+    Stream(Box<dyn Read + Send>),
+}
+
 /// An input to read: a stream of bytes, which may be seekable.
 ///
 /// Format detection reads the start of an input once for each format it
@@ -37,6 +45,14 @@ impl Input {
     /// An input that can't seek, such as a pipe or a decompressor.
     pub fn from_reader(r: impl Read + Send + 'static) -> Input {
         Input(Src::Stream(Box::new(r)))
+    }
+
+    /// The input as a seekable reader, if it is one, or a stream.
+    pub fn into_source(self) -> Source {
+        match self.0 {
+            Src::Seek(r) => Source::Seek(r),
+            Src::Stream(r) => Source::Stream(r),
+        }
     }
 
     /// The input as a buffered reader, for a format's reader.

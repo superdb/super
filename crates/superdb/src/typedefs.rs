@@ -14,18 +14,30 @@ use crate::error::{Error, Result};
 use crate::types::{Field, NamedType, Primitive, Type, FIRST_COMPLEX_ID};
 use crate::varint::{put_name, put_uvarint, Cursor};
 
-pub(crate) const TYPEDEF_RECORD: u8 = 0;
-pub(crate) const TYPEDEF_ARRAY: u8 = 1;
-pub(crate) const TYPEDEF_SET: u8 = 2;
-pub(crate) const TYPEDEF_MAP: u8 = 3;
-pub(crate) const TYPEDEF_UNION: u8 = 4;
-pub(crate) const TYPEDEF_ENUM: u8 = 5;
-pub(crate) const TYPEDEF_ERROR: u8 = 6;
-pub(crate) const TYPEDEF_NAMED: u8 = 7;
-pub(crate) const TYPEDEF_SUPER: u8 = 8;
-pub(crate) const TYPEDEF_OPTION: u8 = 9;
-pub(crate) const TYPEDEF_DECIMAL: u8 = 10;
-pub(crate) const TYPEDEF_REF: u8 = 11;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_RECORD: u8 = 0;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_ARRAY: u8 = 1;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_SET: u8 = 2;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_MAP: u8 = 3;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_UNION: u8 = 4;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_ENUM: u8 = 5;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_ERROR: u8 = 6;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_NAMED: u8 = 7;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_SUPER: u8 = 8;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_OPTION: u8 = 9;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_DECIMAL: u8 = 10;
+/// The code of a typedef (Go's `super.TypeDef...`).
+pub const TYPEDEF_REF: u8 = 11;
 
 /// Go's `MaxEnumSymbols`.
 pub const MAX_ENUM_SYMBOLS: usize = 100_000;

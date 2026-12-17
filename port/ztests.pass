@@ -10,6 +10,7 @@
 bsup/loader/ztests/assert-projection.yaml  9845d34c
 bsup/loader/ztests/super-projection.yaml  744659b4
 bsup/loader/ztests/type-only-dict.yaml  2afd9a9d
+bsup/loader/ztests/type-only-materialize.yaml  c564c082
 bsup/loader/ztests/type-only-option-super.yaml  98930aaf
 bsup/loader/ztests/type-only-union-merge.yaml  7ee4231d
 bsup/ztests/any.yaml  ddf437ee
@@ -20,6 +21,7 @@ bsup/ztests/dynamic-same-type.yaml  3a2bd70e
 bsup/ztests/empty-file.yaml/2  1e458b5b
 bsup/ztests/error-index-out-of-range.yaml  e63b346d
 bsup/ztests/issue-4074.yaml  16627dfb
+bsup/ztests/issue-7061.yaml  e1d7652e
 bsup/ztests/map.yaml  b02411f7
 bsup/ztests/presence.yaml  a8ef09f3
 bsup/ztests/super-recursive-named.yaml  72585e06
@@ -27,6 +29,9 @@ bsup/ztests/type-change.yaml  06df22e0
 bsup/ztests/typedef.yaml  e5938304
 bsup/ztests/union.yaml  e20c5138
 bsup/ztests/vals.yaml  e5fd49e8
+bsup/ztests/zonemap-pruning.yaml/2  87215a0f
+bsup/ztests/zonemap-pruning.yaml/7  7ff1f73d
+bsup/ztests/zonemap-pruning.yaml/8  13fd803e
 cmd/super/db/ztests/version.yaml  8c0734e6
 cmd/super/ztests/ast.yaml  0913697b
 cmd/super/ztests/call-user-op-with-src.yaml  6d428a4b
@@ -1613,6 +1618,7 @@ sio/anyio/ztests/zeek-gz.yaml  038581f8
 sio/anyio/ztests/zeek-nonewline.yaml  cf885acc
 sio/anyio/ztests/zeek.yaml  1bfe6231
 sio/bsupio/ztests/bsup-stream.yaml  ff44a3dc
+sio/bsupio/ztests/issue-5736.yaml  90891491
 sio/bsupio/ztests/metadata.yaml  7e19ec96
 sio/csvio/ztests/bool.yaml  a7744e17
 sio/csvio/ztests/bytes.yaml  25461c97

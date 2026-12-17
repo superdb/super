@@ -327,6 +327,7 @@ impl Builder {
             }
             Op::FileScan(o) => {
                 let parent = parent.unwrap_or_else(null_puller);
+                let pushdown = self.compile_pushdown(&o.pushdown)?;
                 Box::new(FileScan::new(
                     &self.rctx,
                     self.env.clone(),
@@ -334,6 +335,7 @@ impl Builder {
                     o.paths.clone(),
                     o.formats.clone(),
                     o.delim.clone(),
+                    pushdown,
                 ))
             }
             Op::FilterOp(o) => {
@@ -562,6 +564,50 @@ impl Builder {
     }
 
     /// Go's `lookupType`.
+    /// Go's `compilePushdown`, for the BSUP reader: the projection, with
+    /// the types of its assertions resolved in the query's type context,
+    /// and the data filter.  The search filter only lets Go's reader skip
+    /// frames, and the meta filter is for tables, so they're left out.
+    fn compile_pushdown(
+        &mut self,
+        p: &superdb_dag::op::Pushdown,
+    ) -> Result<crate::bsupio::Pushdown> {
+        use superdb_vector::projection::{AssertPath, Projection};
+        let mut asserts = Vec::with_capacity(p.assert_projection.len());
+        for a in &p.assert_projection {
+            asserts.push(AssertPath {
+                parent: a.parent,
+                path: a.path.clone(),
+                type_id: self.lookup_type(a.type_id)?.type_id(),
+                has_projection: a.has_projection,
+                projection: a.projection.clone(),
+                type_projection: a.type_projection.clone(),
+            });
+        }
+        let projection = Projection::maybe(
+            p.has_projection,
+            &p.projection,
+            &p.type_projection,
+            Projection::unflatten_asserts(&asserts),
+        );
+        let data_filter = match &p.data_filter {
+            Some(df) => Some(crate::bsupio::DataFilter {
+                projection: Projection::maybe(
+                    df.has_projection,
+                    &df.projection,
+                    &df.type_projection,
+                    Projection::all(),
+                ),
+                expr: std::sync::Arc::new(std::sync::Mutex::new(self.compile_expr_opt(&df.expr)?)),
+            }),
+            None => None,
+        };
+        Ok(crate::bsupio::Pushdown {
+            projection,
+            data_filter,
+        })
+    }
+
     fn lookup_type(&mut self, id: i64) -> Result<superdb::Type> {
         if let Some(p) = u32::try_from(id).ok().and_then(superdb::Primitive::from_id) {
             return Ok(superdb::Type::Primitive(p));
