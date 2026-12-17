@@ -425,9 +425,16 @@ func (t *translator) fileFormat(name string) string {
 }
 
 func (t *translator) fileType(path, format, delim string) (super.Type, error) {
+	key := fileTypeKey{path, format, delim}
+	if typ, ok := t.fileTypes[key]; ok {
+		return typ, nil
+	}
 	typ, err := t.env.FileType(t.ctx, t.sctx, path, format, delim)
 	if typ == nil {
 		typ = t.checker.unknown
+	}
+	if err == nil {
+		t.fileTypes[key] = typ
 	}
 	return typ, err
 }

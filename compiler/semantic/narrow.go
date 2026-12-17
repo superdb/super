@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -51,6 +52,8 @@ import (
 // When p is a field of a record that's a member of a union, a member for
 // which the predicate can't be true (e.g., a record without the field) is
 // removed from the union.  Other forms of predicates don't narrow typ.
+// A named type is narrowed in the same way but stays distinct from any
+// unnamed type since its values keep their type (see narrowNamed).
 //
 // Negations of predicates generally don't narrow since a union value's type
 // is its union type in kind() and typeof() but the type checker can't tell a
@@ -146,14 +149,14 @@ func (c *checker) narrowBy(typ super.Type, e sem.Expr, orNull bool) super.Type {
 		case *sem.IsNullExpr:
 			// IS NULL of an error is the error, so NOT of it is too.
 			if ref, ok := plainPath(operand.Expr); ok {
-				return c.narrowPath(typ, ref, func(t super.Type) bool {
+				return c.narrowNotError(typ, ref, func(t super.Type) bool {
 					return notErrorLike(t) && coerce.Under(t) != super.TypeNull
 				})
 			}
 		case *sem.CallExpr:
 			if operand.Tag == "is_error" && len(operand.Args) == 1 {
 				if ref, ok := plainPath(operand.Args[0]); ok {
-					return c.narrowPath(typ, ref, notErrorLike)
+					return c.narrowNotError(typ, ref, notErrorLike)
 				}
 			}
 			if operand.Tag == "has" && len(operand.Args) == 2 {
@@ -196,6 +199,18 @@ func (c *checker) narrowCase(typ super.Type, expr, val sem.Expr) super.Type {
 // the filter drops every value.
 func (c *checker) narrowPath(typ super.Type, path field.Chain, keep func(super.Type) bool) super.Type {
 	return c.refinePath(typ, path, func(t super.Type) (super.Type, bool) {
+		return t, keep(t) && !(c.narrowsNamed && c.isUnion(t))
+	})
+}
+
+// narrowNotError is narrowPath for a predicate that's true for a missing value
+// of a named union since such a value, unlike other missing values, isn't an
+// error to is_error() or IS NULL.
+func (c *checker) narrowNotError(typ super.Type, path field.Chain, keep func(super.Type) bool) super.Type {
+	return c.refinePath(typ, path, func(t super.Type) (super.Type, bool) {
+		if c.isUnion(t) {
+			return t, !c.narrowsNamed || hasMissing(t)
+		}
 		return t, keep(t)
 	})
 }
@@ -212,7 +227,9 @@ func (c *checker) refinePath(typ super.Type, path field.Chain, refine refiner) s
 
 // A refiner returns the type of the values of typ that may satisfy a
 // predicate (typ itself for a predicate that only removes types) and false if
-// none do.
+// none do.  The only union types passed to a refiner are named.  If it returns
+// false for one, it's called for each of the union's member types unless the
+// type it returns is nil.
 type refiner func(typ super.Type) (super.Type, bool)
 
 // narrowAt is refinePath without the fallback and returns false if no value
@@ -222,27 +239,26 @@ func (c *checker) narrowAt(typ super.Type, path field.Chain, keep refiner) (supe
 	if hasUnknown(typ) {
 		return typ, true
 	}
-	var inner super.Type
 	switch t := typ.(type) {
 	case *super.TypeNamed:
-		inner = t.Type
-	case *super.TypeRef:
-		inner = t.Type
-	}
-	if inner != nil {
-		// A value of a named (or ref) type keeps its type, so we can't
-		// narrow the underlying type but we can tell if no value of it
-		// satisfies keep.  Some predicates (e.g., is_error) apply to the
-		// value inside a named union, so check its members too.
+		c.filtersNamed = true
 		if len(path) == 0 {
-			if _, ok := keep(typ); ok {
-				return typ, true
-			}
-			if _, ok := coerce.Under(typ).(*super.TypeUnion); !ok {
-				return typ, false
+			if out, ok := keep(typ); ok || out == nil || !c.isUnion(typ) {
+				return c.narrowNamed(t, out), ok
 			}
 		}
-		_, ok := c.narrowAt(inner, path, keep)
+		out, ok := c.narrowAt(t.Type, path, keep)
+		return c.narrowNamed(t, out), ok
+	case *super.TypeRef:
+		// A ref keeps its type, which says what table it refers to, but
+		// we can tell if no value of it satisfies keep.
+		c.filtersNamed = true
+		if len(path) == 0 {
+			if out, ok := keep(typ); ok || out == nil || !c.isUnion(typ) {
+				return typ, ok
+			}
+		}
+		_, ok := c.narrowAt(t.Type, path, keep)
 		return typ, ok
 	}
 	if u, ok := coerce.Under(typ).(*super.TypeUnion); ok {
@@ -325,12 +341,21 @@ func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type, 
 	errMissing := c.t.sctx.LookupTypeError(super.TypeString)
 	return c.refinePath(typ, path, func(t super.Type) (super.Type, bool) {
 		switch {
-		case t == target || isMissingType(t) && target == errMissing:
+		case c.widen(t) == target || isMissingType(t) && target == errMissing:
 			return t, true
-		case assert && assertsType(t, target):
+		case c.isUnion(t):
+			// The members of the named union t are tested next unless
+			// t is itself a member of the union target.
+			if !assert && c.narrowsNamed {
+				// typeof() of a value of t is t, never the type
+				// of a member.
+				return nil, false
+			}
+			return t, assert && isMember(c.widen(t), target)
+		case assert && assertsType(c.widen(t), target):
 			// A type assertion doesn't change the value's type.
 			return t, true
-		case fits(target, t):
+		case fits(target, c.widen(t)):
 			// t is a fused type (e.g., a record with fields that
 			// may be missing) of which target may be a member.
 			return target, true
@@ -340,7 +365,7 @@ func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type, 
 			// target are members, and is() is true for them.
 			var members []super.Type
 			for _, m := range u.Types {
-				if fits(m, t) {
+				if fits(m, c.widen(t)) {
 					members = append(members, m)
 				}
 			}
@@ -357,10 +382,7 @@ func (c *checker) narrowIs(typ super.Type, path field.Chain, target super.Type, 
 // of the union type target, or if typ is a union or option type and the
 // assertion of its member or some value does.
 func assertsType(typ, target super.Type) bool {
-	if typ == target {
-		return true
-	}
-	if u, ok := coerce.Under(target).(*super.TypeUnion); ok && slices.Contains(u.Types, typ) {
+	if typ == target || isMember(typ, target) {
 		return true
 	}
 	switch typ := coerce.Under(typ).(type) {
@@ -372,6 +394,12 @@ func assertsType(typ, target super.Type) bool {
 		return assertsType(typ.Type, target)
 	}
 	return false
+}
+
+// isMember returns true if target is a union type with member typ.
+func isMember(typ, target super.Type) bool {
+	u, ok := coerce.Under(target).(*super.TypeUnion)
+	return ok && slices.Contains(u.Types, typ)
 }
 
 // fits returns true if a value of type typ, which may be a fused type (whose
@@ -437,10 +465,109 @@ func (c *checker) narrowWhole(typ super.Type, path field.Chain, target super.Typ
 		}
 		at = rec.Fields[k].Type
 	}
-	if defuse(at) == target {
+	if c.widen(defuse(at)) == target {
 		return typ, true
 	}
 	return nil, false
+}
+
+// narrowNamed returns the type of the values of named whose underlying types
+// are narrowed to inner.  Such values still have type named, so the narrowed
+// type is another named type, which is distinct from inner and from which
+// widen recovers the type of the values.
+func (c *checker) narrowNamed(named *super.TypeNamed, inner super.Type) super.Type {
+	if !c.narrowsNamed || inner == nil || inner == named || inner == named.Type {
+		return named
+	}
+	if orig, ok := c.narrowed[named]; ok {
+		return c.narrowNamed(orig, inner)
+	}
+	// The NUL keeps the name from being that of a type in the query or its
+	// input.
+	name := fmt.Sprintf("%s\x00%d", named.Name, super.TypeID(inner))
+	narrowed, err := c.t.sctx.LookupTypeNamed(name, inner)
+	if err != nil {
+		return named
+	}
+	c.narrowed[narrowed] = named
+	return narrowed
+}
+
+// widen returns typ with any narrowed types in it (see narrowNamed) replaced
+// by the named types that they narrow, i.e., the type that values of type typ
+// actually have, for comparison with other types.
+func (c *checker) widen(typ super.Type) super.Type {
+	if len(c.narrowed) == 0 {
+		return typ
+	}
+	return c.rewrite(typ, func(typ super.Type) super.Type {
+		if named, ok := typ.(*super.TypeNamed); ok {
+			if orig, ok := c.narrowed[named]; ok {
+				return orig
+			}
+		}
+		return nil
+	})
+}
+
+// mergeNarrowed returns typ, a fused type, with the members of any union in it
+// that narrow the same named type merged into one, as when the branches of a
+// switch narrow it differently and are then combined.
+func (c *checker) mergeNarrowed(typ super.Type) super.Type {
+	if len(c.narrowed) == 0 {
+		return typ
+	}
+	return c.rewrite(typ, func(typ super.Type) super.Type {
+		u, ok := typ.(*super.TypeUnion)
+		if !ok {
+			return nil
+		}
+		var types []super.Type
+		for _, t := range u.Types {
+			wide := c.widen(t)
+			k := slices.IndexFunc(types, func(prev super.Type) bool {
+				return c.widen(prev) == wide
+			})
+			if k < 0 {
+				types = append(types, t)
+				continue
+			}
+			a, aok := types[k].(*super.TypeNamed)
+			b, bok := t.(*super.TypeNamed)
+			if aok && bok {
+				types[k] = c.narrowNamed(a, c.fuse([]super.Type{a.Type, b.Type}))
+			} else {
+				types[k] = wide
+			}
+		}
+		if len(types) == len(u.Types) {
+			return nil
+		}
+		return c.mergeNarrowed(c.unionOf(types))
+	})
+}
+
+// isUnion returns true if typ is a union type, a named union type, or the
+// result of narrowing a named union type, even to a single member.
+func (c *checker) isUnion(typ super.Type) bool {
+	if named, ok := typ.(*super.TypeNamed); ok {
+		if orig, ok := c.narrowed[named]; ok {
+			typ = orig
+		}
+	}
+	_, ok := coerce.Under(typ).(*super.TypeUnion)
+	return ok
+}
+
+// layers returns the types that a value of type typ matches: the type of the
+// value and, when it's a named union narrowed to a single member, the types
+// that the member matches.
+func (c *checker) layers(typ super.Type) []super.Type {
+	types := []super.Type{c.widen(typ)}
+	if named, ok := typ.(*super.TypeNamed); ok && c.narrowed[named] != nil && c.isUnion(typ) {
+		types = append(types, c.layers(named.Type)...)
+	}
+	return types
 }
 
 // typeOfTypeLiteral returns the type of e if e is a type expression or a
@@ -500,6 +627,9 @@ func hasTest(call *sem.CallExpr) (field.Chain, string, bool) {
 // any but a record, a map, or a type value (whose record type has() tests).
 func (c *checker) withField(key string) refiner {
 	return func(t super.Type) (super.Type, bool) {
+		if c.isUnion(t) {
+			return t, false
+		}
 		switch under := coerce.Under(t).(type) {
 		case *super.TypeRecord:
 			k, ok := under.IndexOfField(key)
@@ -510,8 +640,7 @@ func (c *checker) withField(key string) refiner {
 			if !ok {
 				return nil, false
 			}
-			if _, ok := t.(*super.TypeNamed); ok || ftype == under.Fields[k].Type {
-				// A value of a named type keeps its type.
+			if ftype == under.Fields[k].Type {
 				return t, true
 			}
 			fields := slices.Clone(under.Fields)
@@ -535,6 +664,9 @@ func (c *checker) withField(key string) refiner {
 // the key or a value that isn't a record), which is kept.
 func (c *checker) withoutField(key string) refiner {
 	return func(t super.Type) (super.Type, bool) {
+		if c.isUnion(t) {
+			return t, !c.narrowsNamed
+		}
 		rec, ok := coerce.Under(t).(*super.TypeRecord)
 		if !ok {
 			return t, true
@@ -545,10 +677,6 @@ func (c *checker) withoutField(key string) refiner {
 		}
 		if !hasMissing(rec.Fields[k].Type) {
 			return nil, false
-		}
-		if _, ok := t.(*super.TypeNamed); ok {
-			// A value of a named type keeps its type.
-			return t, true
 		}
 		fields := slices.Delete(slices.Clone(rec.Fields), k, k+1)
 		out, err := c.t.sctx.LookupTypeRecord(fields)

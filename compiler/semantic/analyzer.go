@@ -24,10 +24,14 @@ func Analyze(ctx context.Context, p *parser.AST, env *exec.Environment, extInput
 	if extInput {
 		p.PrependFileScan([]string{"stdio:stdin"})
 	}
-	t := newTranslator(ctx, reporter{p.Files()}, env)
-	t.checker.pushErrs()
-	seq, _ := t.seq(p.Parsed(), super.TypeNull)
-	errs := t.checker.popErrs()
+	t, seq, errs := translate(ctx, p, env, nil)
+	if (len(errs) > 0 || t.Error() != nil) && t.checker.filtersNamed {
+		// The query may be valid when named types are narrowed.  We try
+		// this only for a query that's otherwise rejected since a narrower
+		// type isn't always better, e.g., a reference to a field that only
+		// the removed types have is an error.
+		t, seq, errs = translate(ctx, p, env, t)
+	}
 	errs.flushErrs(t.reporter)
 	if err := t.Error(); err != nil {
 		return nil, err
@@ -77,6 +81,7 @@ type translator struct {
 	env              *exec.Environment
 	scope            *Scope
 	sctx             *super.Context
+	fileTypes        map[fileTypeKey]super.Type // Types in sctx.
 	types            *sup.Analyzer
 	defs             *super.Context
 	materializedDefs []*materializedDef // indexed by sem.MaterializedScan.Tag
@@ -101,15 +106,39 @@ type subqueryKey struct {
 	node ast.Node
 }
 
+type fileTypeKey struct {
+	path, format, delim string
+}
+
+// translate returns the sem tree for p along with the translator that created
+// it and any type errors.  The translator reports errors to its own copy of
+// p's files so they don't count against another translation of p.  The type
+// checker narrows named types only if prev, the translator from a translation
+// of p without narrowing, isn't nil.  The types of the input files are taken
+// from prev since the whole file may have to be read to determine its type.
+func translate(ctx context.Context, p *parser.AST, env *exec.Environment, prev *translator) (*translator, sem.Seq, errlist) {
+	files := *p.Files()
+	t := newTranslator(ctx, reporter{&files}, env)
+	if prev != nil {
+		t.checker.narrowsNamed = true
+		t.sctx = prev.sctx
+		t.fileTypes = prev.fileTypes
+	}
+	t.checker.pushErrs()
+	seq, _ := t.seq(p.Parsed(), super.TypeNull)
+	return t, seq, t.checker.popErrs()
+}
+
 func newTranslator(ctx context.Context, r reporter, env *exec.Environment) *translator {
 	defs := super.NewContext()
 	t := &translator{
-		reporter: r,
-		ctx:      ctx,
-		opCnt:    make(map[*ast.OpDecl]int),
-		env:      env,
-		scope:    NewScope(nil),
-		sctx:     super.NewContext(),
+		reporter:  r,
+		ctx:       ctx,
+		opCnt:     make(map[*ast.OpDecl]int),
+		env:       env,
+		scope:     NewScope(nil),
+		sctx:      super.NewContext(),
+		fileTypes: make(map[fileTypeKey]super.Type),
 		// We make a SUP analyzer to translate ast.Type entities in SuperSQL type decls
 		// to the named type in the defs context.  This context will hold only the
 		// types referred to by TypeRefs in the resulting sem tree.  This provides the

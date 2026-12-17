@@ -20,13 +20,21 @@ type checker struct {
 	unknown  super.Type
 	estack   []errlist
 	hasSuper samfunc.SuperChecker
+	// narrowsNamed is true if named types are narrowed, filtersNamed is set
+	// when a predicate applies to a value that may have a named type, and
+	// narrowed maps each type created by narrowNamed to the named type that
+	// it narrows.
+	narrowsNamed bool
+	filtersNamed bool
+	narrowed     map[*super.TypeNamed]*super.TypeNamed
 }
 
 func newChecker(t *translator) *checker {
 	return &checker{
-		t:       t,
-		unknown: super.TypeAny,
-		checked: make(map[super.Type]super.Type),
+		t:        t,
+		unknown:  super.TypeAny,
+		checked:  make(map[super.Type]super.Type),
+		narrowed: make(map[*super.TypeNamed]*super.TypeNamed),
 	}
 }
 
@@ -598,15 +606,15 @@ func (c *checker) orNone(typ super.Type) super.Type {
 
 // withoutTypes returns typ with the types for which drop is true removed
 // from it (from its members if it's a union).  It returns false if nothing
-// is left.
+// is left.  A named union narrowed to one member is still a union to drop.
 func (c *checker) withoutTypes(typ super.Type, drop func(super.Type) bool) (super.Type, bool) {
 	u, ok := coerce.Under(typ).(*super.TypeUnion)
 	if !ok {
-		return typ, !drop(typ)
+		return typ, !drop(c.widen(typ))
 	}
 	var keep []super.Type
 	for _, t := range u.Types {
-		if !drop(t) {
+		if !drop(c.widen(t)) {
 			keep = append(keep, t)
 		}
 	}
@@ -1061,38 +1069,68 @@ func (c *checker) unionOf(types []super.Type) super.Type {
 // don't help a query writer understand a type error.  (super(all), the any
 // type, is kept.)
 func (c *checker) formatType(typ super.Type) string {
-	return sup.FormatType(c.stripSuper(typ))
+	return sup.FormatType(c.stripSuper(c.stripNarrowed(typ)))
+}
+
+// stripNarrowed returns typ for use in an error message, i.e., without the
+// names made up by narrowNamed.  A narrowed union is shown as the member types
+// that are left since they say more than its name.
+func (c *checker) stripNarrowed(typ super.Type) super.Type {
+	return c.rewrite(typ, func(typ super.Type) super.Type {
+		if named, ok := typ.(*super.TypeNamed); ok {
+			if orig, ok := c.narrowed[named]; ok {
+				if c.isUnion(named) {
+					return c.stripNarrowed(named.Type)
+				}
+				return orig
+			}
+		}
+		return nil
+	})
 }
 
 func (c *checker) stripSuper(typ super.Type) super.Type {
-	switch typ := typ.(type) {
-	case *super.TypeSuper:
-		if typ.Type == super.TypeAll {
-			return typ
+	return c.rewrite(typ, func(typ super.Type) super.Type {
+		if s, ok := typ.(*super.TypeSuper); ok && s.Type != super.TypeAll {
+			return c.stripSuper(s.Type)
 		}
-		return c.stripSuper(typ.Type)
+		return nil
+	})
+}
+
+// rewrite returns typ with each type in it, from the outside in, replaced by
+// the result of replace unless it's nil.
+func (c *checker) rewrite(typ super.Type, replace func(super.Type) super.Type) super.Type {
+	if out := replace(typ); out != nil {
+		return out
+	}
+	switch typ := typ.(type) {
 	case *super.TypeRecord:
 		fields := slices.Clone(typ.Fields)
 		for i := range fields {
-			fields[i].Type = c.stripSuper(fields[i].Type)
+			fields[i].Type = c.rewrite(fields[i].Type, replace)
 		}
 		if out, err := c.t.sctx.LookupTypeRecord(fields); err == nil {
 			return out
 		}
 	case *super.TypeArray:
-		return c.t.sctx.LookupTypeArray(c.stripSuper(typ.Type))
+		return c.t.sctx.LookupTypeArray(c.rewrite(typ.Type, replace))
 	case *super.TypeSet:
-		return c.t.sctx.LookupTypeSet(c.stripSuper(typ.Type))
+		return c.t.sctx.LookupTypeSet(c.rewrite(typ.Type, replace))
 	case *super.TypeMap:
-		return c.t.sctx.LookupTypeMap(c.stripSuper(typ.KeyType), c.stripSuper(typ.ValType))
+		return c.t.sctx.LookupTypeMap(c.rewrite(typ.KeyType, replace), c.rewrite(typ.ValType, replace))
 	case *super.TypeOption:
-		return c.t.sctx.LookupTypeOption(c.stripSuper(typ.Type))
+		return c.t.sctx.LookupTypeOption(c.rewrite(typ.Type, replace))
 	case *super.TypeError:
-		return c.t.sctx.LookupTypeError(c.stripSuper(typ.Type))
+		return c.t.sctx.LookupTypeError(c.rewrite(typ.Type, replace))
+	case *super.TypeSuper:
+		if typ.Type != super.TypeAll {
+			return c.t.sctx.MustLookupTypeSuper(c.rewrite(typ.Type, replace))
+		}
 	case *super.TypeUnion:
 		var types []super.Type
 		for _, t := range typ.Types {
-			types = append(types, c.stripSuper(t))
+			types = append(types, c.rewrite(t, replace))
 		}
 		// A member that was a super value of a union is now a union, whose
 		// types are members of the union.
@@ -1435,7 +1473,7 @@ func (c *checker) fuse(types []super.Type) super.Type {
 	for _, typ := range types {
 		fuser.fuse(typ)
 	}
-	return defuse(fuser.Type())
+	return c.mergeNarrowed(defuse(fuser.Type()))
 }
 
 func (c *checker) boolean(loc ast.Node, typ super.Type) bool {
@@ -1712,7 +1750,7 @@ func (c *checker) uncontaining(a, b super.Type) super.Type {
 		}
 		return nil
 	}
-	if passesComparison(a) || passesComparison(b) || coerce.Containable(c.t.sctx, c.hasSuper.Check, a, b) {
+	if passesComparison(a) || passesComparison(b) || coerce.Containable(c.t.sctx, c.hasSuper.Check, c.widen(a), c.widen(b)) {
 		return nil
 	}
 	return b
@@ -1760,13 +1798,13 @@ func (c *checker) comparison(op string, loc ast.Node, lhs, rhs super.Type) super
 		// a value of unknown type may be.
 		for _, pair := range [][2]super.Type{{l, r}, {r, l}} {
 			if !equality && hasOption(pair[0]) && !isUnknown(coerce.Under(pair[1])) {
-				c.error(loc, fmt.Errorf("%s: %w", sup.FormatType(pair[0]), errOption))
+				c.error(loc, fmt.Errorf("%s: %w", sup.FormatType(c.stripNarrowed(pair[0])), errOption))
 				return super.TypeBool
 			}
 		}
 	}
 	if !c.compares(lhs, rhs, equality) {
-		c.error(loc, errors.New(coerce.TypeMismatch(op, lhs, rhs)))
+		c.error(loc, errors.New(coerce.TypeMismatch(op, c.stripNarrowed(lhs), c.stripNarrowed(rhs))))
 	}
 	return super.TypeBool
 }
@@ -1795,7 +1833,7 @@ func (c *checker) compares(a, b super.Type, payloads bool) bool {
 	if passesComparison(a) || passesComparison(b) {
 		return true
 	}
-	_, ok := coerce.ComparisonType(c.t.sctx, c.hasSuper.Check, a, b)
+	_, ok := coerce.ComparisonType(c.t.sctx, c.hasSuper.Check, c.widen(a), c.widen(b))
 	return ok
 }
 
@@ -2505,7 +2543,9 @@ func (c *checker) matchType(in super.Type, targets, types []super.Type, hasElse 
 	}
 	for _, m := range members {
 		matched := slices.ContainsFunc(targets, func(target super.Type) bool {
-			return target != nil && matchesType(m, target)
+			return target != nil && slices.ContainsFunc(c.layers(m), func(t super.Type) bool {
+				return matchesType(t, target)
+			})
 		})
 		if matched {
 			continue
