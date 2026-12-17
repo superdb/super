@@ -70,7 +70,11 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
     );
     t.reporter.check()?;
     if !has_source(&seq) {
-        // No database is attached so this is a local query and there's no
+        if env.is_attached() && seq.is_empty() {
+            t.reporter.add_error_at("query text is missing", -1, -1);
+            t.reporter.check()?;
+        }
+        // Without a database, this is a local query and there's no
         // external input (i.e., no command-line file args).
         seq.insert(0, sem::Op::NullScan(sem::NullScan { node: sem::NONE }));
     }

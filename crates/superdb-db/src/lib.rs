@@ -23,7 +23,8 @@
 //!   `db.Branch`, a lake opened on its stores, its tables, and their
 //!   branches, and the writes to them: tables and branches made and
 //!   removed, loads, deletes, merges, reverts, compactions, vacates and
-//!   vacuums.
+//!   vacuums.  `Root` implements the compiler's `Catalog`, its lookups
+//!   in an attached database.
 //! * [`writer`] and [`cast`]: Go's `db/writer.go`, which sorts values and
 //!   writes them as data objects, and `db/cast.go`, which casts loaded
 //!   values to a table's type.
@@ -40,6 +41,7 @@ pub mod api;
 pub mod branch;
 pub mod branches;
 pub mod cast;
+mod catalog;
 pub mod commits;
 pub mod compiler;
 pub mod data;

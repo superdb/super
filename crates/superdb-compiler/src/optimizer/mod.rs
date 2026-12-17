@@ -59,9 +59,6 @@ use demand_analysis::{DemandTable, analyze_demand};
 use sortkey::SortKeys;
 use walk::{ExprFn, SeqFn, walk_expr, walk_op_fields, walk_ops, walk_seq};
 
-/// Go's error when a database operation has no database.
-const NO_DATABASE: &str = "internal error: database operation requires database operating context";
-
 pub struct Optimizer<'a> {
     env: &'a Environment,
     /// The number of entry points (sources) seen, for parallelizing.
@@ -442,11 +439,10 @@ impl<'a> Optimizer<'a> {
         }
     }
 
-    /// The sort keys of the table `id`.  No database is ever attached (see
-    /// [`Environment::is_attached`]), so this is always Go's error.
-    fn sort_key(&self, _id: &Uuid) -> Result<SortKeys, String> {
-        debug_assert!(!self.env.is_attached());
-        Err(NO_DATABASE.into())
+    /// Go's `sortKey`: the sort keys of the table `id` (Go's error if no
+    /// database is attached).
+    fn sort_key(&self, id: &Uuid) -> Result<SortKeys, String> {
+        Ok(self.env.table(*id)?.sort_keys)
     }
 }
 

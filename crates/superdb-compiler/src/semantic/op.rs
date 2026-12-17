@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use superdb::{Field, Type, Value};
-use superdb_dag::{Nulls, Which};
+use superdb_dag::{Nulls, Uuid, Which};
 
 use super::astloc::{Located, assignments_loc};
 use super::checker::PathType;
@@ -105,6 +105,12 @@ impl Translator {
     ) -> (Seq, Option<Type>, String) {
         match entity {
             ast::FromSource::GlobExpr(entity) => {
+                if self.env.is_attached() {
+                    let re = super::functions::reglob(&entity.pattern);
+                    let s = self.from_table_regexp(entity.loc, &re, &entity.pattern, "glob", args);
+                    let typ = self.scan_type(&s);
+                    return (s, Some(typ), String::new());
+                }
                 // XXX should fuse the types across the glob instead of unknown
                 let op = self.from_file_glob(entity.loc, &entity.pattern, args);
                 (push(seq, op), Some(self.unknown()), String::new())
@@ -113,11 +119,22 @@ impl Translator {
                 if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
                     return (bad, Some(bad_type()), String::new());
                 }
-                self.error(
+                if !self.env.is_attached() {
+                    self.error(
+                        entity.loc,
+                        "cannot use regular expression with from operator on local file system",
+                    );
+                    return (seq, Some(bad_type()), String::new());
+                }
+                let s = self.from_table_regexp(
                     entity.loc,
-                    "cannot use regular expression with from operator on local file system",
+                    &entity.pattern,
+                    &entity.pattern,
+                    "regexp",
+                    args,
                 );
-                (seq, Some(bad_type()), String::new())
+                let typ = self.scan_type(&s);
+                (s, Some(typ), String::new())
             }
             ast::FromSource::Text(entity) => {
                 if let Some((s, typ)) = self.lookup_query(&entity.text) {
@@ -470,7 +487,148 @@ impl Translator {
         }
         let base = go_base(name);
         let prefix = base.split('.').next().unwrap_or("").to_string();
+        if self.env.is_attached() {
+            return (self.table(node, name, args), prefix);
+        }
         (self.file(node, name, args), prefix)
+    }
+
+    /// Go's `fromTableRegexp`: a fork of scans of the tables whose names
+    /// match `re` (`orig` as written, a `which`).
+    fn from_table_regexp(
+        &mut self,
+        node: Loc,
+        re: &str,
+        orig: &str,
+        which: &str,
+        args: &[ast::OpArg],
+    ) -> Seq {
+        let names = match self.match_tables(re, orig, which) {
+            Ok(names) => names,
+            Err(err) => {
+                self.error(node, err);
+                return vec![sem::Op::bad()];
+            }
+        };
+        let paths = names
+            .iter()
+            .map(|name| vec![self.table(node, name, args)])
+            .collect();
+        vec![sem::Op::Fork(sem::ForkOp {
+            node: sem::NONE,
+            paths,
+        })]
+    }
+
+    /// Go's `matchTables`.  The tables are in name order (Go's are in
+    /// map order; see port/DIVERGENCES.md).
+    fn match_tables(&self, pattern: &str, orig: &str, which: &str) -> Result<Vec<String>, String> {
+        let re = superdb_regexp::Regexp::compile(pattern).map_err(|e| e.to_string())?;
+        let mut matches: Vec<String> = self
+            .env
+            .list_tables()?
+            .into_iter()
+            .filter(|name| re.is_match(name))
+            .collect();
+        matches.sort();
+        if matches.is_empty() {
+            return Err(format!("{orig}: table matching {which} not found"));
+        }
+        Ok(matches)
+    }
+
+    /// Go's `table`: a scan of table `name` (or of its metadata).
+    fn table(&mut self, node: Loc, name: &str, args: &[ast::OpArg]) -> sem::Op {
+        let op_args = self.op_args(args, &["commit", "meta", "tap"]);
+        let table_id = match self.env.table_id(name) {
+            Ok(id) => id,
+            Err(err) => {
+                self.error(node, err);
+                return sem::Op::bad();
+            }
+        };
+        let mut commit_id = Uuid::default();
+        let (commit, commit_loc) = self.text_arg(&op_args, "commit");
+        if !commit.is_empty() {
+            match Uuid::parse_id(&commit) {
+                Some(id) => commit_id = id,
+                None => match self.env.commit_object(table_id, &commit) {
+                    Ok(id) => commit_id = id,
+                    Err(err) => {
+                        self.error(commit_loc, err);
+                        return sem::Op::bad();
+                    }
+                },
+            }
+        }
+        let (meta, meta_loc) = self.text_arg(&op_args, "meta");
+        if !meta.is_empty() {
+            if matches!(meta.as_str(), "log" | "objects" | "partitions" | "rawlog") {
+                if commit_id == Uuid::default() {
+                    match self.env.commit_object(table_id, "main") {
+                        Ok(id) => commit_id = id,
+                        Err(err) => {
+                            self.error(meta_loc, err);
+                            return sem::Op::bad();
+                        }
+                    }
+                }
+                let (tap, _) = self.text_arg(&op_args, "tap");
+                return sem::Op::CommitMetaScan(sem::CommitMetaScan {
+                    node,
+                    table: table_id,
+                    commit: commit_id,
+                    meta,
+                    tap: !tap.is_empty(),
+                });
+            }
+            if meta == "branches" {
+                return sem::Op::TableMetaScan(sem::TableMetaScan {
+                    node,
+                    id: table_id,
+                    meta,
+                });
+            }
+            self.error(meta_loc, format!("unknown metadata type {}", quote(&meta)));
+            return sem::Op::bad();
+        }
+        if commit_id == Uuid::default() {
+            // This trick here allows us to default to the main branch when
+            // there is a "from table" operator with no meta query or commit
+            // object.
+            match self.env.commit_object(table_id, "main") {
+                Ok(id) => commit_id = id,
+                Err(err) => {
+                    self.error(node, err);
+                    return sem::Op::bad();
+                }
+            }
+        }
+        let typ = self.table_type(node, table_id, commit_id);
+        sem::Op::TableScan(sem::TableScan {
+            node,
+            id: table_id,
+            commit: commit_id,
+            typ: Some(typ),
+        })
+    }
+
+    /// Go's `tableType`: the fused type of the table's data objects at
+    /// `commit`, which the database computes from the commit snapshot
+    /// without reading any data, or unknown in dynamic mode or when the
+    /// type can't be determined statically (e.g., an empty table).
+    pub fn table_type(&mut self, node: impl Located, table: Uuid, commit: Uuid) -> Type {
+        if self.env.dynamic {
+            return self.unknown();
+        }
+        match self.env.table_type(&self.sctx, table, commit) {
+            Ok(Some(typ)) => typ,
+            Ok(None) => self.unknown(),
+            Err(err) => {
+                self.error(node, err);
+                bad_type()
+            }
+        }
     }
 
     fn file(&mut self, n: Node, name: &str, args: &[ast::OpArg]) -> sem::Op {
@@ -745,8 +903,35 @@ impl Translator {
     }
 
     fn delete_scan(&mut self, op: &ast::Delete) -> sem::Op {
-        self.error(op.loc, "deletion requires database");
-        sem::Op::bad()
+        if !self.env.is_attached() {
+            self.error(op.loc, "deletion requires database");
+            return sem::Op::bad();
+        }
+        let table_id = match self.env.table_id(&op.table) {
+            Ok(id) => id,
+            Err(err) => {
+                self.error(op.loc, err);
+                return sem::Op::bad();
+            }
+        };
+        let mut commit_id = Uuid::default();
+        if !op.branch.is_empty() {
+            match Uuid::parse_id(&op.branch) {
+                Some(id) => commit_id = id,
+                None => match self.env.commit_object(table_id, &op.branch) {
+                    Ok(id) => commit_id = id,
+                    Err(err) => {
+                        self.error(op.loc, err);
+                        return sem::Op::bad();
+                    }
+                },
+            }
+        }
+        sem::Op::DeleteScan(sem::DeleteScan {
+            node: op.loc,
+            id: table_id,
+            commit: commit_id,
+        })
     }
 
     fn scope_op(&mut self, op: &ast::ScopeOp, in_type: &Type) -> (Seq, Type) {
@@ -1525,11 +1710,37 @@ impl Translator {
                 (push(seq, sem::Op::bad()), bad_type())
             }
             ast::Op::LoadOp(o) => {
-                self.error(
-                    o.loc,
-                    "load operator cannot be used without an attached database",
-                );
-                (bad_seq(), bad_type())
+                if !self.env.is_attached() {
+                    self.error(
+                        o.loc,
+                        "load operator cannot be used without an attached database",
+                    );
+                    return (bad_seq(), bad_type());
+                }
+                let table = match Uuid::parse_id(&o.table.text) {
+                    Some(id) => id,
+                    None => match self.env.table_id(&o.table.text) {
+                        Ok(id) => id,
+                        Err(err) => {
+                            self.error(o.loc, err);
+                            return (push(seq, sem::Op::bad()), bad_type());
+                        }
+                    },
+                };
+                let op_args = self.op_args(&o.args, &["commit", "author", "message", "meta"]);
+                let (branch, _) = self.text_arg(&op_args, "commit");
+                let (author, _) = self.text_arg(&op_args, "author");
+                let (message, _) = self.text_arg(&op_args, "message");
+                let (meta, _) = self.text_arg(&op_args, "meta");
+                let load = sem::Op::Load(sem::LoadOp {
+                    node: o.loc,
+                    table,
+                    branch,
+                    author,
+                    message,
+                    meta,
+                });
+                (push(seq, load), self.unknown())
             }
             ast::Op::OutputOp(o) => (
                 push(

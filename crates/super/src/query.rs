@@ -36,6 +36,7 @@ impl Inputs {
     /// `sources`.
     pub fn compiler_env(&self, sources: &Rc<Sources>) -> comp::Environment {
         comp::Environment {
+            db: None,
             file_typer: Some(comp::FileTyperRef(Rc::new(Typer(sources.clone())))),
             default_format: String::new(),
             dynamic: self.dynamic,

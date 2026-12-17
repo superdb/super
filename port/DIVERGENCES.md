@@ -2724,7 +2724,9 @@ differences.
   `echo '{s:"ſ"}' | super -s -c 'search *ſ*' -` gives nothing.  Rust's
   `reglob` copies the bytes, giving `^.*ſ.*$`, which matches.
 - Where: `crates/superdb-compiler/src/semantic/functions.rs`
-  (`reglob`); Go's `pkg/reglob/reglob.go`.  Pinned by `go_bugs_fixed`
+  (`reglob`), used for `search` globs and for table globs with a
+  database attached (`from logs*`, `semantic/op.rs`); Go's
+  `pkg/reglob/reglob.go`.  Pinned by `go_bugs_fixed`
   in `crates/superdb-runtime/tests/search.rs`, which compiles the query
   with the Rust compiler.  Not yet fixed in Go.
 
@@ -3743,6 +3745,72 @@ differences.
   gives), and only a missing one goes on to create the lake.
 - Where: `crates/superdb-db/src/root.rs` (`create`), test
   `root::tests::create_over_bad_magic`; Go's `db/root.go` (`Create`).
+
+## compiler: tables a glob or regexp matches are in name order
+
+- What: with a database attached, `from logs*` and `from /^logs/` scan
+  the tables they match in a fork, one path per table.  Go lists the
+  tables from its journal store's Go map, so the fork's paths (and
+  `describe`'s sources) come in an order that varies from run to run,
+  which changes the DAG, the order of output from the paths, and the
+  service's `/query/describe` results.  Rust lists them by name.
+- Why: deterministic DAGs.  Any order is one Go could give.
+- Where: `crates/superdb-compiler/src/semantic/op.rs` (`match_tables`)
+  over `superdb_db::Root::list_tables`; Go's
+  `compiler/semantic/op.go` (`matchTables`) and `db/journal/store.go`
+  (`Store.All`).  `crates/superdb-compiler/tests/dag_db.rs` sorts the
+  paths before comparing with Go and checks Rust's order.
+
+## describe: an aggregation key that isn't a field (Go bug, fixed in Rust)
+
+- What: `super db compile -describe 'from t | count() by n:=len(s)'`
+  (and the service's `/query/describe`) panics in Go
+  ("interface conversion: dag.Expr is *dag.CallExpr, not
+  *dag.ThisExpr"): `describeOpAggs` asserts that each key's expression
+  is a field.  Rust reports the field the key is put in (`["n"]`); a
+  key that's a field is still reported as that field (`by k:=v1` gives
+  `["v1"]`, as in Go).
+- Why: a valid query must not crash the describe endpoint.
+- Where: `crates/superdb-compiler/src/describe.rs` (`describe_op_aggs`);
+  Go's `compiler/describe/analyze.go`.  Pinned in
+  `crates/superdb-compiler/tests/dag_db.rs` (`GO_PANICS`).
+
+## describe: a query that ends in a switch (Go bug, fixed in Rust)
+
+- What: `super db compile -describe 'from t | switch ts case 1 (pass)
+  case 2 (pass)'` (and `/query/describe`) panics in Go ("index out of
+  range [0] with length 0", analyze.go:84).  Each case of a switch ends
+  in an output, but `collectOutputs` walks only forks and scatters
+  (`optimizer.Walk`), so it finds fewer outputs than `SortKeys` gives
+  sort keys.  Rust describes a switch as a fork of its cases: one
+  channel per output, with its sort and aggregation keys, and an error
+  instead of a panic if outputs and keys ever disagree.  Five corpus
+  queries end in a switch (runtime/ztests/op/switch-chained.yaml,
+  switch-error.yaml, switch-expr-equal.yaml, switch-null.yaml,
+  book/src/super-sql/operators/output.md).
+- Why: a valid query must not crash the describe endpoint.
+- Where: `crates/superdb-compiler/src/describe.rs`
+  (`switches_to_forks`); Go's `compiler/describe/analyze.go`.  Tested
+  by `describe::tests::switch_outputs` and pinned in
+  `crates/superdb-compiler/tests/dag_db.rs` (`GO_PANICS`).
+
+## describe: repeated output names clear the wrong channel (Go bug, fixed in Rust)
+
+- What: when two outputs share a name, describe merges them into one
+  channel with no sort or aggregation keys.  Go remembers each name's
+  index among the outputs and uses it as an index among the channels,
+  which are fewer once a repeat is skipped, so it clears another
+  channel or panics.  `fork (values 1 | output a) (values 2 | output a)
+  (values 3 | output b) (values 4 | output b)` panics; with
+  `... (values {x:3} | count() by x | output b) (values {y:4} | count()
+  by y | output c) (values {z:5} | count() by z | output b)` Go gives
+  b the keys `[["x"]]` and c none.  Rust clears b and keeps c's
+  `[["y"]]`.
+- Why: describe must report each channel's keys.
+- Where: `crates/superdb-compiler/src/describe.rs` (`analyze_dag`); Go's
+  `compiler/describe/analyze.go`.  Tested by
+  `describe::tests::repeated_outputs` and pinned in
+  `crates/superdb-compiler/tests/dag_db.rs` (`GO_PANICS`).
 
 ## db delete-where: fails whenever another writer moves the tip during the delete (Go bug, fixed in Rust)
 
