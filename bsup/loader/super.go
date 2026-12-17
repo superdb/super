@@ -23,7 +23,12 @@ func (f *Super) project(loader *FrameLoader, projection field.Projection) vector
 		projection = nil
 	}
 	// If only the type is needed, the values are projected for their
-	// types and the subtypes are loaded lazily.
+	// types and the subtypes are loaded lazily.  The subtypes depend on
+	// the structure of the values (e.g., the tags of a union), so a
+	// shallow type isn't enough.
+	if projection.ShallowTypesOnly() {
+		projection = typesOnly
+	}
 	vec := project(loader, f.Values, projection)
 	typ := loader.sctx.MustLookupTypeSuper(vec.Type())
 	return vector.NewSuperWithLoader(loader.sctx, typ, f.Subtypes.newLoader(loader), vec)
@@ -35,6 +40,9 @@ type SuperAll struct {
 }
 
 func (a *SuperAll) project(loader *FrameLoader, projection field.Projection) vector.Any {
+	if projection.ShallowTypesOnly() {
+		projection = typesOnly
+	}
 	vec := project(loader, a.Values, projection)
 	return vector.NewSuperWithLoader(loader.sctx, loader.sctx.SuperAll(), a.Subtypes.newLoader(loader), vec)
 }

@@ -31,11 +31,16 @@ func (r *Record) project(loader *FrameLoader, projection field.Projection) vecto
 	}
 	if projection.HasTypes() {
 		// Build the whole record with any field not in the projection
-		// projected for its type only.
+		// projected for its type only, which is shallow if the record's
+		// is since a record's type is made of the types of its fields.
+		fieldTypes := typesOnly
+		if projection.HasShallowTypes() {
+			fieldTypes = shallowTypesOnly
+		}
 		for k, name := range r.Names {
 			proj, ok := projection.Lookup(name)
 			if !ok {
-				proj = typesOnly
+				proj = fieldTypes
 			}
 			val := project(loader, r.Fields[k], proj)
 			valFields = append(valFields, val)

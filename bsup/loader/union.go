@@ -37,6 +37,11 @@ func (u *Union) load(loader *FrameLoader) []uint32 {
 }
 
 func (u *Union) project(loader *FrameLoader, projection field.Projection) vector.Any {
+	if projection.ShallowTypesOnly() {
+		// The type of a union value is its union type whatever its
+		// member, so the tags aren't needed.
+		return vector.NewTypeOnly(loader.vectorType(u.TypeID), u.Length)
+	}
 	vecs := make([]vector.Any, 0, len(u.Values))
 	types := make([]super.Type, 0, len(u.Values))
 	for _, shadow := range u.Values {

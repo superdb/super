@@ -26,7 +26,7 @@ func requireTypeOnly(t *testing.T, vec vector.Any) {
 
 func TestTypeOnlyProjection(t *testing.T) {
 	sctx := super.NewContext()
-	typesOnly := field.NewProjectionMaybe(true, nil, []field.Path{{}}, nil)
+	typesOnly := field.NewProjectionMaybe(true, nil, []field.Path{{}}, nil, nil)
 	vec := loadTypes(t, sctx, typesOnly,
 		`{a:1,b:{c:"x"},e:[1,2],u:1::(int64|string)}`,
 		`{a:2,b:{c:"y"},e:[3],u:"s"::(int64|string)}`)
@@ -48,7 +48,7 @@ func TestTypeOnlyProjection(t *testing.T) {
 func TestTypeOnlyProjectionWithData(t *testing.T) {
 	sctx := super.NewContext()
 	// The type of this plus the data for b.c.
-	projection := field.NewProjectionMaybe(true, []field.Path{{"b", "c"}}, []field.Path{{}, {"b"}}, nil)
+	projection := field.NewProjectionMaybe(true, []field.Path{{"b", "c"}}, []field.Path{{}, {"b"}}, nil, nil)
 	vec := loadTypes(t, sctx, projection, `{a:1,b:{c:"x",d:2}}`)
 	require.Equal(t, `{a:int64,b:{c:string,d:int64}}`, sup.FormatType(vec.Type()))
 	rec := vec.(*vector.Record)
@@ -60,7 +60,7 @@ func TestTypeOnlyProjectionWithData(t *testing.T) {
 
 func TestTypeOnlyProjectionSuper(t *testing.T) {
 	sctx := super.NewContext()
-	typesOnly := field.NewProjectionMaybe(true, nil, []field.Path{{}}, nil)
+	typesOnly := field.NewProjectionMaybe(true, nil, []field.Path{{}}, nil, nil)
 	vec := loadTypes(t, sctx, typesOnly,
 		`super({x?:1,y?:none::string},<{x:int64}>)`,
 		`super({x?:none::int64,y?:"foo"},<{y:string}>)`)
@@ -77,7 +77,7 @@ func TestAssertProjection(t *testing.T) {
 	a, err := sup.ParseType(sctx, `{id:int64,s:string}`)
 	require.NoError(t, err)
 	// u.(A) with the type of A and the data for its id.
-	inner := field.NewProjectionMaybe(true, []field.Path{{"id"}}, []field.Path{{}}, nil)
+	inner := field.NewProjectionMaybe(true, []field.Path{{"id"}}, []field.Path{{}}, nil, nil)
 	asserts := field.UnflattenAsserts([]field.AssertPath{{
 		Parent:         -1,
 		Path:           field.Path{"u"},
@@ -86,7 +86,7 @@ func TestAssertProjection(t *testing.T) {
 		Projection:     inner.Paths(),
 		TypeProjection: []field.Path{{}},
 	}})
-	projection := field.NewProjectionMaybe(true, nil, nil, asserts)
+	projection := field.NewProjectionMaybe(true, nil, nil, nil, asserts)
 	vec := loadTypes(t, sctx, projection,
 		`{u:{id:1,s:"a"}::({id:int64,s:string}|{t:int64}|error(string)),v:1}`,
 		`{u:{t:2}::({id:int64,s:string}|{t:int64}|error(string)),v:2}`,

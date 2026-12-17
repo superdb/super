@@ -39,11 +39,13 @@ func setPushdownProjections(p *dag.Pushdown, downstream demand.Demand) {
 			df.HasProjection = true
 			df.Projection = demand.Fields(exprDemand)
 			df.TypeProjection = demand.TypeFields(exprDemand)
+			df.ShallowTypeProjection = demand.ShallowTypeFields(exprDemand)
 		}
 	}
 	p.HasProjection = !demand.IsAll(downstream)
 	p.Projection = demand.Fields(downstream)
 	p.TypeProjection = demand.TypeFields(downstream)
+	p.ShallowTypeProjection = demand.ShallowTypeFields(downstream)
 	p.AssertProjection = field.FlattenAsserts(demand.AssertProjection(downstream))
 }
 

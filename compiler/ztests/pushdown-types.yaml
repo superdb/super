@@ -1,7 +1,11 @@
 # Paths referenced only as the argument to typeof() or kind(), possibly
 # through under(), are projected for their types only (shown as typeof(path)
-# in the projection).
+# in the projection).  Without under(), only the shallow type is needed
+# (shown as shallowtypeof(path)), which doesn't need the tags of unions and
+# options.
 # A field of either is projected for the type of the path.
+# is() needs the type of its first argument, including the types inside its
+# unions and options.
 # Operators that materialize the values they pass through (e.g., sort and
 # uniq) need all of the data of the fields that reach them, including those
 # demanded only for their types upstream or on another path, but not past an
@@ -30,13 +34,16 @@ script: |
   super compile -C -O 'from /dev/null | superfuse(a) by b | output main' | head -1
   super compile -C -O 'from /dev/null | put x:=1 | values {t:typeof(this),v:x} | output main' | head -1
   super compile -C -O 'from /dev/null | put a.b:=1 | values {t:typeof(this),v:a.b,w:a.c} | output main' | head -1
+  super compile -C -O 'from /dev/null | where is(this, <int64>) | count() | output main' | head -1
+  super compile -C -O 'from /dev/null | count() by is(a.b, <int64>) | output main' | head -1
+  super compile -C -O 'from /dev/null | values {s:typeof(a),d:typeof(under(a))} | output main' | head -1
 
 outputs:
   - name: stdout
     data: |
-      file /dev/null project [typeof(this)]
-      file /dev/null project [typeof(a),typeof(b.c)]
-      file /dev/null unordered project [typeof(this)]
+      file /dev/null project [shallowtypeof(this)]
+      file /dev/null project [shallowtypeof(a),shallowtypeof(b.c)]
+      file /dev/null unordered project [shallowtypeof(this)]
       file /dev/null project [a.b,typeof(a)]
       file /dev/null project [a]
       file /dev/null project [a]
@@ -48,8 +55,11 @@ outputs:
       file /dev/null project [typeof(a.b)]
       file /dev/null unordered project [a,b]
       file /dev/null unordered project [a,b]
-      file /dev/null unordered project [typeof(this)]
+      file /dev/null unordered project [shallowtypeof(this)]
       file /dev/null unordered project [typeof(this)]
       file /dev/null unordered project [b,typeof(a)]
       file /dev/null project [typeof(this)]
       file /dev/null project [a.c,typeof(a),typeof(this)]
+      file /dev/null unordered project [typeof(this)]
+      file /dev/null unordered project [typeof(a.b)]
+      file /dev/null project [typeof(a)]
