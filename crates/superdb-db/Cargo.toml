@@ -8,6 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Cancellation of a query's context with its caller's (ChildContext).
+crossbeam-channel = "0.5"
 # Go's errno names, for the file engine's errors.
 libc = "0.2"
 superdb = { path = "../superdb" }
@@ -17,6 +19,8 @@ superdb-compiler = { path = "../superdb-compiler" }
 superdb-dag = { path = "../superdb-dag" }
 # The query context and the Puller protocol, for the Database trait.
 superdb-runtime = { path = "../superdb-runtime" }
+# Vectors, which loads and queries pull and the writer sorts.
+superdb-vector = { path = "../superdb-vector" }
 # URIs (Go's storage.URI) and Go's wording of OS errors.
 superdb-sio = { path = "../superdb-sio" }
 # UUIDv7s for new table, commit and data object IDs (Go's uuid.NewV7).

@@ -21,15 +21,27 @@
 //!   `runtime/sam/expr/extent`).
 //! * [`root`], [`table`] and [`branch`]: Go's `db.Root`, `db.Table` and
 //!   `db.Branch`, a lake opened on its stores, its tables, and their
-//!   branches.  (P4-3a ported the read side; P4-3b adds the writes.)
+//!   branches, and the writes to them: tables and branches made and
+//!   removed, loads, deletes, merges, reverts, compactions, vacates and
+//!   vacuums.
+//! * [`writer`] and [`cast`]: Go's `db/writer.go`, which sorts values and
+//!   writes them as data objects, and `db/cast.go`, which casts loaded
+//!   values to a table's type.
+//! * [`compiler`]: Go's `runtime.Compiler`, through which deletes by a
+//!   filter, compactions and queries reach the query compiler above this
+//!   crate.
+//! * [`api`]: Go's `db/api`, a local lake as a [`database::Database`].
 //!
 //! The crate is synchronous: no async runtime, so it fits the runtime's
 //! threads and stays usable as a plain library.  Async code lives only in
 //! the service (`superdb-service`) and inside the S3 engine.
 
+pub mod api;
 pub mod branch;
 pub mod branches;
+pub mod cast;
 pub mod commits;
+pub mod compiler;
 pub mod data;
 pub mod database;
 pub mod dbid;
@@ -42,8 +54,12 @@ pub mod root;
 pub mod storage;
 pub mod table;
 pub mod tables;
+pub mod writer;
 
 pub use branch::Branch;
 pub use error::{Error, ErrorKind, Result};
 pub use root::{BranchMeta, Root};
 pub use table::{BranchTip, Table};
+
+#[cfg(test)]
+mod write_tests;

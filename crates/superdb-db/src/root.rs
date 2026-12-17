@@ -1,11 +1,7 @@
 //! The lake's root: its magic file, its tables journal, and the tables in
 //! it (Go's `db.Root` in `db/root.go`).
 //!
-//! This is the read side, plus making an empty lake.  P4-3b adds the
-//! table and branch writes (create, remove, rename, merge, revert) as
-//! more methods on [`Root`], using [`Root::open_table_config`] and
-//! [`Root::forget_table`] for the table cache.  The vector cache Go keeps
-//! here comes with the table scan (P4-4a).
+//! The vector cache Go keeps here comes with the table scan (P4-4a).
 
 use std::sync::Arc;
 
@@ -18,8 +14,9 @@ use crate::journal;
 use crate::lru::Lru;
 use crate::magic::{self, TABLES_TAG};
 use crate::storage::{Engine, Uri};
-use crate::table::{Table, package_marshaler};
+use crate::table::{self, Table, package_marshaler};
 use crate::{branches, tables};
+use superdb_runtime::context::Context as RuntimeContext;
 
 /// The Go package of `db.BranchMeta` and `db.BranchTip`.
 pub(crate) const DB_PKG: &str = "github.com/superdb/super/db";
@@ -216,6 +213,117 @@ impl Root {
     /// Drops table `id` from the cache, as Go's `RemoveTable` does.
     pub fn forget_table(&self, id: Uuid) {
         self.table_cache.remove(&id);
+    }
+
+    /// Go's `CreateTable`: makes table `name` and returns it.  An
+    /// `object_cap` or `frame_cap` of 0 is the default.  If `typ` is
+    /// given, the values loaded into the table are cast to it, SQL-style if
+    /// `sql` and SuperSQL-style otherwise.
+    pub fn create_table(
+        &self,
+        name: &str,
+        sort_keys: SortKeys,
+        object_cap: u64,
+        frame_cap: u64,
+        typ: Option<&Type>,
+        sql: bool,
+    ) -> Result<Table> {
+        if name == "HEAD" {
+            return Err(Error::other(format!(
+                "table cannot be named {}",
+                superdb_sio::go_quote(name.as_bytes())
+            )));
+        }
+        if self.tables.lookup_by_name(name).is_some() {
+            return Err(Error::new(
+                ErrorKind::TableExists,
+                format!("{name}: table already exists"),
+            ));
+        }
+        let mut config = tables::Config::new(name, sort_keys, object_cap, frame_cap);
+        if let Some(typ) = typ {
+            config.typ =
+                superdb::encode_type_value(typ).map_err(|e| Error::other(e.to_string()))?;
+            config.sql = sql;
+        }
+        table::create_table(&self.engine, &self.path, &config)?;
+        let undo = |e: Error| {
+            let _ = table::remove_table(&self.engine, &self.path, &config);
+            e
+        };
+        let t = self.open_table_config(config.clone()).map_err(undo)?;
+        self.tables.add(config.clone()).map_err(|e| {
+            self.forget_table(config.id);
+            undo(e)
+        })?;
+        Ok(t)
+    }
+
+    /// Go's `RemoveTable`: removes table `id` from the tables journal and
+    /// deletes its storage.
+    pub fn remove_table(&self, id: Uuid) -> Result<()> {
+        let config = self.tables.lookup_by_id(id)?;
+        self.tables.remove(&config)?;
+        // Other processes may have the table cached; with no entry in the
+        // tables journal it's unreachable for them.
+        self.forget_table(config.id);
+        table::remove_table(&self.engine, &self.path, &config)
+    }
+
+    /// Go's `RenameTable`.
+    pub fn rename_table(&self, id: Uuid, new_name: &str) -> Result<()> {
+        self.tables.rename(id, new_name)
+    }
+
+    /// Go's `CreateBranch`: adds branch `name` at commit `parent` to table
+    /// `table_id`.
+    pub fn create_branch(
+        &self,
+        table_id: Uuid,
+        name: &str,
+        parent: Uuid,
+    ) -> Result<branches::Config> {
+        let config = self.tables.lookup_by_id(table_id)?;
+        table::create_branch(&self.engine, &self.path, &config, name, parent)
+    }
+
+    /// Go's `RemoveBranch`.
+    pub fn remove_branch(&self, table_id: Uuid, name: &str) -> Result<()> {
+        self.open_table(table_id)?.remove_branch(name)
+    }
+
+    /// Go's `MergeBranch`: merges branch `child` of table `table_id` into
+    /// branch `parent`, returning the merge's commit on `parent`.
+    pub fn merge_branch(
+        &self,
+        rctx: &Arc<RuntimeContext>,
+        table_id: Uuid,
+        child: &str,
+        parent: &str,
+        author: &str,
+        message: &str,
+    ) -> Result<Uuid> {
+        let table = self.open_table(table_id)?;
+        let child = table.open_branch_by_name(child)?;
+        let parent = table.open_branch_by_name(parent)?;
+        child.merge_into(rctx, &parent, author, message)
+    }
+
+    /// Go's `Revert`: undoes commit `commit` with a commit on branch
+    /// `branch` of table `table_id`.
+    pub fn revert(
+        &self,
+        rctx: &Arc<RuntimeContext>,
+        table_id: Uuid,
+        branch: &str,
+        commit: Uuid,
+        author: &str,
+        message: &str,
+    ) -> Result<Uuid> {
+        let table = self.open_table(table_id)?;
+        table
+            .open_branch_by_name(branch)?
+            .revert(rctx, commit, author, message)
     }
 
     /// Go's `BatchifyTables`: a `tables.Config` value for each table, in

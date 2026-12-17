@@ -5,10 +5,10 @@
 //! branch configs (`branches/`), its commit objects and snapshots
 //! (`commits/`), and its data objects (`data/`).
 //!
-//! This is the read side.  P4-3b adds the write path (creating and
-//! removing tables and branches, vacate and vacuum) as more methods on
-//! [`Table`] and free functions here, using [`Table::branches`] and
-//! [`Table::commits`].
+//! Making and removing a table's storage are free functions, as in Go
+//! ([`create_table`], [`create_branch`], [`remove_table`]); the lake's
+//! [`Root`](crate::root::Root) calls them as it updates its tables
+//! journal.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -20,7 +20,8 @@ use superdb_sio::go_quote;
 
 use crate::branch::Branch;
 use crate::commits::{self, LogReader, Snapshot, View};
-use crate::error::{Error, Result};
+use crate::database::Ts;
+use crate::error::{Error, ErrorKind, Result};
 use crate::journal::{self, Entry, Fields};
 use crate::root::BranchMeta;
 use crate::storage::{Engine, Reader, Uri};
@@ -246,11 +247,171 @@ impl Table {
         })
     }
 
+    /// Go's `removeBranch`: deletes branch `name` (not its commits).
+    pub fn remove_branch(&self, name: &str) -> Result<()> {
+        let config = self.branches.lookup_by_name(name)?;
+        self.branches.remove(&config)
+    }
+
+    /// Go's `Vacate`: removes the commits before the commit of the main
+    /// branch nearest to `ts` (at or before it), and the branch journal's
+    /// history before then, returning the IDs of the commits removed.
+    /// With `dryrun`, it removes nothing and returns the IDs of the
+    /// commits it would remove.
+    pub fn vacate(&self, ts: Ts, dryrun: bool) -> Result<Vec<Uuid>> {
+        if !dryrun {
+            self.vacate_branch_store(ts)?;
+        }
+        self.vacate_commits(ts, dryrun)
+    }
+
+    /// Go's `vacateCommits`.
+    fn vacate_commits(&self, ts: Ts, dryrun: bool) -> Result<Vec<Uuid>> {
+        let main = self.main()?;
+        let commit = self.commits.find_nearest_to_ts(main.branch.commit, ts)?;
+        let mut conflicts = Vec::new();
+        for b in self.branches.all()? {
+            // A branch whose history doesn't include the commit would lose
+            // its history.
+            let path = self.commits.path(b.commit)?;
+            if !path.contains(&commit) {
+                conflicts.push(b.name);
+            }
+        }
+        if !conflicts.is_empty() {
+            conflicts.sort();
+            let v = if conflicts.len() > 1 {
+                "branches do not include commit nearest timestamp"
+            } else {
+                "branch does not include commit nearest timestamp"
+            };
+            return Err(Error::other(format!(
+                "cannot vacate at selected time: {v} in the deletion path: {}",
+                conflicts.join(", ")
+            )));
+        }
+        if dryrun {
+            let path = self.commits.path(commit)?;
+            return Ok(path[1..].to_vec());
+        }
+        self.commits.set_base(commit)
+    }
+
+    /// Go's `vacateBranchStore`: drops the branch journal's entries before
+    /// the newest one that points a branch at a commit made at or before
+    /// `ts`.
+    fn vacate_branch_store(&self, ts: Ts) -> Result<()> {
+        let mut werr = None;
+        let at = self.branches.entry_where(|config| {
+            if config.commit == Uuid::default() {
+                return false;
+            }
+            match self.commits.get_bytes(config.commit) {
+                Ok((_, c)) => ts >= c.date,
+                Err(e) => {
+                    werr = Some(e);
+                    true
+                }
+            }
+        });
+        if let Some(e) = werr {
+            return Err(e);
+        }
+        self.branches.truncate_history(at?)
+    }
+
+    /// Go's `Vacuum`: deletes the data objects that commits before
+    /// `commit` added and that aren't in its snapshot, returning their
+    /// IDs.  With `dryrun`, it deletes nothing and returns the IDs of the
+    /// objects it would delete that are still in storage.
+    ///
+    /// Go deletes the objects in parallel, so the order of the IDs it
+    /// returns varies; here they're in the order of the commits back from
+    /// `commit`.
+    ///
+    /// Go also deletes objects that another branch's tip still holds
+    /// (port/DIVERGENCES.md); here an object in the snapshot of any
+    /// branch's tip is kept.
+    pub fn vacuum(&self, commit: Uuid, dryrun: bool) -> Result<Vec<Uuid>> {
+        let mut live = Vec::new();
+        for b in self.list_branches()? {
+            if b.commit != Uuid::default() {
+                live.push(self.commits.snapshot(b.commit)?);
+            }
+        }
+        let mut vacuumed = Vec::new();
+        for o in self.commits.vacuumable(commit)? {
+            if live.iter().any(|s| s.exists(o.id)) {
+                continue;
+            }
+            let uri = data::uri(&self.data_path, o.id);
+            if dryrun {
+                if self.engine.exists(&uri)? {
+                    vacuumed.push(o.id);
+                }
+                continue;
+            }
+            match self.engine.delete(&uri) {
+                Ok(()) => vacuumed.push(o.id),
+                Err(e) if e.is_not_exist() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(vacuumed)
+    }
+
+    /// Deletes the files of data objects that were written but never
+    /// committed, ignoring errors: the cleanup of a failed or retried
+    /// write.
+    pub(crate) fn remove_uncommitted(&self, objects: &[data::Object]) {
+        for o in objects {
+            let _ = self.engine.delete(&o.uri(&self.data_path));
+        }
+    }
+
     /// Go's `OpenObject`: a reader of the BSUP data of `object`.
     pub fn open_object(&self, object: &data::Object) -> Result<Box<dyn Reader>> {
         let uri = object.uri(&self.data_path);
         self.engine.get(&uri).map_err(|e| e.wrap(&uri))
     }
+}
+
+/// Go's `CreateTable`: makes the storage of the table of `config` in the
+/// lake at `root`: its branches journal, with a main branch at the nil
+/// commit.
+pub fn create_table(engine: &Arc<dyn Engine>, root: &Uri, config: &tables::Config) -> Result<()> {
+    let branches_path = config.path(root).join(BRANCHES_TAG);
+    branches::Store::create(engine.clone(), branches_path)?;
+    create_branch(engine, root, config, "main", Uuid::default())?;
+    Ok(())
+}
+
+/// Go's `CreateBranch`: adds branch `name` at commit `parent` to the
+/// table of `config`, failing with [`ErrorKind::BranchExists`] if it has
+/// a branch of that name.
+pub fn create_branch(
+    engine: &Arc<dyn Engine>,
+    root: &Uri,
+    config: &tables::Config,
+    name: &str,
+    parent: Uuid,
+) -> Result<branches::Config> {
+    let store = branches::Store::open(engine.clone(), config.path(root).join(BRANCHES_TAG))?;
+    if store.lookup_by_name(name).is_ok() {
+        return Err(Error::new(
+            ErrorKind::BranchExists,
+            format!("{}/{name}: branch already exists", config.name),
+        ));
+    }
+    let branch = branches::Config::new(name, parent);
+    store.add(branch.clone())?;
+    Ok(branch)
+}
+
+/// Go's `RemoveTable`: deletes the storage of the table of `config` in
+/// the lake at `root`.
+pub fn remove_table(engine: &Arc<dyn Engine>, root: &Uri, config: &tables::Config) -> Result<()> {
+    engine.delete_by_prefix(&config.path(root))
 }
 
 /// A marshaler into `sctx` that names types as Go's `StylePackage` does
