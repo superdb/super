@@ -5,6 +5,7 @@ import (
 
 	"github.com/superdb/super/compiler/dag"
 	"github.com/superdb/super/compiler/optimizer/demand"
+	"github.com/superdb/super/runtime/expr/function"
 )
 
 // removeDeadFields removes the fields of record expressions in values
@@ -42,7 +43,7 @@ func removeDeadFieldsFromExpr(e dag.Expr, downstream demand.Demand) (dag.Expr, b
 	for _, elem := range rec.Elems {
 		if f, ok := elem.(*dag.Field); ok {
 			d := demand.GetKey(downstream, f.Name)
-			if demand.IsNone(d) && !hasPut(f.Value) {
+			if demand.IsNone(d) && !hasVolatileCall(f.Value) {
 				changed = true
 				continue
 			}
@@ -59,12 +60,14 @@ func removeDeadFieldsFromExpr(e dag.Expr, downstream demand.Demand) (dag.Expr, b
 	return &dag.RecordExpr{Kind: "RecordExpr", Elems: elems}, true
 }
 
-// hasPut returns true if e calls put, whose side effect (changing a table)
-// must happen whether or not its value is needed.
-func hasPut(e dag.Expr) bool {
+// hasVolatileCall returns true if e calls a volatile function (see
+// function.IsVolatile), which must be called once wherever e is evaluated,
+// whether or not its value is needed (e.g., for put's side effect), and not
+// called again where its value is used (e.g., so that a uuid has one value).
+func hasVolatileCall(e dag.Expr) bool {
 	var found bool
 	dag.WalkT(reflect.ValueOf(&e), func(call *dag.CallExpr) *dag.CallExpr {
-		if call.Tag == "put" {
+		if function.IsVolatile(call.Tag) {
 			found = true
 		}
 		return call
