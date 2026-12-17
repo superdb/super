@@ -3,8 +3,9 @@ script: |
   super db attach -q test
   super db create -q -orderby ts test
   # At the time of writing, the where operator is necessary because a table scan
-  # is parallelized only when followed by another operator.
-  super db compile -C -P 2 "from test | where true | join (from test | where true) on left.a=right.b" | sed -e 's/table .*/.../'
+  # is parallelized only when followed by another operator.  Its filter mustn't
+  # be constant since the optimizer removes where true.
+  super db compile -C -P 2 "from test | where a>0 | join (from test | where b>0) on left.a=right.b" | sed -e 's/table .*/.../'
 
 outputs:
   - name: stdout
@@ -16,14 +17,20 @@ outputs:
           | scatter
             (
               seqscan ...
-                  data-filter project [] (
-                    true
+                  meta-filter project [max.a] (
+                    compare(max.a, 0, true)>0
+                  )
+                  data-filter project [a] (
+                    a>0
                   )
             )
             (
               seqscan ...
-                  data-filter project [] (
-                    true
+                  meta-filter project [max.a] (
+                    compare(max.a, 0, true)>0
+                  )
+                  data-filter project [a] (
+                    a>0
                   )
             )
           | merge ts asc nulls last
@@ -34,14 +41,20 @@ outputs:
           | scatter
             (
               seqscan ...
-                  data-filter project [] (
-                    true
+                  meta-filter project [max.b] (
+                    compare(max.b, 0, true)>0
+                  )
+                  data-filter project [b] (
+                    b>0
                   )
             )
             (
               seqscan ...
-                  data-filter project [] (
-                    true
+                  meta-filter project [max.b] (
+                    compare(max.b, 0, true)>0
+                  )
+                  data-filter project [b] (
+                    b>0
                   )
             )
           | merge ts asc nulls last

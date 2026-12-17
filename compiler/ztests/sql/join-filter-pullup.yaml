@@ -52,6 +52,5 @@ outputs:
           | where this!.a3 in {column1:1,column2:5,column3:[9,11]}
         )
       | cross join as {left,right}
-      | where 1==1
       | values {a1:this!.left!.left!.a1,a2:this!.left!.right!.a2,a3:this!.right!.a3}
       | output main
