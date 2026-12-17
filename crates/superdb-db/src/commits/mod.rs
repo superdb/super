@@ -12,6 +12,7 @@ mod store;
 mod tests;
 
 pub use actions::{Action, Add, Commit, Delete};
+pub(crate) use object::sup_error;
 pub use object::{DataObject, Object, empty_transaction};
 pub use patch::{Patch, diff};
 pub use snapshot::{Snapshot, View, Writeable, play, play_action, to_objects};

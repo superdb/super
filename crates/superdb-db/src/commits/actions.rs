@@ -22,6 +22,35 @@ pub enum Action {
     Commit(Commit),
 }
 
+impl Commit {
+    /// Unmarshals a commit record by its fields, whatever its type's name
+    /// (`commits.Commit` in commit objects, `Commit` in the commit log).
+    pub fn from_value(v: &Value) -> Result<Commit> {
+        let name = match v {
+            Value::Named(n, _) => n.name(),
+            _ => "commits.Commit",
+        };
+        let f = Fields::of(v, name)?;
+        Ok(Commit {
+            id: f.uuid("id")?,
+            parent: f.uuid("parent")?,
+            retries: match f.get("retries") {
+                Some(Value::Uint8(n)) => *n,
+                None | Some(Value::Null) => 0,
+                Some(_) => return Err(f.bad("retries")),
+            },
+            author: f.string("author")?,
+            date: match f.get("date") {
+                Some(Value::Timestamp(t)) => *t,
+                None | Some(Value::Null) => 0,
+                Some(_) => return Err(f.bad("date")),
+            },
+            message: f.string("message")?,
+            meta: f.super_value("meta")?,
+        })
+    }
+}
+
 impl Action {
     /// Go's `CommitID`: the ID of the commit the action is part of.
     pub fn commit_id(&self) -> Uuid {
@@ -59,26 +88,7 @@ impl Action {
                     id: f.uuid("id")?,
                 })
             }
-            "commits.Commit" => {
-                let f = Fields::of(v, name)?;
-                Action::Commit(Commit {
-                    id: f.uuid("id")?,
-                    parent: f.uuid("parent")?,
-                    retries: match f.get("retries") {
-                        Some(Value::Uint8(n)) => *n,
-                        None | Some(Value::Null) => 0,
-                        Some(_) => return Err(f.bad("retries")),
-                    },
-                    author: f.string("author")?,
-                    date: match f.get("date") {
-                        Some(Value::Timestamp(t)) => *t,
-                        None | Some(Value::Null) => 0,
-                        Some(_) => return Err(f.bad("date")),
-                    },
-                    message: f.string("message")?,
-                    meta: f.super_value("meta")?,
-                })
-            }
+            "commits.Commit" => Action::Commit(Commit::from_value(v)?),
             _ => {
                 let typ = superdb::sup::format_value(v);
                 return Err(Error::other(format!(
