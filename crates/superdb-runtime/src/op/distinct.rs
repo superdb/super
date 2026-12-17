@@ -66,13 +66,14 @@ impl Distinct {
             .entry(typ.clone())
             .or_insert_with(|| vhash::Table::new(vec![typ]));
         let before = table.len();
-        let (ids, _) = table.find_or_insert(std::slice::from_ref(vec))?;
-        // The table numbers keys in order of first appearance, so a key
-        // is new at the slot where its ID is the next unused one.
-        let mut next = before;
+        let (ids, created) = table.find_or_insert(std::slice::from_ref(vec))?;
+        // A key is new if its ID is one the table just created.  IDs are
+        // in creation order, which isn't always row order (a row whose
+        // probe hits a salt collision gets its ID in a later pass), so the
+        // first row with each new ID passes.
+        let mut seen = vec![false; created];
         for (slot, id) in ids.into_iter().enumerate() {
-            if id == next {
-                next += 1;
+            if id >= before && !std::mem::replace(&mut seen[(id - before) as usize], true) {
                 let slot = slot as u32;
                 self.index
                     .push(rows.map_or(slot, |rows| rows[slot as usize]));
@@ -107,5 +108,24 @@ impl Puller for Distinct {
                 return Ok(Some(pick(&vec, &self.index)));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::This;
+    use crate::op::testing::*;
+
+    /// The first two keys share a home slot and a salt, so the second is
+    /// resolved in a later pass and gets a higher key ID than the third,
+    /// which is new too.  Every new key passes, in input order.
+    #[test]
+    fn salt_collision() {
+        let rctx = rctx();
+        let keys = [5199367407169901427, 2715988884944412479, 7];
+        let src = Streams::boxed(vec![vec![ints(&keys)]]);
+        let mut d = Distinct::new(&rctx, src, Box::new(This));
+        assert_eq!(drain(&mut d).unwrap(), keys);
     }
 }
