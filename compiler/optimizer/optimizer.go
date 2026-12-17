@@ -6,22 +6,29 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"uuid"
 
+	"github.com/superdb/super"
 	"github.com/superdb/super/compiler/dag"
 	"github.com/superdb/super/compiler/optimizer/demand"
+	"github.com/superdb/super/compiler/rungen"
 	"github.com/superdb/super/db"
 	"github.com/superdb/super/order"
 	"github.com/superdb/super/pkg/field"
 	"github.com/superdb/super/runtime/exec"
+	"github.com/superdb/super/runtime/expr"
+	"github.com/superdb/super/runtime/expr/function"
 	"github.com/superdb/super/sup"
+	"github.com/superdb/super/vector"
 )
 
 type Optimizer struct {
-	ctx  context.Context
-	env  *exec.Environment
-	db   *db.Root
-	nent int
+	ctx   context.Context
+	env   *exec.Environment
+	db    *db.Root
+	nent  int
+	types []byte // Named types of the DAG being optimized (see dag.Main).
 }
 
 func New(ctx context.Context, env *exec.Environment) *Optimizer {
@@ -122,6 +129,7 @@ func walkEntries(seq dag.Seq, post func(dag.Seq) (dag.Seq, error)) (dag.Seq, err
 // source's pushdown predicate.  This should be called before ParallelizeScan().
 // TBD: we need to do pushdown for search/cut to optimize columnar extraction.
 func (o *Optimizer) Optimize(main *dag.Main) error {
+	o.types = main.Types
 	rewriteStringMatches(main)
 	for _, m := range main.MaterializedDefs {
 		seq, err := o.optimizeSeq(m.Body)
@@ -146,7 +154,7 @@ func (o *Optimizer) optimizeSeq(seq dag.Seq) (dag.Seq, error) {
 	seq = convertOuterJoins(seq)
 	seq = liftFiltersIntoJoins(seq)
 	replaceJoinWithHashJoin(seq)
-	seq = joinFilterPullup(seq)
+	seq = o.joinFilterPullup(seq)
 	seq = removePassOps(seq)
 	seq = replaceSortAndHeadOrTailWithTop(seq)
 	o.optimizeParallels(seq)
@@ -563,7 +571,7 @@ func isNonNoneLiteral(e dag.Expr) bool {
 	return false
 }
 
-func joinFilterPullup(seq dag.Seq) dag.Seq {
+func (o *Optimizer) joinFilterPullup(seq dag.Seq) dag.Seq {
 	seq = mergeFilters(seq)
 	for i := 0; i <= len(seq)-3; i++ {
 		fork, isfork := seq[i].(*dag.ForkOp)
@@ -578,15 +586,24 @@ func joinFilterPullup(seq dag.Seq) dag.Seq {
 		pushLeft, pushRight := pushableSides(style)
 		var remaining []dag.Expr
 		for _, e := range splitPredicate(filter.Expr) {
-			if pullup, ok := pullupExpr(leftAlias, e); ok && pushLeft {
-				fork.Paths[0] = append(fork.Paths[0], dag.NewFilterOp(pullup))
-				continue
+			// A filter implied by e is pushed down, and e stays here
+			// unless the filter is equivalent to it.
+			keep := true
+			if pushLeft {
+				if pullup, exact, ok := o.impliedFilter(leftAlias, e); ok {
+					fork.Paths[0] = append(fork.Paths[0], dag.NewFilterOp(pullup))
+					keep = !exact
+				}
 			}
-			if pullup, ok := pullupExpr(rightAlias, e); ok && pushRight {
-				fork.Paths[1] = append(fork.Paths[1], dag.NewFilterOp(pullup))
-				continue
+			if pushRight && keep {
+				if pullup, exact, ok := o.impliedFilter(rightAlias, e); ok {
+					fork.Paths[1] = append(fork.Paths[1], dag.NewFilterOp(pullup))
+					keep = !exact
+				}
 			}
-			remaining = append(remaining, e)
+			if keep {
+				remaining = append(remaining, e)
+			}
 		}
 		if len(remaining) == 0 {
 			// Filter has been fully pulled up and can be removed.
@@ -594,8 +611,8 @@ func joinFilterPullup(seq dag.Seq) dag.Seq {
 		} else {
 			seq[i+2] = dag.NewFilterOp(buildConjunction(remaining))
 		}
-		fork.Paths[0] = joinFilterPullup(fork.Paths[0])
-		fork.Paths[1] = joinFilterPullup(fork.Paths[1])
+		fork.Paths[0] = o.joinFilterPullup(fork.Paths[0])
+		fork.Paths[1] = o.joinFilterPullup(fork.Paths[1])
 	}
 	return seq
 }
@@ -644,44 +661,96 @@ func splitPredicate(e dag.Expr) []dag.Expr {
 	return []dag.Expr{e}
 }
 
-func pullupExpr(alias string, expr dag.Expr) (dag.Expr, bool) {
-	e, ok := expr.(*dag.BinaryExpr)
-	if !ok {
-		return nil, false
-	}
-	if e.Op == "and" {
-		lhs, lok := pullupExpr(alias, e.LHS)
-		rhs, rok := pullupExpr(alias, e.RHS)
-		if !lok || !rok {
-			return nil, false
+// impliedFilter returns a filter for the join input that predicate e, which
+// follows the join, refers to as alias.  The filter is true for each input
+// value in a join value for which e is true, so applying it before the join
+// removes only input values whose join values e would remove.  For an "and",
+// the filter is the conjunction of the filters its operands imply, and for an
+// "or", the disjunction, so, e.g., "(left.a=1 and right.b=1) or (left.a=2 and
+// right.b=2)" implies "a=1 or a=2" for alias left.  Other predicates imply
+// filters only if they reject missing values (see rejectsMissingValue).
+// exact is true if the filter is equivalent to e, and ok is false if e
+// implies no filter.
+func (o *Optimizer) impliedFilter(alias string, e dag.Expr) (filter dag.Expr, exact, ok bool) {
+	b, isBinary := e.(*dag.BinaryExpr)
+	if !isBinary || (b.Op != "and" && b.Op != "or") {
+		filter, ok = pullupExpr(alias, e)
+		if !ok || !o.rejectsMissingValue(alias, e, filter) {
+			return nil, false, false
 		}
-		return dag.NewBinaryExpr("and", lhs, rhs), true
+		return filter, true, true
 	}
-	if e.Op == "or" {
-		lhs, lok := pullupExpr(alias, e.LHS)
-		rhs, rok := pullupExpr(alias, e.RHS)
-		if !lok || !rok {
-			return nil, false
-		}
-		return dag.NewBinaryExpr("or", lhs, rhs), true
+	lhs, lexact, lok := o.impliedFilter(alias, b.LHS)
+	rhs, rexact, rok := o.impliedFilter(alias, b.RHS)
+	switch {
+	case lok && rok:
+		return dag.NewBinaryExpr(b.Op, lhs, rhs), lexact && rexact, true
+	case b.Op == "and" && lok:
+		return lhs, false, true
+	case b.Op == "and" && rok:
+		return rhs, false, true
+	}
+	return nil, false, false
+}
 
+// rejectsMissingValue reports whether a filter drops a missing value from a
+// join input both for predicate e, which follows the join and refers to the
+// input as alias, and for pushed, e as pullupExpr rewrites it to run on the
+// input.  Pushed reads the value as missing, but e reads the join's field for
+// it as a missing field (e.g., as null in SQL), so the two can differ (e.g.,
+// for IS NULL).  Since both are deterministic and read only this one value,
+// this evaluates them on it.
+func (o *Optimizer) rejectsMissingValue(alias string, e, pushed dag.Expr) bool {
+	sctx := super.NewContext()
+	missing := vector.NewMissing(1)
+	typ := sctx.MustLookupTypeRecord([]super.Field{super.NewField(alias, super.TypeMissing)})
+	joined := vector.NewRecord(typ, []vector.Any{missing}, 1)
+	return !o.mayKeep(sctx, pushed, missing) && !o.mayKeep(sctx, e, joined)
+}
+
+// mayKeep reports whether a filter with predicate e might keep the value in
+// this, a vector of one value.
+func (o *Optimizer) mayKeep(sctx *super.Context, e dag.Expr, this vector.Any) bool {
+	vec, err := rungen.EvalOn(sctx, o.types, e, this)
+	if err != nil {
+		return true
 	}
-	var c dag.Expr
-	var this *dag.ThisExpr
-	constFirst := false
-	if t, ok := e.LHS.(*dag.ThisExpr); ok && dag.IsConst(e.RHS) {
-		this, c = t, e.RHS
-	} else if t, ok := e.RHS.(*dag.ThisExpr); ok && dag.IsConst(e.LHS) {
-		this, c, constFirst = t, e.LHS, true
-	}
-	if c == nil || this == nil || len(this.Chain) < 1 || this.Chain[0].ID != alias {
+	keep, _ := expr.BoolMask(vec)
+	return !keep.IsEmpty()
+}
+
+// pullupExpr returns a copy of e that refers to the values of a join input
+// as this rather than as alias if e refers only to them and evaluating e on
+// the input rather than after the join can't change its result or effect,
+// i.e., e is deterministic, changes no table, and has no aggregate, subquery,
+// or subexpression evaluated on other values (e.g., a lambda or the cases of
+// a match).
+func pullupExpr(alias string, e dag.Expr) (dag.Expr, bool) {
+	ok, hasPath := true, false
+	walkT(reflect.ValueOf(&e), func(e dag.Expr) dag.Expr {
+		switch e := e.(type) {
+		case *dag.ThisExpr:
+			hasPath = true
+			ok = ok && len(e.Chain) > 0 && e.Chain[0].ID == alias
+		case *dag.CallExpr:
+			// A user-defined function, whose tag is a number, might
+			// call a volatile function.  We can't tell whether one
+			// does because its body (in dag.Main.Funcs) isn't
+			// available here, and EvalOn can't compile a call to it
+			// either.
+			_, err := strconv.Atoi(e.Tag)
+			ok = ok && err != nil && !function.IsVolatile(e.Tag)
+		case *dag.AggExpr, *dag.BadExpr, *dag.MapCallExpr, *dag.MatchExpr, *dag.SubqueryExpr:
+			ok = false
+		}
+		return e
+	})
+	if !ok || !hasPath {
 		return nil, false
 	}
-	path := dag.NewThis(slices.Clone(this.Chain[1:]))
-	if constFirst {
-		return dag.NewBinaryExpr(e.Op, c, path), true
-	}
-	return dag.NewBinaryExpr(e.Op, path, c), true
+	e = dag.CopyExpr(e)
+	stripFirstThisPathComponent(e)
+	return e, true
 }
 
 func liftFilterOps(seq dag.Seq) dag.Seq {
