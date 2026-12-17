@@ -101,7 +101,7 @@ impl Shared {
         let dag = self.dag.get() || optimize;
         if !dag {
             if self.as_query.get() {
-                println!("{}", superdb_compiler::sfmt::ast(ast.parsed()));
+                crate::terminal::print_text(&superdb_compiler::sfmt::ast(ast.parsed()));
                 return Ok(());
             }
             return self.write_value(ast.parsed().marshal());
@@ -121,7 +121,7 @@ impl Shared {
             comp::optimize(&mut main, &env, parallel.max(0) as usize)?;
         }
         if self.as_query.get() {
-            println!("{}", superdb_compiler::sfmt::dag(&main));
+            crate::terminal::print_text(&superdb_compiler::sfmt::dag(&main));
             return Ok(());
         }
         let val = main.to_value().map_err(|e| e.to_string())?;
