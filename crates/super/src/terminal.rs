@@ -26,3 +26,18 @@ pub fn width() -> usize {
     }
     ws.ws_col as usize
 }
+
+/// Writes `text` and a newline to standard output in one write, as Go's
+/// `fmt.Println` does.  `println!` writes a multi-line string in two
+/// (all but its last line, then the rest), so under `super ... | head
+/// -1` the second write can find the pipe closed and SIGPIPE kills
+/// super, which fails a script run with pipefail.
+pub fn print_text(text: &str) {
+    use std::io::Write;
+    let mut buf = String::with_capacity(text.len() + 1);
+    buf.push_str(text);
+    buf.push('\n');
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(buf.as_bytes());
+    let _ = out.flush();
+}
