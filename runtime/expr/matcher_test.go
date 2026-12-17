@@ -72,7 +72,6 @@ func TestContainsMatcher(t *testing.T) {
 }
 
 func TestLiteralMatchers(t *testing.T) {
-	checkMatcher(t, NewEqualMatcher("abc"), func(s string) bool { return s == "abc" })
 	checkMatcher(t, NewPrefixMatcher("ab"), func(s string) bool { return strings.HasPrefix(s, "ab") })
 	checkMatcher(t, NewSuffixMatcher("bc"), func(s string) bool { return strings.HasSuffix(s, "bc") })
 }

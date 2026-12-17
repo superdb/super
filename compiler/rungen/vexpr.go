@@ -569,8 +569,6 @@ func (b *Builder) compileVamStringMatch(match *dag.StringMatchExpr) (expr.Evalua
 	}
 	var m expr.StringMatcher
 	switch match.Op {
-	case "equal":
-		m = expr.NewEqualMatcher(match.Literal)
 	case "prefix":
 		m = expr.NewPrefixMatcher(match.Literal)
 	case "suffix":

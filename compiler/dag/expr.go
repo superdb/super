@@ -145,9 +145,9 @@ type (
 		Order order.Which `json:"order"`
 		Nulls order.Nulls `json:"nulls"`
 	}
-	// StringMatchExpr is true for strings that equal Literal or have it as
-	// a prefix, as a suffix, or anywhere, as Op ("equal", "prefix",
-	// "suffix", or "contains") says, and a type mismatch for values that
+	// StringMatchExpr is true for strings that have Literal as a prefix,
+	// as a suffix, or anywhere, as Op ("prefix", "suffix", or "contains")
+	// says, and a type mismatch for values that
 	// aren't strings.  The optimizer creates it from a simple
 	// RegexpMatchExpr.
 	StringMatchExpr struct {
