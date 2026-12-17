@@ -345,7 +345,7 @@ func (o *Optimizer) concurrentPath(seq dag.Seq, sortKeys order.SortKeys) (length
 
 func hasAggregate(op dag.Op) bool {
 	var found bool
-	walkT(reflect.ValueOf(op), func(a *dag.AggregateOp) *dag.AggregateOp {
+	dag.WalkT(reflect.ValueOf(op), func(a *dag.AggregateOp) *dag.AggregateOp {
 		found = true
 		return a
 	})

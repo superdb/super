@@ -49,7 +49,7 @@ func New(ctx context.Context, env *exec.Environment) *Optimizer {
 // Note: mergeFilters does not descend into dag.OverExpr.Scope, so it cannot
 // merge filters in "over" expressions like "sum(over a | where b | where c)".
 func mergeFilters(seq dag.Seq) dag.Seq {
-	walkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
+	dag.WalkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
 		// Start at the next to last element and work toward the first.
 		for i := len(seq) - 2; i >= 0; i-- {
 			if f1, ok := seq[i].(*dag.FilterOp); ok {
@@ -493,7 +493,7 @@ func matchFilter(seq dag.Seq) (dag.Expr, dag.Seq) {
 // it (so that a subsequent field of that name is appended).  For example,
 // "{d:3,...{d:1},...{d:2}}" becomes "{d:2}".
 func inlineRecordExprSpreads(v any) {
-	walkT(reflect.ValueOf(v), func(r *dag.RecordExpr) *dag.RecordExpr {
+	dag.WalkT(reflect.ValueOf(v), func(r *dag.RecordExpr) *dag.RecordExpr {
 		var elems []dag.RecordElem
 		for _, elem := range r.Elems {
 			if s, ok := elem.(*dag.Spread); ok {
@@ -727,7 +727,7 @@ func (o *Optimizer) mayKeep(sctx *super.Context, e dag.Expr, this vector.Any) bo
 // a match).
 func pullupExpr(alias string, e dag.Expr) (dag.Expr, bool) {
 	ok, hasPath := true, false
-	walkT(reflect.ValueOf(&e), func(e dag.Expr) dag.Expr {
+	dag.WalkT(reflect.ValueOf(&e), func(e dag.Expr) dag.Expr {
 		switch e := e.(type) {
 		case *dag.ThisExpr:
 			hasPath = true
@@ -754,7 +754,7 @@ func pullupExpr(alias string, e dag.Expr) (dag.Expr, bool) {
 }
 
 func liftFilterOps(seq dag.Seq) dag.Seq {
-	walkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
+	dag.WalkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
 		for i := len(seq) - 2; i >= 0; i-- {
 			y, ok := seq[i].(*dag.ValuesOp)
 			if !ok || len(y.Exprs) != 1 {
@@ -773,7 +773,7 @@ func liftFilterOps(seq dag.Seq) dag.Seq {
 			}
 			f = dag.CopyOp(f).(*dag.FilterOp)
 			liftOK := true
-			walkT(reflect.ValueOf(f), func(e dag.Expr) dag.Expr {
+			dag.WalkT(reflect.ValueOf(f), func(e dag.Expr) dag.Expr {
 				if !liftOK {
 					return e
 				}
@@ -848,15 +848,15 @@ func mergeValuesOps(seq dag.Seq) dag.Seq {
 			case *dag.AggregateOp:
 				op = dag.CopyOp(op).(*dag.AggregateOp)
 				for i := range op.Keys {
-					walkT(reflect.ValueOf(&op.Keys[i].RHS), propagateV1Fields)
+					dag.WalkT(reflect.ValueOf(&op.Keys[i].RHS), propagateV1Fields)
 				}
 				for i := range op.Aggs {
-					walkT(reflect.ValueOf(&op.Aggs[i].RHS), propagateV1Fields)
+					dag.WalkT(reflect.ValueOf(&op.Aggs[i].RHS), propagateV1Fields)
 				}
 				mergedOp = op
 			case *dag.ValuesOp:
 				op = dag.CopyOp(op).(*dag.ValuesOp)
-				walkT(reflect.ValueOf(op.Exprs), propagateV1Fields)
+				dag.WalkT(reflect.ValueOf(op.Exprs), propagateV1Fields)
 				mergedOp = op
 			default:
 				continue
@@ -878,7 +878,7 @@ func mergeValuesOps(seq dag.Seq) dag.Seq {
 // merge or lift an operator past a values operator would change them.
 func hasSubqueryWithThis(v any) bool {
 	var found bool
-	walkT(reflect.ValueOf(v), func(s *dag.SubqueryExpr) *dag.SubqueryExpr {
+	dag.WalkT(reflect.ValueOf(v), func(s *dag.SubqueryExpr) *dag.SubqueryExpr {
 		if len(s.Body) > 1 && hasThis(s.Body[1:]) {
 			found = true
 		}
@@ -889,7 +889,7 @@ func hasSubqueryWithThis(v any) bool {
 
 func hasThis(v any) bool {
 	var found bool
-	walkT(reflect.ValueOf(v), func(this *dag.ThisExpr) *dag.ThisExpr {
+	dag.WalkT(reflect.ValueOf(v), func(this *dag.ThisExpr) *dag.ThisExpr {
 		found = true
 		return this
 	})
@@ -898,7 +898,7 @@ func hasThis(v any) bool {
 
 func hasThisWithEmptyPath(v any) bool {
 	var found bool
-	walkT(reflect.ValueOf(v), func(this *dag.ThisExpr) *dag.ThisExpr {
+	dag.WalkT(reflect.ValueOf(v), func(this *dag.ThisExpr) *dag.ThisExpr {
 		if len(this.Chain) < 1 {
 			found = true
 		}
@@ -979,7 +979,7 @@ func recordElemsFieldsAndSpread(elems []dag.RecordElem) (map[string]dag.Expr, da
 }
 
 func replaceSortAndHeadOrTailWithTop(seq dag.Seq) dag.Seq {
-	walkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
+	dag.WalkT(reflect.ValueOf(&seq), func(seq dag.Seq) dag.Seq {
 		for i := 0; i+1 < len(seq); i++ {
 			sort, ok := seq[i].(*dag.SortOp)
 			if !ok {
@@ -1016,26 +1016,6 @@ func replaceSortAndHeadOrTailWithTop(seq dag.Seq) dag.Seq {
 		return seq
 	})
 	return seq
-}
-
-func walkT[T any](v reflect.Value, post func(T) T) {
-	switch v.Kind() {
-	case reflect.Array, reflect.Slice:
-		for i := range v.Len() {
-			walkT(v.Index(i), post)
-		}
-	case reflect.Interface, reflect.Pointer:
-		walkT(v.Elem(), post)
-	case reflect.Struct:
-		for _, field := range v.Fields() {
-			walkT(field, post)
-		}
-	}
-	if v.CanSet() {
-		if t, ok := v.Interface().(T); ok {
-			v.Set(reflect.ValueOf(post(t)))
-		}
-	}
 }
 
 // setPushdownUnordered walks seq, setting dag.Pushdown.Unordered to reflect
