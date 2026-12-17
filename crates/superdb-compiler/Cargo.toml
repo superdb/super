@@ -17,3 +17,6 @@ superdb-sio = { path = "../superdb-sio" }
 
 [dev-dependencies]
 libc = "0.2"
+# A lake for the DAG comparison over an attached database (tests/dag_db.rs).
+superdb-db = { path = "../superdb-db" }
+tempfile = "3"

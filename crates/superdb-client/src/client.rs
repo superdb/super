@@ -694,21 +694,7 @@ fn escape(s: &str, keep: impl Fn(u8) -> bool, plus: bool) -> String {
 /// Go's `dbid.ParseID`: a UUID, or its 16 bytes in hex with a `0x` prefix
 /// as BSUP shows them.
 pub fn parse_id(s: &str) -> std::result::Result<Uuid, String> {
-    let bad = || format!("invalid ID: {s}");
-    if s.len() == 34 && s.starts_with("0x") {
-        let mut b = [0u8; 16];
-        let hex = &s.as_bytes()[2..];
-        // from_str_radix would take a sign.
-        if !hex.iter().all(u8::is_ascii_hexdigit) {
-            return Err(bad());
-        }
-        for (i, chunk) in hex.chunks(2).enumerate() {
-            let hex = std::str::from_utf8(chunk).map_err(|_| bad())?;
-            b[i] = u8::from_str_radix(hex, 16).map_err(|_| bad())?;
-        }
-        return Ok(Uuid(b));
-    }
-    Uuid::parse(s).ok_or_else(bad)
+    Uuid::parse_id(s).ok_or_else(|| format!("invalid ID: {s}"))
 }
 
 /// `s` as a SuperSQL single-quoted string.

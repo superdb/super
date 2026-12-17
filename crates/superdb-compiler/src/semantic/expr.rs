@@ -15,6 +15,7 @@ use super::scope::{Entry, quote};
 use super::sem::{self, Node};
 use super::{Translator, bad_type, functions};
 use crate::ast::{self, Loc};
+use superdb_dag::Uuid;
 
 impl Translator {
     pub fn expr(&mut self, e: &ast::Expr, in_type: &Type) -> (sem::Expr, Type) {
@@ -922,19 +923,85 @@ impl Translator {
         (out, typ)
     }
 
-    /// Go's `semGet`, `semPut`: need a database.
-    fn sem_table_func(&mut self, fname: &str, call: &ast::CallExpr) -> (sem::Expr, Type) {
+    /// Go's `semGet`: translates get(table, key), which looks up the row
+    /// of table whose primary key (the table's primary sort key) is key,
+    /// or none if there's no such row, into get(<table ID>, <ref>,
+    /// <commit ID>, key).  table is a table argument (see [`Self::table_arg`])
+    /// and is resolved at compile time to the commit it reads: the head of
+    /// its branch or the commit it names.
+    fn sem_get(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
         if let Err(err) = functions::check_arg_count(call.args.len(), 2, 2) {
             self.error(call.loc, err);
             return (sem::Expr::bad(), self.unknown());
         }
-        self.table_arg(fname, call);
-        (sem::Expr::bad(), self.unknown())
+        let Some(tbl) = self.table_arg("get", call) else {
+            return (sem::Expr::bad(), self.unknown());
+        };
+        let (key, key_type) = self.expr(&call.args[1], in_type);
+        self.ck_not_missing(key.node(), &key_type);
+        let mut args = self.table_ref_args(call.args[0].loc(), &tbl);
+        args.push(key);
+        let mut typ = self.table_type(call.loc, tbl.id, tbl.commit);
+        if !super::is_unknown(&typ) {
+            typ = self.ck_or_none(&typ);
+        }
+        (sem::new_call(call.loc, "get", args), typ)
     }
 
-    /// Go's `tableArg` up to its database lookups, which fail here since no
-    /// database is attached.
-    fn table_arg(&mut self, fname: &str, call: &ast::CallExpr) {
+    /// Go's `semPut`: translates put(table, row), which puts row into
+    /// table if the table has no row with row's primary key and evaluates
+    /// to row's primary key, into put(<table ID>, <branch>, <commit ID>,
+    /// row), where commit is the head of the branch at compile time.
+    /// table is a table argument (see [`Self::table_arg`]) that must name
+    /// a branch.
+    fn sem_put(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
+        if let Err(err) = functions::check_arg_count(call.args.len(), 2, 2) {
+            self.error(call.loc, err);
+            return (sem::Expr::bad(), self.unknown());
+        }
+        let Some(tbl) = self.table_arg("put", call) else {
+            return (sem::Expr::bad(), self.unknown());
+        };
+        if tbl.is_commit {
+            self.error(
+                call.args[0].loc(),
+                format!(
+                    "put: cannot write to commit {} (name a branch)",
+                    tbl.reference
+                ),
+            );
+            return (sem::Expr::bad(), self.unknown());
+        }
+        let (row, row_type) = self.expr(&call.args[1], in_type);
+        self.ck_not_missing(row.node(), &row_type);
+        let mut args = self.table_ref_args(call.args[0].loc(), &tbl);
+        args.push(row);
+        let mut typ = self.unknown();
+        if let Some(key_path) = self.env.table_key(tbl.id)
+            && let Some(key_type) = key_type_of(&row_type, &key_path)
+        {
+            typ = self.sctx.lookup_type_ref(&tbl.id.0, &key_type);
+        }
+        (sem::new_call(call.loc, "put", args), typ)
+    }
+
+    /// Go's `tableRef.args`: the arguments of a call of get or put that
+    /// identify `r`.
+    fn table_ref_args(&self, n: Node, r: &TableRef) -> Vec<sem::Expr> {
+        vec![
+            self.literal_string(n, &r.id.to_string()),
+            self.literal_string(n, &r.reference),
+            self.literal_string(n, &r.commit.to_string()),
+        ]
+    }
+
+    /// Go's `tableArg`: resolves the first argument of call, a call of the
+    /// function fname, which names a table and optionally a branch or
+    /// commit of it.  The argument is a table name (an identifier or a
+    /// string), a table ID (a uuid literal or a string), or a string of the
+    /// form "table@branch" or "table@commit", where table is a name or ID
+    /// and commit is a commit ID.  The branch is main if it isn't given.
+    fn table_arg(&mut self, fname: &str, call: &ast::CallExpr) -> Option<TableRef> {
         let mut name = String::new();
         let mut quoted = false;
         match &call.args[0] {
@@ -958,15 +1025,60 @@ impl Translator {
                 call.args[0].loc(),
                 format!("{fname}: first argument must name a table"),
             );
-            return;
+            return None;
         }
-        if quoted && let Err(err) = functions::parse_committish(&name) {
-            self.error(call.args[0].loc(), format!("{fname}: {err}"));
-            return;
+        let mut reference = "main".to_string();
+        if quoted {
+            if let Err(err) = functions::parse_committish(&name) {
+                self.error(call.args[0].loc(), format!("{fname}: {err}"));
+                return None;
+            }
+            // Go's ParseCommittish splits at the last '@'.
+            if let Some(i) = name.rfind('@') {
+                let branch = name[i + 1..].to_string();
+                name.truncate(i);
+                if !branch.is_empty() {
+                    reference = branch;
+                }
+            }
         }
-        self.error(call.loc, format!("{fname}: no database attached"));
+        if !self.env.is_attached() {
+            self.error(call.loc, format!("{fname}: no database attached"));
+            return None;
+        }
+        let id = match self.env.table_id(&name) {
+            Ok(id) => id,
+            Err(err) => {
+                self.error(call.args[0].loc(), err);
+                return None;
+            }
+        };
+        if let Some(commit) = Uuid::parse_id(&reference) {
+            return Some(TableRef {
+                id,
+                reference,
+                is_commit: true,
+                commit,
+            });
+        }
+        match self.env.commit_object(id, &reference) {
+            Ok(commit) => Some(TableRef {
+                id,
+                reference,
+                is_commit: false,
+                commit,
+            }),
+            Err(err) => {
+                self.error(call.args[0].loc(), err);
+                None
+            }
+        }
     }
 
+    /// Go's `semDeref`: translates deref(ref), which evaluates to the row
+    /// of a table that ref refers to.  If the type of ref is a ref type (or
+    /// a union of them), the type of deref is that of the rows of the
+    /// tables' main branches or none.
     fn sem_deref(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
         if let Err(err) = functions::check_arg_count(call.args.len(), 1, 1) {
             self.error(call.loc, err);
@@ -979,7 +1091,8 @@ impl Translator {
             return (e, self.unknown());
         }
         let mut refs = Vec::new();
-        collect_refs(&ref_type, &mut refs);
+        let mut passed = Vec::new();
+        collect_refs(&ref_type, &mut refs, &mut passed);
         if refs.is_empty() {
             let ts = self.ck_format_type(&ref_type);
             self.error(
@@ -988,9 +1101,23 @@ impl Translator {
             );
             return (sem::Expr::bad(), self.unknown());
         }
-        // No database is attached, so the tables of the refs can't be found
-        // and deref reports errors when the query runs.
-        (e, self.unknown())
+        let mut types = passed;
+        for table in refs {
+            let table = Uuid(table);
+            let Ok(commit) = self.env.commit_object(table, "main") else {
+                // The table may have been removed since the refs were
+                // created, so deref reports an error for each of its refs
+                // when the query runs instead of failing the query.
+                return (e, self.unknown());
+            };
+            let table_type = self.table_type(call.loc, table, commit);
+            if super::is_unknown(&table_type) {
+                return (e, self.unknown());
+            }
+            types.push(table_type);
+        }
+        let fused = self.ck_fuse(&types);
+        (e, self.ck_or_none(&fused))
     }
 
     pub fn sem_call(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
@@ -1012,8 +1139,11 @@ impl Translator {
                     return (c, t);
                 }
                 let lower = f.name.to_lowercase();
-                if (lower == "get" || lower == "put") && self.lookup_entry(&f.name).is_none() {
-                    return self.sem_table_func(&lower, call);
+                if lower == "get" && self.lookup_entry(&f.name).is_none() {
+                    return self.sem_get(call, in_type);
+                }
+                if lower == "put" && self.lookup_entry(&f.name).is_none() {
+                    return self.sem_put(call, in_type);
                 }
                 if lower == "deref" && self.lookup_entry(&f.name).is_none() {
                     return self.sem_deref(call, in_type);
@@ -1995,23 +2125,65 @@ fn array_subquery(elems: &[sem::ArrayElem]) -> Option<sem::SubqueryExpr> {
     None
 }
 
-/// collectRefs appends the ref types that values of type typ may be.
-fn collect_refs(typ: &Type, refs: &mut Vec<Type>) {
+/// Go's `collectRefs`: appends the tables of the ref types that values of
+/// type `typ` may be (looking inside named types, unions, and options) to
+/// `refs`, and the null and error types, which deref passes through, to
+/// `passed`.
+fn collect_refs(typ: &Type, refs: &mut Vec<[u8; 16]>, passed: &mut Vec<Type>) {
     match typ {
-        Type::Named(n) => collect_refs(n.inner(), refs),
-        Type::Ref(_) => {
-            if !refs.contains(typ) {
-                refs.push(typ.clone());
+        Type::Named(n) => collect_refs(n.inner(), refs, passed),
+        Type::Ref(r) => {
+            // Go keeps each ref type, so a table with refs of two key
+            // types adds its type twice, which fusing ignores.
+            if !refs.contains(&r.0) {
+                refs.push(r.0);
             }
         }
-        Type::Option(o) => collect_refs(o.wrapped(), refs),
+        Type::Option(o) => collect_refs(o.wrapped(), refs, passed),
         Type::Union(u) => {
             for m in u.iter() {
-                collect_refs(m, refs);
+                collect_refs(m, refs, passed);
             }
         }
-        _ => {}
+        Type::Error(_) => passed.push(typ.clone()),
+        _ => {
+            if *typ == Type::NULL {
+                passed.push(typ.clone());
+            }
+        }
     }
+}
+
+/// Go's `tableRef`: a table argument of get or put resolved at compile
+/// time.
+struct TableRef {
+    id: Uuid,
+    /// Branch name or commit ID.
+    reference: String,
+    /// `reference` is a commit ID.
+    is_commit: bool,
+    /// `reference`'s commit (the head of the branch or the commit).
+    commit: Uuid,
+}
+
+/// Go's `keyTypeOf`: the type of the field at `path` in values of type
+/// `typ`, or `None` if it can't be determined statically (e.g., `typ` is
+/// unknown or isn't a record type).
+fn key_type_of(typ: &Type, path: &[String]) -> Option<Type> {
+    let mut typ = typ.clone();
+    for name in path {
+        if has_unknown(&typ) {
+            return None;
+        }
+        let Type::Record(rec) = &typ else {
+            return None;
+        };
+        typ = rec.iter().find(|f| &f.name == name)?.ty.clone();
+    }
+    if has_unknown(&typ) || matches!(typ, Type::Super(_)) {
+        return None;
+    }
+    Some(typ)
 }
 
 /// isOk returns the expression for is_ok(e), i.e., (ok(e) ?? none) != none.
