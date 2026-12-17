@@ -41,6 +41,10 @@ pub enum ErrorKind {
     BranchExists,
     /// No such branch (Go's `branches.ErrNotFound`).
     BranchNotFound,
+    /// No lake at the path (Go's `db.ErrNotExist`).
+    DatabaseNotExist,
+    /// A lake is already at the path (Go's `db.ErrExist`).
+    DatabaseExists,
     /// Any other failure.
     Other,
 }
