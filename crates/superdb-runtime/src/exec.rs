@@ -4,7 +4,8 @@
 //!
 //! The environment opens inputs through `superdb_sio::anyio`, which
 //! detects the format of an input when it isn't given.  An input is read
-//! a batch of values at a time, as the query pulls them.
+//! a batch of values at a time, as the query pulls them, except BSUP,
+//! which is read a frame at a time (see [`crate::bsupio`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,6 +13,8 @@ use std::sync::Arc;
 use superdb_dag::Main;
 use superdb_sio::anyio::{self, Input, ReaderOpts};
 use superdb_vector::{Any, DynamicValueBuilder};
+
+use crate::bsupio::Pushdown;
 
 use crate::context::{Context, unsupported_error};
 use crate::error::{Error, Result};
@@ -66,8 +69,23 @@ impl Environment {
         format: &str,
         delim: &str,
     ) -> Result<BoxPuller> {
+        self.open_pushdown(rctx, path, format, delim, &Pushdown::default())
+    }
+
+    /// [`Environment::open`] for a scan with `pushdown`, which a BSUP input
+    /// applies as it loads its column frames (see [`crate::bsupio`]).
+    /// Other formats read all of their data and leave filtering to the
+    /// query.
+    pub fn open_pushdown(
+        &self,
+        rctx: &Arc<Context>,
+        path: &str,
+        format: &str,
+        delim: &str,
+        pushdown: &Pushdown,
+    ) -> Result<BoxPuller> {
         let path = superdb_sio::uri::input_path(path);
-        self.open_reader(rctx, path, format, delim)
+        self.open_reader(rctx, path, format, delim, pushdown)
             .map(|r| Box::new(ErrorPrefix::new(r, path)) as BoxPuller)
             .map_err(|e| e.prefixed(path))
     }
@@ -78,6 +96,7 @@ impl Environment {
         path: &str,
         format: &str,
         delim: &str,
+        pushdown: &Pushdown,
     ) -> Result<BoxPuller> {
         let input = match self.sources.get(path) {
             Some(b) => Input::from_bytes(b.clone()),
@@ -109,8 +128,14 @@ impl Environment {
             opts.csv.delim = char::from(c);
         }
         let input = anyio::gunzip(input).map_err(sio_error)?;
-        let reader = anyio::new_reader(&rctx.sctx, input, &opts).map_err(sio_error)?;
-        Ok(Box::new(ValuesReader::new(rctx, reader)))
+        match anyio::open(&rctx.sctx, input, &opts).map_err(sio_error)? {
+            anyio::Opened::Values(reader) => Ok(Box::new(ValuesReader::new(rctx, reader))),
+            anyio::Opened::Bsup(input) => Ok(Box::new(crate::bsupio::Reader::new(
+                rctx,
+                input,
+                pushdown.clone(),
+            )?)),
+        }
     }
 }
 

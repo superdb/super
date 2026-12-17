@@ -10,3 +10,7 @@ publish = false
 [dependencies]
 stacker = "0.1"
 superdb = { path = "../superdb" }
+
+[dev-dependencies]
+superdb-testutil = { path = "../superdb-testutil" }
+tempfile = "3"

@@ -3711,6 +3711,90 @@ differences.
   `load_base`); Go's `db/journal/store.go` (`load`, `loadBase`).
 
 
+## BSUP loader: projecting into an option keeps the old type (Go bug, fixed in Rust)
+
+- What: when a projection changes the type inside an option (`x.a` of
+  `x?:{a:int64,b:int64}`), Go's loader (`Option.project` in
+  `bsup/loader/option.go`) builds the option vector with the option
+  type as written in the file rather than the option of the projected
+  type, so the vector's type says `{a,b}` while its values are `{a}`.
+  - `printf '{x?:{a:1,b:2}}\n{x?:none::{a:int64,b:int64}}\n' |
+    super -i sup -f bsup -o opt.bsup -`, then
+    `super dev vector project -f sup opt.bsup x.a` panics with "bad
+    uvarint: 0" in the SUP formatter, and with `-f bsup` the output
+    can't be read back ("record field "b" has length 0 but the record
+    has length 1").
+  - Queries don't show it today because nothing downstream of a scan
+    reads the option's type for these values, but any operator that
+    does (sort, aggregation keys, output) would see the wrong type.
+- Why: the option's type must be that of its projected values.  Rust
+  looks up the option of the loaded vector's type and returns
+  `{x?:{a:1}}`, `{x?:none::{a:int64}}`.
+- Where: `crates/superdb-vector/src/loader.rs` (the `Shadow::Option`
+  case of the loader); tested by the `divergent` test in
+  `crates/superdb-vector/tests/loader_diff.rs`.  Not fixed in Go.
+
+## BSUP loader: projecting into an error (Go bug, fixed in Rust)
+
+- What: a field access on an error evaluates to the whole error, but
+  Go's loader (`Error.project` in `bsup/loader/named.go`) passes the
+  scan's projection into the error's values, so it loads only part of
+  the error, or none of it.
+  - Wrong value: `echo '{a:error({c:1,d:2})}' > err.sup`,
+    `super -f bsup -o err.bsup err.sup`, then
+    `super -dynamic -s -c 'values a.c' err.bsup` gives `error({c:1})`;
+    over SUP it's `error({c:1,d:2})`.  A root `error({c:1,d:2})` comes
+    out of a projection onto `i8` as `error({i8:missing})`.
+  - Panic: `{c:error({a:1,b:2})}` as BSUP with
+    `values c.a.(string)` (or `{a:error({a:[1],b:2})}` with
+    `values a.(int64)`) panics with "data of type-only vector of type
+    int64 accessed: bad demand analysis", because the type-only part
+    of the projection leaves the error's values unloaded.
+- Why: a projection into an error must load all of it, except when the
+  projection asks only for types.  Rust gives the value decoder's and
+  the SUP path's answers.
+- Where: `crates/superdb-vector/src/loader.rs` (the `Shadow::Error` case
+  of `project_shadow`); tested by `divergent_error` and the oracle in
+  `crates/superdb-vector/tests/loader_diff.rs` and by
+  `bsup_errors_match_sup` in `crates/super/tests/bsup_pushdown.rs`.
+  `loader_diff` accepts Go's different answer only for values with an
+  error and only when Rust's matches the oracle.  Not fixed in Go.
+
+## BSUP loader: an option in a named union panics Go (Go bug, not in Rust)
+
+- What: a projection through an option in the records of a union (here
+  a named union of named records, as in GitHub event data) panics in
+  Go with "interface conversion: vector.Any is *vector.Record, not
+  *vector.Int".  Go's loader keeps the option's unprojected type (see
+  "projecting into an option keeps the old type" above), and merging
+  the union's members (`vbuild.MergeSameTypesInDynamic`) then builds
+  the projected record with the old type's field builders.
+  - Repro: write as BSUP
+    `type A={k:int64,r?:{id:int64,o:{l:string}}}`,
+    `type B={k:string,r?:{id:int64,o:{l:string}}}`, `type Event=A|B`,
+    `{k:1,r?:{id:7,o:{l:"x"}}}::"A"::Event`,
+    `{k:"s",r?:{id:8,o:{l:"y"}}}::"B"::Event`, then
+    `super -dynamic -s -c 'values r?.o' ev.bsup`.  Found with
+    `values payload?.pull_request?.head?.repo?.owner` on 100k GitHub
+    events.
+- Why: Rust gives options their projected type, so the members merge;
+  its answer matches the SUP path.
+- Where: `crates/superdb-vector/src/loader.rs`; tested by
+  `bsup_option_in_named_union_matches_sup` in
+  `crates/super/tests/bsup_pushdown.rs`.  Not fixed in Go.
+
+## BSUP loader: ref vectors unsupported
+
+- What: the Rust vector crate has no ref vector yet, so loading a
+  column frame with a ref type fails with "not yet supported by the
+  Rust runtime: vectors of ref types (the BSUP loader)" where Go loads
+  it.  (Before the loader, the runtime panicked on these values in
+  its value builder.)  A projection that leaves out the ref fields,
+  like `count()`, still works.
+- Why: a gap in the port's vectors, not a choice; it goes away when
+  ref vectors are ported.
+- Where: `crates/superdb-vector/src/loader.rs` (`Shadow::Ref`).
+
 ## db: `from :branches` fails while a table is dropped (Go bug, fixed in Rust)
 
 - What: Go's `Root.BatchifyBranches` lists the tables, then opens each

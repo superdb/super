@@ -68,6 +68,34 @@ pub fn new_reader_with_format(
     detect_named(sctx, input, opts).map(|(r, f)| (r, f.to_string()))
 }
 
+/// An input opened by [`open`]: a reader of its values or, for BSUP, the
+/// input itself, which the runtime reads as frames (Go's `bsupio`
+/// reader, which loads column frames straight into vectors).
+pub enum Opened {
+    /// A reader of the values.
+    Values(BoxReader),
+    /// A BSUP input.
+    Bsup(Input),
+}
+
+/// [`new_reader`], except that a BSUP input, whether its format is given or
+/// detected, is returned as is.
+pub fn open(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<Opened, Error> {
+    match opts.format.as_str() {
+        "" => Err(Error::new("file format required")),
+        "bsup" => Ok(Opened::Bsup(input)),
+        "auto" => {
+            let mut track = Track::new(input);
+            let header = read_up_to(&mut track.attempt()?, MAX_BSUP_HEADER)?;
+            if probe_bsup(&header).is_ok() {
+                return Ok(Opened::Bsup(track.into_input()?));
+            }
+            detect(sctx, track.into_input()?, opts).map(Opened::Values)
+        }
+        _ => lookup_reader(sctx, input, opts).map(Opened::Values),
+    }
+}
+
 /// Go's `lookupReader`.  The text formats skip a leading UTF-8 byte order
 /// mark.
 fn lookup_reader(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<BoxReader, Error> {

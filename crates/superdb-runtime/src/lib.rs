@@ -38,6 +38,7 @@
 //! that says so.  rungen likewise rejects operators and expressions it
 //! doesn't have yet.
 
+pub mod bsupio;
 pub mod context;
 pub mod error;
 pub mod exec;

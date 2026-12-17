@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use superdb_vector::Any;
 
+use crate::bsupio::Pushdown;
 use crate::context::Context;
 use crate::error::Result;
 use crate::exec::Environment;
@@ -24,6 +25,8 @@ pub struct FileScan {
     formats: Vec<String>,
     /// The CSV delimiter, if not empty.
     delim: String,
+    /// What the query needs of the files (Go's pushdown).
+    pushdown: Pushdown,
 
     current: Option<BoxPuller>,
     eos: bool,
@@ -40,6 +43,7 @@ impl FileScan {
         paths: Vec<String>,
         formats: Vec<String>,
         delim: String,
+        pushdown: Pushdown,
     ) -> FileScan {
         FileScan {
             rctx: rctx.clone(),
@@ -48,6 +52,7 @@ impl FileScan {
             paths,
             formats,
             delim,
+            pushdown,
             current: None,
             eos: false,
             input_values_remaining: 0,
@@ -115,7 +120,10 @@ impl FileScan {
                 .map(String::as_str)
                 .unwrap_or("auto");
             self.next_path += 1;
-            match self.env.open(&self.rctx, path, format, &self.delim) {
+            match self
+                .env
+                .open_pushdown(&self.rctx, path, format, &self.delim, &self.pushdown)
+            {
                 Ok(p) => {
                     self.current = Some(p);
                     return Ok(true);

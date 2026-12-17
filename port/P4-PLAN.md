@@ -302,8 +302,11 @@ Steve decided these on 2026-12-15:
    for parity.  `/debug/pprof` is dropped (no ztest uses it).  Still
    open: the `manage` compaction daemon, the read-only HTTP storage
    engine, and Windows paths in URIs.
-7. **BSUP vector loader:** still open.  P3 didn't port it; P4-4b
-   takes it unless a P2 or P3 follow-up does first.
+7. **BSUP vector loader:** ported in P4-4b: frames, seekable reads
+   and locators in `superdb::bsup`, the loader and projections in
+   `superdb-vector`, and the runtime's BSUP reader in
+   `superdb-runtime::bsupio`, which applies the scan's projection and
+   data filter.
 8. **runtime/exec split:** P3 (merged as #39) owns plain queries; P4-6
    adds the attached-database parts and the SQL statements.
 9. **MSRV for `superdb-db`:** current stable, as PORT.md allows for
