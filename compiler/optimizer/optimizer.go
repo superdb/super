@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strconv"
 	"uuid"
 
 	"github.com/superdb/super"
@@ -66,10 +65,12 @@ func mergeFilters(seq dag.Seq) dag.Seq {
 	return seq
 }
 
+// removePassOps removes the pass operators in seq and the filters that pass
+// every value, i.e., where true.
 func removePassOps(seq dag.Seq) dag.Seq {
 	return Walk(seq, func(seq dag.Seq) dag.Seq {
 		for i := 0; i < len(seq); i++ {
-			if _, ok := seq[i].(*dag.PassOp); ok {
+			if isPass(seq[i]) {
 				seq.Delete(i, i+1)
 				i--
 				continue
@@ -80,6 +81,17 @@ func removePassOps(seq dag.Seq) dag.Seq {
 		}
 		return seq
 	})
+}
+
+func isPass(op dag.Op) bool {
+	switch op := op.(type) {
+	case *dag.PassOp:
+		return true
+	case *dag.FilterOp:
+		e, ok := op.Expr.(*dag.PrimitiveExpr)
+		return ok && e.Value == "true"
+	}
+	return false
 }
 
 func Walk(seq dag.Seq, post func(dag.Seq) dag.Seq) dag.Seq {
@@ -130,6 +142,9 @@ func walkEntries(seq dag.Seq, post func(dag.Seq) (dag.Seq, error)) (dag.Seq, err
 // TBD: we need to do pushdown for search/cut to optimize columnar extraction.
 func (o *Optimizer) Optimize(main *dag.Main) error {
 	o.types = main.Types
+	// optimizeSeq folds the bodies of main and its materialized defs but
+	// not those of its functions.
+	foldConstants(&main.Funcs)
 	rewriteStringMatches(main)
 	for _, m := range main.MaterializedDefs {
 		seq, err := o.optimizeSeq(m.Body)
@@ -155,6 +170,7 @@ func (o *Optimizer) optimizeSeq(seq dag.Seq) (dag.Seq, error) {
 	seq = liftFiltersIntoJoins(seq)
 	replaceJoinWithHashJoin(seq)
 	seq = o.joinFilterPullup(seq)
+	foldConstants(&seq)
 	seq = removePassOps(seq)
 	seq = replaceSortAndHeadOrTailWithTop(seq)
 	o.optimizeParallels(seq)
@@ -733,13 +749,11 @@ func pullupExpr(alias string, e dag.Expr) (dag.Expr, bool) {
 			hasPath = true
 			ok = ok && len(e.Chain) > 0 && e.Chain[0].ID == alias
 		case *dag.CallExpr:
-			// A user-defined function, whose tag is a number, might
-			// call a volatile function.  We can't tell whether one
-			// does because its body (in dag.Main.Funcs) isn't
-			// available here, and EvalOn can't compile a call to it
-			// either.
-			_, err := strconv.Atoi(e.Tag)
-			ok = ok && err != nil && !function.IsVolatile(e.Tag)
+			// A user-defined function might call a volatile
+			// function.  We can't tell whether one does because its
+			// body (in dag.Main.Funcs) isn't available here, and
+			// EvalOn can't compile a call to it either.
+			ok = ok && !isUserFunc(e.Tag) && !function.IsVolatile(e.Tag)
 		case *dag.AggExpr, *dag.BadExpr, *dag.MapCallExpr, *dag.MatchExpr, *dag.SubqueryExpr:
 			ok = false
 		}
