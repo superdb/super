@@ -59,7 +59,7 @@ drop a,b
 ---
 
 _Drop a field from the values of a union_
-```mdtest-spq
+```mdtest-spq {data-layout="stacked"}
 # spq
 drop shape.color
 # input
