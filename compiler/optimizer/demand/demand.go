@@ -14,6 +14,7 @@ type Demand interface {
 func (demand all) isDemand()     {}
 func (demand keys) isDemand()    {}
 func (demand types) isDemand()   {}
+func (demand shallow) isDemand() {}
 func (demand asserts) isDemand() {}
 
 type all struct{}
@@ -24,6 +25,12 @@ type keys map[string]Demand // No empty values.
 // keys in the map are also needed.  The values in the map are always all or
 // a non-empty types, as the type of a value implies the types of its fields.
 type types map[string]Demand
+
+// shallow is the demand for the type of a value itself but not for the types
+// of the values in its unions and options (as under would reveal them), e.g.,
+// for typeof(a), so a reader need not load the tags of those unions and
+// options.  The demand for the type of a value (types) subsumes it.
+type shallow struct{}
 
 // asserts is the demand for a value that is used only through type
 // assertions, e.g., this.(T).  Its keys are the IDs of the asserted types and
@@ -42,7 +49,7 @@ func IsValid(demand Demand) bool {
 	switch demand := demand.(type) {
 	case nil:
 		return false
-	case all:
+	case all, shallow:
 		return true
 	case keys:
 		for _, v := range demand {
@@ -56,7 +63,8 @@ func IsValid(demand Demand) bool {
 			if !IsValid(v) || IsNone(v) {
 				return false
 			}
-			if _, ok := v.(keys); ok {
+			switch v.(type) {
+			case keys, shallow:
 				return false
 			}
 		}
@@ -86,6 +94,12 @@ func TypesOnly() Demand {
 	return types{}
 }
 
+// ShallowTypesOnly returns the demand for just the type of a value itself
+// (see shallow).
+func ShallowTypesOnly() Demand {
+	return shallow{}
+}
+
 // Types returns the demand for the type of a value plus the data in d.
 func Types(d Demand) Demand {
 	switch d := d.(type) {
@@ -96,6 +110,10 @@ func Types(d Demand) Demand {
 	case types, asserts:
 		// An assertion needs the type of the value.
 		return d
+	case shallow:
+		// The type of the value with the data in d needs the types of
+		// the values in its unions and options to access the data.
+		return types{}
 	default:
 		panic("Unreachable")
 	}
@@ -113,14 +131,20 @@ func toTypes(m map[string]Demand) types {
 	return out
 }
 
+// isTypesOnly returns true if d is the demand for just a type, shallow or not.
 func isTypesOnly(d Demand) bool {
-	t, ok := d.(types)
-	return ok && len(t) == 0
+	switch d := d.(type) {
+	case types:
+		return len(d) == 0
+	case shallow:
+		return true
+	}
+	return false
 }
 
 func IsNone(demand Demand) bool {
 	switch demand := demand.(type) {
-	case all, types, asserts:
+	case all, types, shallow, asserts:
 		return false
 	case keys:
 		return len(demand) == 0
@@ -184,6 +208,9 @@ func Union(demands ...Demand) Demand {
 	if d, ok := unionAsserts(demands); ok {
 		return d
 	}
+	if d, ok := unionShallow(demands); ok {
+		return d
+	}
 	out := map[string]Demand{}
 	var typed bool
 	for _, d := range demands {
@@ -196,6 +223,10 @@ func Union(demands ...Demand) Demand {
 		case types:
 			typed = true
 			m = d
+		case shallow:
+			// The value is used otherwise too (see unionShallow), so
+			// the type of the value is needed for that use.
+			typed = true
 		case asserts:
 			// The value is used other than through assertions.
 			f, ok := flatten(d).(types)
@@ -248,6 +279,20 @@ func unionAsserts(demands []Demand) (Demand, bool) {
 	return out, out != nil
 }
 
+// unionShallow returns shallow and true if each demand is shallow or none
+// (and at least one is shallow).
+func unionShallow(demands []Demand) (Demand, bool) {
+	var ok bool
+	for _, d := range demands {
+		if _, isShallow := d.(shallow); isShallow {
+			ok = true
+		} else if !IsNone(d) {
+			return nil, false
+		}
+	}
+	return shallow{}, ok
+}
+
 // flatten returns the demand for the data of a used only through assertions
 // when the value is also used otherwise: the type of the value and the data
 // needed for every assertion.
@@ -275,6 +320,9 @@ func GetKey(demand Demand, key string) Demand {
 			return value
 		}
 		return TypesOnly()
+	case shallow:
+		// The type of a record implies the types of its fields.
+		return demand
 	default:
 		panic("Unreachable")
 	}
@@ -286,7 +334,7 @@ func WithoutTypes(d Demand) Demand {
 	switch d := d.(type) {
 	case all:
 		return d
-	case types, asserts:
+	case types, shallow, asserts:
 		return All()
 	case keys:
 		out := keys{}
@@ -303,7 +351,7 @@ func WithoutTypes(d Demand) Demand {
 // demand for the type of the value and the data needed by every assertion.
 func WithoutAsserts(d Demand) Demand {
 	switch d := d.(type) {
-	case all:
+	case all, shallow:
 		return d
 	case asserts:
 		return WithoutAsserts(flatten(d))
@@ -336,7 +384,7 @@ func WithoutAssertsOn(d Demand, paths []field.Path) Demand {
 	}
 	var m map[string]Demand
 	switch d := d.(type) {
-	case all:
+	case all, shallow:
 		return d
 	case asserts:
 		return WithoutAsserts(d)
@@ -373,7 +421,7 @@ func Projection(d Demand) field.Projection {
 	if IsAll(d) {
 		return nil
 	}
-	return field.NewProjectionMaybe(true, Fields(d), TypeFields(d), AssertProjection(d))
+	return field.NewProjectionMaybe(true, Fields(d), TypeFields(d), ShallowTypeFields(d), AssertProjection(d))
 }
 
 // AssertProjection returns the projection of the values needed only through
@@ -410,7 +458,7 @@ func keyAsserts(m map[string]Demand) field.Projection {
 // Fields returns the paths of the data needed by d.
 func Fields(d Demand) []field.Path {
 	var fields []field.Path
-	walk(d, nil, &fields, nil)
+	walk(d, nil, &fields, nil, nil)
 	return fields
 }
 
@@ -418,11 +466,19 @@ func Fields(d Demand) []field.Path {
 // (The types of the values in Fields are also needed but are not included.)
 func TypeFields(d Demand) []field.Path {
 	var fields []field.Path
-	walk(d, nil, nil, &fields)
+	walk(d, nil, nil, &fields, nil)
 	return fields
 }
 
-func walk(d Demand, path field.Path, data, typ *[]field.Path) {
+// ShallowTypeFields returns the paths of the values whose shallow types (see
+// shallow) are needed by d.
+func ShallowTypeFields(d Demand) []field.Path {
+	var fields []field.Path
+	walk(d, nil, nil, nil, &fields)
+	return fields
+}
+
+func walk(d Demand, path field.Path, data, typ, shallowTyp *[]field.Path) {
 	var m map[string]Demand
 	switch d := d.(type) {
 	case all:
@@ -432,6 +488,11 @@ func walk(d Demand, path field.Path, data, typ *[]field.Path) {
 		return
 	case keys:
 		m = d
+	case shallow:
+		if shallowTyp != nil {
+			*shallowTyp = append(*shallowTyp, slices.Clone(path))
+		}
+		return
 	case types:
 		if typ != nil {
 			*typ = append(*typ, slices.Clone(path))
@@ -444,6 +505,6 @@ func walk(d Demand, path field.Path, data, typ *[]field.Path) {
 		panic("Unreachable")
 	}
 	for k, v := range m {
-		walk(v, append(path, k), data, typ)
+		walk(v, append(path, k), data, typ, shallowTyp)
 	}
 }

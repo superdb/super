@@ -35,6 +35,11 @@ func (o *Option) load(loader *FrameLoader) []uint32 {
 
 func (o *Option) project(loader *FrameLoader, projection field.Projection) vector.Any {
 	typ := loader.vectorType(o.TypeID).(*super.TypeOption)
+	if projection.ShallowTypesOnly() {
+		// The type of an option value is its option type whether it's
+		// some or none, so the tags aren't needed.
+		return vector.NewTypeOnly(typ, o.Length)
+	}
 	vec := project(loader, o.Values, projection)
 	if vec.Kind() == vector.KindNone {
 		return vector.NewOptionNone(typ, vec.Len())

@@ -12,7 +12,10 @@ import "slices"
 // is needed but that the data is needed only for the fields listed in the
 // other nodes of the Projection.  The types of all the other fields are needed
 // but not their data.  A Projection consisting of just a type node thus means
-// that only the type of the value is needed.
+// that only the type of the value is needed.  A type node is shallow if only
+// the type of the value itself is needed and not the types of the values in
+// its unions and options, which under would reveal, so a reader need not load
+// their tags.
 //
 // A Projection may instead consist of assertion nodes (ProjectionNodes with
 // Assert set), which indicate that the value is used only through type
@@ -23,9 +26,10 @@ import "slices"
 type Projection []ProjectionNode
 
 type ProjectionNode struct {
-	Name  string
-	Proj  Projection
-	Types bool
+	Name    string
+	Proj    Projection
+	Types   bool
+	Shallow bool
 	// Assert is true for an assertion node, whose asserted type has
 	// the ID TypeID: a DAG type ID in a DAG and a type ID of the query's
 	// super.Context at runtime.
@@ -42,18 +46,22 @@ func NewProjection(paths []Path) Projection {
 }
 
 // NewProjectionMaybe returns the Projection for paths where only the types
-// are needed for the values at typePaths and where asserts, which holds the
-// paths to assertion nodes, is merged in.
-func NewProjectionMaybe(hasProjection bool, paths, typePaths []Path, asserts Projection) Projection {
+// are needed for the values at typePaths and only their shallow types (see
+// Projection) for the values at shallowPaths, and where asserts, which holds
+// the paths to assertion nodes, is merged in.
+func NewProjectionMaybe(hasProjection bool, paths, typePaths, shallowPaths []Path, asserts Projection) Projection {
 	if !hasProjection {
 		return nil
 	}
-	if len(paths) == 0 && len(typePaths) == 0 && len(asserts) == 0 {
+	if len(paths) == 0 && len(typePaths) == 0 && len(shallowPaths) == 0 && len(asserts) == 0 {
 		return []ProjectionNode{}
 	}
 	p := NewProjection(paths)
 	for _, path := range typePaths {
-		p = p.insertTypePath(path)
+		p = p.insertTypePath(path, false)
+	}
+	for _, path := range shallowPaths {
+		p = p.insertTypePath(path, true)
 	}
 	return p.insertAsserts(asserts)
 }
@@ -89,10 +97,13 @@ func (p Projection) insertPath(path Path) Projection {
 	return p
 }
 
-func (p Projection) insertTypePath(path Path) Projection {
+func (p Projection) insertTypePath(path Path, shallow bool) Projection {
 	if len(path) == 0 {
-		if !p.HasTypes() {
-			p = append(p, ProjectionNode{Types: true})
+		if i := slices.IndexFunc(p, func(n ProjectionNode) bool { return n.Types }); i >= 0 {
+			// A shallow type node is subsumed by a deep one.
+			p[i].Shallow = p[i].Shallow && shallow
+		} else {
+			p = append(p, ProjectionNode{Types: true, Shallow: shallow})
 		}
 		return p
 	}
@@ -104,7 +115,7 @@ func (p Projection) insertTypePath(path Path) Projection {
 		// All of the data at this node is already needed.
 		return p
 	}
-	p[i].Proj = p[i].Proj.insertTypePath(path[1:])
+	p[i].Proj = p[i].Proj.insertTypePath(path[1:], shallow)
 	return p
 }
 
@@ -146,6 +157,16 @@ func (p Projection) Asserts() []ProjectionNode {
 // TypesOnly returns true if p consists of just a type node.
 func (p Projection) TypesOnly() bool {
 	return len(p) == 1 && p[0].Types
+}
+
+// ShallowTypesOnly returns true if p consists of just a shallow type node.
+func (p Projection) ShallowTypesOnly() bool {
+	return p.TypesOnly() && p[0].Shallow
+}
+
+// HasShallowTypes returns true if p contains a shallow type node.
+func (p Projection) HasShallowTypes() bool {
+	return slices.ContainsFunc(p, func(n ProjectionNode) bool { return n.Types && n.Shallow })
 }
 
 // NoTypes returns p with each node that needs only types (or has assertion
@@ -307,7 +328,7 @@ func unflattenAsserts(asserts []AssertPath, parent int) Projection {
 		}
 		node := ProjectionNode{Assert: true, TypeID: a.TypeID}
 		if a.HasProjection {
-			node.Proj = NewProjectionMaybe(true, a.Projection, a.TypeProjection, unflattenAsserts(asserts, i))
+			node.Proj = NewProjectionMaybe(true, a.Projection, a.TypeProjection, nil, unflattenAsserts(asserts, i))
 		}
 		for _, name := range slices.Backward(a.Path) {
 			node = ProjectionNode{Name: name, Proj: Projection{node}}

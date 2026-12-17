@@ -682,7 +682,7 @@ func (c *canonDAG) scanFilter(which string, sf *dag.ScanFilter) {
 		c.ret()
 		c.open()
 		c.open(which)
-		c.project(sf.Projection, sf.TypeProjection, nil)
+		c.project(sf.Projection, sf.TypeProjection, sf.ShallowTypeProjection, nil)
 		c.write(" (")
 		c.ret()
 		c.expr(sf.Expr, "")
@@ -699,22 +699,24 @@ func (c *canonDAG) pushdown(p *dag.Pushdown) {
 		c.write(" unordered")
 	}
 	if p.HasProjection {
-		c.project(p.Projection, p.TypeProjection, p.AssertProjection)
+		c.project(p.Projection, p.TypeProjection, p.ShallowTypeProjection, p.AssertProjection)
 	}
 	c.scanFilter("meta-filter", p.MetaFilter)
 	c.scanFilter("search-filter", p.SearchFilter)
 	c.scanFilter("data-filter", p.DataFilter)
 }
 
-func (c *canonDAG) project(fields, typeFields []field.Path, asserts []field.AssertPath) {
-	c.write(" project [%s]", strings.Join(c.projectionItems(fields, typeFields, asserts, -1), ","))
+func (c *canonDAG) project(fields, typeFields, shallowFields []field.Path, asserts []field.AssertPath) {
+	c.write(" project [%s]", strings.Join(c.projectionItems(fields, typeFields, shallowFields, asserts, -1), ","))
 }
 
 // projectionItems returns the items of a projection whose assertions have
-// parent in asserts (see field.AssertPath).  An assertion is shown as
+// parent in asserts (see field.AssertPath).  A path projected for its type
+// is shown as typeof(path) and one projected for its shallow type (see
+// field.Projection) as shallowtypeof(path).  An assertion is shown as
 // path.(T) followed by the items of its projection in brackets unless it
 // needs all of the data.
-func (c *canonDAG) projectionItems(fields, typeFields []field.Path, asserts []field.AssertPath, parent int) []string {
+func (c *canonDAG) projectionItems(fields, typeFields, shallowFields []field.Path, asserts []field.AssertPath, parent int) []string {
 	var ss []string
 	for _, f := range fields {
 		ss = append(ss, f.String())
@@ -722,13 +724,16 @@ func (c *canonDAG) projectionItems(fields, typeFields []field.Path, asserts []fi
 	for _, f := range typeFields {
 		ss = append(ss, "typeof("+f.String()+")")
 	}
+	for _, f := range shallowFields {
+		ss = append(ss, "shallowtypeof("+f.String()+")")
+	}
 	for i, a := range asserts {
 		if a.Parent != parent {
 			continue
 		}
 		s := a.Path.String() + ".(" + c.typeName(&dag.TypeExpr{ID: a.TypeID}) + ")"
 		if a.HasProjection {
-			s += "[" + strings.Join(c.projectionItems(a.Projection, a.TypeProjection, asserts, i), ",") + "]"
+			s += "[" + strings.Join(c.projectionItems(a.Projection, a.TypeProjection, nil, asserts, i), ",") + "]"
 		}
 		ss = append(ss, s)
 	}

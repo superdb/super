@@ -32,7 +32,7 @@ func TestProjection(t *testing.T) {
 
 func TestFlattenAsserts(t *testing.T) {
 	// a.(T1)[x, b.(T2)] and c.(T3), which needs all of the data.
-	inner := NewProjectionMaybe(true, []Path{{"x"}}, []Path{{}}, nil)
+	inner := NewProjectionMaybe(true, []Path{{"x"}}, []Path{{}}, nil, nil)
 	inner = append(inner, ProjectionNode{Name: "b", Proj: Projection{{Assert: true, TypeID: 2, Proj: Projection{{Types: true}}}}})
 	p := Projection{
 		{Name: "a", Proj: Projection{{Assert: true, TypeID: 1, Proj: inner}}},

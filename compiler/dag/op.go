@@ -340,6 +340,9 @@ type (
 		// TypeProjection is the paths whose types are needed but not
 		// their data (except for the paths in Projection).
 		TypeProjection []field.Path `json:"type_projection"`
+		// ShallowTypeProjection is the paths whose shallow types (see
+		// field.Projection) are needed but not their data.
+		ShallowTypeProjection []field.Path `json:"shallow_type_projection"`
 		// AssertProjection leads to the values used only through type
 		// assertions (see field.Projection), which are not in
 		// Projection or TypeProjection.
@@ -350,10 +353,11 @@ type (
 		Unordered        bool               `json:"unordered"`
 	}
 	ScanFilter struct {
-		HasProjection  bool         `json:"has_projection"`
-		Projection     []field.Path `json:"projection"`
-		TypeProjection []field.Path `json:"type_projection"`
-		Expr           Expr         `json:"expr"`
+		HasProjection         bool         `json:"has_projection"`
+		Projection            []field.Path `json:"projection"`
+		TypeProjection        []field.Path `json:"type_projection"`
+		ShallowTypeProjection []field.Path `json:"shallow_type_projection"`
+		Expr                  Expr         `json:"expr"`
 	}
 )
 

@@ -135,3 +135,36 @@ func TestWithoutAssertsOn(t *testing.T) {
 	// Changing this changes the type of this.(A).
 	require.Nil(t, AssertProjection(WithoutAssertsOn(Assert(1, All()), []field.Path{{"c"}})))
 }
+
+func TestShallow(t *testing.T) {
+	cases := []struct {
+		demand  Demand
+		fields  string
+		types   string
+		shallow string
+	}{
+		// typeof(this)
+		{ShallowTypesOnly(), "", "", "this"},
+		// typeof(this), typeof(under(this))
+		{Union(ShallowTypesOnly(), TypesOnly()), "", "this", ""},
+		// typeof(a), typeof(b)
+		{Union(path(ShallowTypesOnly(), "a"), path(ShallowTypesOnly(), "b")), "", "", "a,b"},
+		// typeof(a), typeof(under(a.b)) (the type of a implies that of a.b)
+		{Union(path(ShallowTypesOnly(), "a"), path(TypesOnly(), "a", "b")), "", "a", ""},
+		// typeof(a), a.b
+		{Union(path(ShallowTypesOnly(), "a"), path(All(), "a", "b")), "a.b", "a", ""},
+		// typeof(a), a
+		{Union(path(ShallowTypesOnly(), "a"), path(All(), "a")), "a", "", ""},
+	}
+	for _, c := range cases {
+		require.True(t, IsValid(c.demand))
+		require.Equal(t, c.fields, paths(Fields(c.demand)))
+		require.Equal(t, c.types, paths(TypeFields(c.demand)))
+		require.Equal(t, c.shallow, paths(ShallowTypeFields(c.demand)))
+	}
+	require.Equal(t, ShallowTypesOnly(), GetKey(ShallowTypesOnly(), "x"))
+	require.True(t, IsAll(WithoutTypes(ShallowTypesOnly())))
+	// An assertion needs the type of the value, so it subsumes a shallow type.
+	d := Union(Assert(1, All()), ShallowTypesOnly())
+	require.Equal(t, Assert(1, All()), d)
+}

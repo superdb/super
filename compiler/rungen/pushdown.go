@@ -76,11 +76,11 @@ func (p *pushdown) Unordered() bool {
 func (b *Builder) compilePushdown(p *dag.Pushdown) (*pushdown, error) {
 	var metaFilter *dagFilter
 	if mf := p.MetaFilter; mf != nil {
-		metaFilter = &dagFilter{field.NewProjectionMaybe(mf.HasProjection, mf.Projection, mf.TypeProjection, nil), mf.Expr}
+		metaFilter = &dagFilter{field.NewProjectionMaybe(mf.HasProjection, mf.Projection, mf.TypeProjection, mf.ShallowTypeProjection, nil), mf.Expr}
 	}
 	var dataFilter *dagFilter
 	if df := p.DataFilter; df != nil {
-		dataFilter = &dagFilter{field.NewProjectionMaybe(df.HasProjection, df.Projection, df.TypeProjection, nil), df.Expr}
+		dataFilter = &dagFilter{field.NewProjectionMaybe(df.HasProjection, df.Projection, df.TypeProjection, df.ShallowTypeProjection, nil), df.Expr}
 	}
 	var searchFilter *dagFilter
 	if sf := p.SearchFilter; sf != nil {
@@ -90,7 +90,7 @@ func (b *Builder) compilePushdown(p *dag.Pushdown) (*pushdown, error) {
 	if err != nil {
 		return nil, err
 	}
-	projection := field.NewProjectionMaybe(p.HasProjection, p.Projection, p.TypeProjection, asserts)
+	projection := field.NewProjectionMaybe(p.HasProjection, p.Projection, p.TypeProjection, p.ShallowTypeProjection, asserts)
 	return b.newPushdown(projection, metaFilter, searchFilter, dataFilter, p.Unordered), nil
 }
 

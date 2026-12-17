@@ -218,7 +218,7 @@ func (a *demandAnalyzer) demandForExpr(expr dag.Expr) demand.Demand {
 	case *dag.AggExpr:
 		if expr.Name == "fuse" || expr.Name == "superfuse" {
 			// These depend only on the types of their argument.
-			if d, ok := typeDemand(expr.Expr); ok {
+			if d, ok := typeDemand(expr.Expr, false); ok {
 				return demand.Union(d, a.demandForExpr(expr.Filter))
 			}
 		}
@@ -229,8 +229,16 @@ func (a *demandAnalyzer) demandForExpr(expr dag.Expr) demand.Demand {
 		return demand.Union(a.demandForExpr(expr.LHS), a.demandForExpr(expr.RHS))
 	case *dag.CallExpr:
 		if isTypeFunc(expr) {
-			if d, ok := typeDemand(expr.Args[0]); ok {
+			if d, ok := typeDemand(expr.Args[0], true); ok {
 				return d
+			}
+		}
+		if expr.Tag == "is" && len(expr.Args) == 2 {
+			// is depends only on the type of its first argument,
+			// including the types inside its unions and options, which a
+			// type assertion looks inside.
+			if d, ok := typeDemand(expr.Args[0], false); ok {
+				return demand.Union(d, a.demandForExpr(expr.Args[1]))
 			}
 		}
 		d := demand.None()
@@ -325,24 +333,30 @@ func (a *demandAnalyzer) demandForExpr(expr dag.Expr) demand.Demand {
 // typeDemand returns the demand for the type of expr and true if the type
 // depends only on the types of paths of this (and on the tags of their
 // unions and options, which a type-only projection loads), e.g., a path,
-// under applied to a path, or a field of either.
-func typeDemand(expr dag.Expr) (demand.Demand, bool) {
+// under applied to a path, or a field of either.  If shallow is true, only
+// the type of the value of expr itself is needed, so for a path, the tags of
+// its unions and options aren't (see demand.ShallowTypesOnly), but under
+// and a field of under need them.
+func typeDemand(expr dag.Expr, shallow bool) (demand.Demand, bool) {
 	switch expr := expr.(type) {
 	case *dag.ThisExpr:
 		d := demand.TypesOnly()
+		if shallow {
+			d = demand.ShallowTypesOnly()
+		}
 		for _, elem := range slices.Backward(expr.Chain) {
 			d = demand.Key(elem.ID, d)
 		}
 		return d, true
 	case *dag.CallExpr:
 		if expr.Tag == "under" && len(expr.Args) == 1 {
-			return typeDemand(expr.Args[0])
+			return typeDemand(expr.Args[0], false)
 		}
 	case *dag.DotExpr:
 		// The type of a field of a value depends only on the type of the
 		// value, e.g., typeof(under(this).a), since a type-only projection
 		// of a record has all of its fields.
-		return typeDemand(expr.LHS)
+		return typeDemand(expr.LHS, false)
 	}
 	return nil, false
 }

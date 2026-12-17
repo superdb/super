@@ -43,6 +43,10 @@ type Shadow interface {
 // typesOnly is the projection for a value whose type is needed but not its data.
 var typesOnly = field.Projection{{Types: true}}
 
+// shallowTypesOnly is typesOnly for a value whose shallow type (see
+// field.Projection) is needed.
+var shallowTypesOnly = field.Projection{{Types: true, Shallow: true}}
+
 // hasSuper returns true if typ has a super type that superdefuse would
 // defuse (see the SuperChecker in runtime/sam/expr/function).
 func hasSuper(typ super.Type) bool {
