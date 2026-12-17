@@ -1,0 +1,93 @@
+script: |
+  super compile -C -O "values CAST('1995-03-15' AS date), '1'::int64, cast('1.5', <float32>), CAST(1 AS string), CAST('t' AS bool)"
+  echo // ===
+  super compile -C -O "type port=uint16 values CAST(this AS date), CAST('abc' AS int64), CAST(NULL AS int64), 80::port, cast(80, 'port'), 1::(int64|string), CAST('-0' AS float64), CAST('::ffff:1.2.3.4' AS ip)"
+  echo // ===
+  super compile -C -O "values CAST('1994-01-01' AS date) + 365d, 1+2*3, -(4), upper('a'), this+1, now(), uuid()"
+  echo // ===
+  super compile -C -O "values len([1,2,3]), join(['a','b'], ','), 1 in [1,2], len([this])"
+  super compile -C -O "values (1>0) ? 'a' : 'b', null IS NULL, [10,20][0], {a:1}.a, 'abc'[0:1], 'abc' LIKE 'a%', len(split('a,b', ',')), [this][0]"
+  echo // ===
+  super compile -C -O "values {x:1} | values x*1, x+0"
+  super compile -C -O "values {x:true} | where x and 1==1"
+  echo // ===
+  super compile -C -O "fn f(n): (n <= 1 ? 1 : n * f(n-1)) values f(2+3), (values 1+2 | values this*CAST('2' AS int64))"
+  super compile -C -O "fn g(x): x*(1+2) values g(this)"
+  echo // ===
+  super compile -C -O "SELECT o.k, l.q FROM 'o.sup' o JOIN 'l.sup' l ON o.k = l.k WHERE o.d < CAST('1995-03-15' AS date)"
+  echo // ===
+  super compile -C -O "CAST('false' AS bool)"
+
+inputs:
+  - name: o.sup
+    data: |
+      {k:1,d:1995-03-14T00:00:00Z}
+  - name: l.sup
+    data: |
+      {k:1,q:10}
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | values 1995-03-15T00:00:00Z, 1, 1.5::float32, "1", true
+      | output main
+      // ===
+      null
+      | values bucket(cast(this, <timestamp>), 1d), cast("abc", <int64>), cast(null, <int64>), cast(80, <port>), cast(80, "port"), cast(1, <int64|string>), cast("-0", <float64>), cast("::ffff:1.2.3.4", <ip>)
+      | output main
+      // ===
+      null
+      | values 1995-01-01T00:00:00Z, 7, -4, "A", this+1, now(), uuid()
+      | output main
+      // ===
+      null
+      | values 3, "a,b", true, len([this])
+      | output main
+      null
+      | values "a", true, 10, 1, "a", true, 2, [this][0]
+      | output main
+      // ===
+      null
+      | values 1, 1
+      | output main
+      null
+      | values {x:true}
+      | output main
+      // ===
+      fn 0/f(n): (
+        (n<=1) ? 1 : n*0(n-1)
+      )
+      null
+      | values 0(5), (
+        values 3
+        | values this*2)
+      | output main
+      fn 0/g(x): (
+        x*3
+      )
+      null
+      | values 0(this)
+      | output main
+      // ===
+      fork
+        (
+          file o.sup format sup type {k:int64,d:timestamp} unordered project [d,k]
+            meta-filter project [min.d] (
+              compare(min.d, 1995-03-15T00:00:00Z, true)<0
+            )
+            data-filter project [d] (
+              this!.d<1995-03-15T00:00:00Z
+            )
+          | where this!.d<1995-03-15T00:00:00Z
+        )
+        (
+          file l.sup format sup type {k:int64,q:int64} unordered project [k,q]
+        )
+      | inner hashjoin as {left,right} on this!.k==this!.k
+      | values {k:this!.left!.k,q:this!.right!.q}
+      | output main
+      // ===
+      null
+      | values false
+      | output main
