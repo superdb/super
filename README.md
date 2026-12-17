@@ -11,3 +11,7 @@ This repo is a Cargo workspace whose crates are in `crates/`:
 
 From the workspace root, `cargo test` tests every crate, and
 `cargo test -p superdb` tests just `superdb`.
+
+The [Makefile](Makefile) names the cargo commands for common tasks:
+`make test-ci` runs what CI runs, and `make install-superust` installs
+the `super` binary as `superust`, alongside Go's `super`.
