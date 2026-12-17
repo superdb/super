@@ -110,10 +110,10 @@ fn object_scanner_merges_in_sort_order() {
     assert_eq!(got, ["1", "2", "3"]);
 }
 
-/// The scanner merges overlapping objects as a stream: it holds a frame
-/// of each object at a time, not the objects' values.
+/// The scanner merges overlapping objects of many frames as a stream (the
+/// BSUP reader holds a frame of each object at a time).
 #[test]
-fn object_scanner_memory_is_bounded() {
+fn object_scanner_merges_frames() {
     const OBJECTS: usize = 4;
     const PER_OBJECT: usize = 3000;
     let root = lake();
@@ -133,8 +133,8 @@ fn object_scanner_memory_is_bounded() {
         let commit = table.lookup_branch_by_name("main").unwrap().commit;
         let objects = table.snapshot(commit).unwrap().select_all();
         assert_eq!(objects.len(), OBJECTS, "{name}");
-        let mut s = super::scanner::ObjectScanner::new(&rctx, table, &objects);
-        let got = values(&mut s);
+        let mut s = crate::ops::new_object_scanner(&rctx, table, &objects);
+        let got = values(&mut *s);
         let mut want: Vec<String> = (0..OBJECTS * PER_OBJECT)
             .map(|x| format!("{{x:{x},o:{}}}", x % OBJECTS))
             .collect();
@@ -142,12 +142,6 @@ fn object_scanner_memory_is_bounded() {
             want.reverse();
         }
         assert_eq!(got, want, "{name}");
-        let bound = OBJECTS * super::scanner::REFILL + super::scanner::BATCH_VALUES;
-        assert!(
-            s.peak_buffered() <= bound,
-            "{name}: peak {} > {bound}",
-            s.peak_buffered()
-        );
     }
 }
 

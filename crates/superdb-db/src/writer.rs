@@ -346,7 +346,7 @@ pub fn sort_comparator(rctx: &Arc<Context>, sort_keys: &SortKeys) -> Comparator 
 }
 
 /// Go's `Which.NullsMax(true)`: null is the greatest value.
-fn nulls_max(order: Which) -> Nulls {
+pub(crate) fn nulls_max(order: Which) -> Nulls {
     match order {
         Which::Asc => Nulls::Last,
         Which::Desc => Nulls::First,

@@ -54,7 +54,7 @@ pub fn to(rctx: &Context, vec: &Any, typ: &Type) -> Any {
     let sctx = &rctx.sctx;
     match typ {
         Type::Named(_) => return cast_named(rctx, vec, typ),
-        Type::Ref(_) => return cast_ref(rctx, vec),
+        Type::Ref(_) => return cast_ref(rctx, vec, typ),
         _ => {}
     }
     let n = vec.len();
@@ -271,10 +271,34 @@ fn admits_null_here(typ: &Type) -> bool {
     }
 }
 
-/// Go's `castRef`.  The vector of a ref type isn't ported (see
-/// `superdb_vector`), so casting to one is unsupported.
-fn cast_ref(rctx: &Context, vec: &Any) -> Any {
-    unsupported(rctx, "ref types", vec.len())
+/// Go's `castRef`: casts `vec` to the key type of `r` and makes the
+/// results refs (a vector of a ref type is a named vector of it; see
+/// `superdb_vector::Named`).
+fn cast_ref(rctx: &Context, vec: &Any, r: &Type) -> Any {
+    let sctx = &rctx.sctx;
+    let TypeView::Ref(_, key) = view(r) else {
+        unreachable!("cast_ref of a type that isn't a ref")
+    };
+    match vec.kind() {
+        // As for other types, casting none to ref type T is shorthand for
+        // casting it to option(T).
+        Kind::None => return OptionVec::new_none(sctx.lookup_type_option(r), vec.len()).into(),
+        // As for other types, a null cast to ref type T is a null of
+        // T|null.
+        Kind::Null => return Union::new_of_one(sctx.nullable(r), vec.clone()).into(),
+        _ => {}
+    }
+    apply_all(
+        APPLY_NONE,
+        |vecs| {
+            let vec = &vecs[0];
+            if vec.kind() == Kind::Error {
+                return vec.clone();
+            }
+            Named::new(r.clone(), vec.clone()).into()
+        },
+        vec![to(rctx, vec, key)],
+    )
 }
 
 /// Go's `errCastFailed`.
@@ -308,32 +332,4 @@ pub(crate) fn slot(index: Option<&[u32]>, i: u32) -> u32 {
         Some(index) => index[i as usize],
         None => i,
     }
-}
-
-/// Returns true if `typ` refers to a ref type anywhere in it, which this
-/// runtime can't cast to since the vector of a ref type isn't ported.
-pub fn has_ref(typ: &Type) -> bool {
-    fn walk(typ: &Type, seen: &mut Vec<u32>) -> bool {
-        superdb_vector::stack::grow(|| match view(typ) {
-            TypeView::Ref(..) => true,
-            TypeView::Named(_, inner) => {
-                let id = typ.type_id();
-                if seen.contains(&id) {
-                    return false;
-                }
-                seen.push(id);
-                walk(inner, seen)
-            }
-            TypeView::Record(fields) => fields.iter().any(|f| walk(&f.ty, seen)),
-            TypeView::Array(t)
-            | TypeView::Set(t)
-            | TypeView::Error(t)
-            | TypeView::Super(t)
-            | TypeView::Option(t) => walk(t, seen),
-            TypeView::Map(k, v) => walk(k, seen) || walk(v, seen),
-            TypeView::Union(types) => types.iter().any(|t| walk(t, seen)),
-            _ => false,
-        })
-    }
-    walk(typ, &mut Vec::new())
 }

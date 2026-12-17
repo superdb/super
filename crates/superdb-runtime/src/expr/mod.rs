@@ -50,6 +50,7 @@ pub mod coerce;
 pub mod compare;
 pub mod conditional;
 pub mod defuse;
+pub mod deref;
 pub mod dot;
 pub mod downcast;
 pub mod dropper;

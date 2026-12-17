@@ -47,6 +47,8 @@ struct Inner {
     objects: Mutex<BTreeMap<String, Vec<u8>>>,
     calls: Mutex<Vec<(Op, String)>>,
     fail: Mutex<Option<Box<FailFn>>>,
+    /// The readers open now and the most open at once.
+    readers: Arc<Mutex<(usize, usize)>>,
 }
 
 impl MockEngine {
@@ -71,6 +73,11 @@ impl MockEngine {
         *self.inner.fail.lock().unwrap() = Some(Box::new(f));
     }
 
+    /// The most readers (from `get`) open at once so far.
+    pub fn max_open_readers(&self) -> usize {
+        self.inner.readers.lock().unwrap().1
+    }
+
     /// Records a call and returns the error to fail it with, if any.
     fn call(&self, op: Op, uri: &Uri) -> Result<()> {
         self.inner.calls.lock().unwrap().push((op, uri.to_string()));
@@ -90,7 +97,15 @@ impl Engine for MockEngine {
     fn get(&self, uri: &Uri) -> Result<Box<dyn Reader>> {
         self.call(Op::Get, uri)?;
         match self.inner.objects.lock().unwrap().get(&uri.to_string()) {
-            Some(b) => Ok(Box::new(MockReader(Cursor::new(b.clone())))),
+            Some(b) => {
+                let readers = self.inner.readers.clone();
+                {
+                    let mut r = readers.lock().unwrap();
+                    r.0 += 1;
+                    r.1 = r.1.max(r.0);
+                }
+                Ok(Box::new(MockReader(Cursor::new(b.clone()), readers)))
+            }
             None => Err(Error::not_exist()),
         }
     }
@@ -186,7 +201,13 @@ impl Engine for MockEngine {
     }
 }
 
-struct MockReader(Cursor<Vec<u8>>);
+struct MockReader(Cursor<Vec<u8>>, Arc<Mutex<(usize, usize)>>);
+
+impl Drop for MockReader {
+    fn drop(&mut self) {
+        self.1.lock().unwrap().0 -= 1;
+    }
+}
 
 impl Read for MockReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {

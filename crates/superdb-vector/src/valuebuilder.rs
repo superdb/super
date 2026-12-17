@@ -78,8 +78,7 @@ impl DynamicValueBuilder {
 ///
 /// # Panics
 ///
-/// Panics if no vector has type `typ` (e.g., `any`), or if `typ` is a ref
-/// type, whose vector (Go's `Ref`) isn't ported yet.
+/// Panics if no vector has type `typ` (e.g., `any`).
 pub fn new_value_builder(typ: &Type) -> Box<dyn ValueBuilder> {
     crate::stack::grow(|| {
         let b = new_builder(typ);
@@ -198,12 +197,13 @@ fn new_builder(typ: &Type) -> Box<dyn ValueBuilder> {
             typ: typ.clone(),
             builder: new_value_builder(inner),
         }),
-        TypeView::Named(..) => Box::new(NamedValueBuilder {
+        // A vector of a ref type is a named vector of the ref type (see
+        // Named).
+        TypeView::Named(..) | TypeView::Ref(..) => Box::new(NamedValueBuilder {
             typ: typ.clone(),
             builder: None,
         }),
         TypeView::Decimal => unreachable!("decimal is unimplemented"),
-        TypeView::Ref(..) => panic!("no value builder for ref type {typ}"),
     }
 }
 
@@ -236,8 +236,9 @@ impl ValueBuilder for UnimplementedValueBuilder {
     }
 }
 
-/// Builds a named vector.  The builder of the underlying type is created
-/// when the first value is written, since the type may be recursive.
+/// Builds a named vector (or a vector of a ref type).  The builder of the
+/// underlying type is created when the first value is written, since the
+/// type may be recursive.
 struct NamedValueBuilder {
     typ: Type,
     builder: Option<Box<dyn ValueBuilder>>,
@@ -248,7 +249,7 @@ impl ValueBuilder for NamedValueBuilder {
         let typ = &self.typ;
         self.builder
             .get_or_insert_with(|| match view(typ) {
-                TypeView::Named(_, inner) => new_value_builder(inner),
+                TypeView::Named(_, inner) | TypeView::Ref(_, inner) => new_value_builder(inner),
                 _ => unreachable!(),
             })
             .write(bytes);

@@ -102,15 +102,25 @@ impl Reader {
             }
             Source::Stream(r) => Box::new(Stream::new(r)),
         };
+        Ok(Reader::from_frames(rctx, frames, pushdown))
+    }
+
+    /// A reader of the frames of `frames` for a scan with `pushdown` (e.g.,
+    /// of a table's data object, or of some of its frames).
+    pub fn from_frames(
+        rctx: &Arc<Context>,
+        frames: Box<dyn FrameIter>,
+        pushdown: Pushdown,
+    ) -> Reader {
         let filter_loads_all = pushdown.data_filter.as_ref().is_some_and(|df| {
             !df.projection.has_types_anywhere() && df.projection.contains(&pushdown.projection)
         });
-        Ok(Reader {
+        Reader {
             rctx: rctx.clone(),
             frames: Some(frames),
             pushdown,
             filter_loads_all,
-        })
+        }
     }
 
     fn next(&mut self) -> Result<Option<Any>> {

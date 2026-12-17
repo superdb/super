@@ -26,7 +26,13 @@ pub struct Context {
     udf_bodies: AtomicUsize,
     /// Whether this is a context of [`Context::probe`].
     probing: bool,
+    /// What [`Context::flush`] calls (Go's `flushers`).
+    flushers: Mutex<Vec<Flusher>>,
 }
+
+/// A function that writes changes a query has made but not yet written to
+/// a database (see [`Context::on_flush`]).
+pub type Flusher = Arc<dyn Fn() -> Result<()> + Send + Sync>;
 
 impl Context {
     /// Returns a new context for a query whose types are in `sctx` (Go's
@@ -40,6 +46,7 @@ impl Context {
             unsupported: Mutex::new(None),
             udf_bodies: AtomicUsize::new(0),
             probing: false,
+            flushers: Mutex::default(),
         })
     }
 
@@ -58,6 +65,7 @@ impl Context {
             unsupported: Mutex::new(None),
             udf_bodies: AtomicUsize::new(0),
             probing: true,
+            flushers: Mutex::default(),
         }
     }
 
@@ -84,6 +92,26 @@ impl Context {
     /// of a recursion, not with its number of calls.
     pub fn udf_bodies_compiled(&self) -> usize {
         self.udf_bodies.load(Ordering::Relaxed)
+    }
+
+    /// Registers `f` to write changes the query has made but not yet
+    /// written to a database (e.g., rows buffered by `put`), which
+    /// [`Context::flush`] does (Go's `OnFlush`).
+    pub fn on_flush(&self, f: Flusher) {
+        self.flushers.lock().unwrap().push(f);
+    }
+
+    /// Calls the functions registered by [`Context::on_flush`] in the order
+    /// they were registered and returns the first error (Go's `Flush`).
+    /// It's called when the query's output is done and by the load
+    /// operator before it commits, so those changes are committed before
+    /// the load's.
+    pub fn flush(&self) -> Result<()> {
+        let flushers = self.flushers.lock().unwrap().clone();
+        for f in flushers {
+            f()?;
+        }
+        Ok(())
     }
 
     /// Cancels the query (Go's `Cancel`).  Canceling again does nothing.

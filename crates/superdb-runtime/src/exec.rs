@@ -49,6 +49,9 @@ pub struct Environment {
     /// which Go's compiler for an attached database uses so that a query
     /// can't read the files of the process running it).
     pub remote_only: bool,
+    /// The attached database, which builds the operators and functions of
+    /// a DAG that read or write it (see [`crate::rungen::Database`]).
+    pub db: Option<Arc<dyn crate::rungen::Database>>,
 }
 
 impl Environment {
@@ -390,6 +393,10 @@ impl Puller for Query {
         if let Err(err) = self.rctx.check_unsupported() {
             self.rctx.cancel();
             return Err(err);
+        }
+        if matches!(res, Ok(None)) && !done {
+            // The query is done, so write any changes it hasn't written.
+            self.rctx.flush()?;
         }
         res
     }

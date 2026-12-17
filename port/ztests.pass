@@ -7,12 +7,25 @@
 # Tests that run queries on the Rust runtime (Go compiles them), from P1,
 # P2 and aggregation.  Tests that pass only because Go rejects the query
 # are not listed.
+bsup/loader/ztests/array-copy.yaml  4905a17f
+bsup/loader/ztests/array-null.yaml  75040620
 bsup/loader/ztests/assert-projection.yaml  9845d34c
+bsup/loader/ztests/empty.yaml  61c050ad
+bsup/loader/ztests/error-copy.yaml  6fbc793b
+bsup/loader/ztests/map-copy.yaml  808f094b
+bsup/loader/ztests/named-copy.yaml  353490a5
+bsup/loader/ztests/named-union-projection.yaml  1da6a7a1
+bsup/loader/ztests/primitive-const-copy.yaml  dd8af55d
+bsup/loader/ztests/primitive-copy.yaml  3490397a
+bsup/loader/ztests/projection.yaml  fb1ab5ae
+bsup/loader/ztests/record-copy.yaml  3207a75d
+bsup/loader/ztests/set-copy.yaml  1131372d
 bsup/loader/ztests/super-projection.yaml  744659b4
 bsup/loader/ztests/type-only-dict.yaml  2afd9a9d
 bsup/loader/ztests/type-only-materialize.yaml  c564c082
 bsup/loader/ztests/type-only-option-super.yaml  98930aaf
 bsup/loader/ztests/type-only-union-merge.yaml  7ee4231d
+bsup/loader/ztests/union-copy.yaml  f784ce82
 bsup/ztests/any.yaml  ddf437ee
 bsup/ztests/array.yaml  2ec10be4
 bsup/ztests/cat.yaml/1  2e6b4cc9
@@ -1786,6 +1799,7 @@ sup/ztests/optional-none.yaml/4  179f6839
 sup/ztests/outer-schema.yaml  b169f158
 sup/ztests/pretty-type-value.yaml  18a86db9
 sup/ztests/quoted-tv-field.yaml  0a307f31
+sup/ztests/ref.yaml  9e752bb1
 sup/ztests/set.yaml  dfb94663
 sup/ztests/spec-example.yaml  f22e0a6f
 sup/ztests/sup-to-zeek.yaml  627e4407

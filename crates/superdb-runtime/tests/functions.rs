@@ -102,16 +102,19 @@ fn argument_counts() {
     assert_eq!(err, "some: too many arguments");
 }
 
-/// Get, put and deref are table functions, which aren't ported.
+/// Get, put and deref are table functions, which check their arguments
+/// (as Go's rungen does) and, for get and put, need a database.
 #[test]
-fn table_functions_unsupported() {
-    for tag in ["get", "put", "deref"] {
+fn table_functions_without_database() {
+    for tag in ["get", "put"] {
         let err = run(&values(call(tag, vec![this()])), "1").unwrap_err();
         assert_eq!(
             err,
-            format!("not yet supported by the Rust runtime: function {tag}")
+            format!("internal error: {tag} requires table, ref, commit, and value arguments")
         );
     }
+    let err = run(&values(call("deref", vec![])), "1").unwrap_err();
+    assert_eq!(err, "internal error: deref requires one argument");
 }
 
 #[test]

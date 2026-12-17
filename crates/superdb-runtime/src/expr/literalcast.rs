@@ -5,7 +5,7 @@ use std::sync::Arc;
 use superdb::{Type, Value};
 use superdb_vector::{APPLY_RIP_UNIONS, Any, Error as ErrorVec, Kind, Named, under};
 
-use super::cast::{cast, has_ref, to};
+use super::cast::{cast, to};
 use super::{BoxEval, Evaluator, SuperDefuse, apply_all};
 use crate::context::Context;
 
@@ -24,9 +24,6 @@ pub fn new_literal_cast(
             let Ok(t) = sctx.translate_type(t) else {
                 return Err(expr);
             };
-            if has_ref(&t) {
-                return Err(expr);
-            }
             // Casting to any yields super(all) values.
             let typ = sctx.any_to_super(&t);
             let complex = typ.id() >= superdb::FIRST_COMPLEX_ID;

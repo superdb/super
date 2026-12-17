@@ -25,14 +25,13 @@
 //!
 //! A query that scans a table (or a meta scan, a deleter, a load) needs
 //! the runtime's database operators (P4-4a in port/P4-PLAN.md), which
-//! rungen builds from the lake.  [`QueryCompiler::runtime_env`] is where
-//! the lake is handed to the runtime; until those operators exist, rungen
-//! rejects such a query as not yet supported.  The object scanner of a
-//! compaction ([`Compiler::new_object_scanner`]) reads data objects
-//! directly (see `scanner.rs`), so compaction works without them.
+//! rungen builds from the lake (see [`crate::ops`]).
+//! [`QueryCompiler::runtime_env`] is where the lake is handed to the
+//! runtime.  The object scanner of a compaction
+//! ([`Compiler::new_object_scanner`]) is Go's: a lister, a slicer and a
+//! table scanner over the objects.
 
 mod insert;
-mod scanner;
 mod script;
 pub mod stats;
 
@@ -58,10 +57,11 @@ use crate::root::Root;
 pub use script::Script;
 
 /// The parallelism the optimizer is given when a caller asks for the
-/// default (Go's `GOMAXPROCS`).  The Rust runtime doesn't run parallelized
-/// DAGs (scatter) yet, so the optimizer doesn't parallelize, as for the
-/// `super` command (port/DIVERGENCES.md).
-pub const PARALLELISM: usize = 1;
+/// default, and the number of deleters of a delete-where: the number of
+/// CPUs, as Go's `GOMAXPROCS`.
+pub fn default_parallelism() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
 
 /// Where a query may read files from (Go's choice of storage engine for an
 /// environment).
@@ -191,8 +191,8 @@ impl QueryCompiler {
         &self.env
     }
 
-    /// The runtime's environment for one query: its inputs and, once the
-    /// runtime has database operators (P4-4a), the attached lake.
+    /// The runtime's environment for one query: its inputs and the
+    /// attached lake.
     fn runtime_env(&self) -> rexec::Environment {
         let mut env = rexec::Environment::new();
         for (path, bytes) in &self.env.sources {
@@ -202,6 +202,10 @@ impl QueryCompiler {
         env.ignore_open_errors = self.env.ignore_open_errors;
         env.stream_stdin = self.env.stream_stdin;
         env.remote_only = self.env.engine == Engine::Remote;
+        env.db = self.env.db.as_ref().map(|r| {
+            Arc::new(crate::ops::RootDatabase(r.clone()))
+                as Arc<dyn superdb_runtime::rungen::Database>
+        });
         env
     }
 
@@ -249,7 +253,7 @@ impl Compiler for QueryCompiler {
             return Ok(Box::new(Script::new(rctx, self.clone(), ast)));
         }
         let parallelism = if parallelism == 0 {
-            PARALLELISM
+            default_parallelism()
         } else {
             parallelism
         };
@@ -277,7 +281,7 @@ impl Compiler for QueryCompiler {
             return Err(Error::other(INVALID_DELETE_WHERE));
         }
         Optimizer::new(&env)
-            .optimize_deleter(&mut main, PARALLELISM)
+            .optimize_deleter(&mut main, default_parallelism())
             .map_err(Error::other)?;
         Ok(Box::new(self.build(rctx, &main)?))
     }
@@ -292,7 +296,7 @@ impl Compiler for QueryCompiler {
             return Err(Error::other(comp_no_database()));
         };
         let table = root.open_table(table)?;
-        Ok(Box::new(scanner::ObjectScanner::new(rctx, table, objects)))
+        Ok(crate::ops::new_object_scanner(rctx, table, objects))
     }
 }
 

@@ -10,9 +10,7 @@
 //! # Gaps
 //!
 //! * Go's `Ref` vector (`vector/ref.go`), the vector of a ref type
-//!   (`superdb::Type::Ref`), isn't ported.  Where Go handles a `*Ref` (in
-//!   `Pick`, `Under` and `Apply`'s zipping), this crate has no case, and
-//!   [`new_value_builder`] panics on a ref type.
+//!   (`superdb::Type::Ref`), is a [`Named`] vector of the ref type.
 //! * The query context is a stand-in until P0-3 (see [`types::Context`]).
 //! * Go's `vector_test.go` has a fuzz test and benchmarks that run queries
 //!   and read BSUP, which need the runtime and the BSUP vector reader.
@@ -63,6 +61,7 @@ mod uint;
 mod union;
 mod uuid;
 mod valuebuilder;
+pub mod vcache;
 mod view;
 
 #[cfg(test)]

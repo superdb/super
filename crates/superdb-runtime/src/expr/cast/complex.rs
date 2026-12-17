@@ -17,7 +17,7 @@ use superdb_vector::{
 };
 
 use crate::context::Context;
-use crate::expr::{apply_all, unsupported};
+use crate::expr::apply_all;
 
 /// Go's `Cast`: casts `vec` to `typ`, which may be any type.  It is the
 /// vector implementation of the sam caster and has the same semantics.
@@ -124,8 +124,10 @@ impl ComplexCaster<'_> {
             TypeView::Named(_, inner) => self.wrap(&self.cast(vec, inner), inner, |vec| {
                 Named::new(to.clone(), vec).into()
             }),
-            // The vector of a ref type isn't ported.
-            TypeView::Ref(..) => unsupported(self.rctx, "ref types", n),
+            // A vector of a ref type is a named vector of the ref type.
+            TypeView::Ref(_, inner) => self.wrap(&self.cast(vec, inner), inner, |vec| {
+                Named::new(to.clone(), vec).into()
+            }),
             TypeView::Super(inner) => {
                 if *inner != Type::ALL {
                     return self.error(vec, to);
@@ -974,6 +976,8 @@ fn retype(vec: &Any, typ: &Type) -> Any {
     let vec = vunder(vec);
     match typ {
         Type::Named(n) => Named::new(typ.clone(), retype(vec, n.inner())).into(),
+        // A ref vector is a named vector of the ref type.
+        Type::Ref(r) => Named::new(typ.clone(), retype(vec, &r.1)).into(),
         _ => vec.clone(),
     }
 }

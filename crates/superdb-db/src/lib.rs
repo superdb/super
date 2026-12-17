@@ -57,6 +57,7 @@ pub mod extent;
 pub mod journal;
 mod lru;
 pub mod magic;
+pub mod ops;
 pub mod root;
 pub mod storage;
 pub mod table;

@@ -11,9 +11,9 @@ use superdb_vector::{
 
 use super::{Function, Spec};
 use crate::context::Context;
-use crate::expr::cast::{cast, has_ref};
+use crate::expr::cast::cast;
 use crate::expr::literalcast::cast_to_named;
-use crate::expr::{BoxEval, CATCH_ALL, CATCH_NULL, catch_first, unsupported};
+use crate::expr::{BoxEval, CATCH_ALL, CATCH_NULL, catch_first};
 
 /// The function `name` if it's one of this module's.
 pub(super) fn lookup(rctx: &Arc<Context>, name: &str) -> Option<Spec> {
@@ -62,9 +62,6 @@ impl Function for Caster {
                         return ErrorVec::new_string(sctx, &err.to_string(), from.len()).into();
                     }
                 };
-                if has_ref(&typ) {
-                    return unsupported(rctx, "ref types", from.len());
-                }
                 // Casting to any yields super(all) values.
                 cast(rctx, &from, &sctx.any_to_super(&typ))
             });

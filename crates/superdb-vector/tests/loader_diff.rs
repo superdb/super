@@ -520,10 +520,6 @@ fn corpus() {
         let sctx = Context::new();
         let loaded = match load_file(&sctx, b.clone(), &Projection::all()) {
             Ok(l) => l,
-            // This crate has no vectors of ref types.
-            Err(e) if name.starts_with("refs.cols") && e.to_string().contains("ref types") => {
-                continue;
-            }
             Err(e) => {
                 failures.push(format!("{name}: {e}"));
                 continue;
