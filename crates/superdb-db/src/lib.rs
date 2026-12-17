@@ -19,12 +19,15 @@
 //!   patches and their store; data objects and partitions; and spans of
 //!   sort keys (Go's `db/commits`, `db/data` and
 //!   `runtime/sam/expr/extent`).
-//! * A later unit adds `Root` (Go's `db`).
+//! * [`root`], [`table`] and [`branch`]: Go's `db.Root`, `db.Table` and
+//!   `db.Branch`, a lake opened on its stores, its tables, and their
+//!   branches.  (P4-3a ported the read side; P4-3b adds the writes.)
 //!
 //! The crate is synchronous: no async runtime, so it fits the runtime's
 //! threads and stays usable as a plain library.  Async code lives only in
 //! the service (`superdb-service`) and inside the S3 engine.
 
+pub mod branch;
 pub mod branches;
 pub mod commits;
 pub mod data;
@@ -33,8 +36,14 @@ pub mod dbid;
 pub mod error;
 pub mod extent;
 pub mod journal;
+mod lru;
 pub mod magic;
+pub mod root;
 pub mod storage;
+pub mod table;
 pub mod tables;
 
+pub use branch::Branch;
 pub use error::{Error, ErrorKind, Result};
+pub use root::{BranchMeta, Root};
+pub use table::{BranchTip, Table};
