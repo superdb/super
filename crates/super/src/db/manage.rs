@@ -24,7 +24,7 @@ use super::flags::ERR_LOCAL_DB;
 use super::logger::{F, LogFlags, Logger};
 use super::{Db, new_context};
 use crate::charm::{Error, Spec};
-use crate::goflag::{FlagSet, Value as FlagValue};
+use crate::goflag::{DurationValue, FlagSet};
 
 /// Go's `dbmanage.DefaultInterval`: a minute.
 const DEFAULT_INTERVAL: i64 = 60_000_000_000;
@@ -78,21 +78,6 @@ struct Manage {
     log: LogFlags,
     config: Rc<RefCell<Config>>,
     monitor: Rc<std::cell::Cell<bool>>,
-}
-
-/// A Go `time.Duration` flag.
-struct DurationValue(Rc<std::cell::Cell<i64>>);
-
-impl FlagValue for DurationValue {
-    fn set(&mut self, s: &str) -> Result<(), String> {
-        // Go's flag.Duration hides ParseDuration's error.
-        self.0
-            .set(crate::gotime::parse_duration(s).map_err(|_| "parse error")?);
-        Ok(())
-    }
-    fn string(&self) -> String {
-        crate::gotime::format_duration(self.0.get())
-    }
 }
 
 impl Sub for Manage {

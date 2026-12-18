@@ -8,7 +8,7 @@
 //! Go's errors.
 
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -302,39 +302,65 @@ fn go_reason(e: &std::io::Error) -> String {
 
 /// Go's `GenerateAccessToken`: a token for `audience` from `domain` with
 /// the tenant and user claims, signed by the PEM private key in
-/// `private_key_file` with key ID `key_id`, expiring after `expiration`.
+/// `private_key_file` with key ID `key_id`, expiring `expiration_ns`
+/// nanoseconds from now (Go's `time.Duration`, which may be negative).
+///
+/// Go's issuer is `domain` parsed as a URL and formatted again, plus a
+/// slash.  For a URL like `https://host` that is `domain` itself; this
+/// uses `domain` as given, without Go's parse and its normalization.
 #[allow(clippy::too_many_arguments)]
 pub fn generate_access_token(
     key_id: &str,
     private_key_file: &str,
-    expiration: Duration,
+    expiration_ns: i64,
     audience: &str,
     domain: &str,
     tenant_id: &str,
     user_id: &str,
 ) -> Result<String, String> {
-    let exp = SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
-        + expiration;
+        .as_nanos() as i64;
+    // Go's time.Now().Add(expiration).Unix(): whole seconds, rounded down.
+    let exp = (now + expiration_ns).div_euclid(1_000_000_000);
     let mut claims = serde_json::Map::new();
     claims.insert("aud".into(), audience.into());
-    claims.insert("exp".into(), exp.as_secs().into());
+    claims.insert("exp".into(), exp.into());
     claims.insert("iss".into(), format!("{domain}/").into());
     claims.insert(TENANT_ID_CLAIM.into(), tenant_id.into());
     claims.insert(USER_ID_CLAIM.into(), user_id.into());
     make_token(key_id, private_key_file, &Json::Object(claims))
 }
 
-/// Go's `makeToken`: `claims` signed with RS256.
+/// Go's `makeToken`: `claims` signed with RS256, byte for byte as Go's
+/// golang-jwt v4 makes it.  Its header and claims are JSON objects as Go's
+/// `json.Marshal` writes maps: keys sorted (serde_json's `Map` is sorted)
+/// and `<`, `>`, `&`, U+2028 and U+2029 escaped.  The header always has
+/// `kid`, even when empty.  RS256 (RSASSA-PKCS1-v1_5 with SHA-256) is
+/// deterministic, so the same claims and key make the same token.
 pub fn make_token(key_id: &str, private_key_file: &str, claims: &Json) -> Result<String, String> {
-    let pem = std::fs::read(private_key_file).map_err(|e| e.to_string())?;
-    let key = EncodingKey::from_rsa_pem(&pem).map_err(|e| e.to_string())?;
-    let mut header = jsonwebtoken::Header::new(Algorithm::RS256);
-    if !key_id.is_empty() {
-        header.kid = Some(key_id.into());
-    }
-    jsonwebtoken::encode(&header, claims, &key).map_err(|e| e.to_string())
+    let pem = std::fs::read(private_key_file)
+        .map_err(|e| format!("open {private_key_file}: {}", go_reason(&e)))?;
+    let key = EncodingKey::from_rsa_pem(&pem).map_err(|_| {
+        // Go's jwt.ParseRSAPrivateKeyFromPEM errors, without the x509
+        // package's detail for a PEM block it can't parse.
+        if pem.windows(11).any(|w| w == b"-----BEGIN ") {
+            "key is not a valid RSA private key".to_string()
+        } else {
+            "invalid key: Key must be a PEM encoded PKCS1 or PKCS8 key".to_string()
+        }
+    })?;
+    let header = serde_json::json!({"alg": "RS256", "kid": key_id, "typ": "JWT"});
+    let segment = |v: &Json| {
+        let mut b = crate::srverr::go_json(v);
+        b.pop(); // go_json's newline, which json.Marshal doesn't write
+        URL_SAFE_NO_PAD.encode(b)
+    };
+    let signing = format!("{}.{}", segment(&header), segment(claims));
+    let sig = jsonwebtoken::crypto::sign(signing.as_bytes(), &key, Algorithm::RS256)
+        .map_err(|e| e.to_string())?;
+    Ok(format!("{signing}.{sig}"))
 }
 
 #[cfg(test)]

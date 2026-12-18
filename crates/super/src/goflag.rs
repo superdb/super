@@ -393,6 +393,21 @@ impl Value for StringValue {
     }
 }
 
+/// Go's `durationValue`: a `time.Duration` in nanoseconds.
+pub struct DurationValue(pub Rc<Cell<i64>>);
+
+impl Value for DurationValue {
+    fn set(&mut self, s: &str) -> Result<(), String> {
+        // Go's flag.Duration hides ParseDuration's error.
+        self.0
+            .set(crate::gotime::parse_duration(s).map_err(|_| ERR_PARSE)?);
+        Ok(())
+    }
+    fn string(&self) -> String {
+        crate::gotime::format_duration(self.0.get())
+    }
+}
+
 /// Go's `funcValue`.
 pub struct FuncValue(pub SetFunc);
 

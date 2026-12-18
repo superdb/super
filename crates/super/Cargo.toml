@@ -11,6 +11,13 @@ publish = false
 name = "super"
 path = "src/main.rs"
 
+# Go's cmd/gentoken, for the service's auth ztests.  Its modules are
+# super's (and tested there).
+[[bin]]
+name = "gentoken"
+path = "src/bin/gentoken.rs"
+test = false
+
 [dependencies]
 crossbeam-channel = "0.5"
 libc = "0.2"
