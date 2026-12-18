@@ -24,7 +24,7 @@ pub use gzip::gunzip;
 pub use input::{Input, ReadSeek, Source};
 pub use path::{format_from_extension, read_format_from_path};
 pub use reader::{
-    BoxReader, Opened, ReaderOpts, default_concurrent_readers, new_reader, new_reader_with_format,
-    open,
+    BoxReader, BoxVecReader, Opened, ReaderOpts, default_concurrent_readers, new_reader,
+    new_reader_with_format, open,
 };
 pub use writer::{BoxWriter, NewDefuse, VectorDefuse, WriterOpts, new_writer};

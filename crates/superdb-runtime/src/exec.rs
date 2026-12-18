@@ -134,7 +134,7 @@ impl Environment {
                 }
                 Uri::Stdio { path, uri } if self.stream_stdin => {
                     Uri::stdio_input(&path, &uri).map_err(Error::new)?;
-                    Input::from_reader(std::io::stdin())
+                    stdin_input()
                 }
                 Uri::Stdio { .. } => {
                     // Without streaming (as in tests), standard input has
@@ -155,6 +155,10 @@ impl Environment {
         if let Some(&c) = delim.as_bytes().first() {
             opts.csv.delim = char::from(c);
         }
+        // The Parquet reader reads only the columns the query needs, on
+        // several threads (its own count: concurrent_readers is BSUP's).
+        opts.projection = pushdown.projection.clone();
+        opts.parquet_readers = parquet_readers();
         let input = anyio::gunzip(input).map_err(sio_error)?;
         // Go's anyio.NewReader sets the batch size of value readers
         // (sbuf.PullerBatchValues) to -inputcap when it detects the
@@ -166,6 +170,9 @@ impl Environment {
         };
         match anyio::open(&rctx.sctx, input, &opts).map_err(sio_error)? {
             anyio::Opened::Values(reader) => Ok(Box::new(ValuesReader::new(rctx, reader, batch))),
+            anyio::Opened::Vectors(reader) => Ok(Box::new(VectorsReader {
+                reader: Some(reader),
+            })),
             anyio::Opened::Bsup(input) => Ok(Box::new(crate::bsupio::Reader::new(
                 rctx,
                 input,
@@ -401,6 +408,64 @@ impl Puller for ValuesReader {
             };
         }
         Ok(Some(b.build(&self.rctx.sctx)))
+    }
+}
+
+/// Standard input: seekable if it's a regular file (as Go's `os.Stdin`
+/// is, so `-i parquet < f.parquet` reads), else a stream.
+fn stdin_input() -> Input {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        // A duplicate of descriptor 0 shares its offset, from which the
+        // reader starts.
+        if let Ok(fd) = std::io::stdin().as_fd().try_clone_to_owned() {
+            let f = std::fs::File::from(fd);
+            if f.metadata().is_ok_and(|m| m.is_file()) {
+                return Input::from_seekable(f);
+            }
+        }
+    }
+    Input::from_reader(std::io::stdin())
+}
+
+/// The threads a Parquet reader decodes row groups on: the CPUs, up to 8.
+/// (Go decodes a row group's columns concurrently and, under the
+/// optimizer's parallel paths, several row groups at once.)
+fn parquet_readers() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8)
+}
+
+/// A puller of the vectors of a reader of vectors (the Parquet and Arrow
+/// readers), built in the query's context.
+struct VectorsReader {
+    /// The reader, until it's read to its end or failed.
+    reader: Option<anyio::BoxVecReader>,
+}
+
+impl Puller for VectorsReader {
+    fn pull(&mut self, done: bool) -> Result<Option<Any>> {
+        if done {
+            self.reader = None;
+            return Ok(None);
+        }
+        let Some(reader) = &mut self.reader else {
+            return Ok(None);
+        };
+        match reader.read_vec() {
+            Ok(Some(v)) => Ok(Some(v)),
+            Ok(None) => {
+                self.reader = None;
+                Ok(None)
+            }
+            Err(e) => {
+                self.reader = None;
+                Err(sio_error(e))
+            }
+        }
     }
 }
 

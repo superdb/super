@@ -722,9 +722,28 @@ fn known(m: &Mismatch) -> Option<&'static str> {
     if goerr.contains("type &{") {
         return Some("Go's zeek type error shows a Go struct");
     }
-    let rusterr = String::from_utf8_lossy(&m.rust.stderr);
-    if rusterr.contains("not yet supported by the Rust port") {
-        return Some("format not ported (parquet, arrows)");
+    let arg_after = |flag: &str| {
+        m.args
+            .iter()
+            .position(|a| a == flag)
+            .and_then(|i| m.args.get(i + 1))
+            .map(String::as_str)
+    };
+    if matches!(arg_after("-f"), Some("arrows" | "parquet")) && m.go.stderr == m.rust.stderr {
+        return Some("Arrow IPC and Parquet bytes differ from arrow-go's");
+    }
+    let mask = |b: &[u8]| -> String {
+        String::from_utf8_lossy(b)
+            .lines()
+            .map(|l| match l.find("milliseconds: ") {
+                Some(i) => &l[..i],
+                None => l,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if arg_after("-i") == Some("arrows") && mask(&m.go.stdout) == mask(&m.rust.stdout) {
+        return Some("Go writes day-time interval milliseconds as varints");
     }
     None
 }

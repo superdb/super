@@ -12,9 +12,9 @@ use crate::{Error, Writer, csvio, jsonio, lineio, supio, zeekio};
 /// The options of a writer (Go's `anyio.WriterOpts`).
 #[derive(Clone, Debug)]
 pub struct WriterOpts {
-    /// The format name (`-f`): one of "bsup", "csv", "json", "line",
-    /// "null", "sup", "tsv" and "zeek" ("" is "sup").  "arrows", "db" and
-    /// "parquet" aren't ported yet.
+    /// The format name (`-f`): one of "arrows", "bsup", "csv", "json",
+    /// "line", "null", "parquet", "sup", "tsv" and "zeek" ("" is "sup").
+    /// "db" isn't ported yet.
     pub format: String,
     /// The number of values in a BSUP frame (`-framecap`).
     pub bsup_frame_cap: usize,
@@ -102,7 +102,9 @@ pub fn new_writer<'w, W: Write + Send + 'w>(
             },
         ))),
         "zeek" => defused(Box::new(zeekio::Writer::new(w))),
-        f @ ("arrows" | "db" | "parquet") => {
+        "arrows" => defused(Box::new(crate::arrowio::Writer::new(w))),
+        "parquet" => defused(Box::new(crate::parquetio::new_writer(w))),
+        f @ "db" => {
             return Err(Error::unsupported(format!("{f} output")));
         }
         f => return Err(Error::new(format!("unknown format: {f}"))),

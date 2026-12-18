@@ -1045,12 +1045,12 @@ fn known_read_mismatch(
     rust: &ReadResult,
 ) -> Option<&'static str> {
     let d = &case.data;
-    if rust
-        .err
-        .as_deref()
-        .is_some_and(|e| e.contains("not yet supported by the Rust port"))
+    if let (Ok(go), Some(r)) = (go, &rust.err)
+        && let Some(g) = &go.err
+        && cut_metadata_detail(g) == cut_metadata_detail(r)
+        && g != r
     {
-        return Some("format not ported (parquet, arrows)");
+        return Some("Go's error for Arrow IPC metadata that isn't a message is a Go panic's");
     }
     // Go read `rewrite(d)` as Rust read `d`.
     let go_reads_as_rust = |rewrite: Vec<u8>| -> bool {
@@ -1132,6 +1132,19 @@ fn known_read_mismatch(
 /// Rewrites each Zeek `\x` escape with exactly one bad hex digit as the
 /// escape of the byte Go decodes it as (Go's `Unhex` gives 0xff for a bad
 /// digit, and its `parseZeekEscape` computes `v1<<4 | v2` in a byte).
+/// `e` without the detail of an Arrow IPC "invalid message metadata"
+/// error (port/DIVERGENCES.md).
+fn cut_metadata_detail(e: &str) -> String {
+    const KEY: &str = "arrow/ipc: invalid message metadata: ";
+    e.lines()
+        .map(|l| match l.find(KEY) {
+            Some(i) => &l[..i + KEY.len()],
+            None => l,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn rewrite_bad_hex_escapes(d: &[u8]) -> Vec<u8> {
     let unhex = |c: u8| (c as char).to_digit(16).map_or(0xff, |v| v as u8);
     let mut out = Vec::with_capacity(d.len());
