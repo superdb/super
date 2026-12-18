@@ -318,8 +318,8 @@ repo to super (see the end of this file).
 
 Once the port matches Go, human review resumes and the work turns to
 performance, redesigns that take advantage of Rust, and new features.
-Work deliberately put off until then, so the port can match Go
-exactly:
+RUST-DEV-PLAN.md is the plan for that phase.  Work deliberately put
+off until then, so the port can match Go exactly:
 
 * **Parser on rust-peg.**  Replace the hand-written pigeon runtime with
   rust-peg, so the parser stands on a maintained generator instead of
