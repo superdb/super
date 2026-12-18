@@ -81,7 +81,7 @@ pub mod typeassert;
 pub mod udf;
 pub mod unaryminus;
 
-use superdb_vector::{Any, ApplyOpt, Error as ErrorVec, Kind, apply};
+use superdb_vector::{Any, ApplyOpt, Error as ErrorVec, Kind, apply, apply_ripping};
 
 use crate::context::Context;
 
@@ -262,6 +262,33 @@ fn wrap_err(sctx: &superdb::Context, prefix: &str, msg: &str, vec: &Any) -> Any 
 /// [`superdb_vector::apply`] for a function that always returns a
 /// vector, so the result is always a vector too.
 pub(crate) fn apply_all<F>(opt: ApplyOpt, mut f: F, vecs: Vec<Any>) -> Any
+where
+    F: FnMut(&[Any]) -> Any,
+{
+    apply_ripping(
+        opt,
+        &superdefuse::rip_super,
+        &mut |vecs: &[Any]| Some(f(vecs)),
+        vecs,
+    )
+    .expect("apply of a function that always returns a vector")
+}
+
+/// [`superdb_vector::apply`] where `APPLY_RIP_SUPERS` rips super vectors
+/// into the values of their own types (see [`superdefuse::rip_super`])
+/// rather than into their fused values.  [`apply_all`] rips this way;
+/// [`apply_fused`] doesn't.
+pub(crate) fn apply_own<F>(opt: ApplyOpt, eval: &mut F, vecs: Vec<Any>) -> Option<Any>
+where
+    F: FnMut(&[Any]) -> Option<Any>,
+{
+    apply_ripping(opt, &superdefuse::rip_super, eval, vecs)
+}
+
+/// [`apply_all`] where `APPLY_RIP_SUPERS` rips super vectors into their
+/// fused values, for an evaluator that only takes fields from them by
+/// name (whose values keep their own super vectors).
+pub(crate) fn apply_fused<F>(opt: ApplyOpt, mut f: F, vecs: Vec<Any>) -> Any
 where
     F: FnMut(&[Any]) -> Any,
 {

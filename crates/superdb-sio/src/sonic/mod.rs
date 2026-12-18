@@ -138,6 +138,16 @@ fn advance_dword(src: &[u8], p: &mut usize, dec: usize, ret: i64, lit: &[u8; 4])
 /// contents start at `p`, returning the index just past its closing quote
 /// (or `-ERR_EOF`) and setting `ep` to the index of the first backslash in
 /// it, if any, else -1.
+/// A byte of ones in each byte of a word.
+const LO: u64 = 0x0101_0101_0101_0101;
+
+/// A word with the high bit of the first zero byte of `w` (in memory
+/// order) set, and maybe of bytes after it, or zero if it has none.
+#[inline]
+fn has_zero_byte(w: u64) -> u64 {
+    w.wrapping_sub(LO) & !w & (LO << 7)
+}
+
 fn advance_string(src: &[u8], p: usize, ep: &mut i64) -> i64 {
     *ep = -1;
     if p >= src.len() {
@@ -145,6 +155,21 @@ fn advance_string(src: &[u8], p: usize, ep: &mut i64) -> i64 {
     }
     let mut i = p;
     while i < src.len() {
+        // Skip the bytes before the next quote or backslash, eight at a
+        // time.
+        while i + 8 <= src.len() {
+            let w = u64::from_le_bytes(src[i..i + 8].try_into().unwrap());
+            let m = has_zero_byte(w ^ (u64::from(b'"') * LO))
+                | has_zero_byte(w ^ (u64::from(b'\\') * LO));
+            if m != 0 {
+                i += (m.trailing_zeros() / 8) as usize;
+                break;
+            }
+            i += 8;
+        }
+        if i >= src.len() {
+            break;
+        }
         match src[i] {
             b'"' => return (i + 1) as i64,
             b'\\' => {

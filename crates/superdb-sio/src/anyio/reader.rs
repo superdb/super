@@ -149,15 +149,16 @@ pub fn new_reader(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<Box
     if opts.format != "auto" {
         return lookup_reader(sctx, input, opts);
     }
-    detect(sctx, input, opts).map(into_values)
+    detect(sctx, input, opts).map(|o| into_values(o, opts))
 }
 
-/// A reader of the values of an input opened as values or vectors.
-fn into_values(o: Opened) -> BoxReader {
+/// A reader of the values of an input that detection opened.
+fn into_values(o: Opened, opts: &ReaderOpts) -> BoxReader {
     match o {
         Opened::Values(r) => r,
         Opened::Vectors(r) => Box::new(VecValues::new(r)),
-        Opened::Bsup(_) => unreachable!("BSUP is read as values here"),
+        Opened::Json(input) => Box::new(json_reader(input, opts)),
+        Opened::Bsup(_) => unreachable!("detection opens BSUP as values"),
     }
 }
 
@@ -175,12 +176,13 @@ pub fn new_reader_with_format(
     if opts.format != "auto" {
         return lookup_reader(sctx, input, opts).map(|r| (r, opts.format.clone()));
     }
-    detect_named(sctx, input, opts).map(|(r, f)| (into_values(r), f.to_string()))
+    detect_named(sctx, input, opts).map(|(r, f)| (into_values(r, opts), f.to_string()))
 }
 
-/// An input opened by [`open`]: a reader of its values or, for BSUP, the
-/// input itself, which the runtime reads as frames (Go's `bsupio`
-/// reader, which loads column frames straight into vectors).
+/// An input opened by [`open`]: a reader of its values or, for BSUP and
+/// JSON, the input itself, which the runtime reads into vectors (as Go's
+/// `bsupio` reader loads column frames and its `jsonio` reader parses
+/// JSON straight into vectors).
 pub enum Opened {
     /// A reader of the values.
     Values(BoxReader),
@@ -188,14 +190,18 @@ pub enum Opened {
     Vectors(BoxVecReader),
     /// A BSUP input.
     Bsup(Input),
+    /// A JSON input, after any byte order mark (see
+    /// [`crate::jsonio::Stream`] and [`crate::jsonio::VectorBuilder`]).
+    Json(Input),
 }
 
-/// [`new_reader`], except that a BSUP input, whether its format is given or
-/// detected, is returned as is.
+/// [`new_reader`], except that a BSUP or JSON input, whether its format is
+/// given or detected, is returned as is.
 pub fn open(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<Opened, Error> {
     match opts.format.as_str() {
         "" => Err(Error::new("file format required")),
         "bsup" => Ok(Opened::Bsup(input)),
+        "json" => Ok(Opened::Json(input.skip_bom()?)),
         "auto" => {
             let mut track = Track::new(input);
             let header = read_up_to(&mut track.attempt()?, MAX_BSUP_HEADER)?;
@@ -341,12 +347,7 @@ fn detect_named(
     // reader.  The number of values wanted is greater than one for the
     // sake of tests.
     let json_err = match is_json_stream(track.attempt()?, 10) {
-        Ok(()) => {
-            return Ok((
-                values(Box::new(json_reader(track.into_input()?, opts))),
-                "json",
-            ));
-        }
+        Ok(()) => return Ok((Opened::Json(track.into_input()?), "json")),
         Err(e) => format!("json: {e}"),
     };
     let sup_err = match matches(supio::Reader::new(&Context::new(), track.attempt()?)) {

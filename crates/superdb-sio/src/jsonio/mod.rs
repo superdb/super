@@ -6,13 +6,16 @@
 //! | `stream`       | `sio/jsonio/stream.go` |
 //! | `reader`       | `sio/jsonio/reader.go` |
 //! | `builder`      | `sio/jsonio/jsonvec/{builder,record,array,map,union,materialize}.go` (typing rules only) |
+//! | `vector`       | `sio/jsonio/jsonvec` (building a batch into vectors) |
 //! | `mappaths`     | `sio/jsonio/jsonvec/mappaths.go` |
 //! | `writer`       | `sio/jsonio/writer.go`, `pkg/nano` (`Duration.String`), Go's `encoding/json` encoding of primitives |
 //! | `arraywriter`  | `sio/jsonio/arraywriter.go` |
 //!
 //! The parser is a port of the parts of sonic that Go uses
-//! ([`crate::sonic`]).  Go's `jsonvec` builds vectors; until the runtime
-//! needs them, [`Reader`] builds `superdb::Value`s with the same types.
+//! ([`crate::sonic`]).  Go's `jsonvec` builds vectors.  [`VectorBuilder`]
+//! builds a batch into vectors for the runtime, with each value's own
+//! type; [`Reader`] builds `superdb::Value`s with the same types, for the
+//! library's value readers (and as the vector builder's test oracle).
 
 mod arraywriter;
 mod builder;
@@ -20,12 +23,15 @@ mod mappaths;
 mod reader;
 mod stream;
 mod valreader;
+mod vector;
 pub(crate) mod writer;
 
 pub use arraywriter::ArrayWriter;
 pub use mappaths::{MAX_MAP_KEY_FRACTION, MIN_MAP_KEYS, MIN_MAP_OBJECTS, MapPaths};
 pub use reader::{DEFAULT_BYTE_CAP, DEFAULT_INPUT_CAP, Reader, ReaderOpts};
+pub use stream::{Batch, BytesTable, Stream};
 pub use valreader::ValReader;
+pub use vector::VectorBuilder;
 pub use writer::{Writer, WriterOpts};
 
 use crate::sonic::ParsingError;

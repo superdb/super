@@ -178,6 +178,13 @@ impl Environment {
                 input,
                 pushdown.clone(),
             )?)),
+            anyio::Opened::Json(input) => Ok(Box::new(crate::jsonio::Reader::new(
+                rctx,
+                input,
+                opts.input_cap,
+                &opts.json,
+                &pushdown.projection,
+            ))),
         }
     }
 }

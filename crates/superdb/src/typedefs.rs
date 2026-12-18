@@ -363,6 +363,12 @@ impl TypeDefsBuilder {
         self.defs.bytes()
     }
 
+    /// Returns the table built, without copying it as
+    /// [`TypeDefsBuilder::snapshot`] does.
+    pub fn into_type_defs(self) -> TypeDefs {
+        self.defs
+    }
+
     /// Returns the number of typedefs in the table.
     pub fn n_types(&self) -> usize {
         self.defs.n_types()

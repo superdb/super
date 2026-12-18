@@ -3,7 +3,7 @@
 use std::io::{self, Read};
 
 use crate::sonic::ERR_EOF;
-use crate::sonic::skip::skip;
+use crate::sonic::skip::skip_with;
 
 /// The largest value the reader takes, after which it grows no further.
 pub(crate) const MAX_SIZE: usize = 512 * 1024 * 1024;
@@ -22,6 +22,8 @@ pub struct ValReader<R> {
     cursor_end: usize,
     eof: bool,
     line: usize,
+    /// The stack of the skipping state machine.
+    stack: Vec<u8>,
 }
 
 impl<R: Read> ValReader<R> {
@@ -33,6 +35,7 @@ impl<R: Read> ValReader<R> {
             cursor_end: 0,
             eof: false,
             line: 0,
+            stack: Vec::new(),
         }
     }
 
@@ -45,12 +48,28 @@ impl<R: Read> ValReader<R> {
     /// borrows the reader's buffer.)
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> io::Result<Option<&[u8]>> {
+        self.next_value(true)
+    }
+
+    /// Like [`next`](Self::next), but returns `None` rather than read more
+    /// input: the next value only if it's in the buffer already, so this
+    /// never waits for the input.  `None` doesn't mean the input ended.
+    pub fn next_buffered(&mut self) -> io::Result<Option<&[u8]>> {
+        self.next_value(false)
+    }
+
+    /// True if the input has ended and only whitespace is left unread.
+    pub fn at_end(&self) -> bool {
+        self.eof && trim_space(self.cursor()).is_empty()
+    }
+
+    fn next_value(&mut self, may_fill: bool) -> io::Result<Option<&[u8]>> {
         let mut has_filled = false;
         loop {
             if self.eof && self.cursor().is_empty() {
                 return Ok(None);
             }
-            let (start, end) = skip(self.cursor());
+            let (start, end) = skip_with(&self.buf[self.cursor..self.cursor_end], &mut self.stack);
             // A number ending at the end of the buffer may continue in input
             // not yet read, so read more first.
             let cut_number = start >= 0
@@ -62,6 +81,9 @@ impl<R: Read> ValReader<R> {
                 return Err(self.parse_error());
             }
             if start < 0 || cut_number {
+                if !may_fill && !self.eof {
+                    return Ok(None);
+                }
                 if !has_filled && !self.eof {
                     self.fill()?;
                     has_filled = true;
@@ -241,9 +263,43 @@ fn last_rune(b: &[u8]) -> Option<(char, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use crate::sonic::skip::skip;
     // Ported from Go's valreader_test.go.
 
     use super::*;
+
+    /// Reads `chunks` one per `read`, counting the reads.
+    struct Chunks(Vec<&'static [u8]>, usize);
+
+    impl Read for Chunks {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.1 += 1;
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            let c = self.0.remove(0);
+            buf[..c.len()].copy_from_slice(c);
+            Ok(c.len())
+        }
+    }
+
+    // next_buffered returns only values whose bytes are read already, and
+    // never reads.
+    #[test]
+    fn next_buffered_never_reads() {
+        let mut r = ValReader::new(Chunks(vec![b"1 {\"a\":2} {\"b\"", b":3} 4"], 0));
+        assert_eq!(r.next_buffered().unwrap(), None);
+        assert_eq!(r.r.1, 0);
+        // A fill reads until the buffer is full or the input ends.
+        assert_eq!(r.next().unwrap(), Some(&b"1"[..]));
+        let reads = r.r.1;
+        assert_eq!(r.next_buffered().unwrap(), Some(&b" {\"a\":2}"[..]));
+        assert_eq!(r.next_buffered().unwrap(), Some(&b" {\"b\":3}"[..]));
+        assert_eq!(r.next_buffered().unwrap(), Some(&b" 4"[..]));
+        assert_eq!(r.next_buffered().unwrap(), None);
+        assert_eq!(r.r.1, reads);
+        assert_eq!(r.next().unwrap(), None);
+    }
 
     fn values(input: &str) -> Vec<String> {
         let mut r = ValReader::new(input.as_bytes());

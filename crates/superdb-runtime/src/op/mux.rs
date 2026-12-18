@@ -2,8 +2,9 @@
 //!
 //! This is where the runtime first uses threads: Go's mux drives each leaf
 //! of the flowgraph from a goroutine, and this one from a thread, with the
-//! leaves' output operators sending on a rendezvous channel (Go's
-//! unbuffered channel) that the mux receives from.
+//! leaves' output operators sending on a channel that the mux receives
+//! from.  Go's channel is unbuffered; this one buffers a few small vectors
+//! (see [`Outputs::send`]).
 
 use std::any::Any as StdAny;
 use std::collections::{BTreeSet, VecDeque};
@@ -36,7 +37,7 @@ impl Default for Outputs {
 impl Outputs {
     /// Go's `NewOutputs`.
     pub fn new() -> Outputs {
-        let (tx, rx) = crossbeam_channel::bounded(0);
+        let (tx, rx) = crossbeam_channel::bounded(BUFFERED);
         Outputs {
             tx,
             rx,
@@ -54,19 +55,49 @@ impl Outputs {
 
     /// Sends `vec` labeled `label` to the mux, or fails if the query is
     /// canceled first.
+    ///
+    /// As Go's unbuffered channel, a send waits until the mux receives the
+    /// vector, but a vector of fewer than [`SMALL`] values is buffered (up
+    /// to [`BUFFERED`] of them): handing a vector between threads costs a
+    /// few microseconds (Go's goroutines are much cheaper to switch), which
+    /// for small vectors (e.g., at a small `-inputcap`) was most of the
+    /// time of a query that outputs them.  Waiting for a larger vector to
+    /// be received keeps what the channel holds small.  A pump's vectors
+    /// and its end are received in the order they're sent.
     pub(crate) fn send(&self, rctx: &Context, label: &str, vec: Any) -> Result<()> {
+        let (ack, received) = if vec.len() < SMALL {
+            (None, None)
+        } else {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            (Some(tx), Some(rx))
+        };
         let res = MuxResult {
             vec: Some(vec),
             label: label.to_string(),
             err: None,
             pumped: false,
+            ack,
         };
         select! {
-            send(self.tx, res) -> r => r.map_err(|_| canceled()),
-            recv(rctx.done()) -> _ => Err(canceled()),
+            send(self.tx, res) -> r => r.map_err(|_| canceled())?,
+            recv(rctx.done()) -> _ => return Err(canceled()),
         }
+        if let Some(received) = received {
+            select! {
+                recv(received) -> r => r.map_err(|_| canceled())?,
+                recv(rctx.done()) -> _ => return Err(canceled()),
+            }
+        }
+        Ok(())
     }
 }
+
+/// Vectors of fewer values than this are sent without waiting for the mux
+/// to receive them (see [`Outputs::send`]).
+const SMALL: u32 = 64;
+
+/// The most vectors the channel to the mux holds.
+const BUFFERED: usize = 64;
 
 struct MuxResult {
     vec: Option<Any>,
@@ -74,6 +105,8 @@ struct MuxResult {
     err: Option<Error>,
     /// True when a pump is done (with `err` if it failed).
     pumped: bool,
+    /// Told when the mux receives the vector, if its sender waits for that.
+    ack: Option<Sender<()>>,
 }
 
 /// Collects the outputs of a query (Go's `Mux`).  The query's output
@@ -124,8 +157,9 @@ impl Mux {
 }
 
 /// Go's `pump`: pulls `p` until EOS or an error and then tells the mux
-/// that it's done.  Since an output operator's send is synchronous, all of
-/// `p`'s vectors have been received by the mux when `p` returns EOS.  A
+/// that it's done.  An output operator's vectors and then this end go on
+/// one channel in order (see [`Outputs::send`]), so the mux receives all
+/// of `p`'s vectors before its end.  A
 /// panic becomes an error, as Go's `Catcher` makes it.
 fn run_pump(rctx: &Context, outputs: &Outputs, mut p: BoxPuller) {
     let err = loop {
@@ -141,6 +175,7 @@ fn run_pump(rctx: &Context, outputs: &Outputs, mut p: BoxPuller) {
         label: String::new(),
         err,
         pumped: true,
+        ack: None,
     };
     select! {
         send(outputs.tx, res) -> _ => {},
@@ -175,6 +210,9 @@ impl Puller for Mux {
                 recv(self.outputs.rx) -> res => res.expect("the mux holds a sender"),
                 recv(self.rctx.done()) -> _ => return Err(canceled()),
             };
+            if let Some(ack) = &res.ack {
+                let _ = ack.send(());
+            }
             if let Some(err) = res.err {
                 self.rctx.cancel();
                 return Err(err);
@@ -322,6 +360,7 @@ mod tests {
                     label: "main".into(),
                     err: None,
                     pumped: false,
+                    ack: None,
                 };
                 let wait = std::time::Duration::from_millis(50);
                 match self.outputs.tx.send_timeout(res, wait) {
@@ -351,5 +390,72 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
             assert!(mux.pull(false).is_err(), "pull {i} after cancel");
         }
+    }
+
+    // A pump doesn't wait for the mux to receive a small vector, which
+    // costs a switch between threads a vector (most of the time of a
+    // query at -inputcap 1), but it does for a large one, which keeps
+    // what the channel holds small.
+    #[test]
+    fn small_vectors_are_buffered() {
+        let rctx = Context::new(superdb::Context::new());
+        let outputs = Arc::new(Outputs::new());
+        let (done_tx, done_rx) = crossbeam_channel::bounded(1);
+        let (r, o) = (rctx.clone(), outputs.clone());
+        let pump = std::thread::spawn(move || {
+            for i in 0..BUFFERED as i64 {
+                o.send(&r, "main", ints(vec![i])).unwrap();
+            }
+            done_tx.send(()).unwrap();
+            o.send(&r, "main", ints((0..SMALL as i64).collect()))
+                .unwrap();
+            done_tx.send(()).unwrap();
+        });
+        // Nothing receives yet.  (A broken send waits forever: the timeout
+        // is only so the test fails.)
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("small vectors were sent without the mux receiving them");
+        for i in 0..BUFFERED as i64 {
+            let res = outputs.rx.recv().unwrap();
+            assert_eq!(res.vec.unwrap().len(), 1, "vector {i}");
+            assert!(res.ack.is_none());
+        }
+        let res = outputs.rx.recv().unwrap();
+        assert_eq!(res.vec.as_ref().unwrap().len(), SMALL);
+        // The large vector is received but not yet acknowledged, so its
+        // sender still waits.
+        assert!(done_rx.try_recv().is_err());
+        res.ack.unwrap().send(()).unwrap();
+        done_rx.recv().unwrap();
+        pump.join().unwrap();
+    }
+
+    // Vectors from a pump, small and large, arrive in order, and then its
+    // end.  (A guard for the buffering: with Go's rendezvous channel, as
+    // before it, this can't fail.)
+    #[test]
+    fn mixed_vectors_keep_their_order() {
+        let rctx = Context::new(superdb::Context::new());
+        let outputs = Arc::new(Outputs::new());
+        let sizes: Vec<i64> = (0..500).map(|i| [1, 3, 64, 2, 200][i % 5]).collect();
+        let vecs = sizes.iter().map(|&n| ints((0..n).collect())).collect();
+        let leaf: BoxPuller = Box::new(Output::new(
+            &rctx,
+            Box::new(VecPuller::new(vecs)),
+            Some(outputs.clone()),
+            "main",
+        ));
+        let mut mux = Mux::new(&rctx, outputs, vec![leaf]);
+        let mut got = Vec::new();
+        while let Some(vec) = mux.pull(false).unwrap() {
+            got.push(label_of(&vec));
+        }
+        let want: Vec<_> = sizes
+            .iter()
+            .map(|&n| (Some(n as u32), "main".to_string()))
+            .chain([(None, "main".to_string())])
+            .collect();
+        assert_eq!(got, want);
     }
 }

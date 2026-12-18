@@ -198,20 +198,19 @@ pub fn new_encoder(typedefs: &mut TypeDefsEncoder, vec: &Any) -> superdb::Result
                 },
             }),
             Any::Super(s) => {
-                let subtypes = TypeValueEncoder::new(typedefs, &s.subtypes)?;
-                if s.typ.is_super_all() {
-                    Box::new(SuperEncoder {
-                        values: new_primitive_encoder(typedefs, &s.values, false)?,
-                        subtypes,
-                        all: true,
-                    })
+                // As in Go, the values' types are entered in the typedefs
+                // before the subtypes, which orders the typedefs.
+                let all = s.typ.is_super_all();
+                let values = if all {
+                    new_primitive_encoder(typedefs, &s.values, false)?
                 } else {
-                    Box::new(SuperEncoder {
-                        values: new_encoder(typedefs, &s.values)?,
-                        subtypes,
-                        all: false,
-                    })
-                }
+                    new_encoder(typedefs, &s.values)?
+                };
+                Box::new(SuperEncoder {
+                    values,
+                    subtypes: TypeValueEncoder::new(typedefs, &s.subtypes)?,
+                    all,
+                })
             }
             Any::Option(o) => {
                 let (tags, values) = match &o.any {

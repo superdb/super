@@ -9,15 +9,15 @@ use std::sync::Arc;
 
 use superdb_vector::types::{Type, TypeView, view};
 use superdb_vector::{
-    APPLY_NONE, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, Null, RecordBuilder, Uint, apply,
-    pick, under_option, unwrap_view,
+    APPLY_NONE, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, Null, RecordBuilder, Uint, pick,
+    under_option, unwrap_view,
 };
 
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::expr::agg::BoxAgg;
 use crate::expr::aggregator::Aggregator;
-use crate::expr::{BoxEval, Evaluator, SuperDefuse, apply_all};
+use crate::expr::{BoxEval, Evaluator, SuperDefuse, apply_all, apply_own};
 use crate::vhash;
 use crate::vio::{BoxPuller, Puller};
 
@@ -221,7 +221,7 @@ impl State {
             }));
         }
         args.extend(masks);
-        apply(
+        apply_own(
             APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
             &mut |args: &[Any]| {
                 let (keys, rest) = args.split_at(nkeys);
@@ -383,7 +383,7 @@ fn rip_with_slots(opt: superdb_vector::ApplyOpt, mut vecs: Vec<Any>) -> Vec<(Vec
     // doesn't rip.
     vecs.push(Uint::new(Type::UINT32, (0..u64::from(n)).collect()).into());
     let mut pieces = Vec::new();
-    apply(
+    apply_own(
         opt,
         &mut |vecs: &[Any]| {
             let (last, rest) = vecs.split_last().expect("slot vector");
@@ -688,7 +688,7 @@ impl Puller for ScalarAggregate {
             let mut err = None;
             let mut zeros: Vec<u32> = Vec::new();
             if nrest > 0 {
-                apply(
+                apply_own(
                     APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
                     &mut |vecs: &[Any]| {
                         let n = vecs[0].len();

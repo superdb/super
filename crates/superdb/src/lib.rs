@@ -82,7 +82,8 @@ pub use schema::type_of;
 pub use ser::{Duration, Timestamp};
 pub use typedefs::{
     TypeDefs, TypeDefsBuilder, TypeDefsEncoder, TypeDefsMapper, TypeIdMap, MAX_ENUM_SYMBOLS,
-    MAX_RECORD_FIELDS, MAX_UNION_TYPES,
+    MAX_RECORD_FIELDS, MAX_UNION_TYPES, TYPEDEF_ARRAY, TYPEDEF_MAP, TYPEDEF_RECORD, TYPEDEF_SUPER,
+    TYPEDEF_UNION,
 };
 pub use types::{
     compare_types, unique_types, Field, Interned, Kind, NamedType, Primitive, Type, TypeDecimal,

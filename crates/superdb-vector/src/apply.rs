@@ -39,20 +39,43 @@ pub struct NoRip {
 /// ripped vectors, and stitches the results together into a `Dynamic`.  A
 /// [`NoRip`] element isn't ripped but is unwrapped before `eval` sees it.
 /// `eval` may return `None` (Go's nil) to drop its slots, as may `apply`.
-pub fn apply<F>(opt: ApplyOpt, eval: &mut F, mut vecs: Vec<Any>) -> Option<Any>
+pub fn apply<F>(opt: ApplyOpt, eval: &mut F, vecs: Vec<Any>) -> Option<Any>
+where
+    F: FnMut(&[Any]) -> Option<Any>,
+{
+    apply_ripping(opt, &rip_fused, eval, vecs)
+}
+
+/// Go's ripping of a super vector by `Apply`: its fused values (or the
+/// values of `super(all)`, defused).
+pub fn rip_fused(vec: &Any) -> Any {
+    if vec.kind() != crate::Kind::Super {
+        return vec.clone();
+    }
+    // Push a view or constant so a super(all) under it is recognized.
+    let pushed = push_view_or_const(vec);
+    match &pushed {
+        Any::Super(s) if is_super_all(&pushed) => defuse_any(s),
+        _ => fused(&pushed),
+    }
+}
+
+/// [`apply`] where [`APPLY_RIP_SUPERS`] rips with `rip_super` rather
+/// than [`rip_fused`], at any depth of ripping: `rip_super` is given each
+/// vector but a [`NoRip`] and returns it ripped (or as it is).
+pub fn apply_ripping<F>(
+    opt: ApplyOpt,
+    rip_super: &dyn Fn(&Any) -> Any,
+    eval: &mut F,
+    mut vecs: Vec<Any>,
+) -> Option<Any>
 where
     F: FnMut(&[Any]) -> Option<Any>,
 {
     if opt & APPLY_RIP_SUPERS != 0 {
         for vec in vecs.iter_mut() {
-            if !matches!(vec, Any::NoRip(_)) && vec.kind() == crate::Kind::Super {
-                // Push a view or constant so a super(all) under it is
-                // recognized.
-                let pushed = push_view_or_const(vec);
-                *vec = match &pushed {
-                    Any::Super(s) if is_super_all(&pushed) => defuse_any(s),
-                    _ => fused(&pushed),
-                };
+            if !matches!(vec, Any::NoRip(_)) {
+                *vec = rip_super(vec);
             }
         }
     }
@@ -95,7 +118,7 @@ where
         }
     }
     if need_apply && opt != 0 {
-        return apply(opt, eval, vecs);
+        return apply_ripping(opt, rip_super, eval, vecs);
     }
     let Some(d) = vecs.iter().find_map(|v| v.as_dynamic()).cloned() else {
         for vec in vecs.iter_mut() {
@@ -107,7 +130,7 @@ where
     };
     let mut results: Vec<Option<Any>> = vec![None; d.values.len()];
     rip(&vecs, &d, |i, ripped| {
-        results[i] = apply(opt, eval, ripped);
+        results[i] = apply_ripping(opt, rip_super, eval, ripped);
     });
     // stitch removes the Nones and replaces Dynamics with their values.
     let out = stitch(&d.tags, results);

@@ -37,8 +37,10 @@ pub struct ReaderOpts {
 /// The reader works in batches, as Go's does, so map detection looks at a
 /// whole batch.  The values before an error are returned before it, where
 /// Go discards the values of the error's batch (see port/DIVERGENCES.md).
-/// Go's reader also takes a projection pushdown and parallel readers,
-/// which wait for the runtime.
+/// The runtime reads JSON into vectors instead, with the same types, on
+/// several threads (see [`super::VectorBuilder`] and the runtime's
+/// `jsonio`); this reader serves the library's value readers.  Go's reader
+/// also takes a projection pushdown, which isn't ported.
 pub struct Reader<R> {
     stream: Stream<R>,
     /// The paths whose objects are maps if `opts.maps` is set.
@@ -160,7 +162,7 @@ impl<R: Read> Reader<R> {
 /// of the value.  `start` is the line number of the start of `table`.  (Go's
 /// `preorderErr` can count the newlines before the batch's first value
 /// twice; see port/DIVERGENCES.md.)
-fn preorder_err(idx: usize, start: usize, table: &BytesTable, err: Error) -> Error {
+pub(crate) fn preorder_err(idx: usize, start: usize, table: &BytesTable, err: Error) -> Error {
     let b = &table.bytes;
     let off = table.offsets[idx];
     let value = off + first_non_whitespace_character(&b[off..]).unwrap_or(0);

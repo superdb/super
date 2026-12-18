@@ -58,12 +58,8 @@ impl SuperDefuse {
     /// Go's `Downcast.To`.
     pub(super) fn downcast_to(&mut self, from: &Any, to: &Any) -> Any {
         if to.kind() != Kind::Type {
-            return ErrorVec::new_wrapped(
-                &self.rctx.sctx,
-                "downcast: type argument not a type",
-                to,
-            )
-            .into();
+            return ErrorVec::new_wrapped(&self.sctx, "downcast: type argument not a type", to)
+                .into();
         }
         if let Any::Const(_) = to {
             return self.downcast(from, &type_value_value(to, 0));
@@ -161,7 +157,7 @@ impl SuperDefuse {
             TypeView::Enum(_) => self.to_enum(&vec, to),
             TypeView::Error(inner) => self.to_error(&vec, to, inner),
             TypeView::Super(_) => ErrorVec::new_wrapped(
-                &self.rctx.sctx,
+                &self.sctx,
                 "downcast: cannot downcast to a super type",
                 &vec,
             )
@@ -592,12 +588,12 @@ impl SuperDefuse {
 
     fn err_mismatch(&self, vec: &Any, to: &Type) -> Any {
         let msg = format!("downcast: type mismatch to {}", format_type(to));
-        ErrorVec::new_wrapped(&self.rctx.sctx, &msg, vec).into()
+        ErrorVec::new_wrapped(&self.sctx, &msg, vec).into()
     }
 
     fn err_subtype(&self, vec: &Any, to: &Type) -> Any {
         let msg = format!("downcast: invalid subtype {}", format_type(to));
-        ErrorVec::new_wrapped(&self.rctx.sctx, &msg, vec).into()
+        ErrorVec::new_wrapped(&self.sctx, &msg, vec).into()
     }
 }
 
