@@ -1715,6 +1715,7 @@ runtime/ztests/types/uuid.yaml/2  0cc2dae3
 runtime/ztests/types/uuid.yaml/3  39ffc789
 runtime/ztests/types/uuid.yaml/4  f56dadb9
 service/ztests/accept-header.yaml  cae79b9e
+service/ztests/auth.yaml  1bcdf787
 service/ztests/compact.yaml  668e0313
 service/ztests/compile.yaml  6bce02da
 service/ztests/create-uuid-name.yaml  8dba1de3
@@ -1749,6 +1750,7 @@ service/ztests/load.yaml  62e17ecc
 service/ztests/log.yaml  bbb19c82
 service/ztests/ls-pools.yaml  8109711b
 service/ztests/ls-segments.yaml  7664d7ab
+service/ztests/mcp-auth.yaml  51f62300
 service/ztests/mcp-disabled.yaml  14fccb89
 service/ztests/mcp-include.yaml  02f67ac4
 service/ztests/mcp-readonly.yaml  b7b5712c

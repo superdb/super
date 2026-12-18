@@ -29,7 +29,7 @@ fn validate() {
     let tok = generate_access_token(
         KEY_ID,
         &testdata("auth-private-key"),
-        Duration::from_secs(3600),
+        3600 * 1_000_000_000,
         AUDIENCE,
         DOMAIN,
         "test_tenant_id",
@@ -170,4 +170,32 @@ fn missing_jwks() {
         e,
         "failed to load JWKS file: open /nonexistent/jwks.json: no such file or directory"
     );
+}
+
+// A token from Go's gentoken (`-audience '<a&b>' -domain
+// https://testdomain -keyid testkey -tenantid tenant1 -userid user1`):
+// make_token reproduces it byte for byte.
+#[test]
+fn go_token() {
+    let claims = json!({
+        "aud": "<a&b>",
+        "exp": 1797587909,
+        "iss": "https://testdomain/",
+        TENANT_ID_CLAIM: "tenant1",
+        USER_ID_CLAIM: "user1",
+    });
+    let want = concat!(
+        "eyJhbGciOiJSUzI1NiIsImtpZCI6InRlc3RrZXkiLCJ0eXAiOiJKV1QifQ.e",
+        "yJhdWQiOiJcdTAwM2NhXHUwMDI2Ylx1MDAzZSIsImV4cCI6MTc5NzU4NzkwO",
+        "SwiaHR0cHM6Ly9kYi5icmltZGF0YS5pby90ZW5hbnRfaWQiOiJ0ZW5hbnQxI",
+        "iwiaHR0cHM6Ly9kYi5icmltZGF0YS5pby91c2VyX2lkIjoidXNlcjEiLCJpc",
+        "3MiOiJodHRwczovL3Rlc3Rkb21haW4vIn0.oKgVC1t4aEKzhE65imMmLVgQw",
+        "VRX0lxR2PE1kHC68Js3vwohq0caIDmSLA9iX_dHAZlN3lL4atAyORtzyNOCV",
+        "gO-JpsTE79BjHkjK8junzrCw6UMK_aTbY2XPDQe8bm34Sx0XObRCpXIq-KrX",
+        "hqKOqsvOOQiJOKgmrfK-zc3YtG1_7VNojTnXglx60MjedjvFRV6xHwRV5BBB",
+        "0gXkbkUdzePcMNJKrJZRgVofYswJ0Vau6e9cF5m45uqUEo5FKaCevA7ve9oK",
+        "CVJ8jbBigGAPIn9QAQ3AWi9X3u85FjJ4qUNcYeJDQAI5DxNwnkrfz32ghTYl",
+        "8k4ul2YYdEEo2GJuw",
+    );
+    assert_eq!(token(claims), want);
 }

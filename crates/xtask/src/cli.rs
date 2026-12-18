@@ -391,11 +391,14 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
 }
 
 /// Builds the Rust `super` command with cargo (the dev profile, as
-/// `cargo xtask` itself is built) and returns its path.
+/// `cargo xtask` itself is built) and returns its path.  It builds
+/// `gentoken` too, which the service's auth tests run from the same
+/// directory (Go's dist).
 fn build_rust_super() -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = std::process::Command::new(cargo)
-        .args(["build", "--quiet", "--package", "super", "--bin", "super"])
+        .args(["build", "--quiet", "--package", "super"])
+        .args(["--bin", "super", "--bin", "gentoken"])
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .status()
         .map_err(|e| format!("can't run cargo to build the Rust super: {e}"))?;
