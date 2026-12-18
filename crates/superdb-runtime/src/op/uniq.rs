@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::context::Context;
 use crate::error::{Error, Result};
+use crate::expr::{Evaluator, SuperDefuse};
 use crate::vio::{BoxPuller, Puller};
 
 /// Collapses each run of consecutive equal values into one value (Go's
@@ -17,6 +18,10 @@ use crate::vio::{BoxPuller, Puller};
 /// Two values are equal when they have the same type and the same
 /// serialized body, as Go's `super.Value.Equal` compares them, so, e.g.,
 /// `1` and `1::(int64|null)` are different values.
+///
+/// Super values are compared as their defused values (each with its own
+/// type), not as values of the super type, whose layout depends on the
+/// other values of their vector (Go bug, see port/DIVERGENCES.md).
 ///
 /// A run may span vectors, so the last run of a vector is held until a
 /// value that differs from it arrives or the stream ends.  The output
@@ -33,6 +38,7 @@ pub struct Uniq {
     eos: bool,
     /// Scratch for reading values out of vectors.
     pull_builder: Builder,
+    defuse: SuperDefuse,
 }
 
 impl Uniq {
@@ -46,6 +52,7 @@ impl Uniq {
             count: 0,
             eos: false,
             pull_builder: Builder::new(),
+            defuse: SuperDefuse::new(rctx),
         }
     }
 
@@ -126,6 +133,7 @@ impl Puller for Uniq {
                 self.eos = true;
                 return Ok(Some(b.build(&self.rctx.sctx)));
             };
+            let vec = self.defuse.eval(&vec);
             let mut b = DynamicValueBuilder::new();
             let mut pb = std::mem::take(&mut self.pull_builder);
             let mut res = Ok(());

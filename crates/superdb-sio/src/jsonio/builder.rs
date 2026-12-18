@@ -270,7 +270,7 @@ impl Visitor for Builder<'_> {
 /// Returns the element type of an array or map with values `vals` (the
 /// union of their types, or `none` for no values) and the values as
 /// elements of that type (in union values if it's a union).
-fn elements(sctx: &Context, vals: Vec<Value>) -> (Type, Vec<Value>) {
+pub(crate) fn elements(sctx: &Context, vals: Vec<Value>) -> (Type, Vec<Value>) {
     if vals.is_empty() {
         return (Type::NONE, vals);
     }

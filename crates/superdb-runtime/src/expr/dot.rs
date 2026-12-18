@@ -11,7 +11,7 @@ use superdb_vector::{
 };
 
 use super::index::{index_map, lookup_map};
-use super::{BoxEval, Compare, Evaluator, This, apply_all};
+use super::{BoxEval, Compare, Evaluator, This, apply_all, apply_fused};
 use crate::context::Context;
 
 /// Access to field `key` of the values of `entity` (Go's `DotExpr`).
@@ -286,7 +286,9 @@ impl Evaluator for DotExpr {
         // A chain of field accesses (a.b.c...) evaluates recursively.
         superdb_vector::stack::grow(|| {
             let vec = self.entity.eval(this);
-            apply_all(
+            // Fields are taken from a super vector's fused values by
+            // name, and keep their own super vectors.
+            apply_fused(
                 APPLY_RIP_SUPERS | APPLY_RIP_UNIONS | APPLY_RIP_OPTIONS,
                 |vecs| self.eval1(&vecs[0]),
                 vec![vec],

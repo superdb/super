@@ -15,8 +15,20 @@ use super::{
 /// as it is valid (e.g., `01` is the value `0` followed by `1`).  Nesting
 /// deeper than 4096 is an error.
 pub fn skip(b: &[u8]) -> (i64, usize) {
+    skip_with(b, &mut Vec::new())
+}
+
+/// [`skip`] with `stack` for the state machine's stack, which saves
+/// allocating one for each value.
+pub fn skip_with(b: &[u8], stack: &mut Vec<u8>) -> (i64, usize) {
     let mut p = 0;
-    let ret = fsm_exec(b, &mut p);
+    stack.clear();
+    stack.push(FSM_VAL);
+    let mut m = StateMachine {
+        vt: std::mem::take(stack),
+    };
+    let ret = fsm_exec(&mut m, b, &mut p);
+    *stack = m.vt;
     (ret, p)
 }
 
@@ -62,8 +74,7 @@ macro_rules! xerr {
 }
 
 /// The native `fsm_exec_1`.
-fn fsm_exec(src: &[u8], p: &mut usize) -> i64 {
-    let mut m = StateMachine { vt: vec![FSM_VAL] };
+fn fsm_exec(m: &mut StateMachine, src: &[u8], p: &mut usize) -> i64 {
     let mut vi: i64 = -1;
     while let Some(&vt) = m.vt.last() {
         let ch = advance_ns(src, p);

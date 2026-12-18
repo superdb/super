@@ -45,14 +45,42 @@ impl Distinct {
     }
 
     /// Inserts the keys of `vec` into their tables, adding to `index` the
-    /// slot of each key not seen before.  `rows` maps the slots of `vec`
-    /// to slots of the pulled vector, or is `None` if they're the same
-    /// (Go's `insert`).
-    fn insert(&mut self, vec: &Any, rows: Option<&[u32]>) -> Result<()> {
+    /// slot of the first row with each key not seen before (Go's
+    /// `insert`).  A Dynamic's keys are inserted a vector at a time, and
+    /// two of its vectors may have the same type (e.g., two null vectors),
+    /// so the first row with a new key is found across them all, not the
+    /// first inserted (Go passes the row inserted first; see
+    /// port/DIVERGENCES.md).
+    #[allow(clippy::mutable_key_type)]
+    fn insert(&mut self, vec: &Any) -> Result<()> {
+        let mut before = HashMap::new();
+        let mut first = HashMap::new();
+        self.insert_rows(vec, None, &mut before, &mut first)?;
+        self.index.extend(first.into_values());
+        Ok(())
+    }
+
+    /// Inserts the keys of `vec`, whose slots are the rows `rows` (or the
+    /// same rows if `None`), keeping in `first` the first row of each key
+    /// new to its table, whose size before this vector is in `before`.
+    // A Type's interior mutability is its interned representation's, which
+    // doesn't change its hash or equality.
+    #[allow(clippy::mutable_key_type)]
+    fn insert_rows(
+        &mut self,
+        vec: &Any,
+        rows: Option<&[u32]>,
+        before: &mut HashMap<Type, u32>,
+        first: &mut HashMap<(Type, u32), u32>,
+    ) -> Result<()> {
         if let Any::Dynamic(d) = vec {
             for (tag, slots) in d.reverse_tag_map().iter().enumerate() {
                 if !slots.is_empty() {
-                    self.insert(&d.values[tag], Some(slots))?;
+                    let rows: Vec<u32> = match rows {
+                        Some(rows) => slots.iter().map(|&s| rows[s as usize]).collect(),
+                        None => slots.clone(),
+                    };
+                    self.insert_rows(&d.values[tag], Some(&rows), before, first)?;
                 }
             }
             return Ok(());
@@ -64,19 +92,20 @@ impl Distinct {
         let table = self
             .tables
             .entry(typ.clone())
-            .or_insert_with(|| vhash::Table::new(vec![typ]));
-        let before = table.len();
-        let (ids, created) = table.find_or_insert(std::slice::from_ref(vec))?;
-        // A key is new if its ID is one the table just created.  IDs are
-        // in creation order, which isn't always row order (a row whose
-        // probe hits a salt collision gets its ID in a later pass), so the
-        // first row with each new ID passes.
-        let mut seen = vec![false; created];
+            .or_insert_with(|| vhash::Table::new(vec![typ.clone()]));
+        let start = *before.entry(typ.clone()).or_insert(table.len());
+        let (ids, _) = table.find_or_insert(std::slice::from_ref(vec))?;
+        // A key is new if its ID is one the table created for this
+        // vector.  IDs are in creation order, which isn't always row order
+        // (a row whose probe hits a salt collision gets its ID in a later
+        // pass), so the first row with each new ID passes.
         for (slot, id) in ids.into_iter().enumerate() {
-            if id >= before && !std::mem::replace(&mut seen[(id - before) as usize], true) {
-                let slot = slot as u32;
-                self.index
-                    .push(rows.map_or(slot, |rows| rows[slot as usize]));
+            if id >= start {
+                let row = rows.map_or(slot as u32, |rows| rows[slot]);
+                first
+                    .entry((typ.clone(), id))
+                    .and_modify(|r: &mut u32| *r = (*r).min(row))
+                    .or_insert(row);
             }
         }
         Ok(())
@@ -97,10 +126,9 @@ impl Puller for Distinct {
             };
             let key = unwrap_options(&self.defuse.eval(&self.expr.eval(&vec)));
             self.index.clear();
-            self.insert(&key, None)?;
+            self.insert(&key)?;
             if !self.index.is_empty() {
-                // Keys of a Dynamic are inserted a type at a time, so
-                // restore the input order.
+                // Restore the input order.
                 self.index.sort_unstable();
                 if self.index.len() == vec.len() as usize {
                     return Ok(Some(vec));

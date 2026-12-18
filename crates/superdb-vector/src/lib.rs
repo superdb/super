@@ -74,7 +74,7 @@ pub use any::{Any, from_values, to_value, to_values, type_at, type_at_is_dynamic
 pub(crate) use apply::stitch;
 pub use apply::{
     APPLY_DEFUSE_MISSINGS, APPLY_NONE, APPLY_RIP_OPTIONS, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS,
-    ApplyOpt, NoRip, add_no_rip, apply, stitch_vec,
+    ApplyOpt, NoRip, add_no_rip, apply, apply_ripping, rip_fused, stitch_vec,
 };
 pub use array::{Array, container_offset, inner};
 pub use bool::{Bool, bool_value, not, or};

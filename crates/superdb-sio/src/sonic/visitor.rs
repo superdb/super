@@ -23,6 +23,13 @@ pub trait Visitor {
     fn on_object_end(&mut self) -> Result<(), Self::Error>;
     fn on_array_begin(&mut self) -> Result<(), Self::Error>;
     fn on_array_end(&mut self) -> Result<(), Self::Error>;
+
+    /// Whether to skip the object or array just begun (sonic's
+    /// `VisitOPSkip` from `OnObjectBegin` or `OnArrayBegin`): its contents
+    /// are skipped without callbacks, then its end callback is called.
+    fn skip(&self) -> bool {
+        false
+    }
 }
 
 /// Traverses the first JSON value in `s` in preorder, calling `visitor`.
@@ -72,6 +79,10 @@ impl<V: Visitor> Traverser<'_, V> {
 
     fn decode_array(&mut self) -> Result<(), V::Error> {
         self.visitor.on_array_begin()?;
+        if self.visitor.skip() {
+            skip_container_fast(self.s, &mut self.p, b'[', b']')?;
+            return self.visitor.on_array_end();
+        }
         self.p = self.lspace(self.p);
         if self.p >= self.s.len() {
             return Err(ParsingError::Eof.into());
@@ -99,6 +110,10 @@ impl<V: Visitor> Traverser<'_, V> {
 
     fn decode_object(&mut self) -> Result<(), V::Error> {
         self.visitor.on_object_begin()?;
+        if self.visitor.skip() {
+            skip_container_fast(self.s, &mut self.p, b'{', b'}')?;
+            return self.visitor.on_object_end();
+        }
         self.p = self.lspace(self.p);
         if self.p >= self.s.len() {
             return Err(ParsingError::Eof.into());
@@ -201,6 +216,39 @@ impl<V: Visitor> Traverser<'_, V> {
         self.p = q;
         ret
     }
+}
+
+/// The native `skip_container_fast` (as `skip_one_fast` calls it for a
+/// container whose opening `lc` is just before `*p`): finds the `rc` that
+/// closes it by counting `lc` and `rc` outside strings, without checking
+/// anything else, and leaves `*p` just past it.
+fn skip_container_fast(s: &[u8], p: &mut usize, lc: u8, rc: u8) -> Result<(), ParsingError> {
+    let mut depth = 1usize;
+    let mut i = *p;
+    let mut in_string = false;
+    while i < s.len() {
+        let c = s[i];
+        if in_string {
+            match c {
+                b'\\' => i += 1,
+                b'"' => in_string = false,
+                _ => {}
+            }
+        } else if c == b'"' {
+            in_string = true;
+        } else if c == lc {
+            depth += 1;
+        } else if c == rc {
+            depth -= 1;
+            if depth == 0 {
+                *p = i + 1;
+                return Ok(());
+            }
+        }
+        i += 1;
+    }
+    *p = s.len();
+    Err(ParsingError::Eof)
 }
 
 /// The native `vnumber_1`: parses the number at `*p`.  A number without a
@@ -396,6 +444,63 @@ mod tests {
         assert_eq!(events("1e-400").unwrap(), "f:0.0");
         assert_eq!(events("1e400"), Err(ParsingError::FloatInfinity));
         assert_eq!(events("[-1e400]"), Err(ParsingError::FloatInfinity));
+    }
+
+    /// Skips the containers in an object's values.
+    struct Skipper(Events, usize);
+
+    impl Visitor for Skipper {
+        type Error = ParsingError;
+        fn on_null(&mut self) -> Result<(), ParsingError> {
+            self.0.on_null()
+        }
+        fn on_bool(&mut self, v: bool) -> Result<(), ParsingError> {
+            self.0.on_bool(v)
+        }
+        fn on_string(&mut self, v: &[u8]) -> Result<(), ParsingError> {
+            self.0.on_string(v)
+        }
+        fn on_int64(&mut self, v: i64) -> Result<(), ParsingError> {
+            self.0.on_int64(v)
+        }
+        fn on_float64(&mut self, v: f64) -> Result<(), ParsingError> {
+            self.0.on_float64(v)
+        }
+        fn on_object_begin(&mut self) -> Result<(), ParsingError> {
+            self.1 += 1;
+            self.0.on_object_begin()
+        }
+        fn on_object_key(&mut self, key: &[u8]) -> Result<(), ParsingError> {
+            self.0.on_object_key(key)
+        }
+        fn on_object_end(&mut self) -> Result<(), ParsingError> {
+            self.1 -= 1;
+            self.0.on_object_end()
+        }
+        fn on_array_begin(&mut self) -> Result<(), ParsingError> {
+            self.1 += 1;
+            self.0.on_array_begin()
+        }
+        fn on_array_end(&mut self) -> Result<(), ParsingError> {
+            self.1 -= 1;
+            self.0.on_array_end()
+        }
+        fn skip(&self) -> bool {
+            self.1 > 1
+        }
+    }
+
+    #[test]
+    fn skips() {
+        let mut v = Skipper(Events::default(), 0);
+        let s = r#"{"a":{"x":"}\"]","y":[{}]}, "b":[1,"[\\",[2]], "c":"\x", "d":{"\x":}}"#;
+        assert_eq!(
+            preorder(s.as_bytes(), &mut v),
+            Err(ParsingError::InvalidEscape)
+        );
+        assert_eq!(v.0.0.join(" "), "{ k:a { } k:b [ ] k:c");
+        let mut v = Skipper(Events::default(), 0);
+        assert_eq!(preorder(br#"{"a":[1,"]"#, &mut v), Err(ParsingError::Eof));
     }
 
     #[test]

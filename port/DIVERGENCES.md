@@ -657,10 +657,117 @@ differences.
   their own for map detection.
 - Why: Go parses a whole batch before returning any of it.  Other
   readers return the values before an error.
-- Where: `crates/superdb-sio/src/jsonio/reader.rs` (`pull`, `build`)
-  and `stream.rs`; Go's `sio/jsonio/reader.go` and `stream.go`.  The
-  interop harness expects Go to return only the values before the
-  error's batch.  Not yet fixed in Go.
+- Where: `crates/superdb-sio/src/jsonio/reader.rs` (`pull`, `build`),
+  `vector.rs` (`VectorBuilder::build`) and `stream.rs`; Go's
+  `sio/jsonio/reader.go` and `stream.go`.  The interop harness expects
+  Go to return only the values before the error's batch.  Not yet
+  fixed in Go.
+
+## jsonio: batches are parsed in parallel and delivered in input order
+
+- What: Go's JSON reader parses batches on several goroutines and takes
+  them in whatever order they finish.  The Rust runtime parses them on
+  up to 4 threads too, with the same fused vectors (`jsonvec`, ported:
+  super vectors with per-value subtypes, and projection pushdown that
+  skips the values of keys a query doesn't use), but delivers the
+  batches in input order, so the order is the input's, as with one
+  reader.  Values, types, and `-f sup`, JSON and BSUP output (with
+  `-superfused` too) are the same as Go's.  As in Go, with a projection
+  the values of keys that aren't projected aren't checked further than
+  splitting the input checks them: `{"a":1,"b":{"\x":1}}` or
+  `{"a":1,"b":1,"b":2}` gives `1` for `values a`, where the value
+  reader (and main before this port) reports an invalid escape or a
+  duplicate field.
+- Why: in-order delivery keeps results the same from run to run.
+- Where: `crates/superdb-sio/src/jsonio/vector.rs` (`VectorBuilder`),
+  `crates/superdb-sio/src/sonic/visitor.rs` (`skip_container_fast`) and
+  `crates/superdb-runtime/src/jsonio.rs`; Go's `sio/jsonio/jsonvec`
+  and `sio/jsonio/reader.go`.  The vector builder's tests check it
+  against the value reader, with and without projections.
+
+## Ripping a super vector gives each value as it is (Go bug)
+
+- What: Go's `vector.Apply` with `RipSupers` replaces a super vector
+  with its fused values (`vector.Fused`), whose type is the fused type,
+  and evaluators then return, index or group by those values or show
+  them in errors.  So on JSON input, whose vectors are fused (super
+  vectors, and records with a super field for a field some values lack),
+  Go gives each value in the fused layout rather than as it is: with
+  `{"c":{"x":1,"y":2}} {"c":{"y":3,"x":4}}`, `values c ?? 1` gives
+  `{x:4,y:3}` for the second; with `{"c":3,"d":1} {"a":1,"c":2}`,
+  `values this[0]` gives `missing` for the second; `aggregate union(c)`
+  and grouping by `c` give records in the fused field order; and errors
+  show `on:` values in that order.  Rust rips a super vector into its
+  values downcast to their own types (its subtypes), and a record with
+  super fields into its defused values, everywhere but field access by
+  name (`dot`), which takes a field from the fused values, as Go does,
+  since the field keeps its own super vector.  JSON input then gives what
+  the same text read as SUP gives.
+- Why: a value's own type is its type; the fused layout is a way of
+  storing values, not a change to them.
+- Where: `rip_super` in `crates/superdb-runtime/src/expr/superdefuse.rs`,
+  used by `apply_all` and `apply_own` in `crates/superdb-runtime/src/expr/mod.rs`
+  (and `apply_ripping` in `crates/superdb-vector/src/apply.rs`);
+  `apply_fused` in `dot.rs`; Go's `vector/apply.go`.  Tested by
+  `crates/super/tests/json_super.rs`.  Not yet fixed in Go.
+
+## uniq compares super values in their fused layout (Go bug)
+
+- What: Go's `uniq` compares each value with the last by its type and
+  bytes as `vector.ValueAt` gives them, which for a super vector (JSON
+  input) are the fused type and layout, which depend on the other values
+  of the vector.  So two equal values in different vectors can differ:
+  with `{"a":1} 100 100 {"b":2}` and `-inputcap 2`, `uniq -c` gives
+  `{value:100,count:1}` twice.  Rust compares the values defused, each
+  with its own type, so it gives `{value:100,count:2}`, as the same text
+  read as SUP does.
+- Why: a value's own type is its type; the fused layout is a way of
+  storing values.
+- Where: `crates/superdb-runtime/src/op/uniq.rs`; tested in
+  `crates/super/tests/json_super.rs` (at `-inputcap` 1, 2 and 3).
+
+## distinct passes the first row of a key inserted, not the first row (Go bug)
+
+- What: Go's `distinct` inserts the keys of a vector of mixed types
+  (a Dynamic) a type at a time and passes the row of each new key that
+  it inserts first.  A Dynamic may hold two vectors of one type, e.g., a
+  key that's null where the value is null and where its field is null,
+  so a later row can pass instead of the first: with
+  `{"a":1} null {"b":null}`, `distinct b` gives `{a:1} {b:null}`.  Rust
+  passes the first row with each new key, so it gives `{a:1} null`, as
+  the same text read as SUP does.
+- Why: distinct keeps the first value with each key, in input order.
+- Where: `insert` in `crates/superdb-runtime/src/op/distinct.rs`; tested
+  in `crates/super/tests/json_super.rs`.
+
+## The mux buffers small vectors
+
+- What: Go's output operators send each vector to the mux on an
+  unbuffered channel, so a leaf waits until the mux receives it.  Rust's
+  waits for vectors of 64 or more values, but a smaller vector is sent
+  without waiting, into a channel that holds up to 64 vectors.  Vectors
+  still arrive in the order each leaf sends them, and a leaf's end after
+  them.
+- Why: Go switches goroutines in well under a microsecond, but handing
+  a vector between threads costs a few microseconds of wakeups, which at
+  `-inputcap 1` was most of the time of a query that outputs its input
+  (6-10 s for 1M values, against 1.3-2 s now).  Large vectors still wait,
+  so the channel holds at most 64 vectors of up to 63 values each: few
+  values, though their size in bytes isn't bounded (a value may be
+  large).
+- Where: `Outputs::send` in `crates/superdb-runtime/src/op/mux.rs`.
+
+## jsonio: projection finds keys with invalid UTF-8 by their names (Go bug)
+
+- What: Go's JSON projection builder looks up each key's bytes as read
+  in the projection's paths, which are names, so a key with invalid UTF-8
+  (whose name has U+FFFD in its place) is never projected:
+  `{"a\xff":1,"b":2}` gives `error("no such field \"a\ufffd\"")` for
+  `values this["a\ufffd"]`.  Rust looks up the key's name, converted as
+  the builder converts it, and gives `1`, as the value reader does.
+- Why: the key's name is what the query names.
+- Where: `on_object_key` in `crates/superdb-sio/src/jsonio/vector.rs`;
+  Go's `sio/jsonio/jsonvec` projection builder.  Not yet fixed in Go.
 
 ## jsonio: invalid UTF-8 in strings becomes U+FFFD when read
 
@@ -685,7 +792,7 @@ differences.
 - Why: `superdb::Value::String` holds a Rust `String`, which must be
   valid UTF-8, and a record can't have two fields with one name.
 - Where: `crates/superdb-sio/src/jsonio/builder.rs` (`to_string`,
-  `on_object_key`).
+  `on_object_key`) and `vector.rs` (`on_object_key`, `push_str`).
 
 ## jsonio: Unicode tables for NFC and the duplicate field message
 
