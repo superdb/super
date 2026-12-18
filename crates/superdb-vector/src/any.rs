@@ -449,6 +449,26 @@ pub fn type_at(mut vec: &Any, mut slot: u32) -> Type {
     }
 }
 
+/// Reports whether `vec` is a [`Dynamic`] or a wrapper of one, whose values
+/// have different types (so [`Any::typ`] can't give their type).
+pub fn type_at_is_dynamic(mut vec: &Any) -> bool {
+    loop {
+        vec = match vec {
+            Any::Dynamic(_) => return true,
+            Any::Const(v) => &v.any,
+            Any::Dict(v) => &v.any,
+            Any::View(v) => &v.any,
+            Any::NoRip(v) => &v.any,
+            Any::Labeled(v) => match &v.any {
+                Some(a) => a,
+                None => return false,
+            },
+            Any::Control(v) => &v.any,
+            _ => return false,
+        }
+    }
+}
+
 /// Returns the value at `slot` in `vec` as a `superdb` value, or the error
 /// of [`decode_value`](crate::types::decode_value).
 pub fn to_value(vec: &Any, slot: u32) -> superdb::Result<superdb::Value> {
@@ -461,10 +481,13 @@ pub fn to_value(vec: &Any, slot: u32) -> superdb::Result<superdb::Value> {
 /// [`decode_value`](crate::types::decode_value).
 pub fn to_values(vec: &Any) -> superdb::Result<Vec<superdb::Value>> {
     let mut b = Builder::new();
+    // The context only holds the types of type values decoded, so one
+    // serves the whole vector.
+    let sctx = crate::types::Context::new();
     (0..vec.len())
         .map(|slot| {
             let (typ, body) = value_at(&mut b, vec, slot);
-            crate::types::decode_value(&typ, body)
+            superdb::Value::decode(&sctx, &typ, body)
         })
         .collect()
 }

@@ -12,10 +12,12 @@
 //! | [`zeekio`]  | `sio/zeekio` |
 //! | `flatten`   | `runtime/sam/expr/flatten.go` |
 //!
-//! Go's readers return `super.Value`s from `Read` and its writers take
-//! vectors, which they turn into values.  Here readers implement
-//! [`Reader`], returning `superdb::Value`s, and writers implement
-//! [`Writer`], taking them.
+//! Go's readers return `super.Value`s from `Read` and its writers are
+//! `vio.Pusher`s, which take vectors.  Here readers implement [`Reader`],
+//! returning `superdb::Value`s, and writers implement [`Writer`], whose
+//! [`push`](Writer::push) takes vectors.  As in Go, the text writers walk
+//! a pushed vector value by value ([`write_vec`], Go's `sbuf.WriteVec`)
+//! and the BSUP writer encodes vectors as they are.
 
 use std::fmt;
 
@@ -122,9 +124,31 @@ pub trait Writer {
         Ok(())
     }
 
+    /// Writes the values of a vector (Go's `Push`).  As Go's text writers
+    /// do, it writes each value in turn ([`write_vec`]); the BSUP writer
+    /// encodes the vector itself.
+    fn push(&mut self, vec: &superdb_vector::Any) -> Result<(), Error> {
+        write_vec(self, vec)
+    }
+
     /// Flushes what the writer buffers and ends the output (Go's
     /// `Close`).  It must be called once, after the last write.
     fn close(&mut self) -> Result<(), Error>;
+}
+
+/// Go's `sbuf.WriteVec`: writes the values of `vec` to `w` one at a time,
+/// each made from its type and body (Go's `vector.ValueAt`) as it's
+/// written.
+pub fn write_vec<W: Writer + ?Sized>(w: &mut W, vec: &superdb_vector::Any) -> Result<(), Error> {
+    let mut b = superdb_vector::scode::Builder::new();
+    // The context only holds the types of type values decoded, so one
+    // serves the whole vector.
+    let sctx = superdb_vector::types::Context::new();
+    for slot in 0..vec.len() {
+        let (typ, body) = superdb_vector::value_at(&mut b, vec, slot);
+        w.write(&Value::decode(&sctx, &typ, body)?)?;
+    }
+    Ok(())
 }
 
 impl<R: Reader + ?Sized> Reader for Box<R> {
@@ -140,6 +164,10 @@ impl<W: Writer + ?Sized> Writer for Box<W> {
 
     fn write_batch(&mut self, vals: &[Value]) -> Result<(), Error> {
         (**self).write_batch(vals)
+    }
+
+    fn push(&mut self, vec: &superdb_vector::Any) -> Result<(), Error> {
+        (**self).push(vec)
     }
 
     fn close(&mut self) -> Result<(), Error> {

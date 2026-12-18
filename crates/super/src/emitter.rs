@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use superdb::{Context, Value};
 use superdb_sio::anyio::{self, BoxWriter, WriterOpts};
 use superdb_sio::uri::Uri;
+use superdb_vector::Any;
 
 use crate::goerr;
 
@@ -23,6 +24,8 @@ pub trait Output {
         }
         Ok(())
     }
+    /// Writes the values of a vector (Go's `Push`).
+    fn push(&mut self, vec: &Any) -> Result<(), String>;
     /// Flushes and ends the output.  Called once, after the last write.
     fn close(&mut self) -> Result<(), String>;
 }
@@ -44,6 +47,10 @@ impl Output for WriterOutput {
 
     fn write_batch(&mut self, vals: &[Value]) -> Result<(), String> {
         self.writer.write_batch(vals).map_err(sio_err)
+    }
+
+    fn push(&mut self, vec: &Any) -> Result<(), String> {
+        self.writer.push(vec).map_err(sio_err)
     }
 
     fn close(&mut self) -> Result<(), String> {
@@ -79,6 +86,10 @@ impl Output for FlushingOutput {
 
     fn write_batch(&mut self, vals: &[Value]) -> Result<(), String> {
         self.inner.write_batch(vals)
+    }
+
+    fn push(&mut self, vec: &Any) -> Result<(), String> {
+        self.inner.push(vec)
     }
 
     fn close(&mut self) -> Result<(), String> {
@@ -302,18 +313,28 @@ impl Output for Split {
             }
         }
         for (key, group) in groups {
-            if !self.writers.contains_key(&key) {
-                let name = format!("{}{}{}", self.prefix, self.writers.len(), self.ext);
-                let stream = open_uri(&self.dir.join(&name))?;
-                let w = buffered_writer(&self.sctx, stream, self.unbuffered, &self.opts)?;
-                self.writers.insert(key.clone(), w);
-            }
-            self.writers
-                .get_mut(&key)
-                .expect("writer made")
-                .write_batch(&group)?;
+            self.output(key)?.write_batch(&group)?;
         }
         Ok(())
+    }
+
+    /// Go's `Split.Push`: each vector of a dynamic vector goes to the file
+    /// of its type.
+    fn push(&mut self, vec: &Any) -> Result<(), String> {
+        match vec {
+            Any::Dynamic(d) => {
+                for v in &d.values {
+                    self.push(v)?;
+                }
+                Ok(())
+            }
+            // A dynamic vector under a view or other wrapper, which Go
+            // pushes down: its values go to their types' files in batches.
+            _ if superdb_vector::type_at_is_dynamic(vec) => {
+                self.write_batch(&superdb_vector::to_values(vec).map_err(|e| e.to_string())?)
+            }
+            _ => self.lookup_output(&vec.typ())?.push(vec),
+        }
     }
 
     fn close(&mut self) -> Result<(), String> {
@@ -324,6 +345,28 @@ impl Output for Split {
             }
         }
         err
+    }
+}
+
+impl Split {
+    /// Go's `lookupOutput`: the writer of values of type `typ`.
+    fn lookup_output(
+        &mut self,
+        typ: &superdb_vector::types::Type,
+    ) -> Result<&mut Box<dyn Output>, String> {
+        self.output(superdb_vector::types::format_type(typ))
+    }
+
+    /// The writer of values whose type's SUP text is `key`, made for the
+    /// first value of its type.
+    fn output(&mut self, key: String) -> Result<&mut Box<dyn Output>, String> {
+        if !self.writers.contains_key(&key) {
+            let name = format!("{}{}{}", self.prefix, self.writers.len(), self.ext);
+            let stream = open_uri(&self.dir.join(&name))?;
+            let w = buffered_writer(&self.sctx, stream, self.unbuffered, &self.opts)?;
+            self.writers.insert(key.clone(), w);
+        }
+        Ok(self.writers.get_mut(&key).expect("writer made"))
     }
 }
 
@@ -420,6 +463,20 @@ impl Output for SizeSplitter {
         }
         let (w, n) = self.current.as_mut().expect("file open");
         w.write_batch(vals)?;
+        if *n.lock().unwrap() >= self.size {
+            w.close()?;
+            self.current = None;
+        }
+        Ok(())
+    }
+
+    /// Go's `sizeSplitter.Push`.
+    fn push(&mut self, vec: &Any) -> Result<(), String> {
+        if self.current.is_none() {
+            self.next_file()?;
+        }
+        let (w, n) = self.current.as_mut().expect("file open");
+        w.push(vec)?;
         if *n.lock().unwrap() >= self.size {
             w.close()?;
             self.current = None;

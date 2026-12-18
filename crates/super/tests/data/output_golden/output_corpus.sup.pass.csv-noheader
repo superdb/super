@@ -1,0 +1,8 @@
+1,x,1.5,true
+2,y,-0,false
+3,"""quoted""
+	tab é",+Inf,
+,,NaN,true
+
+--- stderr (exit status: 1)
+CSV output requires uniform records but multiple types encountered (consider 'fuse')

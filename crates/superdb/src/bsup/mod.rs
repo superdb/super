@@ -25,16 +25,45 @@ pub use frame::{
 };
 pub use reader::{Item, Reader};
 pub use writer::{Writer, WriterOptions};
+pub use zonemap::ZoneMaps;
+
+/// Go's `compressBuffer`: `src` compressed with LZ4 if that makes it
+/// smaller, or `None`.
+pub fn compress_buffer(src: &[u8]) -> Option<Vec<u8>> {
+    lz4::compress(src)
+}
+
+/// Encodes a segment of unsigned 32-bit integers (Go's
+/// `intcomp.CompressUint32`).
+pub fn compress_uint32s(vals: &[u32]) -> Vec<u8> {
+    intcomp::compress_uint32s(vals)
+}
+
+/// Encodes a segment of unsigned 64-bit integers (Go's
+/// `intcomp.CompressUint64`).
+pub fn compress_uint64s(vals: &[u64]) -> Vec<u8> {
+    intcomp::compress_uint64s(vals)
+}
+
+/// Encodes a segment of signed 64-bit integers, given as their bits (Go's
+/// `intcomp.CompressInt64`).
+pub fn compress_int64s(bits: &[u64]) -> Vec<u8> {
+    intcomp::compress_int64s(bits)
+}
 
 pub(crate) const ROW_MAGIC: &[u8; 4] = b"SUPR";
 pub(crate) const CONTROL_MAGIC: &[u8; 4] = b"SUPX";
 pub(crate) const COLUMN_MAGIC: &[u8; 4] = b"SUPC";
 pub(crate) const SUPER_MAGIC: &[u8; 4] = b"SUPS";
 
-pub(crate) const ROW_HEADER_SIZE: usize = 26;
-pub(crate) const COLUMN_HEADER_SIZE: usize = 42;
-pub(crate) const SUPER_FOOTER_SIZE: usize = 38;
-pub(crate) const SUPER_FOOTER_TRAILER: usize = 8;
+/// The size of the header of a row or control frame.
+pub const ROW_HEADER_SIZE: usize = 26;
+/// The size of the header of a column frame.
+pub const COLUMN_HEADER_SIZE: usize = 42;
+/// The size of the fixed part of a super footer.
+pub const SUPER_FOOTER_SIZE: usize = 38;
+/// The size of the trailer of a super footer, which is its size.
+pub const SUPER_FOOTER_TRAILER: usize = 8;
 
 /// The major version of BSUP implemented by this crate.
 pub const VERSION_MAJOR: u8 = 0;

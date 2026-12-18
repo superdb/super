@@ -72,6 +72,28 @@ pub fn sup_quote_bytes(b: &[u8]) -> String {
 /// Whether `v` has a value of a super type in it (and so needs
 /// defusing).
 pub fn contains_super(v: &Value) -> bool {
+    // Most values are records of primitive values, which are answered
+    // without checking the stack.
+    let leaf = |v: &Value| {
+        !matches!(
+            v,
+            Value::Super(..)
+                | Value::Record(_)
+                | Value::Array(..)
+                | Value::Set(..)
+                | Value::Map(..)
+                | Value::Union(..)
+                | Value::Option(..)
+                | Value::Error(_)
+                | Value::Named(..)
+                | Value::Ref(..)
+        )
+    };
+    match v {
+        v if leaf(v) => return false,
+        Value::Record(fields) if fields.iter().all(|(_, v)| leaf(v)) => return false,
+        _ => {}
+    }
     stacker::maybe_grow(64 * 1024, 2 << 20, || match v {
         Value::Super(..) => true,
         Value::Record(fields) => fields.iter().any(|(_, v)| contains_super(v)),

@@ -93,7 +93,7 @@ pub use literal::Literal;
 pub use logic::{And, Not, Or};
 pub use noneish::Noneish;
 pub use recordexpr::{RecordElem, RecordExpr};
-pub use superdefuse::{SuperChecker, SuperDefuse};
+pub use superdefuse::{SuperChecker, SuperDefuse, writer_defuse};
 pub use unaryminus::UnaryMinus;
 
 /// An expression evaluated on a vector, the value of `this`, giving a

@@ -192,7 +192,10 @@ impl Flags {
 
     /// The writer options (after `init`).
     pub fn opts(&self) -> WriterOpts {
-        self.opts.borrow().clone()
+        WriterOpts {
+            defuse: Some(superdb_runtime::expr::writer_defuse()),
+            ..self.opts.borrow().clone()
+        }
     }
 
     /// The output file, "" for standard output (after `init`).
