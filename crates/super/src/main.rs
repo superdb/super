@@ -50,7 +50,8 @@ fn main() {
     // and exits 1.  super restores the default action, so `super ... |
     // head` ends quietly, killed by SIGPIPE, as most Unix commands do
     // (see "super: a closed output pipe ends super quietly" in
-    // port/DIVERGENCES.md).
+    // port/DIVERGENCES.md).  `super db serve` ignores SIGPIPE instead
+    // (see dbserve.rs), so a client's reset fails a write.
     // SAFETY: setting a signal's disposition to its default is
     // async-signal-safe and done before any other thread starts.
     unsafe {

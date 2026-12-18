@@ -291,6 +291,16 @@ fn serve(
     brimfd: i64,
     logger: Logger,
 ) -> Result<(), String> {
+    // A write to a connection its client has reset fails with EPIPE, and
+    // must not kill the service.  main leaves SIGPIPE at its default
+    // action, and hyper writes with writev(2), which can't pass
+    // MSG_NOSIGNAL, so the service ignores SIGPIPE, as Go's does: Go's
+    // signal.Notify for SIGPIPE turns every broken pipe into an error.
+    // SAFETY: setting a signal's disposition is thread-safe, and nothing
+    // in super relies on SIGPIPE's default action while serving.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     // Why the service shuts down: Go's context cause, such as "received
     // terminated signal" for SIGTERM and "Zui pipe closed" for -brimfd.
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<String>();

@@ -1049,3 +1049,24 @@ fn stalled_body_after_first_value_closes() {
     assert_eq!(res.body, b"1\n", "{res:?}");
     assert_eq!(res.header("connection"), Some("close"), "{res:?}");
 }
+
+/// SIGPIPE doesn't kill the service, as it doesn't Go's.  A client that
+/// closes a connection after reading the start of a response (as
+/// superdb-client's early close does) resets it when more of the
+/// response arrives, and the server's next write to it raises SIGPIPE:
+/// hyper writes with writev(2), which can't pass MSG_NOSIGNAL.  `super`
+/// leaves SIGPIPE at its default action so `super ... | head` ends
+/// quietly, which killed the service mid-test, resetting the client's
+/// next request.  That write's timing is a race, so this sends SIGPIPE.
+#[test]
+fn sigpipe_leaves_server_running() {
+    let mut s = Server::start(&rust_super(), &[]);
+    // SAFETY: kill(2) on the child this test started.
+    unsafe {
+        libc::kill(s.child.id() as i32, libc::SIGPIPE);
+    }
+    let r = request(s.port, "GET", "/status", &[], b"")
+        .unwrap_or_else(|e| panic!("{e}; server {:?}", s.child.try_wait()));
+    assert_eq!(r.status, 200, "{r:?}");
+    assert!(s.child.try_wait().unwrap().is_none());
+}

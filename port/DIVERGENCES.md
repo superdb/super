@@ -2985,8 +2985,11 @@ differences.
   /dev/stdout: broken pipe"), and exits 1.
 - Why: dying by SIGPIPE is the conventional Unix behavior for a filter
   whose reader has gone away, and it keeps pipelines like `| head`
-  free of spurious errors.
-- Where: `crates/super/src/main.rs` (`main`).
+  free of spurious errors.  `super db serve` ignores SIGPIPE, as Go's
+  does, so a write to a connection its client reset fails with EPIPE
+  rather than kill the service.
+- Where: `crates/super/src/main.rs` (`main`), `crates/super/src/dbserve.rs`
+  (`serve`).
 
 ## super: -h with an unknown command name panics (Go bug, fixed in Rust)
 
