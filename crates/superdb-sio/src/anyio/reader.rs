@@ -10,8 +10,7 @@ use crate::util::go_quote;
 use crate::{Error, Reader, csvio, jsonio, lineio, supio, zeekio};
 
 /// The options of a reader (Go's `anyio.ReaderOpts`, without the
-/// projection pushdown, progress, and parallelism, which the runtime
-/// handles).
+/// projection pushdown and progress, which the runtime handles).
 #[derive(Clone, Debug)]
 pub struct ReaderOpts {
     /// The format name (`-i`): "auto" to detect it, or one of "arrows",
@@ -22,6 +21,91 @@ pub struct ReaderOpts {
     /// the default.
     pub input_cap: usize,
     pub json: jsonio::ReaderOpts,
+    /// The number of threads that decode the frames of a BSUP input
+    /// (Go's `ConcurrentReaders`), which the runtime's BSUP reader uses.
+    /// One, the default (as in Go's `anyio.NewReader`), decodes them on
+    /// the thread that reads the input.  See
+    /// [`default_concurrent_readers`].
+    pub concurrent_readers: usize,
+}
+
+/// The number of concurrent readers with which the `super` command reads
+/// BSUP inputs: the number of physical CPU cores this process may use.
+///
+/// Go's default is `GOMAXPROCS`, the number of logical CPUs, which counts
+/// each hyper-threaded core twice.  Decoding frames gains no time from a
+/// core's second thread but takes more CPU time (two threads on a core
+/// each run slower), so Rust counts cores (see DIVERGENCES).  Where the
+/// cores can't be counted, it's the number of logical CPUs.
+pub fn default_concurrent_readers() -> usize {
+    static READERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *READERS.get_or_init(|| {
+        let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+        physical_cores().map_or(logical, |cores| cores.clamp(1, logical))
+    })
+}
+
+/// The number of physical cores this process may run on: on Linux, the
+/// cores of the CPUs in its affinity mask; on macOS, the machine's
+/// (`sysctl hw.physicalcpu`); `None` elsewhere or if they can't be read.
+#[cfg(target_os = "linux")]
+fn physical_cores() -> Option<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    linux_cores(&status, std::path::Path::new("/sys/devices/system/cpu"))
+}
+
+#[cfg(target_os = "macos")]
+fn physical_cores() -> Option<usize> {
+    let mut cores: libc::c_int = 0;
+    let mut size = std::mem::size_of::<libc::c_int>();
+    // SAFETY: the name is a NUL-terminated string, and the result is
+    // written to `cores`, of `size` bytes.
+    let r = unsafe {
+        libc::sysctlbyname(
+            c"hw.physicalcpu".as_ptr(),
+            (&raw mut cores).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (r == 0 && cores > 0).then_some(cores as usize)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn physical_cores() -> Option<usize> {
+    None
+}
+
+/// The number of cores of the CPUs in `Cpus_allowed_list` of `status`
+/// (`/proc/self/status`), by the CPUs that share each one's core, from
+/// `cpu<N>/topology/thread_siblings_list` in `sys`; `None` if any is
+/// missing.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_cores(status: &str, sys: &std::path::Path) -> Option<usize> {
+    let allowed = status
+        .lines()
+        .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))?;
+    let mut cores = std::collections::HashSet::new();
+    for cpu in cpu_list(allowed.trim())? {
+        // The CPUs that share this CPU's core, the same for each of them.
+        let path = sys.join(format!("cpu{cpu}/topology/thread_siblings_list"));
+        cores.insert(std::fs::read_to_string(path).ok()?.trim().to_string());
+    }
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+/// The CPUs of a Linux CPU list, e.g. `0-3,8-11`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn cpu_list(list: &str) -> Option<Vec<usize>> {
+    let mut cpus = Vec::new();
+    for part in list.split(',') {
+        match part.split_once('-') {
+            Some((lo, hi)) => cpus.extend(lo.parse::<usize>().ok()?..=hi.parse::<usize>().ok()?),
+            None => cpus.push(part.parse().ok()?),
+        }
+    }
+    Some(cpus)
 }
 
 impl Default for ReaderOpts {
@@ -31,6 +115,7 @@ impl Default for ReaderOpts {
             csv: csvio::ReaderOpts::default(),
             input_cap: 0,
             json: jsonio::ReaderOpts::default(),
+            concurrent_readers: 1,
         }
     }
 }
@@ -394,6 +479,49 @@ impl Reader for BsupReader {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cpu_lists() {
+        assert_eq!(
+            super::cpu_list("0-3,8-9,12"),
+            Some(vec![0, 1, 2, 3, 8, 9, 12])
+        );
+        assert_eq!(super::cpu_list("5"), Some(vec![5]));
+        assert_eq!(super::cpu_list("x"), None);
+    }
+
+    #[test]
+    fn linux_cores() {
+        // Four CPUs on two cores, of which the process may use three.
+        let sys = tempfile::tempdir().unwrap();
+        for (cpu, siblings) in [(0, "0,2"), (1, "1,3"), (2, "0,2"), (3, "1,3")] {
+            let dir = sys.path().join(format!("cpu{cpu}/topology"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("thread_siblings_list"), format!("{siblings}\n")).unwrap();
+        }
+        let status = "Name:\tsuper\nCpus_allowed_list:\t0-2\n";
+        assert_eq!(super::linux_cores(status, sys.path()), Some(2));
+        let status = "Cpus_allowed_list:\t0,2\n";
+        assert_eq!(super::linux_cores(status, sys.path()), Some(1));
+        // Without the list, or a CPU's siblings, the cores aren't known,
+        // and the readers are the logical CPUs.
+        assert_eq!(super::linux_cores("Name:\tsuper\n", sys.path()), None);
+        std::fs::remove_file(sys.path().join("cpu3/topology/thread_siblings_list")).unwrap();
+        assert_eq!(
+            super::linux_cores("Cpus_allowed_list:\t0-3\n", sys.path()),
+            None
+        );
+        assert_eq!(
+            super::linux_cores("Cpus_allowed_list:\t0-2\n", sys.path()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn some_readers() {
+        let n = super::default_concurrent_readers();
+        assert!(n >= 1 && n <= std::thread::available_parallelism().unwrap().get());
+    }
+
     use super::*;
 
     #[test]

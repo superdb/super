@@ -39,6 +39,7 @@ mod kind;
 mod labeled;
 pub mod loader;
 mod map;
+mod memsize;
 mod merge;
 mod missing;
 mod named;

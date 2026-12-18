@@ -73,6 +73,11 @@ pub struct BytesTable {
 }
 
 impl BytesTable {
+    /// The bytes of the table's buffers.
+    pub(crate) fn heap_size(&self) -> usize {
+        size_of_val(&self.offsets[..]) + self.bytes.len()
+    }
+
     /// Go's `NewBytesTable`: `offsets` has one more element than the table
     /// has values.
     pub fn new(offsets: Vec<u32>, bytes: Vec<u8>) -> BytesTable {

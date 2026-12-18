@@ -62,6 +62,11 @@ impl Bits {
         }
     }
 
+    /// The bytes of the bits' buffer.
+    pub(crate) fn heap_size(&self) -> usize {
+        size_of_val(&self.bits[..])
+    }
+
     /// Returns true if the length is zero.
     pub fn is_zero(&self) -> bool {
         self.length == 0

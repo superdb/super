@@ -952,6 +952,14 @@ pub trait FrameIter: Send {
     /// Returns the fused type of the frames, created in `sctx`, or `None`
     /// if it isn't known without reading every frame (as for a stream).
     fn fused_type(&mut self, sctx: &Context) -> Result<Option<Type>>;
+
+    /// Whether reading a frame may wait indefinitely, as reading a pipe
+    /// may, rather than only for storage to answer, as reading a file at
+    /// an offset does.  A reader that stops early mustn't wait for such a
+    /// read.
+    fn may_block(&self) -> bool {
+        true
+    }
 }
 
 /// The frames of a file read by random access (Go's `Seekable`).
@@ -1081,6 +1089,10 @@ pub fn new_zone_map_frame(r: Arc<dyn ReadAt>) -> Result<ColFrame> {
 }
 
 impl FrameIter for Seekable {
+    fn may_block(&self) -> bool {
+        false
+    }
+
     fn next_frame(&mut self) -> Result<Option<Frame>> {
         let size = self.r.size()?;
         loop {
@@ -1142,6 +1154,10 @@ impl OffsetsSeekable {
 }
 
 impl FrameIter for OffsetsSeekable {
+    fn may_block(&self) -> bool {
+        false
+    }
+
     fn next_frame(&mut self) -> Result<Option<Frame>> {
         let Some(off) = self.offs.next() else {
             return Ok(None);

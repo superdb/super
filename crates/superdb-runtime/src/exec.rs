@@ -10,8 +10,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use superdb::bsup::ReadAt;
 use superdb_dag::Main;
-use superdb_sio::anyio::{self, Input, ReaderOpts};
+use superdb_sio::anyio::{self, Input, ReadSeek, ReaderOpts};
 use superdb_vector::{Any, DynamicValueBuilder};
 
 use crate::bsupio::Pushdown;
@@ -237,6 +238,83 @@ impl std::io::Read for GoFile {
 impl std::io::Seek for GoFile {
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
         self.file.seek(pos).map_err(|e| self.error("seek", e))
+    }
+}
+
+/// A seekable input, from its current position, as bytes the BSUP reader
+/// reads at offsets.  A local file is read with positional reads (as Go
+/// reads it with `ReadAt`), so the reader's threads don't take turns, and
+/// bytes in memory are read in place; any other input seeks and reads
+/// under a lock.
+pub(crate) fn read_at(r: Box<dyn ReadSeek>) -> std::io::Result<Arc<dyn ReadAt>> {
+    use std::any::Any;
+    use std::io::{Cursor, Seek, SeekFrom};
+    let any: &dyn Any = &*r;
+    if any.is::<GoFile>() {
+        let r: Box<dyn Any> = r;
+        let mut f = *r.downcast::<GoFile>().expect("a GoFile");
+        let start = f.stream_position()?;
+        let end = f.seek(SeekFrom::End(0))?;
+        return Ok(Arc::new(GoFileAt {
+            size: end.saturating_sub(start),
+            start,
+            f,
+        }));
+    }
+    if any.is::<Cursor<Arc<[u8]>>>() {
+        let r: Box<dyn Any> = r;
+        let c = *r.downcast::<Cursor<Arc<[u8]>>>().expect("a Cursor");
+        let start = (c.position() as usize).min(c.get_ref().len());
+        return Ok(Arc::new(BytesAt {
+            start,
+            bytes: c.into_inner(),
+        }));
+    }
+    Ok(Arc::new(superdb::bsup::SeekReadAt::new(r)?))
+}
+
+/// A [`GoFile`] read at offsets from `start`, for `size` bytes.
+struct GoFileAt {
+    f: GoFile,
+    start: u64,
+    size: u64,
+}
+
+impl ReadAt for GoFileAt {
+    fn read_exact_at(&self, buf: &mut [u8], off: u64) -> std::io::Result<()> {
+        if off
+            .checked_add(buf.len() as u64)
+            .is_none_or(|end| end > self.size)
+        {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        ReadAt::read_exact_at(&self.f.file, buf, self.start + off).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                e
+            } else {
+                self.f.error("read", e)
+            }
+        })
+    }
+
+    fn size(&self) -> std::io::Result<u64> {
+        Ok(self.size)
+    }
+}
+
+/// Bytes in memory from `start`.
+struct BytesAt {
+    bytes: Arc<[u8]>,
+    start: usize,
+}
+
+impl ReadAt for BytesAt {
+    fn read_exact_at(&self, buf: &mut [u8], off: u64) -> std::io::Result<()> {
+        self.bytes[self.start..].read_exact_at(buf, off)
+    }
+
+    fn size(&self) -> std::io::Result<u64> {
+        Ok((self.bytes.len() - self.start) as u64)
     }
 }
 

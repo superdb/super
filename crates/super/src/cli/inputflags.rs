@@ -88,6 +88,10 @@ impl Flags {
         opts.input_cap = self.input_cap.get().max(0) as usize;
         opts.json.input_cap_bytes = self.json_input_cap_bytes.get().max(0) as usize;
         opts.json.maps = self.json_maps.get();
+        // Go's queries read BSUP with as many concurrent readers as the
+        // compiler's parallelism, GOMAXPROCS by default; Rust's default
+        // counts cores, not their hyper-threads.
+        opts.concurrent_readers = superdb_sio::anyio::default_concurrent_readers();
         opts
     }
 }

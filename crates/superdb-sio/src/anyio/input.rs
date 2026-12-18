@@ -3,10 +3,13 @@
 
 use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 
-/// A reader that can also seek, such as a file or bytes in memory.
-pub trait ReadSeek: Read + Seek + Send {}
+/// A reader that can also seek, such as a file or bytes in memory.  It's
+/// also an [`Any`](std::any::Any), so a reader that knows the type of an
+/// input it made (e.g., a file) can read it in a way of its own (e.g., at
+/// offsets, as the runtime's BSUP reader does).
+pub trait ReadSeek: Read + Seek + Send + std::any::Any {}
 
-impl<T: Read + Seek + Send> ReadSeek for T {}
+impl<T: Read + Seek + Send + std::any::Any> ReadSeek for T {}
 
 /// The bytes of an [`Input`]: a reader that can seek, or a stream.
 pub enum Source {
