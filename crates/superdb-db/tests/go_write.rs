@@ -1204,3 +1204,182 @@ fn sql_named_union_columns() {
         ]
     );
 }
+
+/// SUP values of many types for the vector writer: records whose fields
+/// repeat (dict and const vectors when read back from BSUP), unions,
+/// options, sets and maps of several elements, enums, named types, errors,
+/// type values and more, with the sort keys of `vector_loads` present,
+/// missing, null and of other types, or, if `uniform`, with an integer
+/// key `n` and a string key `s` in every value.
+fn mixed_vectors(n: usize, uniform: bool) -> String {
+    let mut out = String::from("type port=uint16\n");
+    for k in 0..n {
+        let x = match k % 11 {
+            0 => "\"str\"".to_string(),
+            1 => "null".to_string(),
+            2 => format!("{}.5", k % 13),
+            _ => format!("{}", (k * 7919) % 97),
+        };
+        let s = format!("\"s{}\"", k % 5);
+        let ts = format!("2024-01-01T00:00:{:02}Z", (k * 31) % 41);
+        let v = match k % 9 {
+            0 => format!("{{x:{x},s:{s},ts:{ts},a:[{k},{}],tag:\"same\"}}", k + 1),
+            1 => format!(
+                "{{x:{x},s:{s},u:{}::(int64|string)}}",
+                if k % 2 == 0 {
+                    format!("{k}")
+                } else {
+                    format!("\"u{k}\"")
+                }
+            ),
+            2 => format!(
+                "{{x:{x},s:{s},set:set[{},{},1],m:map{{\"b\":{k},\"a\":2}}}}",
+                k % 3,
+                k % 4
+            ),
+            3 => format!(
+                "{{x:{x},s:{s},o:{},e:\"b\"::enum(a,b,c)}}",
+                if k % 2 == 0 {
+                    format!("some({k})")
+                } else {
+                    "none::int64".to_string()
+                }
+            ),
+            4 => format!(
+                "{{x:{x},s:{s},p:{}::port,err:error(\"bad {}\"),t:<int64>}}",
+                k % 100,
+                k % 3
+            ),
+            5 => format!(
+                "{{x:{x},s:{s},ip:10.0.0.{},net:10.{}.0.0/16,id:00000000-0000-0000-0000-0000000000{:02}}}",
+                k % 250,
+                k % 200,
+                k % 100
+            ),
+            6 => format!(
+                "{{s:{s},nested:{{r:[{{a:{k},b:\"x\"}},{{a:{},b:null}}],f:{k}.25,b:0x{:02x},ok:{}}}}}",
+                k + 1,
+                k % 256,
+                k % 2 == 0
+            ),
+            7 => format!(
+                "{{x:{x},s:{s},d:{}s,one:set[{k}],m1:map{{{k}:\"v\"}}}}",
+                k % 60
+            ),
+            _ => format!("{{s:{s},k:{k}}}"),
+        };
+        let v = if uniform {
+            format!("{{n:{},q:{}::port,{}", (k * 7919) % 1013, k % 50, &v[1..])
+        } else if k % 9 == 8 {
+            format!("{k}")
+        } else {
+            v
+        };
+        out.push_str(&v);
+        out.push('\n');
+    }
+    out
+}
+
+/// A BSUP file of column frames of 700 values each, made by Go from the
+/// SUP `sup`.
+/// Values whose keys are named: a constant `c`, a few strings `d`, and
+/// ports `p`, `q` and `r.a`, which Go's column writer makes const and dict
+/// vectors in 700-value frames.
+fn named_keys(n: usize) -> String {
+    let mut out = String::from("type port=uint16\ntype nm=string\n");
+    for k in 0..n {
+        out += &format!(
+            "{{c:\"a\"::nm,d:\"v{}\"::nm,p:80::port,q:{}::port,r:{{a:{}::port}}}}\n",
+            k % 3,
+            k % 5,
+            k % 7
+        );
+    }
+    out
+}
+
+fn bsup_file(go: &Go, name: &str, sup: &str) -> PathBuf {
+    let file = go.tmp.path().join(format!("{name}.bsup"));
+    let src = go.tmp.path().join(format!("{name}.sup"));
+    std::fs::write(&src, sup).unwrap();
+    let out = go.cmd(
+        &[
+            "-i",
+            "sup",
+            "-framecap",
+            "700",
+            "-f",
+            "bsup",
+            "-o",
+            file.to_str().unwrap(),
+            src.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    file
+}
+
+#[test]
+fn vector_loads() {
+    // Rust loads BSUP read as vectors (dict, const, union, dynamic and
+    // other vectors, in several batches) and Go reads the same as from its
+    // own load of the file: the writer gathers frames from vectors.
+    let Some(bin) = go_super() else { return };
+    let go = Go::new(bin.clone());
+    let (g, r) = (go.lake("g"), go.lake("r"));
+    let mixed = bsup_file(&go, "mixed", &mixed_vectors(5000, false));
+    let uniform = bsup_file(&go, "uniform", &mixed_vectors(5000, true));
+    let named = bsup_file(&go, "named", &named_keys(5000));
+    type TableSpec<'a> = (&'a str, &'a [(&'a str, Which)], u64, u64, &'a Path);
+    let tables: &[TableSpec] = &[
+        ("x", &[("x", Which::Asc)], 1800, 300, &mixed),
+        ("s", &[("s", Which::Desc)], 2000, 0, &mixed),
+        ("ts", &[("ts", Which::Desc)], 100_000, 450, &mixed),
+        ("p", &[("p", Which::Asc)], 1000, 1000, &mixed),
+        ("none", &[], 1500, 400, &mixed),
+        (
+            "two",
+            &[("s", Which::Asc), ("x", Which::Desc)],
+            100_000,
+            600,
+            &mixed,
+        ),
+        // Single keys of one type, which sort natively.
+        ("ndesc", &[("n", Which::Desc)], 1700, 500, &uniform),
+        ("nasc", &[("n", Which::Asc)], 100_000, 500, &uniform),
+        ("sasc", &[("s", Which::Asc)], 1200, 700, &uniform),
+        ("qasc", &[("q", Which::Asc)], 1300, 700, &uniform),
+        // Named keys read as const and dict vectors keep their names in
+        // object min/max, as Go's comparator path keeps them.
+        ("nc", &[("c", Which::Asc)], 1900, 500, &named),
+        ("nd", &[("d", Which::Asc)], 1900, 500, &named),
+        ("np", &[("p", Which::Desc)], 100_000, 500, &named),
+        ("nq", &[("q", Which::Desc)], 1300, 500, &named),
+        ("nr", &[("r.a", Which::Asc)], 1300, 500, &named),
+    ];
+    let db = r.local(no_pred());
+    for (t, keys, oc, fc, file) in tables {
+        create_both(&g, &r, t, keys, *oc, *fc);
+        g.db(&["load", "-use", t, file.to_str().unwrap()]);
+        let ctx = rctx();
+        let id = db.table_id(&ctx, t).unwrap();
+        let f = std::fs::File::open(file).unwrap();
+        let mut reader = superdb_runtime::bsupio::Reader::new(
+            &ctx,
+            superdb_sio::anyio::Input::from_seekable(f),
+            superdb_runtime::bsupio::Pushdown::default(),
+        )
+        .unwrap();
+        db.load(&ctx, id, "main", &mut reader, &dm()).unwrap();
+        let (gs, rs) = (g.state(t, "main"), r.state(t, "main"));
+        assert_eq!(gs.values.len(), 5000, "table {t}");
+        assert_eq!(gs.values, rs.values, "table {t}");
+        assert_eq!(gs.objects, rs.objects, "table {t}");
+    }
+}
