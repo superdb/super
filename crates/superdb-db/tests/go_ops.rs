@@ -795,6 +795,38 @@ const WRITES: &[&str] = &[
     "values 2, 'str', {a:1}, [1], 4.5, null, 99 | values get(mixdesc, this)",
 ];
 
+/// Queries of [`WRITES`] whose results differ from Go's because of a Go
+/// bug that port/DIVERGENCES.md lists (`why`), with Rust's results.
+const GO_BUGS: &[(&str, &str, &[&str])] = &[
+    (
+        "values 2, 'str', {a:1}, [1], 4.5, null, 99 | values get(mixasc, this)",
+        IN_CONTAINER,
+        &[
+            "{x:2,s:\"two\"}",
+            "{x:\"str\",s:\"string\"}",
+            "{x:{a:1},s:\"rec\"}",
+            "{x:[1],s:\"arr\"}",
+            "{x:4.5,s:\"float\"}",
+        ],
+    ),
+    (
+        "values 2, 'str', {a:1}, [1], 4.5, null, 99 | values get(mixdesc, this)",
+        IN_CONTAINER,
+        &[
+            "{x:2,s:\"two\"}",
+            "{x:\"str\",s:\"string\"}",
+            "{x:{a:1},s:\"rec\"}",
+            "{x:[1],s:\"arr\"}",
+            "{x:4.5,s:\"float\"}",
+            "{x:null,s:\"null\"}",
+        ],
+    ),
+];
+
+/// A lookup reads the frames whose zone maps bound only their primitive
+/// keys, so it finds the record and array keys there, which Go misses.
+const IN_CONTAINER: &str = "bsup: zone-map pruning skips frames whose container equals an `in` literal (Go bug, fixed in Rust)";
+
 #[test]
 fn writes_match_go() {
     let Some(bin) = go_super() else { return };
@@ -812,7 +844,11 @@ fn writes_match_go() {
         let before = [g.lines(msgs_log), r.lines(msgs_log)];
         let want = g.run(q).masked();
         let got = r.rust(q, 1).masked();
-        if got != want {
+        if let Some((_, why, lines)) = GO_BUGS.iter().find(|b| b.0 == *q) {
+            if got == want || got.err.is_some() || got.lines != *lines {
+                bad.push(format!("{q} ({why}):\n  go:   {want:?}\n  rust: {got:?}"));
+            }
+        } else if got != want {
             bad.push(format!("{q}:\n  go:   {want:?}\n  rust: {got:?}"));
         }
         if q.contains("load traces") {

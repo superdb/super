@@ -63,3 +63,10 @@ impl Flags {
         self.text.set_flags(fs);
     }
 }
+
+/// Go's `Flags.PrintStats`, when `-stats` is set: `p` as a SUP record on
+/// standard error.
+pub fn print_stats(p: &superdb::progress::Progress) {
+    let body: Vec<String> = p.fields().iter().map(|(k, v)| format!("{k}:{v}")).collect();
+    eprintln!("{{{}}}", body.join(","));
+}

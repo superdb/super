@@ -517,13 +517,10 @@ fn compare_addrs(a: &Addr, b: &Addr) -> Ordering {
         .then_with(|| addr_binary(a).cmp(&addr_binary(b)))
 }
 
-/// Go's `netip.Prefix.Compare`.
+/// Go's `netip.Prefix.Compare`, as of Go 1.27, which super is built with:
+/// by the masked address, then the prefix length, then the address.
 fn compare_prefixes(a: &Prefix, b: &Prefix) -> Ordering {
-    let (aa, ba) = (Some(a.0), Some(b.0));
-    bit_len(&aa)
-        .cmp(&bit_len(&ba))
-        .then(a.1.cmp(&b.1))
-        .then_with(|| compare_addrs(&aa, &ba))
+    superdb::bsup::compare_nets((&a.0, a.1), (&b.0, b.1))
 }
 
 /// Go's `coerce.CompareFloats`: NaN after every other value.

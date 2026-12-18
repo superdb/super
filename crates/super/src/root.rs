@@ -86,9 +86,6 @@ impl Command for Root {
         if args.is_empty() && inputs.is_empty() {
             return Err(Error::NeedHelp);
         }
-        if query.stats.get() {
-            return Err(crate::unsupported("-stats").into());
-        }
         let mut ast = parser::parse_files(&inputs).map_err(|e| e.to_string())?;
         if self.canon.borrow().get() {
             crate::terminal::print_text(&superdb_compiler::sfmt::ast(ast.parsed()));
@@ -119,7 +116,7 @@ impl Command for Root {
         let main = query::compile(&ast, &qin, &sources)?;
         let sctx = superdb::Context::new();
         let mut out = output.open(&sctx)?;
-        query::run(&main, &qin, &sources, out.as_mut())?;
+        query::run(&main, &qin, &sources, out.as_mut(), query.stats.get())?;
         Ok(())
     }
 }

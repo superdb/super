@@ -7,9 +7,20 @@
 //! or bytes in memory) is read by random access ([`Seekable`]), and any
 //! other a frame at a time ([`Stream`]).
 //!
-//! The scan's data filter is applied here, as in Go: the compiler drops
-//! the `where` that it pushes down into a scan of BSUP files, so the
-//! reader must apply it.
+//! The scan's filters skip work, as in Go:
+//!
+//! - The meta filter is evaluated on the zone maps of each super frame of
+//!   a seekable input, before any frame is read, and selects the column
+//!   frames that might hold a match ([`Seekable::filter_frames`]).
+//! - The search filter is evaluated on the strings of each column frame,
+//!   and a frame none of whose strings might match is skipped before its
+//!   other data is loaded.
+//! - The data filter is applied to the values of each frame.  The
+//!   compiler drops the `where` that it pushes down into a scan of BSUP
+//!   files, so the reader must apply it.
+//!
+//! What's read and skipped is counted in the scan's meter (Go's
+//! `vio.Progress`).
 //!
 //! Frames are decoded on several threads, as Go's reader decodes them on
 //! the goroutines of the scan's concurrent pullers (see
@@ -23,29 +34,32 @@
 //! frames decode independently into the query's type context, which is
 //! safe to share between threads.
 //!
-//! Go's reader also takes the scan's search filter, which skips column
-//! frames with no match before the data filter runs, and loads unordered
-//! frames a vector at a time.  Those are optimizations not ported yet.
+//! Go's reader also loads unordered frames a vector at a time, an
+//! optimization not ported yet.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-use superdb::bsup::{Frame, FrameIter, Seekable, Stream};
+use superdb::bsup::{ColFrame, Frame, FrameIter, OffsetsSeekable, Seekable, Stream};
+use superdb::progress::{Meter, Progress, bump};
 use superdb_sio::anyio::{Input, Source};
 use superdb_vector::loader::FrameLoader;
-use superdb_vector::projection::Projection;
-use superdb_vector::{Any, DynamicValueBuilder, Null, pick, unbuildable};
+use superdb_vector::projection::{Projection, ProjectionNode};
+use superdb_vector::types::record_fields;
+use superdb_vector::{Any, Dynamic, DynamicValueBuilder, Null, pick, uint_value, unbuildable};
 
 use crate::context::{Context, unsupported_error};
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
 use crate::op::filter::bool_mask;
+use crate::search::SearchExpr;
 use crate::vio::Puller;
 
 /// What a scan needs of its inputs (the part of Go's `vio.Pushdown` that
-/// the BSUP reader uses), and how many threads read them.  Other formats
+/// the BSUP reader uses), how many threads read them, and the meter the
+/// scan counts its work in (which Go passes alongside).  Other formats
 /// read all of their data and leave filtering to the query.
 #[derive(Clone, Default)]
 pub struct Pushdown {
@@ -57,6 +71,34 @@ pub struct Pushdown {
     /// `concurrentReaders`, which Go passes beside its pushdown).  Zero
     /// and one decode them on the puller's thread.
     pub concurrent_readers: usize,
+    /// Whether the query doesn't need the values in order (Go's
+    /// `Unordered`), so a column frame's values may come in any order.
+    pub unordered: bool,
+    /// The filter on the zone maps of the frames, if any.
+    pub meta_filter: Option<MetaFilter>,
+    /// The filter on the strings of a column frame, if any.
+    pub search_filter: Option<Arc<SearchExpr>>,
+    /// The query's meter (Go's `progress`).
+    pub progress: Arc<Meter>,
+}
+/// A scan's filter on the zone maps of the frames of its inputs (Go's
+/// `MetaFilter`, a `vio.Filter`), which the compiler makes of its data
+/// filter (see the optimizer's `pruner`).  It's true of a frame's zone map
+/// record ({offset,min,max}) if the frame might hold a value that passes
+/// the data filter.
+#[derive(Clone)]
+pub struct MetaFilter {
+    /// The data the filter needs of the zone map records.
+    pub projection: Projection,
+    /// The negation of the filter (Go's `NewLogicalNot` of it), which is
+    /// true only of the zone maps of frames with no match.  A frame whose
+    /// zone map gives the filter an error or null (e.g., for a path with
+    /// no zone map) is read.
+    pub not_expr: Arc<Mutex<BoxEval>>,
+    /// The paths of the values an `in` of the filter compares with a
+    /// container literal, which a container there may equal, or `None` if
+    /// they aren't known (so they may be any).
+    pub in_paths: Option<Vec<Vec<String>>>,
 }
 
 /// A filter the compiler pushed into a scan (Go's `vio.Filter`).
@@ -181,11 +223,24 @@ impl Reader {
     /// A reader of `input` for a scan with `pushdown`.
     pub fn new(rctx: &Arc<Context>, input: Input, pushdown: Pushdown) -> Result<Reader> {
         let frames: Box<dyn FrameIter> = match input.into_source() {
-            Source::Seek(r) => Box::new(Seekable::new(
-                crate::exec::read_at(r).map_err(|e| Error::new(e.to_string()))?,
-            )),
+            Source::Seek(r) => {
+                let r = crate::exec::read_at(r).map_err(|e| Error::new(e.to_string()))?;
+                return Reader::from_seekable(rctx, Seekable::new(r), pushdown);
+            }
             Source::Stream(r) => Box::new(Stream::new(r)),
         };
+        Ok(Reader::from_frames(rctx, frames, pushdown))
+    }
+
+    /// A reader of the frames of `seekable` for a scan with `pushdown`,
+    /// which reads only the frames its meta filter selects (e.g., of a
+    /// table's data object).
+    pub fn from_seekable(
+        rctx: &Arc<Context>,
+        seekable: Seekable,
+        pushdown: Pushdown,
+    ) -> Result<Reader> {
+        let frames = filtered_seekable(&rctx.sctx, seekable, &pushdown)?;
         Ok(Reader::from_frames(rctx, frames, pushdown))
     }
 
@@ -231,7 +286,7 @@ impl Reader {
                     let Some(frame) = frames.next_frame().map_err(bsup_error)? else {
                         return Ok(None);
                     };
-                    if let Some(vec) = decoder.decode(frame)? {
+                    if let Some(vec) = decoder.decode_counted(frame)? {
                         return Ok(Some(vec));
                     }
                 },
@@ -269,7 +324,7 @@ impl Reader {
             match frames.next_frame() {
                 Ok(None) => {
                     let frame = seed.pop().expect("first frame");
-                    return Ok(Some(decoder.decode(frame)?));
+                    return Ok(Some(decoder.decode_counted(frame)?));
                 }
                 Ok(Some(second)) => seed.push(second),
                 Err(e) => failed = Some(bsup_error(e)),
@@ -324,20 +379,55 @@ impl Decoder {
     }
 
     /// The vector of the values of `frame` the query needs, or `None` if
-    /// there are none (a control frame, or no value passes the filter).
-    fn decode(&self, frame: Frame) -> Result<Option<Any>> {
+    /// there are none (a control frame, a column frame the search filter
+    /// skips, or no value passes the data filter), counting what's read
+    /// and skipped in the scan's meter.
+    fn decode_counted(&self, frame: Frame) -> Result<Option<Any>> {
+        let progress = &self.pushdown.progress;
+        self.decode(frame, progress, progress)
+    }
+
+    /// [`Decoder::decode_counted`], counting in `progress`, except for the
+    /// bytes a column frame's loader reads of its sections, which the
+    /// frame counts in `io` (see [`ColFrame::link_progress`]).
+    fn decode(&self, frame: Frame, progress: &Arc<Meter>, io: &Arc<Meter>) -> Result<Option<Any>> {
         let sctx = &self.rctx.sctx;
-        let vec = match frame {
+        let (loaded, vec) = match frame {
             Frame::Column(f) => {
+                f.link_progress(io);
+                progress.add(&Progress {
+                    bytes_scanned: f.size() as i64,
+                    frames_scanned: 1,
+                    meta_bytes_loaded: f.meta_size() as i64,
+                    type_bytes_loaded: f.type_size() as i64,
+                    ..Progress::default()
+                });
                 let loader = FrameLoader::new(sctx, f).map_err(bsup_error)?;
-                match self.load_and_filter(&loader).map_err(bsup_error)? {
-                    Some(vec) => vec,
-                    None => return Ok(None),
+                if let Some(sf) = &self.pushdown.search_filter
+                    && !sf.eval(&loader.strings().map_err(bsup_error)?)
+                {
+                    bump(&progress.frames_skipped_search_filter, 1);
+                    return Ok(None);
                 }
+                let loaded = i64::from(loader.len());
+                let vec = if self.pushdown.unordered {
+                    self.load_unordered(&loader)
+                } else {
+                    self.load_and_filter(loader.len(), &|p| loader.load(p))
+                };
+                (loaded, vec.map_err(bsup_error)?)
             }
-            // Control messages are for readers of query results.
-            Frame::Row(f) if f.is_control() => return Ok(None),
             Frame::Row(f) => {
+                progress.add(&Progress {
+                    bytes_scanned: f.size() as i64,
+                    frames_scanned: 1,
+                    type_bytes_loaded: f.type_size() as i64,
+                    ..Progress::default()
+                });
+                if f.is_control() {
+                    // Control messages are for readers of query results.
+                    return Ok(None);
+                }
                 // Go's `RowFrame.Deserialize`: each value's body goes
                 // straight into the builder, without making a value.
                 let mut b = DynamicValueBuilder::new();
@@ -359,12 +449,20 @@ impl Decoder {
                     Ok(())
                 })
                 .map_err(bsup_error)?;
-                match self.filter(b.build(sctx)) {
-                    Some(vec) => vec,
-                    None => return Ok(None),
-                }
+                let vec = b.build(sctx);
+                (i64::from(vec.len()), self.filter(vec))
             }
         };
+        let Some(vec) = vec else {
+            bump(&progress.frames_skipped_data_filter, 1);
+            bump(&progress.values_skipped_data_filter, loaded);
+            return Ok(None);
+        };
+        let scanned = i64::from(vec.len());
+        if loaded > scanned {
+            bump(&progress.values_skipped_data_filter, loaded - scanned);
+        }
+        bump(&progress.values_scanned, scanned);
         Ok(if vec.is_empty() { None } else { Some(vec) })
     }
 
@@ -380,15 +478,43 @@ impl Decoder {
         }
     }
 
+    /// Go's handling of a column frame for a scan whose values may come in
+    /// any order (`unordered`): each vector of a dynamic root is loaded and
+    /// filtered on its own, so the root's tags, which order its values,
+    /// aren't read.  Go returns the vectors one at a time; here they're the
+    /// values of one dynamic vector, by vector.
+    fn load_unordered(&self, loader: &FrameLoader) -> superdb::Result<Option<Any>> {
+        let mut vecs = Vec::new();
+        for l in loader.unordered_loaders() {
+            if let Some(vec) = self.load_and_filter(l.len(), &|p| l.load(p))? {
+                vecs.push(vec);
+            }
+        }
+        if vecs.len() <= 1 {
+            return Ok(vecs.pop());
+        }
+        let mut tags = Vec::new();
+        for (k, vec) in vecs.iter().enumerate() {
+            tags.extend(std::iter::repeat_n(k as u32, vec.len() as usize));
+        }
+        Ok(Some(Dynamic::new(tags, vecs).into()))
+    }
+
     /// Go's `loadAndFilter`: the data the query needs of the values of a
-    /// column frame that pass the data filter, or `None` if none do.
-    fn load_and_filter(&self, loader: &FrameLoader) -> superdb::Result<Option<Any>> {
+    /// column frame that pass the data filter, or `None` if none do: of
+    /// `len` values, which `load` loads with a projection (of a frame, or
+    /// of one of the vectors of its dynamic root).
+    fn load_and_filter(
+        &self,
+        len: u32,
+        load: &dyn Fn(&Projection) -> superdb::Result<Any>,
+    ) -> superdb::Result<Option<Any>> {
         let load = |p: &Projection| -> superdb::Result<Any> {
             if p.is_empty() {
                 // No data is needed, only the number of values.
-                Ok(Null::new(loader.len()).into())
+                Ok(Null::new(len).into())
             } else {
-                loader.load(p)
+                load(p)
             }
         };
         let mut filtered = None;
@@ -416,6 +542,168 @@ impl Decoder {
             Ok(Some(pick(&vec, &index)))
         }
     }
+}
+
+/// Go's `filteredSeekable`: the frames of `seekable` that the scan's meta
+/// filter selects from the zone maps of its super frames, or all of its
+/// frames if it has no meta filter or a super frame has no zone maps.
+fn filtered_seekable(
+    sctx: &superdb::Context,
+    seekable: Seekable,
+    pushdown: &Pushdown,
+) -> Result<Box<dyn FrameIter>> {
+    let Some(mf) = &pushdown.meta_filter else {
+        return Ok(Box::new(seekable));
+    };
+    let mut skipped = 0;
+    let mut err = None;
+    let offs = seekable
+        .filter_frames(
+            |zone_maps, fused| match eval_meta_filter(sctx, mf, zone_maps, fused) {
+                Ok((keep, n)) => {
+                    skipped += n;
+                    Ok(keep)
+                }
+                Err(e) => {
+                    // An error of the runtime, kept to return as is.
+                    err = Some(e);
+                    Err(superdb::Error::Message("meta filter failed".into()))
+                }
+            },
+        )
+        .map_err(|e| err.take().unwrap_or_else(|| bsup_error(e)))?;
+    let Some(offs) = offs else {
+        return Ok(Box::new(seekable));
+    };
+    bump(&pushdown.progress.frames_skipped_meta_filter, skipped);
+    Ok(Box::new(OffsetsSeekable::new(seekable, offs)))
+}
+
+/// The part of `projection`, a projection of zone map records, that
+/// [`superdb::bsup::bounds_cover`] says may be used by the fused type
+/// `fused`: all of it if the fused type covers all of its paths, and
+/// otherwise the paths below `min` and `max` it covers (none without a
+/// fused type).  A container may match at the paths of `in_paths` (all
+/// paths if `None`).
+fn covered_projection(
+    projection: &Projection,
+    fused: Option<&superdb::Type>,
+    in_paths: Option<&[Vec<String>]>,
+) -> Projection {
+    use superdb::bsup::{bounds_cover, bounds_cover_all};
+    // The part of `p`, at `path` below min or max, that's covered, or
+    // `None` if none is.
+    fn restrict(
+        p: &Projection,
+        fused: &superdb::Type,
+        path: &mut Vec<String>,
+        in_paths: Option<&[Vec<String>]>,
+    ) -> Option<Projection> {
+        let containers = in_paths.is_none_or(|ps| ps.contains(path));
+        let bounds_cover = |path: &[String]| bounds_cover(fused, path, containers);
+        if p.is_all() {
+            return bounds_cover(path).then(Projection::all);
+        }
+        let mut nodes = Vec::new();
+        for n in p.nodes() {
+            if n.types || n.assert {
+                // A test of the bounds' types: kept only if everything
+                // here is covered.
+                return bounds_cover(path).then(|| p.clone());
+            }
+            path.push(n.name.clone());
+            if let Some(proj) = restrict(&n.proj, fused, path, in_paths) {
+                nodes.push(ProjectionNode::field(n.name.clone(), proj));
+            }
+            path.pop();
+        }
+        (!nodes.is_empty()).then(|| Projection::of(nodes))
+    }
+    let Some(fused) = fused else {
+        return Projection::none();
+    };
+    if projection.is_all() {
+        return if bounds_cover_all(fused, in_paths.is_none_or(|ps| !ps.is_empty())) {
+            Projection::all()
+        } else {
+            Projection::none()
+        };
+    }
+    let mut nodes = Vec::new();
+    for n in projection.nodes() {
+        match n.name.as_str() {
+            "min" | "max" if !n.types && !n.assert => {
+                if let Some(proj) = restrict(&n.proj, fused, &mut Vec::new(), in_paths) {
+                    nodes.push(ProjectionNode::field(n.name.clone(), proj));
+                }
+            }
+            _ => nodes.push(n.clone()),
+        }
+    }
+    Projection::of(nodes)
+}
+
+/// The name of the field of a zone map record that holds its frame's
+/// offset in its super frame (Go's `bsup.ZoneMapOffset`).
+const ZONE_MAP_OFFSET: &str = "offset";
+
+/// Go's `evalMetaFilter`: evaluates `mf` on the zone map records in
+/// `zone_maps` (see [`superdb::bsup::ZoneMaps`]) and returns the offsets
+/// of the frames that might hold values matching the filter, with the
+/// number of frames skipped.  A frame is skipped only when the filter is
+/// false of its zone map record, so frames whose zone maps are missing
+/// (or give errors) are kept.
+///
+/// The filter sees only the bounds of the paths whose bounds cover every
+/// value that might match (see [`superdb::bsup::bounds_cover`]), by the
+/// super frame's fused type `fused` (a type value), as if the others had
+/// none: e.g., a path that may hold a value of `super(all)`, whose bounds
+/// are those of the path's other values.
+fn eval_meta_filter(
+    sctx: &superdb::Context,
+    mf: &MetaFilter,
+    zone_maps: Arc<ColFrame>,
+    fused: &[u8],
+) -> Result<(Vec<u64>, i64)> {
+    let loader = FrameLoader::new(sctx, zone_maps).map_err(bsup_error)?;
+    let fused = match fused {
+        [] => None,
+        b => Some(
+            sctx.lookup_by_value(b)
+                .map_err(|e| Error::new(format!("super footer fused type: {e}")))?,
+        ),
+    };
+    let mut projection = covered_projection(&mf.projection, fused.as_ref(), mf.in_paths.as_deref());
+    if !projection.is_all() {
+        let mut nodes = projection.nodes().to_vec();
+        nodes.push(ProjectionNode::field(ZONE_MAP_OFFSET, Projection::all()));
+        projection = Projection::of(nodes);
+    }
+    let vec = loader.load(&projection).map_err(bsup_error)?;
+    // The zone map records of a super frame have a single fused type, so
+    // they load as a record vector.
+    let Any::Record(rec) = &vec else {
+        return Err(Error::new("BSUP zone maps section is not a record vector"));
+    };
+    let offs = record_fields(&rec.typ)
+        .iter()
+        .position(|f| f.name == ZONE_MAP_OFFSET && f.ty == superdb::Type::UINT64)
+        .map(|k| &rec.fields[k])
+        .ok_or_else(|| Error::new("BSUP zone map records have no uint64 offset"))?;
+    let skip = mf
+        .not_expr
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .eval(&vec);
+    let skip = bool_mask(&skip);
+    let mut keep = Vec::with_capacity(vec.len() as usize - skip.len());
+    let mut skips = skip.iter().peekable();
+    for slot in 0..vec.len() {
+        if skips.next_if_eq(&&slot).is_none() {
+            keep.push(uint_value(offs, slot));
+        }
+    }
+    Ok((keep, skip.len() as i64))
 }
 
 /// The outcome of decoding a frame: its vector, if any, an error, or the
@@ -1070,16 +1358,27 @@ impl Shared {
                 })
             };
             let frame = frame.clone();
+            // An abandoned decoding isn't counted, as it's done again,
+            // except for the frame's typedefs section, which is read once
+            // (it's kept with the frame).
+            let (counts, io) = (Arc::new(Meter::default()), Arc::new(Meter::default()));
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 superdb::with_declare_check(&self.decoder.rctx.sctx, check, || {
-                    self.decoder.decode(frame)
+                    self.decoder.decode(frame, &counts, &io)
                 })
             }));
+            let progress = &self.decoder.pushdown.progress;
             if !deferred.get() {
+                progress.add(&counts.progress());
+                progress.add(&io.progress());
                 return Some(outcome);
             }
+            bump(&progress.type_bytes_loaded, io.progress().type_bytes_loaded);
             let mut st = self.lock();
             st.deferred += 1;
+            // Tests wait for a decoding to be abandoned.
+            #[cfg(test)]
+            self.ready.notify_all();
             while !st.stopped && !st.wants(n) {
                 st = self.turn.wait(st).unwrap_or_else(|e| e.into_inner());
             }
@@ -1204,6 +1503,65 @@ type eid=error(id)
             out.push(vec);
         }
         Ok(out)
+    }
+
+    #[test]
+    fn search_filter_skips_frames() {
+        // Column frames of one value each; the search filter skips the
+        // frames none of whose strings contain its pattern, and the
+        // meter counts what's read and skipped as Go's reader does.
+        let src = superdb::Context::new();
+        let vals = parse(
+            &src,
+            "{s:\"abc\",n:1}\n{s:\"xbcx\",n:2}\n{s:\"zzz\",n:3}\n{n:4}",
+        );
+        let mut w = superdb::bsup::Writer::with_options(
+            Vec::new(),
+            WriterOptions {
+                frame_values: 1,
+                column_frames: true,
+                ..WriterOptions::default()
+            },
+        );
+        for v in &vals {
+            w.write_value(v).unwrap();
+        }
+        let bytes = w.finish().unwrap();
+        for (pattern, want) in [("bc", vec![1, 2]), ("zz", vec![3]), ("qq", vec![])] {
+            let rctx = Context::new(superdb::Context::new());
+            let pushdown = Pushdown {
+                search_filter: Some(Arc::new(
+                    SearchExpr::for_string(pattern.as_bytes()).unwrap(),
+                )),
+                ..Pushdown::default()
+            };
+            let progress = pushdown.progress.clone();
+            let frames = Box::new(Seekable::new(Arc::new(bytes.clone())));
+            let mut r = Reader::from_frames(&rctx, frames, pushdown);
+            let mut got = Vec::new();
+            while let Some(vec) = r.pull(false).unwrap() {
+                for v in to_values(&vec).unwrap() {
+                    let superdb::Value::Record(fields) = &v else {
+                        panic!("not a record")
+                    };
+                    let n = fields.iter().find(|(k, _)| k == "n").unwrap();
+                    got.push(match &n.1 {
+                        superdb::Value::Int64(n) => *n,
+                        _ => panic!("not an int64"),
+                    });
+                }
+            }
+            assert_eq!(got, want, "{pattern}");
+            let p = progress.progress();
+            assert_eq!(p.frames_scanned, 4, "{pattern}");
+            assert_eq!(
+                p.frames_skipped_search_filter,
+                4 - want.len() as i64,
+                "{pattern}"
+            );
+            assert_eq!(p.values_scanned, want.len() as i64, "{pattern}");
+            assert!(p.meta_bytes_loaded > 0 && p.bytes_scanned > p.meta_bytes_loaded);
+        }
     }
 
     /// The values of `vec` with their types (Debug shows them).
@@ -1846,6 +2204,100 @@ type eid=error(id)
             assert!(r.pull(false).unwrap().is_some());
             assert_eq!(r.threads().is_some(), threads, "frames of {frame}");
             while r.pull(false).unwrap().is_some() {}
+        }
+    }
+
+    #[test]
+    fn unordered_frames_skip_the_tags() {
+        // A frame of records of two types has a dynamic root.  A scan
+        // whose values may come in any order loads each type's vector on
+        // its own, as Go does, without the root's tags segment (the
+        // difference in bytes loaded, whatever the projection), and gets
+        // the same values.
+        let sctx = superdb::Context::new();
+        let mut text = String::new();
+        for i in 0..50 {
+            text += &format!("{{x:{i},s:\"a{i}\"}} {{x:\"b{i}\",s:\"c{i}\"}} ");
+        }
+        let vals = parse(&sctx, &text);
+        let bytes = cols(&sctx, &vals, 1000, 1000);
+        let read = |unordered: bool, projection: Projection| {
+            let rctx = Context::new(superdb::Context::new());
+            let pushdown = Pushdown {
+                unordered,
+                projection,
+                ..Pushdown::default()
+            };
+            let progress = pushdown.progress.clone();
+            let frames = Box::new(Seekable::new(Arc::new(bytes.clone())));
+            let mut r = Reader::from_frames(&rctx, frames, pushdown);
+            let mut out = Vec::new();
+            while let Some(vec) = r.pull(false).unwrap() {
+                out.extend(show(&vec));
+            }
+            out.sort();
+            (out, progress.progress())
+        };
+        let mut tags = Vec::new();
+        let only_s = Projection::new(&[superdb_vector::projection::dotted("s")]);
+        for projection in [Projection::all(), only_s] {
+            let (ordered, op) = read(false, projection.clone());
+            let (unordered, up) = read(true, projection.clone());
+            assert_eq!(ordered, unordered, "{projection:?}");
+            assert_eq!(ordered.len(), 100);
+            assert_eq!(op.values_scanned, up.values_scanned);
+            tags.push(op.data_bytes_loaded - up.data_bytes_loaded);
+        }
+        assert!(tags[0] > 0 && tags[0] == tags[1], "{tags:?}");
+    }
+
+    #[test]
+    fn redecoded_frames_count_once() {
+        // Frames after the first each bind a new name, so threads that
+        // decode them ahead of the puller abandon them and decode them
+        // again in turn; the meter counts each frame once, as a serial
+        // read does.
+        let sctx = superdb::Context::new();
+        let mut text = String::new();
+        for i in 0..8 {
+            text += &format!("type n{i}=int64 {{x:{i}::n{i},s:\"v{i}\"}} ");
+        }
+        let vals = parse(&sctx, &text);
+        let files = [
+            ("rows", rows(&vals, 1, usize::MAX)),
+            ("cols", cols(&sctx, &vals, 1, 1)),
+        ];
+        for (kind, bytes) in &files {
+            let read = |readers: usize| {
+                let rctx = Context::new(superdb::Context::new());
+                let pushdown = Pushdown {
+                    concurrent_readers: readers,
+                    ..Pushdown::default()
+                };
+                let progress = pushdown.progress.clone();
+                let frames = Box::new(Seekable::new(Arc::new(bytes.clone())));
+                let mut r = Reader::from_frames(&rctx, frames, pushdown);
+                let mut n = r.pull(false).unwrap().map_or(0, |v| v.len());
+                // The threads decode ahead, and a decoding binding a name
+                // is abandoned (the second frame binds n1) before the
+                // puller pulls again.
+                if let Some(shared) = r.shared() {
+                    let mut st = shared.lock();
+                    while st.deferred == 0 {
+                        st = shared.ready.wait(st).unwrap_or_else(|e| e.into_inner());
+                    }
+                }
+                while let Some(vec) = r.pull(false).unwrap() {
+                    n += vec.len();
+                }
+                assert_eq!(n, 8, "{kind}");
+                progress.progress()
+            };
+            let want = read(1);
+            assert_eq!((want.frames_scanned, want.values_scanned), (8, 8), "{kind}");
+            for _ in 0..10 {
+                assert_eq!(read(4).fields(), want.fields(), "{kind}");
+            }
         }
     }
 

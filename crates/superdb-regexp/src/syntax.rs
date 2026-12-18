@@ -120,6 +120,33 @@ pub fn parse(pattern: &str) -> Option<Node> {
     Some(p.node(re, 0))
 }
 
+/// Go's `expr.ParseLiteral` (in `runtime/sam/expr/filter.go`): if
+/// `pattern`, as Go's `syntax.Parse(pattern, syntax.Perl)` gives it
+/// (not simplified), matches just a literal string, such as `foo`, or a
+/// literal ignoring case, such as `(?i)foo`, returns the literal and
+/// whether case is ignored.  A literal holding U+FFFD isn't one.
+pub fn parse_literal(pattern: &str) -> Option<(String, bool)> {
+    let mut p = Parser::new(PERL);
+    let id = p.parse_whole(pattern).ok()?;
+    let re = &p.res[id];
+    if re.op != Op::Literal || re.rune.contains(&0xfffd) {
+        return None;
+    }
+    // Go's string([]rune) makes U+FFFD of a rune that isn't a character
+    // (e.g., a surrogate).
+    let lit = re
+        .rune
+        .iter()
+        .map(|&r| {
+            u32::try_from(r)
+                .ok()
+                .and_then(char::from_u32)
+                .unwrap_or('\u{fffd}')
+        })
+        .collect();
+    Some((lit, re.flags & FOLD_CASE != 0))
+}
+
 /// A Go pattern translated for the `regex-automata` crate.
 pub struct Translated {
     /// The expression.
@@ -2374,6 +2401,31 @@ mod tests {
         Node::Literal {
             runes: s.chars().map(|c| c as i32).collect(),
             fold: false,
+        }
+    }
+
+    /// Go's ParseLiteral, as Go 1.27 gives it for these patterns.
+    #[test]
+    fn literals() {
+        let some = |l: &str, fold| Some((l.to_string(), fold));
+        for (pattern, want) in [
+            ("foo", some("foo", false)),
+            ("(?i)foo", some("FOO", true)),
+            ("a{1}", None),
+            ("foo.*", None),
+            ("^foo", None),
+            ("f[o]o", some("foo", false)),
+            ("(?i)K", some("K", true)),
+            ("", None),
+            ("\\x{fffd}x", None),
+            ("(foo)", None),
+            ("a|a", some("a", false)),
+            ("\\.", some(".", false)),
+            ("(?i)é", some("É", true)),
+            ("[aA]", some("A", true)),
+            ("(", None),
+        ] {
+            assert_eq!(parse_literal(pattern), want, "{pattern}");
         }
     }
 

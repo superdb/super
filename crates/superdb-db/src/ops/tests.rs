@@ -239,3 +239,50 @@ fn merge_cost_is_not_per_value() {
         "with objects to open: {spread:?}; with none: {before:?}"
     );
 }
+
+#[test]
+fn lookup_finds_keys_the_zone_maps_dont_bound() {
+    // A key of super(all) ("zzz"::any) has no bounds in a frame's zone
+    // map, which then bounds only the frame's other keys, all less than
+    // "zzz".  The frames of its super frame are read anyway, as the
+    // super frame's fused type says the bounds don't cover every key.
+    let dir = tempfile::tempdir().unwrap();
+    let engine: Arc<dyn Engine> = Arc::new(FileSystem::new());
+    let root = Root::create(engine, Uri::parse(dir.path().to_str().unwrap()).unwrap()).unwrap();
+    let keys = vec![SortKey::new(Which::Asc, vec!["k".to_string()])];
+    let table = root
+        .create_table("msgs", keys, 0, 100, None, false)
+        .unwrap();
+    let rctx = Context::new(superdb::Context::new());
+    let mut text: String = (0..1000)
+        .map(|n| format!("{{k:{:?},content:\"message {n}\"}}\n", key(n)))
+        .collect();
+    text += "{k:\"zzz\"::any,content:\"any\"}\n";
+    let vals: Vec<Value> = text
+        .lines()
+        .map(|l| superdb::sup::parse_value(&rctx.sctx, l).unwrap())
+        .collect();
+    let mut p = VecPuller::new(from_values(&rctx.sctx, &vals).into_iter().collect());
+    table
+        .open_branch_by_name("main")
+        .unwrap()
+        .load(&rctx, &mut p, "", "", "")
+        .unwrap();
+    let commit = table.lookup_branch_by_name("main").unwrap().commit;
+    let lookup = Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()]);
+    let get = |k: &str| {
+        let key = superdb::sup::parse_value(&rctx.sctx, k).unwrap();
+        lookup.get(&[key]).unwrap()[0]
+            .as_ref()
+            .map(superdb::sup::format_value)
+    };
+    assert_eq!(
+        get("\"zzz\"").as_deref(),
+        Some(r#"{k:"zzz",content:"any"}"#)
+    );
+    assert_eq!(
+        get("\"k00500\"").as_deref(),
+        Some(r#"{k:"k00500",content:"message 500"}"#)
+    );
+    assert_eq!(get("\"zzzz\""), None);
+}

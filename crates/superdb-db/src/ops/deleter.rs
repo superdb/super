@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use superdb::Value;
+use superdb::progress::Meter;
 use superdb_dag::Uuid;
 use superdb_runtime::bsupio::Pushdown;
 use superdb_runtime::context::Context;
@@ -31,6 +32,8 @@ pub(crate) struct Deleter {
     table: Table,
     keep: Option<Filter>,
     deletes: Arc<Deletes>,
+    /// The query's meter, which the scans of the values kept count in.
+    progress: Arc<Meter>,
     scanner: Option<BoxPuller>,
     done: bool,
     err: Option<superdb_runtime::Error>,
@@ -43,6 +46,7 @@ impl Deleter {
         parent: Option<BoxPuller>,
         table: Table,
         keep: Option<Filter>,
+        progress: Arc<Meter>,
         deletes: Arc<Deletes>,
     ) -> Deleter {
         Deleter {
@@ -51,6 +55,7 @@ impl Deleter {
             table,
             keep,
             deletes,
+            progress,
             scanner: None,
             done: false,
             err: None,
@@ -71,17 +76,25 @@ impl Deleter {
             if !self.has_deletes(&val)? {
                 continue;
             }
-            let (scanner, object) = self.scanner(&val)?;
+            let (scanner, object) = self.scanner(&val, &self.progress)?;
             self.deletes.add(object.id);
             return Ok(Some(scanner));
         }
     }
 
-    fn scanner(&self, val: &Value) -> RtResult<(BoxPuller, crate::data::Object)> {
+    /// Go's `newScanner` of `val` that counts in `progress`.
+    fn scanner(
+        &self,
+        val: &Value,
+        progress: &Arc<Meter>,
+    ) -> RtResult<(BoxPuller, crate::data::Object)> {
         new_scanner(
             &self.rctx,
             &self.table,
-            &Pushdown::default(),
+            &Pushdown {
+                progress: progress.clone(),
+                ..Pushdown::default()
+            },
             self.keep.as_ref(),
             val,
         )
@@ -90,7 +103,8 @@ impl Deleter {
     /// Go's `hasDeletes`: whether the filter matches any value of the
     /// object `val`, i.e., fewer values are kept than it has.
     fn has_deletes(&self, val: &Value) -> RtResult<bool> {
-        let (mut scanner, object) = self.scanner(val)?;
+        // A meter of its own, so the query's stats aren't inflated.
+        let (mut scanner, object) = self.scanner(val, &Arc::default())?;
         let mut count = 0u64;
         while let Some(vec) = scanner.pull(false)? {
             count += u64::from(vec.len());

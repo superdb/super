@@ -331,10 +331,9 @@ impl Puller for RunningQuery {
 }
 
 impl Query for RunningQuery {
-    /// The runtime doesn't meter its scans yet (Go's `vio.Meter`), so a
-    /// query reports no progress.
+    /// Go's `Meter.Progress`.
     fn progress(&self) -> Progress {
-        Progress::default()
+        self.query.progress()
     }
 }
 

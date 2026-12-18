@@ -73,6 +73,7 @@ pub fn run(
     inputs: &Inputs,
     sources: &Sources,
     out: &mut dyn Output,
+    stats: bool,
 ) -> Result<(), String> {
     let rctx = superdb_runtime::Context::new(superdb::Context::new());
     crate::signals::watch(&rctx);
@@ -84,10 +85,12 @@ pub fn run(
     env.reader_opts = inputs.reader_opts.clone();
     env.ignore_open_errors = inputs.ignore_open_errors;
     env.stream_stdin = true;
+    let mut progress = None;
     let mut err = match Query::new(&rctx, Arc::new(env), main) {
         Err(e) => Some(e.to_string()),
         Ok(mut q) => {
             let res = copy_mux(&mut q, out);
+            progress = Some(q.progress());
             if crate::signals::signaled() {
                 // A signal canceled the query.  Stopping it would wait for
                 // its threads, one of which may be blocked reading an
@@ -106,6 +109,11 @@ pub fn run(
         && err.is_none()
     {
         err = Some(e);
+    }
+    // Go prints the stats after closing the output, whether or not the
+    // query failed.
+    if let (true, Some(p)) = (stats, progress) {
+        crate::cli::queryflags::print_stats(&p);
     }
     match err {
         Some(e) => Err(e),

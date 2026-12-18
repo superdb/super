@@ -1208,54 +1208,108 @@ fn replace_sort_and_head_or_tail_with_top(mut seq: Seq) -> Seq {
     seq
 }
 
-/// Walks `seq`, setting `Pushdown.unordered` to reflect whether the
-/// containing scan can be unordered (i.e., need not preserve the order of
-/// values in the underlying data source).  Returns whether `seq`'s input
-/// can be unordered.
+/// Walks `seq` backward, setting each file scan's `Pushdown.unordered` to
+/// whether the scan's values may come in any order without changing the
+/// query's results.  `unordered` is whether the order of `seq`'s output
+/// doesn't matter.  Returns whether the order of `seq`'s input doesn't.
+///
+/// Each operator decides from whether its own output's order matters
+/// (`out`) whether its input's order does (`in`):
+///
+/// | operator                                   | `in` unordered          |
+/// |--------------------------------------------|-------------------------|
+/// | filter, values, put, rename, drop, unnest, | `out`: each value maps  |
+/// | pass, output                               | to its own outputs      |
+/// | sort                                       | `out`: it's stable, so  |
+/// |                                            | ties keep input order   |
+/// | combine, join, hash join                   | `out`                   |
+/// | fork, switch, scatter                      | `out` for each path;    |
+/// |                                            | `in` if every path's is |
+/// | aggregate of only count, sum, avg, min,    | yes                     |
+/// | max, dcount, and, or, union, quantile,     |                         |
+/// | median                                     |                         |
+/// | aggregate of any other function (collect,  | no                      |
+/// | array_agg, collect_map, any, fuse, ...)    |                         |
+/// | head, tail, skip, uniq, distinct (first    | no: which values come   |
+/// | of each key), top (ties), count (numbers   | out depends on order    |
+/// | values), infer (first values), fuse,       |                         |
+/// | debug, merge                               |                         |
+/// | file, table, HTTP, null and meta scans     | yes: they've no input   |
+/// | any other operator                         | no                      |
+///
+/// Go marks every scan upstream of a sort, top, distinct or aggregate
+/// unordered, through head, tail and uniq (see port/DIVERGENCES.md,
+/// "optimizer: an unordered scan changes the results of head, tail, uniq,
+/// distinct and sort").
 fn set_pushdown_unordered(seq: &mut Seq, unordered: bool) -> bool {
     grow(|| {
         let mut unordered = unordered;
         for op in seq.iter_mut().rev() {
-            match op {
-                Op::AggregateOp(op) => unordered = !is_ordered_aggregate(op),
-                Op::CombineOp(_)
-                | Op::DistinctOp(_)
-                | Op::HashJoinOp(_)
-                | Op::JoinOp(_)
+            unordered = match op {
+                Op::FilterOp(_)
+                | Op::ValuesOp(_)
+                | Op::PutOp(_)
+                | Op::RenameOp(_)
+                | Op::DropOp(_)
+                | Op::UnnestOp(_)
+                | Op::PassOp(_)
+                | Op::OutputOp(_)
                 | Op::SortOp(_)
-                | Op::TopOp(_)
-                | Op::HTTPScan(_)
-                | Op::TableScan(_)
-                | Op::CommitMetaScan(_)
-                | Op::DBMetaScan(_)
-                | Op::TableMetaScan(_) => unordered = true,
+                | Op::CombineOp(_)
+                | Op::JoinOp(_)
+                | Op::HashJoinOp(_) => unordered,
+                Op::ForkOp(op) => set_paths_unordered(op.paths.iter_mut(), unordered),
+                Op::ScatterOp(op) => set_paths_unordered(op.paths.iter_mut(), unordered),
+                Op::SwitchOp(op) => {
+                    set_paths_unordered(op.cases.iter_mut().map(|c| &mut c.path), unordered)
+                }
+                Op::AggregateOp(op) => !is_order_sensitive_aggregate(op),
                 Op::FileScan(op) => {
                     op.pushdown.unordered = unordered;
-                    unordered = true;
+                    true
                 }
-                Op::ForkOp(op) => {
-                    for p in op.paths.iter_mut() {
-                        set_pushdown_unordered(p, true);
-                    }
-                    unordered = true;
-                }
-                Op::MergeOp(_) => unordered = false,
-                Op::ScatterOp(op) => {
-                    for p in op.paths.iter_mut() {
-                        set_pushdown_unordered(p, true);
-                    }
-                    unordered = true;
-                }
-                Op::SwitchOp(op) => {
-                    for c in op.cases.iter_mut() {
-                        set_pushdown_unordered(&mut c.path, true);
-                    }
-                    unordered = true;
-                }
-                _ => {}
-            }
+                Op::HTTPScan(_)
+                | Op::TableScan(_)
+                | Op::NullScan(_)
+                | Op::CommitMetaScan(_)
+                | Op::DBMetaScan(_)
+                | Op::TableMetaScan(_) => true,
+                _ => false,
+            };
         }
         unordered
+    })
+}
+
+/// [`set_pushdown_unordered`] for each of `paths`, whose outputs' order
+/// doesn't matter if `unordered`: whether every path's input's doesn't.
+fn set_paths_unordered<'a>(paths: impl Iterator<Item = &'a mut Seq>, unordered: bool) -> bool {
+    let mut all = true;
+    for p in paths {
+        all &= set_pushdown_unordered(p, unordered);
+    }
+    all
+}
+
+/// Whether an aggregation's results may depend on the order of its input:
+/// whether it has a function not known not to.
+fn is_order_sensitive_aggregate(agg: &dag::AggregateOp) -> bool {
+    agg.aggs.iter().any(|a| match &a.rhs {
+        Some(Expr::AggExpr(e)) => !matches!(
+            e.name.as_str(),
+            "count"
+                | "sum"
+                | "avg"
+                | "min"
+                | "max"
+                | "dcount"
+                | "and"
+                | "or"
+                | "union"
+                | "quantile"
+                | "median"
+        ),
+        _ => true,
     })
 }
 

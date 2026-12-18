@@ -48,19 +48,7 @@ pub struct CommitMessage {
 }
 
 /// How much a query has scanned (Go's `vio.Progress`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Progress {
-    pub bytes_scanned: i64,
-    pub values_scanned: i64,
-    pub frames_scanned: i64,
-    pub frames_skipped_search_filter: i64,
-    pub frames_skipped_meta_filter: i64,
-    pub frames_skipped_data_filter: i64,
-    pub values_skipped_data_filter: i64,
-    pub meta_bytes_loaded: i64,
-    pub data_bytes_loaded: i64,
-    pub type_bytes_loaded: i64,
-}
+pub use superdb::progress::Progress;
 
 /// A running query's results (Go's `vio.ScanCloser`): pull vectors until
 /// the end of the stream, then close it.

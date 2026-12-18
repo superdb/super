@@ -141,6 +141,7 @@ impl Builder {
             state: None,
             deletes: self.deletes.clone(),
             db: self.db.clone(),
+            progress: self.progress.clone(),
         }
     }
 

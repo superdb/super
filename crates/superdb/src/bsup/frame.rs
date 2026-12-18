@@ -28,6 +28,7 @@ use super::{
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::fuser::Fuser;
+use crate::progress::{bump, Meter};
 use crate::typedefs::{
     decode_fixed_id, TypeDefs, TypeDefsMapper, MAX_ENUM_SYMBOLS, MAX_RECORD_FIELDS, MAX_UNION_TYPES,
 };
@@ -510,15 +511,15 @@ impl ColumnHeader {
         Ok(c)
     }
 
-    fn locators_offset(&self) -> u64 {
+    pub(crate) fn locators_offset(&self) -> u64 {
         COLUMN_HEADER_SIZE as u64 + self.vector_typedefs_size
     }
 
-    fn typedefs_offset(&self) -> u64 {
+    pub(crate) fn typedefs_offset(&self) -> u64 {
         self.locators_offset() + self.locators_size
     }
 
-    fn data_offset(&self) -> u64 {
+    pub(crate) fn data_offset(&self) -> u64 {
         self.typedefs_offset() + self.typedefs_size
     }
 
@@ -650,7 +651,7 @@ impl Header {
 
 /// Go's `readNextHeader`: the header at `off` in `r`, or `None` at the end
 /// of `r`.
-fn read_next_header(r: &dyn ReadAt, off: u64, size: u64) -> Result<Option<Header>> {
+pub(crate) fn read_next_header(r: &dyn ReadAt, off: u64, size: u64) -> Result<Option<Header>> {
     if off >= size {
         return Ok(None);
     }
@@ -728,6 +729,9 @@ pub struct ColFrame {
     typedefs: Section,
     loaded_typedefs: OnceLock<std::result::Result<Arc<TypeDefs>, String>>,
     data: Section,
+    /// The meter that counts the bytes read of the data and typedefs
+    /// sections, once linked (Go's `progress`).
+    progress: Mutex<Option<Arc<Meter>>>,
 }
 
 impl ColFrame {
@@ -755,6 +759,7 @@ impl ColFrame {
             typedefs,
             loaded_typedefs: OnceLock::new(),
             data,
+            progress: Mutex::new(None),
         })
     }
 
@@ -778,6 +783,9 @@ impl ColFrame {
                     .typedefs
                     .read(0, self.typedefs.len())
                     .map_err(|e| format!("load subtypes failed: {e}"))?;
+                if let Some(p) = self.meter() {
+                    bump(&p.type_bytes_loaded, b.len() as i64);
+                }
                 TypeDefs::from_bytes(&b)
                     .map(Arc::new)
                     .ok_or_else(|| "malformed BSUP typedefs section".to_string())
@@ -794,6 +802,23 @@ impl ColFrame {
     /// Returns the size of the frame.
     pub fn size(&self) -> u64 {
         self.header.frame_size
+    }
+
+    /// Go's `LinkProgress`: from now on, the bytes a loader reads of the
+    /// frame's data and typedefs sections are added to `p`, in place of
+    /// the meter it was linked to before, if any.  (The typedefs section
+    /// is read once, by the first load that needs it, and counted in the
+    /// meter linked then.)
+    pub fn link_progress(&self, p: &Arc<Meter>) {
+        *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+    }
+
+    /// The meter the frame is linked to, if any.
+    fn meter(&self) -> Option<Arc<Meter>> {
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Returns the size of the frame's vector typedefs and locators.
@@ -813,6 +838,9 @@ impl ColFrame {
             return Ok(vec![0; s.mem_length as usize]);
         }
         let b = self.data.read(s.offset, s.length).map_err(truncated)?;
+        if let Some(p) = self.meter() {
+            bump(&p.data_bytes_loaded, b.len() as i64);
+        }
         match s.format {
             COMPRESSION_NONE => Ok(b),
             COMPRESSION_LZ4 => lz4::decompress(&b, s.mem_length as usize).and_then(|out| {
@@ -1025,35 +1053,51 @@ impl Seekable {
     }
 
     /// Go's `FilterFrames`: the offsets of the column frames that `filter`
-    /// selects from the zone maps of each super frame.  `filter` is called
-    /// with the zone maps frame of each super frame, from the last super
-    /// frame to the first, and returns the offsets, relative to the start
-    /// of the super frame, of the frames to read.  If a super frame has no
-    /// zone maps (e.g., it's of row frames), it returns `None` and every
-    /// frame must be read.
+    /// selects from the zone maps of each super frame, in the order of the
+    /// file.  `filter` is called with the zone maps frame of each super
+    /// frame and the super frame's fused type (as a type value's bytes,
+    /// empty if it has none: see [`super::bounds_cover`] for its use), from
+    /// the first super frame to the last, and returns the
+    /// offsets, relative to the start of the super frame, of the frames to
+    /// read.  If a super frame has no zone maps (e.g., it's of row frames),
+    /// it returns `None` and every frame must be read.
+    ///
+    /// Go calls `filter` from the last super frame to the first, as it
+    /// finds them by their footers, and returns their frames in that order,
+    /// so a file of several super frames (e.g., files concatenated) is read
+    /// backward a super frame at a time (a Go bug; see DIVERGENCES.md).
     pub fn filter_frames(
         &self,
-        mut filter: impl FnMut(Arc<ColFrame>) -> Result<Vec<u64>>,
+        mut filter: impl FnMut(Arc<ColFrame>, &[u8]) -> Result<Vec<u64>>,
     ) -> Result<Option<Vec<u64>>> {
+        // The super frames, last first: their offsets, footers, and the
+        // offsets of their zone maps.
+        let mut supers = Vec::new();
         let mut off = self.r.size()?;
-        let mut offs = Vec::new();
         while off > 0 {
             let footer = self.read_footer_backward(off)?;
             off -= footer.footer_size;
-            let zone_map_off = off + SUPER_FOOTER_SIZE as u64 + footer.fused_type_size;
+            let fused_off = off + SUPER_FOOTER_SIZE as u64;
+            let zone_map_off = fused_off + footer.fused_type_size;
             off = off
                 .checked_sub(footer.super_frame_size)
                 .ok_or_else(|| Error::msg("super footer back pointer overflow"))?;
             if footer.zone_map_size == 0 {
                 return Ok(None);
             }
+            let mut fused = vec![0; footer.fused_type_size as usize];
+            read_header_bytes(&*self.r, fused_off, &mut fused)?;
+            supers.push((off, footer, fused, zone_map_off));
+        }
+        let mut offs = Vec::new();
+        for (off, footer, fused, zone_map_off) in supers.into_iter().rev() {
             let section = Arc::new(Section::new(
                 self.r.clone(),
                 zone_map_off,
                 footer.zone_map_size,
             ));
             let zone_maps = new_zone_map_frame(section)?;
-            for o in filter(Arc::new(zone_maps))? {
+            for o in filter(Arc::new(zone_maps), &fused)? {
                 if o >= footer.super_frame_size {
                     return Err(bad_zone_map_section());
                 }
@@ -1190,30 +1234,9 @@ impl<R: Read + Send> Stream<R> {
 impl<R: Read + Send> FrameIter for Stream<R> {
     fn next_frame(&mut self) -> Result<Option<Frame>> {
         loop {
-            // Every frame begins with its magic (4), version (2) and size
-            // (8).
-            let mut peek = [0u8; 14];
-            let n = read_full(&mut self.r, &mut peek)?;
-            if n == 0 {
+            let Some(buf) = next_frame_buffer(&mut self.r)? else {
                 return Ok(None);
-            }
-            if n < peek.len() {
-                return Err(Error::malformed("truncated frame header"));
-            }
-            let size = le64(&peek[6..]);
-            if size > MAX_FRAME_SIZE {
-                return Err(Error::msg(format!(
-                    "streaming read of BSUP encountered implausible header size ({size} bytes)"
-                )));
-            }
-            if size < peek.len() as u64 {
-                return Err(Error::malformed("bad frame size"));
-            }
-            let mut buf = vec![0u8; size as usize];
-            buf[..14].copy_from_slice(&peek);
-            if read_full(&mut self.r, &mut buf[14..])? < buf.len() - 14 {
-                return Err(Error::malformed("truncated frame"));
-            }
+            };
             let buf: Arc<dyn ReadAt> = Arc::new(buf);
             let mut s = Seekable::new(buf);
             match s.next_frame()? {
@@ -1227,6 +1250,36 @@ impl<R: Read + Send> FrameIter for Stream<R> {
     fn fused_type(&mut self, _: &Context) -> Result<Option<Type>> {
         Ok(None)
     }
+}
+
+/// Go's `scanNextFrameBuffer`: the bytes of the next frame or super footer
+/// of `r`, or `None` at its end.
+pub(crate) fn next_frame_buffer(r: &mut impl Read) -> Result<Option<Vec<u8>>> {
+    // Every frame begins with its magic (4), version (2) and size (8).
+    let mut peek = [0u8; 14];
+    let n = read_full(r, &mut peek)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    // A stream that ends inside a frame is Go's io.ReadFull error.
+    if n < peek.len() {
+        return Err(Error::msg("unexpected EOF"));
+    }
+    let size = le64(&peek[6..]);
+    if size > MAX_FRAME_SIZE {
+        return Err(Error::msg(format!(
+            "streaming read of BSUP encountered implausible header size ({size} bytes)"
+        )));
+    }
+    if size < peek.len() as u64 {
+        return Err(Error::malformed("bad frame size"));
+    }
+    let mut buf = vec![0u8; size as usize];
+    buf[..14].copy_from_slice(&peek);
+    if read_full(r, &mut buf[14..])? < buf.len() - 14 {
+        return Err(Error::msg("unexpected EOF"));
+    }
+    Ok(Some(buf))
 }
 
 /// Reads until `buf` is full or the end of `r`, returning the number of

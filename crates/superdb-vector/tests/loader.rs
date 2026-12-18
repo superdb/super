@@ -793,7 +793,7 @@ fn column_writer_control_frames() {
     assert_eq!(format_type(&typ), "{a:int64}");
     // The zone maps' frame offsets must locate the column frames.
     let offs = seekable
-        .filter_frames(|zone_maps| {
+        .filter_frames(|zone_maps, _| {
             let fl = FrameLoader::new(&sctx, zone_maps)?;
             let vec = fl.load(&Projection::all())?;
             Ok((0..vec.len())
@@ -837,7 +837,7 @@ fn zone_maps_single_record_vector() {
     let seekable = Seekable::new(r);
     let mut calls = 0;
     let offs = seekable
-        .filter_frames(|zone_maps| {
+        .filter_frames(|zone_maps, _| {
             calls += 1;
             let fl = FrameLoader::new(&sctx, zone_maps)?;
             assert!(
@@ -873,4 +873,56 @@ fn bsup_batch_bug() {
         out += &load(&FrameLoader::new(&sctx, f).unwrap(), &Projection::all());
     }
     assert_eq!(out, "{a:[1,2,3]}\n{a:[4,5]}\n");
+}
+
+/// The zone maps of a file of several super frames (here, BSUP files
+/// concatenated) are filtered from the first super frame to the last, and
+/// the frames they select are read in the order of the file (Go reads the
+/// super frames backward).
+#[test]
+fn filtered_super_frames_in_file_order() {
+    let sctx = Context::new();
+    let mut b = Vec::new();
+    for x in 1..=3 {
+        b.extend(bsup(&parse(&sctx, &format!("{{x:{x}}}")), 1));
+    }
+    let r: Arc<dyn ReadAt> = Arc::new(b);
+    let mut mins = Vec::new();
+    let offs = Seekable::new(r.clone())
+        .filter_frames(|zone_maps, _| {
+            let vec = FrameLoader::new(&sctx, zone_maps)?.load(&Projection::all())?;
+            let mut offs = Vec::new();
+            for slot in 0..vec.len() {
+                let rec = to_value(&vec, slot)?;
+                let Value::Record(fields) = &rec else {
+                    panic!("{rec:?}")
+                };
+                for (name, v) in fields {
+                    match (name.as_str(), v) {
+                        ("offset", Value::Uint64(off)) => offs.push(*off),
+                        ("min", min) => mins.push(superdb::sup::format_value(min)),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(offs)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(mins, ["{x:1}", "{x:2}", "{x:3}"]);
+    let mut frames = superdb::bsup::OffsetsSeekable::new(Seekable::new(r), offs);
+    let mut vals = Vec::new();
+    while let Some(f) = frames.next_frame().unwrap() {
+        let Frame::Column(f) = f else {
+            panic!("not a column frame")
+        };
+        let vec = FrameLoader::new(&sctx, f)
+            .unwrap()
+            .load(&Projection::all())
+            .unwrap();
+        for slot in 0..vec.len() {
+            vals.push(superdb::sup::format_value(&to_value(&vec, slot).unwrap()));
+        }
+    }
+    assert_eq!(vals, ["{x:1}", "{x:2}", "{x:3}"]);
 }

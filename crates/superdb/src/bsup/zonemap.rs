@@ -23,17 +23,28 @@
 //! bounds (e.g., some are numbers), `min` and `max` are those bounds
 //! instead of records, and if nothing has bounds, they're `missing`.
 //!
-//! A reader may only skip a frame when its bounds rule out a match, so
-//! leaving out bounds is always safe.  This writer leaves out two that
-//! SuperDB writes, where their order isn't certain: those of networks and
-//! those of floats when any is NaN.
+//! A reader may only skip a frame when its bounds rule out a match.
+//! Leaving out a path's bounds altogether is safe (a missing bound never
+//! rules a frame out), but leaving out the bounds of only some of the
+//! values at a path isn't: a frame whose bounded values all miss a literal
+//! may still hold an unbounded value that matches it.  Bools, nulls and
+//! type values have no bounds (except type values as above), but they
+//! never compare true with the literals a pruner prunes on (numbers,
+//! strings, bytes, UUIDs, addresses), and neither do enums, errors,
+//! records, arrays, sets or maps.  A value of `super(all)` (e.g., `7::any`)
+//! has no bounds but may hold any value, so a frame with one at a path
+//! can't be pruned on the path, whatever the other values' bounds: see
+//! [`bounds_cover`], which a reader checks against the super frame's fused
+//! type.  (SuperDB's writers, Go's and this one, write those bounds the
+//! same way.)  Floats are bounded with NaN greater than every number, and
+//! networks as [`compare_nets`] orders them.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::net::IpAddr;
 
 use crate::context::Context;
-use crate::types::{compare_types, Type};
+use crate::types::{compare_types, Primitive, Type};
 use crate::value::Value;
 
 /// Strings and bytes longer than this are cut to it in a zone map.
@@ -323,7 +334,7 @@ pub(crate) fn compare_floats(a: f64, b: f64) -> Ordering {
 /// SuperDB does (Go 1.27's `netip.Prefix.Compare`): by the address masked
 /// by the prefix (so by address family first, IPv4 before IPv6), then by
 /// the length of the prefix, then by the address itself.
-pub(crate) fn compare_nets(a: (&IpAddr, u8), b: (&IpAddr, u8)) -> Ordering {
+pub fn compare_nets(a: (&IpAddr, u8), b: (&IpAddr, u8)) -> Ordering {
     masked(a.0, a.1)
         .cmp(&masked(b.0, b.1))
         .then(a.1.cmp(&b.1))
@@ -404,9 +415,153 @@ fn truncate_max(v: Value) -> Value {
     }
 }
 
+/// Whether the zone maps of a super frame whose fused type is `typ` bound
+/// every value at `path` (a path from the root of each value) that a
+/// pruned-on comparison with a literal might be true of, so a pruner may
+/// rule frames out by the bounds there.  The values of `super(all)` aren't
+/// bounded, nor are those of the primitive types this doesn't know to be
+/// (e.g., dates), so a path that may hold them isn't covered.  If
+/// `containers`, a container (record, array, set or map) at the path may
+/// match too, e.g., `[1,2]` in `x in [1,2]`, and it has no bounds of its
+/// own, so a path that may hold one isn't covered either.  Values below the
+/// path don't matter then.
+pub fn bounds_cover(typ: &Type, path: &[String], containers: bool) -> bool {
+    crate::stack::grow(|| match typ.under() {
+        Type::Primitive(p) => !path.is_empty() || covered_primitive(*p),
+        Type::Record(fields) => match path.split_first() {
+            None => !containers && fields.iter().all(|f| bounds_cover(&f.ty, &[], false)),
+            Some((name, rest)) => fields
+                .iter()
+                .find(|f| f.name == *name)
+                .map_or(true, |f| bounds_cover(&f.ty, rest, containers)),
+        },
+        Type::Union(members) => members.iter().all(|m| bounds_cover(m, path, containers)),
+        Type::Super(t) => **t != Type::ALL && bounds_cover(t, path, containers),
+        // The bounds of the values of options and errors are kept.
+        Type::Option(t) | Type::Error(t) => bounds_cover(t, path, containers),
+        // A path into one of these finds no value, and neither the values
+        // of an enum nor those inside these compare true with a literal.
+        Type::Array(_) | Type::Set(_) | Type::Map(_) => !path.is_empty() || !containers,
+        Type::Enum(_) => true,
+        Type::Named(_) | Type::Ref(_) | Type::Decimal(_) => false,
+    })
+}
+
+/// [`bounds_cover`] for every field of the values of type `typ`, which
+/// are records (or of `typ` itself if they aren't).
+pub fn bounds_cover_all(typ: &Type, containers: bool) -> bool {
+    match typ.under() {
+        Type::Record(fields) => fields.iter().all(|f| bounds_cover(&f.ty, &[], containers)),
+        _ => bounds_cover(typ, &[], containers),
+    }
+}
+
+/// Whether the values of `p` are all bounded in zone maps, or never
+/// compare true with the literals a pruner prunes on.
+fn covered_primitive(p: Primitive) -> bool {
+    use Primitive as P;
+    matches!(
+        p,
+        P::Uint8
+            | P::Uint16
+            | P::Uint32
+            | P::Uint64
+            | P::Int8
+            | P::Int16
+            | P::Int32
+            | P::Int64
+            | P::Duration
+            | P::Timestamp
+            | P::Timestamp0
+            | P::Timestamp3
+            | P::Timestamp6
+            | P::TimestampNtz0
+            | P::TimestampNtz3
+            | P::TimestampNtz6
+            | P::TimestampNtz
+            | P::Float16
+            | P::Float32
+            | P::Float64
+            | P::Bytes
+            | P::String
+            | P::Uuid
+            | P::Ip
+            | P::Net
+            | P::Bool
+            | P::Type
+            | P::Null
+            | P::Missing
+            | P::None
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The type `t` (a SUP type).
+    fn typ(sctx: &Context, t: &str) -> Type {
+        match &crate::sup::parse_value(sctx, &format!("<{t}>")).unwrap() {
+            Value::Type(t) => t.clone(),
+            v => panic!("{v:?}"),
+        }
+    }
+
+    #[test]
+    fn bounds_cover_paths() {
+        let sctx = Context::new();
+        let cover = |t: &str, p: &[&str]| bounds_cover(&typ(&sctx, t), &path(p), true);
+        let cmp_cover = |t: &str, p: &[&str]| bounds_cover(&typ(&sctx, t), &path(p), false);
+        // Bounded types, and types that never compare true with a literal
+        // pruned on (bools, nulls, type values, enums), or a path into a
+        // container.
+        for t in [
+            "{x:int64}",
+            "{x:super(int64|bool)}",
+            "{x:int64|string|null}",
+            "{x:super(int64|missing)}",
+            "{x:enum(a,b)}",
+            "{x:error(int64)}",
+            "{y:super(all)}",
+        ] {
+            assert!(cover(t, &["x"]), "{t}");
+        }
+        // A container at the path may equal an `in` literal, but never
+        // compares true with a primitive one.
+        for t in [
+            "{x:[int64]}",
+            "{x:set[int64]}",
+            "{x:map{int64:int64}}",
+            "{x:{a:int64}}",
+        ] {
+            assert!(!cover(t, &["x"]), "{t}");
+            assert!(cmp_cover(t, &["x"]), "{t}");
+        }
+        assert!(!cover("{x:super(int64|[int64])}", &["x"]));
+        assert!(cmp_cover("{x:super(int64|[int64])}", &["x"]));
+        assert!(!cover("{x:int64|{a:int64}}", &["x"]));
+        // Without containers, a record's fields must still be covered.
+        assert!(!cmp_cover("{x:super(int64|{y:super(all)})}", &["x"]));
+        assert!(cover("{x:{a:int64}}", &["x", "a"]));
+        assert!(cover("{x:[int64]}", &["x", "a"]));
+        // A path that may hold super(all) or an unknown primitive isn't
+        // covered, nor anything above it.
+        assert!(!cover("{x:super(all)}", &["x"]));
+        assert!(!cover("{x:super(int64|super(all))}", &["x"]));
+        assert!(!cover("{x:{y:super(all)}}", &["x"]));
+        assert!(!cover("{x:{y:super(all)}}", &["x", "y"]));
+        assert!(cover("{x:{y:super(all)},z:int64}", &["z"]));
+        assert!(!cover("{x:int64|super(all)}", &["x"]));
+        assert!(!cover("{x:date}", &["x"]));
+        assert!(!cover("super(all)", &[]));
+        assert!(!bounds_cover_all(
+            &typ(&sctx, "{x:int64,y:super(all)}"),
+            false
+        ));
+        assert!(bounds_cover_all(&typ(&sctx, "{x:int64,y:bool}"), true));
+        assert!(bounds_cover_all(&typ(&sctx, "{x:int64,y:[int64]}"), false));
+        assert!(!bounds_cover_all(&typ(&sctx, "{x:int64,y:[int64]}"), true));
+    }
 
     fn path(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()

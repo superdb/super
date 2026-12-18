@@ -33,6 +33,9 @@ struct Case {
     /// Why the outputs differ, for a difference port/DIVERGENCES.md
     /// lists.  The case passes if they differ only in standard output.
     expected_stdout_diff: Option<&'static str>,
+    /// Standard output is Go's without its " unordered"s, which it must
+    /// have: Rust keeps the scans in order (see [`UNORDERED`]).
+    rust_drops_unordered: bool,
     /// Standard output is BSUP, compared as the values it holds (decoded
     /// by Go's `super -s`) rather than byte for byte (see "BSUP of
     /// constant vectors" in port/DIVERGENCES.md).
@@ -42,6 +45,10 @@ struct Case {
     unsupported: bool,
 }
 
+/// The DIVERGENCES.md section of the scans Rust reads in order and Go
+/// doesn't.
+const UNORDERED: &str = "optimizer: an unordered scan changes the results of head, tail, uniq, distinct and sort (Go bug, fixed in Rust)";
+
 const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
     Case {
         name,
@@ -49,6 +56,7 @@ const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
         stdin: None,
         outputs: &[],
         expected_stdout_diff: None,
+        rust_drops_unordered: false,
         bsup_stdout: false,
         unsupported: false,
     }
@@ -61,6 +69,7 @@ const fn stdin(name: &'static str, args: &'static [&'static str], input: &'stati
         stdin: Some(input),
         outputs: &[],
         expected_stdout_diff: None,
+        rust_drops_unordered: false,
         bsup_stdout: false,
         unsupported: false,
     }
@@ -77,6 +86,7 @@ const fn writes(
         stdin: None,
         outputs,
         expected_stdout_diff: None,
+        rust_drops_unordered: false,
         bsup_stdout: false,
         unsupported: false,
     }
@@ -156,6 +166,7 @@ const CASES: &[Case] = &[
         stdin: None,
         outputs: &[],
         expected_stdout_diff: None,
+        rust_drops_unordered: false,
         bsup_stdout: true,
         unsupported: false,
     },
@@ -269,13 +280,29 @@ const CASES: &[Case] = &[
         "compile-C-dag-files",
         &["compile", "-C", "-dag", "pass", "a.sup", "b.sup"],
     ),
+    // A sort keeps its scan ordered, so ties keep their order: Go's scan
+    // is unordered.
+    Case {
+        rust_drops_unordered: true,
+        ..case(
+            "compile-C-O",
+            &["compile", "-C", "-O", "from a.sup | where a > 1 | sort a"],
+        )
+    },
+    Case {
+        rust_drops_unordered: true,
+        ..case(
+            "compile-C-P",
+            &["compile", "-C", "-P", "2", "from a.sup | sort a"],
+        )
+    },
     case(
-        "compile-C-O",
-        &["compile", "-C", "-O", "from a.sup | where a > 1 | sort a"],
+        "compile-C-O-unordered",
+        &["compile", "-C", "-O", "from a.sup | where a > 1 | count()"],
     ),
     case(
-        "compile-C-P",
-        &["compile", "-C", "-P", "2", "from a.sup | sort a"],
+        "compile-C-P-unordered",
+        &["compile", "-C", "-P", "2", "from a.sup | count()"],
     ),
     case("compile-ast-sup", &["compile", "-s", "values 1"]),
     case("compile-dag-sup", &["compile", "-dag", "-s", "values 1"]),
@@ -447,6 +474,7 @@ const CASES: &[Case] = &[
         stdin: None,
         outputs: &[],
         expected_stdout_diff: Some("each build's own version"),
+        rust_drops_unordered: false,
         bsup_stdout: false,
         unsupported: false,
     },
@@ -476,7 +504,14 @@ fn super_matches_go() {
         } else {
             g.stdout_bytes != r.stdout_bytes
         };
-        if stdout_differs && c.expected_stdout_diff.is_none() {
+        if c.rust_drops_unordered {
+            if !g.stdout.contains(" unordered") || g.stdout.replace(" unordered", "") != r.stdout {
+                diffs.push(format!(
+                    "stdout ({UNORDERED}): rust's must be go's without its \" unordered\"s:\n  go:   {:?}\n  rust: {:?}",
+                    g.stdout, r.stdout
+                ));
+            }
+        } else if stdout_differs && c.expected_stdout_diff.is_none() {
             diffs.push(format!(
                 "stdout:\n  go:   {:?}\n  rust: {:?}",
                 g.stdout, r.stdout
