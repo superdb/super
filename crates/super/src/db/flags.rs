@@ -114,7 +114,7 @@ impl DbFlags {
 
 /// Adds Go's hint to run `super db init` to a "database does not exist"
 /// error.
-fn init_hint(e: superdb_db::Error, uri: &str) -> String {
+pub(crate) fn init_hint(e: superdb_db::Error, uri: &str) -> String {
     if e.kind() == ErrorKind::DatabaseNotExist {
         return format!(
             "{e}\n(hint: run 'super db init {uri}' to initialize a database at this location)"

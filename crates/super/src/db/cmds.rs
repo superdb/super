@@ -1,7 +1,7 @@
 //! The small subcommands of `super db`, each a port of the Go package of
 //! its name under `cmd/super/db`.  `load`, `manage` and `compile` have
-//! modules of their own; `serve` is `crate::dbserve` (P4-8) and `mcp`
-//! (P4-10) is a stub.
+//! modules of their own, and `serve` is `crate::dbserve` (P4-8).  `mcp`
+//! (P4-10) runs `superdb_service::mcp` on standard input and output.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -442,7 +442,8 @@ impl Sub for Create {
             return Err("create requires one argument".into());
         };
         let db = d.flags.open()?;
-        let sort_keys = parse_sort_keys(&self.sort_key.borrow())?;
+        let sort_keys =
+            superdb_compiler::optimizer::sortkey::parse_sort_keys(&self.sort_key.borrow())?;
         let sctx = superdb::Context::new();
         let typ = match self.typ.borrow().as_str() {
             "" => None,
@@ -472,48 +473,6 @@ impl Sub for Create {
         }
         Ok(())
     }
-}
-
-/// Go's `order.ParseSortKeys`.
-fn parse_sort_keys(s: &str) -> Result<superdb_compiler::optimizer::sortkey::SortKeys, String> {
-    use superdb_compiler::optimizer::sortkey::SortKey;
-    use superdb_dag::Which;
-    if s.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut keys = Vec::new();
-    for part in s.split(',') {
-        let mut which = Which::Asc;
-        let (key, suffix) = match part.split_once(':') {
-            Some((k, suf)) => (k, Some(suf)),
-            None => (part, None),
-        };
-        if let Some(suffix) = suffix {
-            if suffix.contains(':') {
-                return Err(format!(
-                    "only one order allowed for sort key {}",
-                    superdb_sio::go_quote(part.as_bytes())
-                ));
-            }
-            which = match suffix.to_lowercase().as_str() {
-                "asc" => Which::Asc,
-                "desc" => Which::Desc,
-                _ => return Err(format!("unknown order: {suffix}")),
-            };
-        }
-        if key.is_empty() {
-            return Err(format!(
-                "missing field in sort key {}",
-                superdb_sio::go_quote(s.as_bytes())
-            ));
-        }
-        let mut path: Vec<String> = key.split('.').map(String::from).collect();
-        if path.len() == 1 && path[0] == "this" {
-            path.clear();
-        }
-        keys.push(SortKey::new(which, path));
-    }
-    Ok(keys)
 }
 
 // ---- delete -------------------------------------------------------------
@@ -808,24 +767,143 @@ impl Sub for Ls {
 // ---- mcp (P4-10) --------------------------------------------------------
 
 pub fn mcp_spec() -> Spec {
-    sub_spec::<Stub<'m'>>(
+    sub_spec::<Mcp>(
         "mcp",
         "mcp [options] <path>",
         "run a Model Context Protocol (MCP) server for a database",
-        "\nSee https://superdb.org/command/db.html#super-db-mcp\n",
+        "
+The mcp command runs a Model Context Protocol (MCP) server for the database
+at path.  Like serve, it is a service for the database, so any previously
+attached database is not relevant to this command.  The server uses the MCP
+stdio transport: it reads JSON-RPC requests from standard input and writes
+responses to standard output, so an AI agent typically runs it as a
+subprocess.  It provides tools to list and describe tables, to run SuperSQL
+queries with results in JSON or SUP, and to load data into tables.  With
+-readonly, queries that modify the database are rejected and loading is
+disabled.  With -include, the query tool's include argument may name
+SuperSQL source files in the given directory (e.g., shared function
+declarations) to precede a query.
+
+See https://superdb.org/command/db.html#super-db-mcp
+",
     )
 }
 
-/// A subcommand that isn't ported yet: `mcp` (P4-10).
-struct Stub<const C: char>;
+/// Go's `mcp.Command`.
+struct Mcp {
+    commit: CommitFlags,
+    log_devmode: Rc<Cell<bool>>,
+    log_level: Rc<Cell<superdb_service::logger::Level>>,
+    log_path: Rc<RefCell<String>>,
+    log_filemode: Rc<Cell<superdb_service::logger::FileMode>>,
+    readonly: Rc<Cell<bool>>,
+    include: Rc<RefCell<String>>,
+}
 
-impl<const C: char> Sub for Stub<C> {
-    fn new(_fs: &mut FlagSet) -> Stub<C> {
-        Stub
+impl Sub for Mcp {
+    fn new(fs: &mut FlagSet) -> Mcp {
+        use superdb_service::logger::{FileMode, Level};
+        let mut commit = CommitFlags::default();
+        commit.set_flags(fs);
+        // Go's logflags.Flags.
+        let log_devmode = fs.bool_var(
+            "log.devmode",
+            false,
+            "development mode (if enabled dpanic level logs will cause a panic)",
+        );
+        let log_level = Rc::new(Cell::new(Level::Info));
+        fs.var(
+            Box::new(crate::dbserve::LevelFlag(log_level.clone())),
+            "log.level",
+            "logging level",
+        );
+        let log_path = fs.string_var(
+            "log.path",
+            "stderr",
+            "path to send logs (values: stderr, stdout, path in file system)",
+        );
+        let log_filemode = Rc::new(Cell::new(FileMode::Truncate));
+        fs.var(
+            Box::new(crate::dbserve::FileModeFlag(log_filemode.clone())),
+            "log.filemode",
+            "logger file write mode (values: append, truncate, rotate)",
+        );
+        let readonly = fs.bool_var(
+            "readonly",
+            false,
+            "reject queries that modify the database and disable loading",
+        );
+        let include = fs.string_var(
+            "include",
+            "",
+            "directory of SuperSQL source files that queries may include",
+        );
+        Mcp {
+            commit,
+            log_devmode,
+            log_level,
+            log_path,
+            log_filemode,
+            readonly,
+            include,
+        }
     }
 
-    fn run(&self, _d: &Db, _args: &[String]) -> Result<(), Error> {
-        Err(crate::unsupported("super db mcp").into())
+    /// Go's `mcp.Command.Run`.
+    fn run(&self, d: &Db, args: &[String]) -> Result<(), Error> {
+        use superdb_service::mcp;
+        d.init(&[])?;
+        crate::signals::install();
+        if args.len() != 1 {
+            return Err("mcp requires one argument: the path to the database root".into());
+        }
+        let root = Uri::parse(args[0].trim_end_matches('/')).map_err(err)?;
+        let uri = root.to_string();
+        if is_remote(&uri) {
+            return Err("mcp command available for local databases only".into());
+        }
+        let log_path = self.log_path.borrow().clone();
+        if log_path == "stdout" {
+            return Err("mcp: logs cannot go to stdout, which carries the MCP protocol".into());
+        }
+        let include_dir = self.include.borrow().clone();
+        mcp::check_include_dir(&include_dir)?;
+        // The lake doesn't log yet, but the log file is opened (e.g.,
+        // created or truncated) as in Go.
+        let _logger = superdb_service::Logger::new(&superdb_service::logger::Config {
+            path: log_path.clone(),
+            mode: self.log_filemode.get(),
+            level: self.log_level.get(),
+            dev_mode: self.log_devmode.get(),
+        })
+        .map_err(|e| crate::goerr::path_error("open", &log_path, &e))?;
+        let lake = superdb_db::api::open_direct(&uri).map_err(|e| flags::init_hint(e, &uri))?;
+        let opts = mcp::Options {
+            read_only: self.readonly.get(),
+            // The -user, -message, and -meta flags are the defaults for
+            // the commit message of a load.
+            commit: self.commit.commit_message(),
+            allow_origin: None,
+            // The client runs this process as itself, so it may load the
+            // files that it could read anyway.
+            local_files: true,
+            include_dir,
+        };
+        let server = std::sync::Arc::new(mcp::Server::new(
+            std::sync::Arc::new(lake),
+            crate::cli::version(),
+            opts,
+        ));
+        // A write to a closed standard output fails with EPIPE, which ends
+        // the server as Go's SIGPIPE does, rather than killing it.
+        // SAFETY: setting a signal's disposition to SIG_IGN.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
+        // A context the signals cancel, as Go's cli.Init.
+        let ctx = superdb_runtime::Context::new(superdb::Context::new());
+        crate::signals::watch(&ctx);
+        mcp::stdio::serve(server, &ctx, std::io::stdin(), std::io::stdout()).map_err(err)
     }
 }
 
