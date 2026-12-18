@@ -4,9 +4,8 @@
 //!
 //! Without `-static`, an input has a type only if it's a regular local
 //! file in a format that knows its type: BSUP, from the fused types in
-//! its super footers, and SUP, by reading its values.  (Go also types
-//! Parquet and Arrow files, which the port can't read yet.)  Other inputs
-//! are dynamically typed.  With `-static`, every input is typed, if
+//! its super footers, SUP, by reading its values, and Parquet and Arrow,
+//! from their schemas.  Other inputs are dynamically typed.  With `-static`, every input is typed, if
 //! necessary by reading all of its values, and an input that can be read
 //! only once (standard input, a pipe) is first read into memory, which
 //! the runtime then reads instead (see [`Sources::buffered`]).
@@ -123,6 +122,12 @@ impl Sources {
                 }
             }
             "sup" => return fuse_values(sctx, &rctx, &mut reader),
+            // Parquet and Arrow know their type from their schemas.
+            "parquet" | "arrows" => {
+                if let Some(t) = reader.schema_type() {
+                    return sctx.translate_type(&t).map(Some).map_err(|e| e.to_string());
+                }
+            }
             _ => {}
         }
         if !self.static_ {

@@ -202,3 +202,50 @@ fn debug_writes_to_stderr() {
         (String::new(), String::new())
     );
 }
+
+/// `-i parquet` reads standard input redirected from a regular file, as
+/// Go does (its os.Stdin is a seekable *os.File), and so does format
+/// detection; a pipe isn't seekable and fails as in Go.
+#[test]
+fn parquet_on_stdin_from_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = super_cmd(dir.path())
+        .args([
+            "-f",
+            "parquet",
+            "-o",
+            "t.parquet",
+            "-c",
+            "values {a:1},{a:2}",
+        ])
+        .output()
+        .expect("run super");
+    assert!(out.status.success(), "{}", stderr(&out));
+    for args in [&["-s", "-i", "parquet", "-"][..], &["-s", "-"][..]] {
+        let f = fs::File::open(dir.path().join("t.parquet")).unwrap();
+        let out = super_cmd(dir.path())
+            .args(args)
+            .stdin(f)
+            .output()
+            .expect("run super");
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "{a:1}\n{a:2}\n");
+    }
+    let mut child = super_cmd(dir.path())
+        .args(["-s", "-i", "parquet", "-"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run super");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&fs::read(dir.path().join("t.parquet")).unwrap())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        stderr(&out),
+        "stdio:stdin: Parquet format requires seekable input\n"
+    );
+}

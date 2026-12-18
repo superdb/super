@@ -82,6 +82,7 @@ cmd/super/ztests/i-flag.yaml  861d26e4
 cmd/super/ztests/j-flag.yaml  83f04d49
 cmd/super/ztests/multi-query-text.yaml  7ada1bfb
 cmd/super/ztests/no-files.yaml  824941a0
+cmd/super/ztests/o-flag.yaml  4ffd7192
 cmd/super/ztests/query-with-C.yaml  294518d1
 cmd/super/ztests/single-arg-error.yaml  5dbbb117
 cmd/super/ztests/sortmem-0.yaml  c3e96b53
@@ -234,6 +235,7 @@ compiler/semantic/ztests/checker-minus-timestamps.yaml/1  00f3c903
 compiler/semantic/ztests/checker-minus-timestamps.yaml/2  09ee0e8b
 compiler/semantic/ztests/checker-minus-timestamps.yaml/3  49aecb56
 compiler/semantic/ztests/checker-narrow-is.yaml  5e364cf3
+compiler/semantic/ztests/checker-parquet.yaml  4c1ebc14
 compiler/semantic/ztests/checker-plus-ip.yaml  2e286134
 compiler/semantic/ztests/checker-plus-mismatch.yaml  b9c765d5
 compiler/semantic/ztests/checker-plus-string-int.yaml  461d7b44
@@ -258,6 +260,7 @@ compiler/semantic/ztests/from-json.yaml  f699139c
 compiler/semantic/ztests/from-query-decl.yaml  d8c1d72e
 compiler/semantic/ztests/from-regexp-fs-err.yaml  c455b6a8
 compiler/semantic/ztests/from-subquery.yaml  39bd62aa
+compiler/semantic/ztests/from-type.yaml  4e7f552b
 compiler/semantic/ztests/from-url-format.yaml  00efdcd1
 compiler/semantic/ztests/func-arg-missing.yaml/1  304e4a16
 compiler/semantic/ztests/func-arg-missing.yaml/2  1f1c1688
@@ -320,6 +323,7 @@ compiler/semantic/ztests/ok-no-such-field.yaml/9  fa74d3bf
 compiler/semantic/ztests/op-args-err.yaml  a2fced76
 compiler/semantic/ztests/op-func-thunk-esc.yaml  2bdb6a5a
 compiler/semantic/ztests/op-func-thunk-scope.yaml  b894396e
+compiler/semantic/ztests/pipe-schema-parquet.yaml  d43bf5af
 compiler/semantic/ztests/pipe-schema-sup.yaml  5cb1384e
 compiler/semantic/ztests/pipe-schema-values.yaml  02849e33
 compiler/semantic/ztests/pragma-pg-type.yaml  a9f95688
@@ -468,6 +472,8 @@ compiler/ztests/pragma-index-base-slice.yaml  7213a9d4
 compiler/ztests/pragma-index-base-substring.yaml  8d001c67
 compiler/ztests/pragma.yaml  4cf38849
 compiler/ztests/pruner-in.yaml  3254f81c
+compiler/ztests/pruner-regexp.yaml  6fd7f7da
+compiler/ztests/pruner.yaml  717cc3cb
 compiler/ztests/pushdown-asserts.yaml  aac177cf
 compiler/ztests/pushdown-sort.yaml  ad73bad4
 compiler/ztests/pushdown-top.yaml  eeb62237
@@ -487,6 +493,7 @@ compiler/ztests/search-type-value.yaml  1d1b3126
 compiler/ztests/sql/agg-all.yaml  f02987ea
 compiler/ztests/sql/agg-distinct.yaml  690ff93e
 compiler/ztests/sql/agg-dups.yaml  91647cb4
+compiler/ztests/sql/alias-file-implied.yaml  9706cfb1
 compiler/ztests/sql/anycase-agg-func.yaml  a19c9af7
 compiler/ztests/sql/as-duplicate.yaml  80df3fdb
 compiler/ztests/sql/as-implied.yaml  6b115999
@@ -514,6 +521,7 @@ compiler/ztests/sql/cte.yaml/4  b66de81e
 compiler/ztests/sql/deep-star-cross-join.yaml/1  271bb33f
 compiler/ztests/sql/deep-star-cross-join.yaml/2  228bf573
 compiler/ztests/sql/distinct.yaml  e2cfa7cb
+compiler/ztests/sql/double-quote-this.yaml  8a8aa689
 compiler/ztests/sql/drop.yaml  d8314cac
 compiler/ztests/sql/embedded-pipe.yaml  25b218dc
 compiler/ztests/sql/exists-empty.yaml  7f43f8b5
@@ -533,6 +541,7 @@ compiler/ztests/sql/group-by-option.yaml/7  607d0b97
 compiler/ztests/sql/group-by-ordinal.yaml  8c0d3df5
 compiler/ztests/sql/groupby.yaml  9e5fd121
 compiler/ztests/sql/having-agg.yaml  acfc148e
+compiler/ztests/sql/having-err.yaml  14719998
 compiler/ztests/sql/having-implied-agg.yaml  28b59535
 compiler/ztests/sql/having-no-group.yaml  2cb54bf7
 compiler/ztests/sql/having-no-lateral.yaml  856e03b5
@@ -586,8 +595,10 @@ compiler/ztests/sql/select-star-group-by.yaml/1  55dac9ee
 compiler/ztests/sql/select-star-group-by.yaml/2  a2161d16
 compiler/ztests/sql/select-star-static.yaml  53e53cbd
 compiler/ztests/sql/select-star.yaml  216fc3f6
+compiler/ztests/sql/select-table-name.yaml  130f1c78
 compiler/ztests/sql/select.yaml  9c164086
 compiler/ztests/sql/semicolon.yaml  2a405ab4
+compiler/ztests/sql/sql-expr-parens.yaml  03f43f53
 compiler/ztests/sql/sql-id.yaml  578ff51d
 compiler/ztests/sql/string-alias.yaml  7f89d65d
 compiler/ztests/sql/subqueries-correlated.yaml  db9160e7
@@ -602,6 +613,7 @@ compiler/ztests/sql/subqueries.yaml/7  8ce4379b
 compiler/ztests/sql/substring.yaml/1  cc3c79c8
 compiler/ztests/sql/substring.yaml/2  257bafed
 compiler/ztests/sql/super.yaml  63f546da
+compiler/ztests/sql/table-alias.yaml  048e179a
 compiler/ztests/sql/this.yaml  384ccfbd
 compiler/ztests/sql/timestamp-and-date.yaml  f626e656
 compiler/ztests/sql/unary-plus.yaml  cd133b7d
@@ -1714,6 +1726,7 @@ runtime/ztests/types/uuid.yaml/1  c522f855
 runtime/ztests/types/uuid.yaml/2  0cc2dae3
 runtime/ztests/types/uuid.yaml/3  39ffc789
 runtime/ztests/types/uuid.yaml/4  f56dadb9
+runtime/ztests/types/uuid.yaml/5  83637708
 service/ztests/accept-header.yaml  cae79b9e
 service/ztests/auth.yaml  1bcdf787
 service/ztests/compact.yaml  668e0313
@@ -1725,14 +1738,17 @@ service/ztests/curl-add-gzip.yaml  b8f5e3c3
 service/ztests/curl-cors.yaml  815f48c1
 service/ztests/curl-create.yaml  d5a19438
 service/ztests/curl-delete-where.yaml  72605404
+service/ztests/curl-load-arrows.yaml  c5dcf3ef
 service/ztests/curl-load-csup.yaml  ffc69713
 service/ztests/curl-load-csv.yaml  43797701
 service/ztests/curl-load-error.yaml  84ba9da8
 service/ztests/curl-load-line.yaml  8d2c001e
+service/ztests/curl-load-parquet.yaml  026a1c36
 service/ztests/curl-load-zeek.yaml  d9861b49
 service/ztests/curl-pool-rename.yaml  29accd3c
 service/ztests/curl-query-error.yaml  cad1a232
 service/ztests/curl-query-json-array.yaml  f0cb15bf
+service/ztests/curl-query.yaml  b680cef9
 service/ztests/curl-stats.yaml  1496205a
 service/ztests/curl-tsv.yaml  86b53cfe
 service/ztests/debug.yaml  a9135819
@@ -1766,6 +1782,8 @@ service/ztests/query-empty-pool.yaml  c4718c8b
 service/ztests/query-error.yaml  81a88cdb
 service/ztests/query-json.yaml  485fdd60
 service/ztests/query-parse-error.yaml  af9cb016
+service/ztests/query-runtime-error-log.yaml  5225abfa
+service/ztests/query-runtime-error.yaml  e31934c2
 service/ztests/revert.yaml  edc648b4
 service/ztests/rootcontentfile.yaml  ec16b0c6
 service/ztests/sql-script.yaml  f06f5154
@@ -1776,6 +1794,7 @@ service/ztests/vacate.yaml/1  4123a196
 service/ztests/vacate.yaml/2  f688e111
 service/ztests/vacuum.yaml  35218e0b
 service/ztests/version.yaml  03562ded
+sio/anyio/ztests/arrows.yaml  7c596e98
 sio/anyio/ztests/bom.yaml  c54071de
 sio/anyio/ztests/bsup.yaml  3f168a93
 sio/anyio/ztests/detector-errors.yaml  9270adda
@@ -1784,6 +1803,7 @@ sio/anyio/ztests/json-array.yaml  3e26857c
 sio/anyio/ztests/ndjson-gz.yaml  1d193b1b
 sio/anyio/ztests/ndjson-nonewline.yaml  3f8f5ae8
 sio/anyio/ztests/ndjson.yaml  d9c27333
+sio/anyio/ztests/parquet.yaml  e7b30ad7
 sio/anyio/ztests/single-digit-no-newline.yaml  3e2c2169
 sio/anyio/ztests/sup-stdin.yaml  63673b05
 sio/anyio/ztests/sup.yaml  105556a8
@@ -1791,6 +1811,9 @@ sio/anyio/ztests/tsv.yaml  f28c454f
 sio/anyio/ztests/zeek-gz.yaml  038581f8
 sio/anyio/ztests/zeek-nonewline.yaml  cf885acc
 sio/anyio/ztests/zeek.yaml  1bfe6231
+sio/arrowio/ztests/roundtrip.yaml/1  fc748ea5
+sio/arrowio/ztests/roundtrip.yaml/2  6971870b
+sio/arrowio/ztests/writer-errors.yaml  c4aa7f4b
 sio/bsupio/ztests/bsup-stream.yaml  ff44a3dc
 sio/bsupio/ztests/issue-5736.yaml  90891491
 sio/bsupio/ztests/metadata.yaml  7e19ec96
@@ -1872,6 +1895,20 @@ sio/jsonio/ztests/union-output.yaml  105c8538
 sio/jsonio/ztests/union.yaml  c7e99f48
 sio/lineio/ztests/reader.yaml  6198db2f
 sio/lineio/ztests/writer.yaml  b9e94eae
+sio/parquetio/ztests/aggregate.yaml  b5c9a225
+sio/parquetio/ztests/combine.yaml  8e00d929
+sio/parquetio/ztests/decimal.yaml  5e02af57
+sio/parquetio/ztests/issue-7220.yaml  cef7a4e2
+sio/parquetio/ztests/non-record.yaml  0cdcf6ba
+sio/parquetio/ztests/nones.yaml  2a98f15a
+sio/parquetio/ztests/null-only-union.yaml  21f741b5
+sio/parquetio/ztests/read.yaml  e62ac06b
+sio/parquetio/ztests/split.yaml  fa624517
+sio/parquetio/ztests/stats.yaml  59f34f0c
+sio/parquetio/ztests/types.yaml/1  d7826ee6
+sio/parquetio/ztests/types.yaml/2  2236d641
+sio/parquetio/ztests/write-bsup.yaml  9de978b3
+sio/parquetio/ztests/writer-errors.yaml  8467f145
 sio/supio/ztests/enum.yaml  8176399c
 sio/supio/ztests/first-test.yaml  ab6eddca
 sio/supio/ztests/sup-bsup.yaml  6aa33230
