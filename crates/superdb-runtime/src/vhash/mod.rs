@@ -36,7 +36,7 @@ mod scode;
 #[cfg(test)]
 mod oracle;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use superdb_vector::Any;
 use superdb_vector::types::{Context, Type};

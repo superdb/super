@@ -1150,3 +1150,12 @@ pub(crate) fn format_type_name(s: &mut String, name: &str) {
         crate::value::quote_string(s, name);
     }
 }
+
+/// Returns true if `types` has a type more than once.
+// A type's hash and equality depend only on its immutable identity, not
+// on the caches inside it.
+#[allow(clippy::mutable_key_type)]
+pub(crate) fn has_duplicates(types: &[Type]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(types.len());
+    !types.iter().all(|t| seen.insert(t))
+}

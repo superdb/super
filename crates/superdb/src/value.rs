@@ -611,6 +611,16 @@ impl Value {
     pub fn decode(sctx: &Context, ty: &Type, body: &[u8]) -> Result<Value> {
         decode(sctx, ty, body, 1)
     }
+
+    /// Checks that `body` is the body of a value of type `ty`, as
+    /// [`Value::decode`] would, without making the value: `decode` fails on
+    /// `body` if and only if `check` does.  Type values in it are decoded
+    /// into `sctx`, as `decode` would.  Readers that copy bodies straight
+    /// into vectors (as Go's do) check them first, so a malformed input is
+    /// an error rather than a panic in a vector builder.
+    pub fn check(sctx: &Context, ty: &Type, body: &[u8]) -> Result<()> {
+        check_at(sctx, ty, body, 1, 0)
+    }
 }
 
 /// Returns true if `t` has a super type outside the body of a named type.
@@ -1282,6 +1292,97 @@ fn decode_(sctx: &Context, ty: &Type, body: &[u8], level: usize, calls: usize) -
     }
 }
 
+/// [`Value::check`] at `calls` recursive calls deep, as [`decode_at`].
+fn check_at(sctx: &Context, ty: &Type, body: &[u8], level: usize, calls: usize) -> Result<()> {
+    if calls % 16 == 0 {
+        crate::stack::grow(|| check_(sctx, ty, body, level, calls))
+    } else {
+        check_(sctx, ty, body, level, calls)
+    }
+}
+
+/// [`decode_`] without making the value: each arm checks what the arm of
+/// `decode_` does, in the same order, so both fail on the same bodies.
+fn check_(sctx: &Context, ty: &Type, body: &[u8], level: usize, calls: usize) -> Result<()> {
+    let check = |ty, body, level| check_at(sctx, ty, body, level, calls + 1);
+    if level > crate::MAX_DEPTH {
+        return Err(Error::malformed("value nested too deeply"));
+    }
+    let part = level + 1;
+    match ty {
+        Type::Primitive(p) => match p {
+            Primitive::Bytes => {}
+            Primitive::String => {
+                std::str::from_utf8(body)
+                    .map_err(|_| Error::malformed("string is not valid UTF-8"))?;
+            }
+            // The other primitives decode without allocating, but for
+            // type values, which `decode` creates in `sctx` too.
+            _ => {
+                decode_primitive(sctx, *p, body)?;
+            }
+        },
+        Type::Record(fields) => {
+            let mut c = Cursor::new(body);
+            for f in fields.iter() {
+                check(&f.ty, c.body()?, part)?;
+            }
+            check_end(&c)?;
+        }
+        Type::Array(elem) | Type::Set(elem) => {
+            let mut c = Cursor::new(body);
+            while !c.is_empty() {
+                check(elem, c.body()?, part)?;
+            }
+        }
+        Type::Map(kv) => {
+            let mut c = Cursor::new(body);
+            while !c.is_empty() {
+                check(&kv.0, c.body()?, part)?;
+                check(&kv.1, c.body()?, part)?;
+            }
+        }
+        Type::Union(types) => {
+            let mut c = Cursor::new(body);
+            let tag = decode_uint(c.body()?)?;
+            let member = types
+                .get(tag as usize)
+                .ok_or_else(|| Error::malformed(format!("union tag {tag} out of range")))?;
+            check(member, c.body()?, level)?;
+            check_end(&c)?;
+        }
+        Type::Enum(symbols) => {
+            let k = decode_uint(body)?;
+            if k >= symbols.len() as u64 {
+                return Err(Error::malformed("enum index out of range"));
+            }
+        }
+        Type::Error(t) => check(t, body, part)?,
+        Type::Named(n) => check(n.inner(), body, level)?,
+        Type::Ref(r) => check(&r.1, body, level)?,
+        Type::Option(t) => {
+            let mut c = Cursor::new(body);
+            let tag = decode_uint(c.body()?)?;
+            match tag {
+                0 => check(t, c.body()?, level)?,
+                1 => {}
+                _ => return Err(Error::malformed("bad option tag")),
+            }
+            check_end(&c)?;
+        }
+        Type::Super(t) => {
+            let mut c = Cursor::new(body);
+            let vbody = c.body()?;
+            let sub = decode_type_value(sctx, c.body()?)?;
+            check_end(&c)?;
+            let as_type = if **t == Type::ALL { &sub } else { &**t };
+            check(as_type, vbody, level)?;
+        }
+        Type::Decimal(..) => {}
+    }
+    Ok(())
+}
+
 fn check_end(c: &Cursor) -> Result<()> {
     if c.is_empty() {
         Ok(())
@@ -1387,6 +1488,8 @@ fn decode_primitive(sctx: &Context, p: Primitive, body: &[u8]) -> Result<Value> 
                 "value of type all outside of a super value",
             ))
         }
+        // No value has type any (the vector builders have none for it).
+        P::Any => return Err(Error::malformed("value of type any")),
         _ => Value::Reserved(Type::Primitive(p), body.to_vec()),
     })
 }

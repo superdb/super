@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use superdb_vector::scode::Builder;
 use superdb_vector::types::Type;
+use superdb_vector::vbuild::DynamicBuilder;
 use superdb_vector::{Any, Kind, Uint, deunion, pick, under_option};
 
-use super::{AggFunc, BoxAgg, TypedBytes, build_arrays, expand_container, pick_slice};
+use super::{AggFunc, BoxAgg, build_arrays, expand_container, pick_slice};
 use crate::context::Context;
 use crate::error::Result;
 use crate::vhash::Table;
@@ -177,14 +177,29 @@ impl AggFunc for Distinct {
 
     fn result_as_partial(&mut self, rctx: &Context) -> Any {
         let mut groups = Vec::new();
+        let mut b = DynamicBuilder::new();
+        for (g, vec) in self.each() {
+            groups.extend(g);
+            b.write(&vec);
+        }
+        build_arrays(rctx, self.n, &groups, &b.build(), true)
+    }
+}
+
+#[cfg(test)]
+impl Distinct {
+    /// `result_as_partial` as it was, value by value (the oracle of
+    /// [`super::tests`]).
+    pub(crate) fn result_as_partial_by_value(&mut self, rctx: &Context) -> Any {
+        let mut groups = Vec::new();
         let mut vals = Vec::new();
-        let mut b = Builder::new();
+        let mut b = superdb_vector::scode::Builder::new();
         for (g, vec) in self.each() {
             for slot in 0..vec.len() {
-                vals.push(TypedBytes::at(&mut b, &vec, slot));
+                vals.push(super::TypedBytes::at(&mut b, &vec, slot));
             }
             groups.extend(g);
         }
-        build_arrays(rctx, self.n, &groups, &vals, true)
+        super::oracle::build_arrays_by_value(rctx, self.n, &groups, &vals, true)
     }
 }

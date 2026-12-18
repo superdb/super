@@ -871,6 +871,11 @@ impl TypeDefsMapper {
                     let cid = c.uvarint_u32().ok()?;
                     types.push(self.child(id, cid)?);
                 }
+                if crate::types::has_duplicates(&types) {
+                    // A malformed table (Go makes the union, whose vectors
+                    // then can't be built).
+                    return None;
+                }
                 self.sctx.lookup_type_union(&types)
             }
             TYPEDEF_ENUM => {

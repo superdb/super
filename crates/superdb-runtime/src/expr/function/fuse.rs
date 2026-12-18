@@ -186,10 +186,7 @@ impl Upcast {
             vecs.push(self.upcast(v, to)?);
         }
         // All of vecs have type to so this gives a vector of type to.
-        Some(merge_same_types(
-            &self.rctx.sctx,
-            &Dynamic::new(d.tags.clone(), vecs).into(),
-        ))
+        Some(merge_same_types(&Dynamic::new(d.tags.clone(), vecs).into()))
     }
 
     fn to_union(&mut self, vec: &Any, to: &Type, to_types: &[Type]) -> Option<Any> {
@@ -208,7 +205,7 @@ impl Upcast {
             values.push(v);
         }
         let mut tags = u.tags().to_vec();
-        let merged = merge_same_types(&self.rctx.sctx, &Dynamic::new(tags.clone(), values).into());
+        let merged = merge_same_types(&Dynamic::new(tags.clone(), values).into());
         match merged {
             Any::Dynamic(d) => {
                 tags = d.tags.clone();

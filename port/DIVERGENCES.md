@@ -451,18 +451,6 @@ differences.
   `pkg/nano/duration.go` and `sup/builder.go`.  The SUP harness lists
   the cases as known differences.  Not yet fixed in Go.
 
-## Column frames lose a -0 that shares a dict with 0 (Go bug)
-
-- What: Go's column-frame encoder makes a dict of float values keyed
-  by Go's `==`, which equates 0 and -0, so a -0 after a 0 becomes 0:
-  `{x:0.}` then `{x:-0.}` round-trips through `-f bsup` as two 0s
-  (`-f bsup -rows` keeps the -0).  With a NaN in the same set,
-  `set[NaN,-0.,0.]` round-trips as `set[0.,NaN]`, losing an element
-  too.  Rust's column writer keys a dict of floats by their bits.
-- Where: `crates/superdb/src/bsup/colwriter.rs`; Go's `csup` dict
-  encoding.  The SUP harness reads Go's values from `-f bsup -rows`.
-  Not yet fixed in Go.
-
 ## BSUP root vector order (allowed to vary)
 
 - What: a column frame whose values have more than one type is a
@@ -4083,28 +4071,40 @@ differences.
 - Where: `crates/superdb-vector/src/bsup/writer.rs`; Go's
   `bsup/writer.go`.
 
-## vbuild: -0 becomes 0 (Go bug, fixed in Rust)
+## vbuild and BSUP: -0 becomes 0 (Go bug, fixed in Rust)
 
-- What: Go's vector builders (`vector/vbuild`) key float constants and
-  dict entries with a Go `map[float64]` and `==`, where 0 and -0 are
-  equal, so a -0 that follows a 0 in a constant or dict is built as 0.
-  `collect` and the BSUP writer build vectors this way.  Two files with
-  constant columns, one of 0 and one of -0:
+- What: Go's vector builders (`vector/vbuild`) and its BSUP column
+  encoder key float constants and dict entries with a Go `map[float64]`,
+  where 0 and -0 are the same key, so a -0 that shares a constant or a
+  dict with 0 (or a 0 with -0) is built or written as the first of
+  them.  `collect`, everything that merges vectors, and `-f bsup` lose
+  the sign this way; `-f bsup -rows` keeps it.  (Go's SUP formats -0 as
+  `0.`, so `1./x` shows the sign.)  In one column:
+
+      printf '{x:0.}\n{x:-0.}\n' | super -f bsup - | super -s -c "values 1./x" -
+      # Go: +Inf +Inf; Rust: +Inf -Inf
+
+  Across constant columns of two files:
 
       echo '{x:0.} {x:0.}' | super -f bsup -o z1.bsup -
       echo '{x:-0.} {x:-0.}' | super -f bsup -o z2.bsup -
       cat z1.bsup z2.bsup > z.bsup
-      super -s -c "values 1./x" z.bsup                              # +Inf +Inf -Inf -Inf
+      super -s -c "values 1./x" z.bsup                                # +Inf +Inf -Inf -Inf
       super -s -c "collect(x) | unnest this | values 1./this" z.bsup  # Go: +Inf +Inf +Inf +Inf
-      super -f bsup z.bsup | super -s -c "values 1./x" -            # Go: +Inf +Inf +Inf +Inf
 
-  (Go's SUP formats -0 as `0.`, so `1./x` shows the sign.)  Rust gives
-  `+Inf +Inf -Inf -Inf` for all three.
-- Why: Rust keys floats by their bits, with every NaN still a key of its
-  own as in Go, so a value's bits are kept and the BSUP bytes are Go's
-  for every input without both 0 and -0.
-- Where: `crates/superdb-vector/src/vbuild.rs` (`FloatKey`); Go's
-  `vector/vbuild/generic.go`.
+  With a NaN in the same set, Go's `set[NaN,-0.,0.]` round-trips through
+  `-f bsup` as `set[0.,NaN]`, losing an element too.  Rust gives the
+  values unchanged in all of these.
+- Why: Rust keys floats with one `FloatKey`, shared by vbuild and the
+  column encoder: equal when neither is a NaN and their bits match.
+  Every NaN is still a key of its own, as in Go, so the BSUP bytes are
+  Go's for every input that doesn't hold both 0 and -0 (g.bsup's are).
+  (`superdb::bsup`'s value writer, `colwriter.rs`, already keyed its
+  float dicts by bits.)
+- Where: `crates/superdb-vector/src/vbuild.rs` (`FloatKey`) and
+  `crates/superdb-vector/src/bsup/encoder.rs`; Go's
+  `vector/vbuild/generic.go` and the dict encoding of `csup`.  The SUP
+  harness reads Go's values from `-f bsup -rows`.  Not yet fixed in Go.
 
 ## super db load: no progress display
 

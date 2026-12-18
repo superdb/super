@@ -233,4 +233,16 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn union_member_twice() {
+        // A union with a member twice is malformed (its vectors can't be
+        // built); with two different members it's a union.
+        let int64 = Primitive::Int64.id() as u8;
+        let string = Primitive::String.id() as u8;
+        let sctx = Context::new();
+        assert!(decode_type_value(&sctx, &[TV_UNION, 2, int64, string]).is_ok());
+        let err = decode_type_value(&sctx, &[TV_UNION, 2, int64, int64]).unwrap_err();
+        assert_eq!(err.to_string(), "malformed BSUP: union has a member twice");
+    }
 }

@@ -77,10 +77,10 @@ fn new_builder(typ: &Type) -> Box<dyn Builder> {
             }
             P::Float16 | P::Float32 | P::Float64 => {
                 let t = typ.clone();
-                // Floats are keyed by their bits, as Go's comparable float64s
-                // are compared by value, except that Go's map never finds a
-                // NaN (so a dict of NaNs gets a value for each) and finds
-                // -0 as 0.
+                // Floats are keyed by FloatKey: by their bits, with each NaN a
+                // key of its own (so a dict of NaNs gets a value for each),
+                // as Go's map[float64] keys them, except that -0 and 0 are
+                // different keys, which Go's are not.
                 generic(
                     |v| match v {
                         Any::Float(f) => {
@@ -261,12 +261,14 @@ fn flat_values<'a, E: Clone>(vec: &'a Any, values_of: ValuesOf<E>) -> Cow<'a, [E
 /// The values of a plain vector of a primitive type.
 type ValuesOf<E> = for<'a> fn(&'a Any) -> Cow<'a, [E]>;
 
-/// A float keyed as Go's `map[float64]` keys it, with every NaN different,
-/// except that 0 and -0 are different keys: Go's are the same, so its
-/// constant and dict writers turn -0 into 0 (port/DIVERGENCES.md, "vbuild:
-/// -0 becomes 0").
+/// A float as a key of a dict or the value of a constant, for vbuild's
+/// writers and the BSUP column encoder: keys are equal when their bits
+/// are and neither is a NaN.  So every NaN is a key of its own, as in
+/// Go's `map[float64]`, but 0 and -0 are different keys, which Go's are
+/// not, so Go turns a -0 that shares a constant or dict with 0 into 0
+/// (port/DIVERGENCES.md, "vbuild and BSUP: -0 becomes 0").
 #[derive(Clone, Copy, Debug)]
-struct FloatKey(f64);
+pub(crate) struct FloatKey(pub(crate) f64);
 
 impl PartialEq for FloatKey {
     fn eq(&self, other: &FloatKey) -> bool {

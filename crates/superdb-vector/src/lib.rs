@@ -110,5 +110,7 @@ pub use typevalue::{TypeValue, TypesLoader, type_value_value};
 pub use uint::{Uint, uint_value};
 pub use union::{Rle, Union, deunion, flatten_unions, tags_from_rle};
 pub use uuid::{Uuid, uuid_value};
-pub use valuebuilder::{DynamicValueBuilder, ValueBuilder, defuse_any, new_value_builder};
+pub use valuebuilder::{
+    DynamicValueBuilder, ValueBuilder, defuse_any, new_value_builder, unbuildable,
+};
 pub use view::{View, push_view_or_const, unwrap_view, unwrap_view_or_const};

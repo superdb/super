@@ -393,27 +393,27 @@ fn deep_records() {
 }
 
 /// A xorshift generator, so the differential test is deterministic.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
 }
 
 /// The key types of the differential test: every kind of key.
-fn key_types(sctx: &Context) -> Vec<Type> {
+pub(crate) fn key_types(sctx: &Context) -> Vec<Type> {
     let rec = |fields: Vec<(&str, Type)>| {
         sctx.lookup_type_record(
             fields
@@ -627,7 +627,7 @@ fn gen_body(rng: &mut Rng, sctx: &Context, typ: &Type) -> Vec<u8> {
 /// Returns a random vector of `n` values of type `typ`, which may be a
 /// view, dict or const vector, a named or error vector of one, or a
 /// record whose fields are, at any depth.
-fn gen_vec(rng: &mut Rng, sctx: &Context, typ: &Type, n: usize, depth: u32) -> Any {
+pub(crate) fn gen_vec(rng: &mut Rng, sctx: &Context, typ: &Type, n: usize, depth: u32) -> Any {
     let plain = |rng: &mut Rng, n: usize| {
         let bodies: Vec<Vec<u8>> = (0..n).map(|_| gen_body(rng, sctx, typ)).collect();
         vec_of(sctx, typ, &bodies)

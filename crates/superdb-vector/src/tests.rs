@@ -1269,7 +1269,7 @@ fn vbuild_const_and_dict_of_options() {
 #[test]
 fn vbuild_keeps_negative_zero() {
     // Go's builders key floats with ==, so a -0 after a 0 in a constant
-    // or dict became 0 (port/DIVERGENCES.md, "vbuild: -0 becomes 0").
+    // or dict became 0 (port/DIVERGENCES.md, "vbuild and BSUP: -0 becomes 0").
     let f = |v: f64| -> Any { Float::new(Type::FLOAT64, vec![v]).into() };
     let signs = |vec: &Any| -> Vec<bool> {
         to_values(vec)
@@ -1291,4 +1291,41 @@ fn vbuild_keeps_negative_zero() {
     let base: Any = Float::new(Type::FLOAT64, vec![-0.0]).into();
     b.write(&Dict::new(base, vec![0, 0], vec![2]).into());
     assert_eq!(signs(&b.build()), [false, false, false, true, true]);
+}
+
+#[test]
+fn bsup_column_writer_keeps_negative_zero() {
+    // The column encoder's dict of floats keyed 0 and -0 as one value, so
+    // a flat column of both read back as two of the first
+    // (port/DIVERGENCES.md, "vbuild and BSUP: -0 becomes 0").
+    use superdb::bsup::{Frame, FrameIter, ReadAt, Seekable};
+    for vals in [
+        vec![0.0, -0.0],
+        vec![-0.0, 0.0],
+        vec![0.0, -0.0, f64::NAN, -0.0],
+    ] {
+        let vec: Any = Float::new(Type::FLOAT64, vals.clone()).into();
+        let mut w = bsup::ColumnWriter::new(Vec::new());
+        w.push(&vec).unwrap();
+        let bytes: Arc<dyn ReadAt> = Arc::new(w.close().unwrap());
+        let sctx = Context::new();
+        let mut s = Seekable::new(bytes);
+        let mut got = Vec::new();
+        while let Some(frame) = s.next_frame().unwrap() {
+            if let Frame::Column(c) = frame {
+                let v = loader::FrameLoader::new(&sctx, c)
+                    .unwrap()
+                    .load(&projection::Projection::all())
+                    .unwrap();
+                for v in to_values(&v).unwrap() {
+                    match v {
+                        Value::Float64(x) => got.push(x.to_bits()),
+                        v => panic!("{v:?}"),
+                    }
+                }
+            }
+        }
+        let want: Vec<u64> = vals.iter().map(|x| x.to_bits()).collect();
+        assert_eq!(got, want, "{vals:?}");
+    }
 }
