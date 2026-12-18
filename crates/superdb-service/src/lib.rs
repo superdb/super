@@ -1,7 +1,7 @@
 //! SuperDB's HTTP service (P4-8 in port/P4-PLAN.md): the port of Go's
 //! `service`, `service/auth`, `service/srverr`, `service/logger` and
-//! `pkg/httpd`, behind `super db serve`.  The MCP server (Go's
-//! `service/mcp`, P4-10) will join it here.
+//! `pkg/httpd`, behind `super db serve`, and the MCP server ([`mcp`], Go's
+//! `service/mcp`, P4-10), behind `super db mcp` and the `/mcp` endpoint.
 //!
 //! * [`Core`] (Go's `service.Core`) holds the lake, the query compiler,
 //!   the running queries and the event subscriptions.  [`router`] routes
@@ -35,6 +35,7 @@ pub mod cors;
 mod events;
 mod handlers;
 pub mod logger;
+pub mod mcp;
 mod query;
 mod request;
 pub mod router;
@@ -88,6 +89,46 @@ pub struct Config {
     /// What `/version` reports (default "unknown").
     pub version: String,
     pub logger: Logger,
+    /// Enables the Model Context Protocol (MCP) endpoint at `/mcp`.
+    pub mcp: bool,
+    /// Makes the MCP endpoint read-only (see [`mcp::Options`]).
+    pub mcp_read_only: bool,
+    /// The MCP endpoint's include directory (see [`mcp::Options`]).
+    pub mcp_include: String,
+}
+
+/// Go's `newMCPServer`: the MCP server for the `/mcp` endpoint.  A
+/// request from a web page (i.e., with an `Origin` header) is allowed
+/// only from an origin allowed by `-cors.origin`, which MCP requires to
+/// prevent DNS rebinding attacks.
+fn new_mcp_server(root: &Arc<Root>, conf: &Config) -> Arc<mcp::Server> {
+    let allowed = conf.cors_allowed_origins.clone();
+    let origins = cors::Cors::new(&allowed);
+    let allow_origin: mcp::AllowOrigin = Arc::new(move |h: &axum::http::HeaderMap| {
+        let origin = h
+            .get("origin")
+            .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+            .unwrap_or_default();
+        !allowed.is_empty() && origins.origin_allowed(&origin)
+    });
+    Arc::new(mcp::Server::new(
+        root.clone(),
+        if conf.version.is_empty() {
+            "unknown"
+        } else {
+            &conf.version
+        },
+        mcp::Options {
+            read_only: conf.mcp_read_only,
+            include_dir: conf.mcp_include.clone(),
+            commit: superdb_db::database::CommitMessage {
+                author: "mcp".into(),
+                ..Default::default()
+            },
+            allow_origin: Some(allow_origin),
+            local_files: false,
+        },
+    ))
 }
 
 /// The service (Go's `service.Core`).
@@ -112,6 +153,8 @@ pub struct Core {
     shutdown: tokio::sync::watch::Sender<bool>,
     /// The number of threads running lake operations and queries.
     jobs: Arc<(Mutex<usize>, Condvar)>,
+    /// The MCP server of the `/mcp` endpoint, if enabled.
+    mcp: Option<Arc<mcp::Server>>,
 }
 
 /// The stack of each thread running a query or lake operation: the
@@ -154,6 +197,7 @@ impl Core {
         };
         let root = Root::create_or_open(engine, uri.clone()).map_err(|e| e.to_string())?;
         let root = Arc::new(root);
+        let root_for_mcp = root.clone();
         let compiler = Arc::new(QueryCompiler::new(superdb_db::exec::Environment::new(
             superdb_db::exec::Engine::Remote,
             Some(root.clone()),
@@ -183,12 +227,13 @@ impl Core {
             shutting_down: AtomicBool::new(false),
             shutdown: tokio::sync::watch::channel(false).0,
             jobs: Arc::new((Mutex::new(0), Condvar::new())),
+            mcp: conf.mcp.then(|| new_mcp_server(&root_for_mcp, &conf)),
         });
         logger.info(
             "Started",
             &[
                 ("auth_enabled", conf.auth.enabled.into()),
-                ("mcp_enabled", false.into()),
+                ("mcp_enabled", conf.mcp.into()),
                 ("root", uri.to_string().into()),
                 ("version", core.version.clone().into()),
             ],

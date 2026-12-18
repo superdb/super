@@ -34,6 +34,7 @@ enum H {
     AuthMethod,
     Compile,
     Events,
+    Mcp,
     Query,
     QueryDescribe,
     QueryStatus,
@@ -75,6 +76,9 @@ const ROUTES: &[Route] = &[
     },
     route(&["compile"], &["POST"], H::Compile),
     route(&["events"], &["GET"], H::Events),
+    // Only with MCP on.  GET and DELETE are routed to the MCP server,
+    // which rejects them as the MCP Streamable HTTP transport requires.
+    route(&["mcp"], &["OPTIONS", "GET", "POST", "DELETE"], H::Mcp),
     route(&["query"], &["OPTIONS", "POST"], H::Query),
     route(
         &["query", "describe"],
@@ -201,6 +205,9 @@ pub async fn dispatch(State(c): State<Arc<Core>>, req: axum::extract::Request) -
     let mut path_matched = false;
     let mut found = None;
     for r in ROUTES {
+        if r.handler == H::Mcp && c.mcp.is_none() {
+            continue;
+        }
         if let Some(vars) = match_path(r, &segs) {
             path_matched = true;
             if r.methods.contains(&parts.method.as_str()) {
@@ -261,6 +268,7 @@ pub async fn dispatch(State(c): State<Arc<Core>>, req: axum::extract::Request) -
     c.cors.actual(&parts.method, &parts.headers, &mut headers);
 
     let logger = c.logger.with("request_id", id.clone());
+    let method = parts.method.clone();
     let mut w = Writer::new(&c, headers, logger.clone());
     let mut r = Request {
         headers: parts.headers,
@@ -271,8 +279,12 @@ pub async fn dispatch(State(c): State<Arc<Core>>, req: axum::extract::Request) -
         logger,
         identity: Default::default(),
     };
-    // newRequest: content negotiation by the Accept header.
+    // newRequest: content negotiation by the Accept header, except for
+    // the MCP endpoint (Go's mcphandle), which does its own (e.g., a GET
+    // with "Accept: text/event-stream" must reach it to get a 405), so
+    // its auth errors are JSON.
     match negotiate(&r, &c.default_format) {
+        _ if route.handler == H::Mcp => w.format = "json".into(),
         Some(f) => w.format = f,
         None => {
             let res = w.error(Error::invalid(
@@ -295,7 +307,13 @@ pub async fn dispatch(State(c): State<Arc<Core>>, req: axum::extract::Request) -
             }
         }
     }
-    let res = run(route.handler, c.clone(), w, r).await;
+    let res = match route.handler {
+        H::Mcp => {
+            let server = c.mcp.clone().expect("routed only with MCP on");
+            crate::mcp::http::serve_http(c.clone(), server, method, w, r).await
+        }
+        h => run(h, c.clone(), w, r).await,
+    };
     completed(detailed, start, res)
 }
 
@@ -315,6 +333,7 @@ async fn run(h: H, c: Arc<Core>, w: Writer, r: Request) -> Response {
         H::AuthMethod => handlers::auth_method(c, w, r).await,
         H::Compile => handlers::compile(c, w, r).await,
         H::Events => crate::events::handle_events(c, w, r).await,
+        H::Mcp => unreachable!("dispatched by dispatch"),
         H::Query => query::handle_query(c, w, r).await,
         H::QueryDescribe => handlers::query_describe(c, w, r).await,
         H::QueryStatus => query::handle_query_status(c, w, r).await,

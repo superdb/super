@@ -33,6 +33,8 @@ superdb-compiler = { path = "../superdb-compiler" }
 superdb-dag = { path = "../superdb-dag" }
 # The lake and exec (P4-3b, P4-6).
 superdb-db = { path = "../superdb-db" }
+# Go's unicode.IsPrint and IsSpace for the MCP JSON layer.
+superdb-regexp = { path = "../superdb-regexp" }
 superdb-runtime = { path = "../superdb-runtime" }
 superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }

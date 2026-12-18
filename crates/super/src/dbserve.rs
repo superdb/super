@@ -51,7 +51,7 @@ struct Serve {
 }
 
 /// A flag whose text zap's level parses (Go's `zapcore.Level` flag).
-struct LevelFlag(Rc<Cell<Level>>);
+pub(crate) struct LevelFlag(pub(crate) Rc<Cell<Level>>);
 
 impl FlagValue for LevelFlag {
     fn set(&mut self, s: &str) -> Result<(), String> {
@@ -64,7 +64,7 @@ impl FlagValue for LevelFlag {
 }
 
 /// Go's `logger.FileMode` flag.
-struct FileModeFlag(Rc<Cell<FileMode>>);
+pub(crate) struct FileModeFlag(pub(crate) Rc<Cell<FileMode>>);
 
 impl FlagValue for FileModeFlag {
     fn set(&mut self, s: &str) -> Result<(), String> {
@@ -237,10 +237,9 @@ impl Command for Serve {
             return Err("serve requires one argument: the path to the database root".into());
         }
         let root = args[0].trim_end_matches('/').to_string();
-        if self.mcp.get() || self.mcp_readonly.get() || !self.mcp_include.borrow().is_empty() {
-            // P4-10 ports the MCP endpoint.
-            return Err(crate::unsupported("super db serve -mcp").into());
-        }
+        let mcp_include = self.mcp_include.borrow().clone();
+        let mcp = self.mcp.get() || self.mcp_readonly.get() || !mcp_include.is_empty();
+        superdb_service::mcp::check_include_dir(&mcp_include)?;
         if superdb_db::api::is_remote(&root) {
             return Err("serve command available for local databases only".into());
         }
@@ -275,6 +274,9 @@ impl Command for Serve {
             root_content,
             version: crate::cli::version().to_string(),
             logger: logger.clone(),
+            mcp,
+            mcp_read_only: self.mcp_readonly.get(),
+            mcp_include,
         };
         let listen = self.listen.borrow().clone();
         let portfile = self.portfile.borrow().clone();

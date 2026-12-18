@@ -58,6 +58,8 @@ cmd/super/db/ztests/blank-help.yaml  25e3f60c
 cmd/super/db/ztests/detach.yaml  30865657
 cmd/super/db/ztests/init-hint.yaml  6d924262
 cmd/super/db/ztests/init-requires-path.yaml  261fd54b
+cmd/super/db/ztests/mcp-include.yaml  848b939c
+cmd/super/db/ztests/mcp.yaml  229f0c9c
 cmd/super/db/ztests/no-db-location.yaml  7ff07a41
 cmd/super/db/ztests/not-attached.yaml  fca201c1
 cmd/super/db/ztests/stdin-args.yaml  e825faa8
@@ -1748,6 +1750,9 @@ service/ztests/log.yaml  bbb19c82
 service/ztests/ls-pools.yaml  8109711b
 service/ztests/ls-segments.yaml  7664d7ab
 service/ztests/mcp-disabled.yaml  14fccb89
+service/ztests/mcp-include.yaml  02f67ac4
+service/ztests/mcp-readonly.yaml  b7b5712c
+service/ztests/mcp.yaml  8744164b
 service/ztests/merge.yaml  aea2a040
 service/ztests/meta-empty-pool.yaml  93e5462b
 service/ztests/offline-config-updates.yaml  90a695d4

@@ -43,3 +43,43 @@ pub fn nulls_max(w: Which, nulls_max: bool) -> Nulls {
         Nulls::First
     }
 }
+
+/// Go's `order.ParseSortKeys`.
+pub fn parse_sort_keys(s: &str) -> Result<SortKeys, String> {
+    if s.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut keys = Vec::new();
+    for part in s.split(',') {
+        let mut which = Which::Asc;
+        let (key, suffix) = match part.split_once(':') {
+            Some((k, suf)) => (k, Some(suf)),
+            None => (part, None),
+        };
+        if let Some(suffix) = suffix {
+            if suffix.contains(':') {
+                return Err(format!(
+                    "only one order allowed for sort key {}",
+                    superdb_sio::go_quote(part.as_bytes())
+                ));
+            }
+            which = match suffix.to_lowercase().as_str() {
+                "asc" => Which::Asc,
+                "desc" => Which::Desc,
+                _ => return Err(format!("unknown order: {suffix}")),
+            };
+        }
+        if key.is_empty() {
+            return Err(format!(
+                "missing field in sort key {}",
+                superdb_sio::go_quote(s.as_bytes())
+            ));
+        }
+        let mut path: Vec<String> = key.split('.').map(String::from).collect();
+        if path.len() == 1 && path[0] == "this" {
+            path.clear();
+        }
+        keys.push(SortKey::new(which, path));
+    }
+    Ok(keys)
+}
