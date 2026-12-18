@@ -53,6 +53,50 @@ fn next_serial() -> u64 {
     NEXT_SERIAL.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A check that a thread may bind a new name (see [`with_declare_check`]).
+pub type DeclareCheck = std::rc::Rc<dyn Fn() -> Result<()>>;
+
+thread_local! {
+    /// The calling thread's [`DeclareCheck`], if any, and its context.
+    static DECLARE_CHECK: std::cell::RefCell<Option<(Context, DeclareCheck)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Calls `f` with `check` called each time the calling thread is about to
+/// declare a named type in `sctx` whose name isn't bound there (see
+/// [`Context::declare_type_named`]): if the check fails, the declaration
+/// fails with its error, before anything is declared.  Binding a name is
+/// the one thing a context does whose order matters to what readers of it
+/// see, since a name's first binding stands and a different one is an
+/// error, so threads that decode the parts of one input into a context at
+/// once can use this to bind names in the input's order.  The check is
+/// called while the thread holds the context's binder, so it must not use
+/// the context or wait for other threads that may.
+pub fn with_declare_check<R>(sctx: &Context, check: DeclareCheck, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<(Context, DeclareCheck)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let old = self.0.take();
+            DECLARE_CHECK.with(|c| *c.borrow_mut() = old);
+        }
+    }
+    let new = Some((sctx.clone(), check));
+    let _restore = Restore(DECLARE_CHECK.with(|c| c.replace(new)));
+    f()
+}
+
+/// Runs the calling thread's [`DeclareCheck`] for `sctx`, if it has one.
+fn declare_check(sctx: &Context) -> Result<()> {
+    let check = DECLARE_CHECK.with(|c| match &*c.borrow() {
+        Some((ctx, check)) if Context::ptr_eq(ctx, sctx) => Some(check.clone()),
+        _ => None,
+    });
+    match check {
+        Some(check) => check(),
+        None => Ok(()),
+    }
+}
+
 /// A type context (Go's `super.Context`), which manages the transitive
 /// closure of a set of types so that each distinct type is one [`Type`]
 /// with one type ID.  Types of one context are compared by their IDs.
@@ -835,17 +879,27 @@ impl Context {
     /// The calling thread holds the context's binder (see [`Context`]) from
     /// declaring a new named type until it binds it or drops its patch, and
     /// other threads defining named types wait until it does.  It fails if
-    /// the calling thread declared the name and hasn't bound it.
+    /// the calling thread declared the name and hasn't bound it, or if the
+    /// name is new and the thread's check refuses it (see
+    /// [`with_declare_check`]).
     pub fn declare_type_named(&self, name: &str) -> Result<(Arc<NamedType>, Option<NamedPatch>)> {
         check_type_name(name)?;
         self.enter_binder();
-        let mut st = self.write();
+        let st = self.write();
         if let Some(named) = st.named.get(name).cloned() {
             drop(st);
             self.leave_binder();
             named.wait()?;
             return Ok((named, None));
         }
+        // The name is new, and no other thread can declare it while this
+        // one holds the binder.
+        drop(st);
+        if let Err(e) = declare_check(self) {
+            self.leave_binder();
+            return Err(e);
+        }
+        let mut st = self.write();
         let (id, patch) = st
             .typedefs
             .declare_type_named(name)

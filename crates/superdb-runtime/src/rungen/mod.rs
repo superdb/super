@@ -645,7 +645,8 @@ impl Builder {
 
     /// Go's `compilePushdown`, for the BSUP reader: the projection, with
     /// the types of its assertions resolved in the query's type context,
-    /// and the data filter.  The search filter only lets Go's reader skip
+    /// the data filter, and the environment's number of concurrent
+    /// readers.  The search filter only lets Go's reader skip
     /// frames, and the meta filter is for tables, so they're left out.
     pub fn compile_pushdown(
         &mut self,
@@ -669,21 +670,27 @@ impl Builder {
             &p.type_projection,
             Projection::unflatten_asserts(&asserts),
         );
+        // Go's concurrent pullers each compile the filter; here each of
+        // the readers' threads may evaluate one at once.
+        let readers = self.env.reader_opts.concurrent_readers.max(1);
         let data_filter = match &p.data_filter {
-            Some(df) => Some(crate::bsupio::DataFilter {
-                projection: Projection::maybe(
+            Some(df) => Some(crate::bsupio::DataFilter::new(
+                Projection::maybe(
                     df.has_projection,
                     &df.projection,
                     &df.type_projection,
                     Projection::all(),
                 ),
-                expr: std::sync::Arc::new(std::sync::Mutex::new(self.compile_expr_opt(&df.expr)?)),
-            }),
+                (0..readers)
+                    .map(|_| self.compile_expr_opt(&df.expr))
+                    .collect::<Result<_>>()?,
+            )),
             None => None,
         };
         Ok(crate::bsupio::Pushdown {
             projection,
             data_filter,
+            concurrent_readers: readers,
         })
     }
 

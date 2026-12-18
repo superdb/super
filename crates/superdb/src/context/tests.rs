@@ -490,3 +490,39 @@ fn dropped_declarations_free_the_binder() {
         "w"
     );
 }
+
+#[test]
+fn declare_check_refuses_new_names_of_its_context() {
+    // The check runs only for a new name in its own context, refuses it
+    // before anything is declared, and ends with the call.
+    let c = Context::new();
+    let other = Context::new();
+    c.lookup_type_named("old", &Type::INT64).unwrap();
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let check: DeclareCheck = {
+        let calls = calls.clone();
+        std::rc::Rc::new(move || {
+            calls.set(calls.get() + 1);
+            Err(Error::msg("refused"))
+        })
+    };
+    with_declare_check(&c, check, || {
+        // An existing name, with its binding, isn't checked.
+        assert!(c.lookup_type_named("old", &Type::INT64).is_ok());
+        assert!(matches!(
+            c.lookup_type_named("old", &Type::STRING),
+            Err(Error::Redefined(_))
+        ));
+        assert_eq!(calls.get(), 0);
+        let err = c.lookup_type_named("new", &Type::INT64).unwrap_err();
+        assert_eq!(err.to_string(), "refused");
+        assert_eq!(calls.get(), 1);
+        assert!(c.lookup_by_name("new").is_none());
+        // Another context isn't checked.
+        assert!(other.lookup_type_named("new", &Type::INT64).is_ok());
+        assert_eq!(calls.get(), 1);
+    });
+    // The binder was left, and the check is gone.
+    assert!(c.lookup_type_named("new", &Type::STRING).is_ok());
+    assert_eq!(calls.get(), 1);
+}
