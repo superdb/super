@@ -160,6 +160,9 @@ pub struct Writer<W: Write> {
     encoder: csv::Writer<W>,
     header: bool,
     first: Option<Vec<String>>,
+    /// The line and the field being written, kept for their buffers.
+    line: String,
+    field: String,
 }
 
 impl<W: Write> Writer<W> {
@@ -169,6 +172,8 @@ impl<W: Write> Writer<W> {
             encoder: csv::Writer::new(w, delim),
             header: !opts.no_header,
             first: None,
+            line: String::new(),
+            field: String::new(),
         }
     }
 
@@ -185,16 +190,17 @@ const ERR_NOT_DATA_FRAME: &str =
 impl<W: Write> crate::Writer for Writer<W> {
     fn write(&mut self, rec: &Value) -> Result<(), Error> {
         let rec = go_under(rec);
-        let Some(fields) = flatten(rec) else {
+        let Value::Record(fields) = crate::flatten::under_named(rec) else {
             return Err(Error::new(format!(
                 "CSV output encountered non-record value: {}",
                 superdb::sup::format_value(rec)
             )));
         };
-        let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
         match &self.first {
             None => {
+                let fields = flatten(rec).expect("a record");
                 crate::flatten::check_unique(&fields)?;
+                let names: Vec<String> = fields.into_iter().map(|(n, _)| n).collect();
                 if self.header {
                     self.encoder.write(&names)?;
                 }
@@ -202,38 +208,100 @@ impl<W: Write> crate::Writer for Writer<W> {
             }
             // A record with the first's names has no duplicates, so only
             // the others need checking (as Go's flattener does first).
-            Some(first) if *first != names => {
-                crate::flatten::check_unique(&fields)?;
+            Some(first) if !same_names(first, fields) => {
+                crate::flatten::check_unique(&flatten(rec).expect("a record"))?;
                 return Err(Error::new(ERR_NOT_DATA_FRAME));
             }
             Some(_) => {}
         }
-        let mut strings = Vec::with_capacity(fields.len());
-        for (_, v) in &fields {
-            let v = go_under(v);
-            let s = match v {
-                Value::Bytes(b) if b.is_empty() => String::new(),
-                Value::String(s) => s.clone(),
-                Value::Null | Value::Missing => String::new(),
-                Value::Float16(_) | Value::Float32(_) | Value::Float64(_) => {
-                    let s = crate::jsonio::writer::format_primitive(v);
-                    match s.strip_suffix('.') {
-                        Some(s) => s.to_string(),
-                        None => s,
-                    }
-                }
-                v if is_primitive(v) => crate::jsonio::writer::format_primitive(v),
-                v => superdb::sup::format_value(v),
-            };
-            strings.push(s);
-        }
-        self.encoder.write(&strings)
+        self.line.clear();
+        let mut n = 0;
+        for_each_leaf(fields, &mut |v| {
+            self.field.clear();
+            format_field(&mut self.field, v);
+            self.encoder.push_field(&mut self.line, n, &self.field);
+            n += 1;
+        });
+        self.encoder.write_line(&mut self.line)
     }
 
     fn close(&mut self) -> Result<(), Error> {
         self.encoder.get_mut().flush()?;
         Ok(())
     }
+}
+
+/// Appends the CSV text of a field's value `v` to `s`: strings as is,
+/// null and missing as nothing, other primitive values as SUP without
+/// type decorators (and floats without a trailing "."), and other values
+/// as SUP.
+fn format_field(s: &mut String, v: &Value) {
+    let v = go_under(v);
+    match v {
+        Value::Bytes(b) if b.is_empty() => {}
+        Value::String(x) => s.push_str(x),
+        Value::Null | Value::Missing => {}
+        // Integers and bools, whose SUP is their digits or name, possibly
+        // followed by a decorator.
+        Value::Uint8(_)
+        | Value::Uint16(_)
+        | Value::Uint32(_)
+        | Value::Uint64(_)
+        | Value::Int8(_)
+        | Value::Int16(_)
+        | Value::Int32(_)
+        | Value::Int64(_)
+        | Value::Bool(_) => crate::jsonio::writer::push_int_or_bool(s, v),
+        Value::Float16(_) | Value::Float32(_) | Value::Float64(_) => {
+            let f = crate::jsonio::writer::format_primitive(v);
+            s.push_str(f.strip_suffix('.').unwrap_or(&f));
+        }
+        v if is_primitive(v) => s.push_str(&crate::jsonio::writer::format_primitive(v)),
+        v => s.push_str(&superdb::sup::format_value(v)),
+    }
+}
+
+/// Calls `f` with each value of the flattened fields of a record (see
+/// [`flatten`]), in order.
+fn for_each_leaf<'a>(fields: &'a [(String, Value)], f: &mut impl FnMut(&'a Value)) {
+    stacker::maybe_grow(64 * 1024, 2 << 20, || {
+        for (_, v) in fields {
+            match crate::flatten::under_named(v) {
+                Value::Record(inner) => for_each_leaf(inner, f),
+                _ => f(v),
+            }
+        }
+    })
+}
+
+/// True if the flattened fields of a record have the names `names`.
+fn same_names(names: &[String], fields: &[(String, Value)]) -> bool {
+    fn walk<'n>(
+        names: &mut std::slice::Iter<'n, String>,
+        prefix: &mut String,
+        fields: &[(String, Value)],
+    ) -> bool {
+        stacker::maybe_grow(64 * 1024, 2 << 20, || {
+            for (name, v) in fields {
+                let len = prefix.len();
+                prefix.push_str(name);
+                let ok = match crate::flatten::under_named(v) {
+                    Value::Record(inner) => {
+                        prefix.push('.');
+                        walk(names, prefix, inner)
+                    }
+                    _ => names.next().is_some_and(|n| *n == *prefix),
+                };
+                prefix.truncate(len);
+                if !ok {
+                    return false;
+                }
+            }
+            true
+        })
+    }
+    let mut it = names.iter();
+    walk(&mut it, &mut String::new(), fields) && it.next().is_none()
 }
 
 /// Go's `Value.Under`: the value inside union, named, ref and super

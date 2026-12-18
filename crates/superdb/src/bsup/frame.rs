@@ -474,6 +474,19 @@ pub struct ColumnHeader {
 }
 
 impl ColumnHeader {
+    /// Returns the header's bytes (Go's `Serialize`).
+    pub fn serialize(&self) -> [u8; COLUMN_HEADER_SIZE] {
+        let mut h = [0u8; COLUMN_HEADER_SIZE];
+        h[..4].copy_from_slice(super::COLUMN_MAGIC);
+        h[4..6].copy_from_slice(&super::version_bytes());
+        h[6..14].copy_from_slice(&self.frame_size.to_le_bytes());
+        h[14..18].copy_from_slice(&self.fused_type.to_le_bytes());
+        h[18..26].copy_from_slice(&self.vector_typedefs_size.to_le_bytes());
+        h[26..34].copy_from_slice(&self.locators_size.to_le_bytes());
+        h[34..42].copy_from_slice(&self.typedefs_size.to_le_bytes());
+        h
+    }
+
     fn parse(h: &[u8; COLUMN_HEADER_SIZE]) -> Result<ColumnHeader> {
         check_version([h[4], h[5]])?;
         let c = ColumnHeader {
@@ -529,6 +542,22 @@ pub struct RowHeader {
 }
 
 impl RowHeader {
+    /// Returns the header's bytes (Go's `Serialize`).
+    pub fn serialize(&self) -> [u8; ROW_HEADER_SIZE] {
+        let mut h = [0u8; ROW_HEADER_SIZE];
+        let magic = if self.control {
+            super::CONTROL_MAGIC
+        } else {
+            super::ROW_MAGIC
+        };
+        h[..4].copy_from_slice(magic);
+        h[4..6].copy_from_slice(&super::version_bytes());
+        h[6..14].copy_from_slice(&self.frame_size.to_le_bytes());
+        h[14..18].copy_from_slice(&self.fused_type.to_le_bytes());
+        h[18..26].copy_from_slice(&self.typedefs_size.to_le_bytes());
+        h
+    }
+
     fn parse(h: &[u8; ROW_HEADER_SIZE], control: bool) -> Result<RowHeader> {
         check_version([h[4], h[5]])?;
         let r = RowHeader {
@@ -560,6 +589,19 @@ pub struct SuperFooter {
 }
 
 impl SuperFooter {
+    /// Returns the footer's fixed part (Go's `Serialize`), which is
+    /// followed by the fused type, the zone maps and the trailer.
+    pub fn serialize(&self) -> [u8; SUPER_FOOTER_SIZE] {
+        let mut h = [0u8; SUPER_FOOTER_SIZE];
+        h[..4].copy_from_slice(super::SUPER_MAGIC);
+        h[4..6].copy_from_slice(&super::version_bytes());
+        h[6..14].copy_from_slice(&self.footer_size.to_le_bytes());
+        h[14..22].copy_from_slice(&self.fused_type_size.to_le_bytes());
+        h[22..30].copy_from_slice(&self.zone_map_size.to_le_bytes());
+        h[30..38].copy_from_slice(&self.super_frame_size.to_le_bytes());
+        h
+    }
+
     fn parse(h: &[u8; SUPER_FOOTER_SIZE]) -> Result<SuperFooter> {
         check_version([h[4], h[5]])?;
         let s = SuperFooter {

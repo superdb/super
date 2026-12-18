@@ -164,10 +164,7 @@ impl Command for VectorTool {
             (object.sctx().clone(), vecs)
         };
         let mut out = output.open(&sctx)?;
-        let res = vecs.iter().try_for_each(|vec| {
-            let vals = superdb_vector::to_values(vec).map_err(|e| e.to_string())?;
-            out.write_batch(&vals)
-        });
+        let res = vecs.iter().try_for_each(|vec| out.push(vec));
         let close = out.close();
         res?;
         close?;

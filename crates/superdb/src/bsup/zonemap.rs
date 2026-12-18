@@ -65,9 +65,9 @@ struct PathBounds {
     maxs: Vec<Value>,
 }
 
-/// Builds the zone maps of a super frame.
+/// Builds the zone maps of a super frame (Go's `ZoneMapBuilder`).
 #[derive(Default)]
-pub(crate) struct ZoneMaps {
+pub struct ZoneMaps {
     /// The context of the types of the zone maps.
     sctx: Context,
     /// The offset of each frame.
@@ -80,7 +80,7 @@ pub(crate) struct ZoneMaps {
 
 impl ZoneMaps {
     /// Returns zone maps whose types are in `sctx`.
-    pub(crate) fn new(sctx: &Context) -> ZoneMaps {
+    pub fn new(sctx: &Context) -> ZoneMaps {
         ZoneMaps {
             sctx: sctx.clone(),
             ..ZoneMaps::default()
@@ -89,7 +89,7 @@ impl ZoneMaps {
 
     /// Widens the bounds at `path` in the current frame to include `min`
     /// and `max`.
-    pub(crate) fn collect(&mut self, path: &[String], min: Value, max: Value) {
+    pub fn collect(&mut self, path: &[String], min: Value, max: Value) {
         let mut node = self.frame.get_or_insert_with(Node::default);
         for name in path {
             let k = match node.children.iter().position(|(n, _)| n == name) {
@@ -115,7 +115,7 @@ impl ZoneMaps {
     }
 
     /// Ends the current frame, which is at `offset` in its super frame.
-    pub(crate) fn end_frame(&mut self, offset: u64) {
+    pub fn end_frame(&mut self, offset: u64) {
         if let Some(root) = self.frame.take() {
             let frame = self.offsets.len();
             self.end_node(root, &mut Vec::new(), frame);
@@ -153,7 +153,7 @@ impl ZoneMaps {
 
     /// Returns the zone map of each frame, or `None` if there are no
     /// frames.
-    pub(crate) fn build(mut self) -> Option<Vec<Value>> {
+    pub fn build(mut self) -> Option<Vec<Value>> {
         let n = self.offsets.len();
         if n == 0 {
             return None;

@@ -102,6 +102,13 @@ impl<'a> Ty<'a> {
             Ty::Named(_) | Ty::Ref(_) | Ty::Opt(_) => false,
             Ty::T(t) => implied_type(t),
             Ty::Rec(fields) => {
+                // A record of primitive values is answered as fast without
+                // the memo.
+                if fields.iter().all(|(_, v)| v.primitive().is_some()) {
+                    return fields
+                        .iter()
+                        .all(|(_, v)| implied_primitive(v.primitive().expect("primitive")));
+                }
                 let key = fields.as_ptr() as usize;
                 if let Some(&b) = memo.get(&key) {
                     return b;
@@ -270,6 +277,8 @@ pub(super) struct Fmt {
     /// of super types are formatted as they are, as Go's `-superfused`
     /// does.
     pub(super) defused: bool,
+    /// The depth of the calls of [`Fmt::value`].
+    depth: usize,
 }
 
 impl Fmt {
@@ -280,7 +289,15 @@ impl Fmt {
             out: String::new(),
             implied: HashMap::new(),
             defused: true,
+            depth: 0,
         }
+    }
+
+    /// Readies the formatter for another value, keeping its buffers.
+    pub(super) fn reset(&mut self) {
+        self.out.clear();
+        self.implied.clear();
+        self.depth = 0;
     }
 
     fn build(&mut self, s: &str) {
@@ -330,7 +347,16 @@ impl Fmt {
         decorate: bool,
         is_opt_field: bool,
     ) {
-        crate::stack::grow(|| self.value_(indent, v, parent_known, decorate, is_opt_field))
+        // Checking the stack takes a good part of the time to format a
+        // small value, so it's checked every sixteen levels, which fit in
+        // the red zone.
+        self.depth += 1;
+        if self.depth % 16 == 0 {
+            crate::stack::grow(|| self.value_(indent, v, parent_known, decorate, is_opt_field))
+        } else {
+            self.value_(indent, v, parent_known, decorate, is_opt_field)
+        }
+        self.depth -= 1;
     }
 
     fn value_(
@@ -556,7 +582,6 @@ impl Fmt {
     fn record(&mut self, indent: usize, fields: &[(String, Value)], known: bool) {
         self.build("{");
         let indent = indent + self.tab;
-        let mut sep = self.newline.to_string();
         let mut n = 0;
         for (name, v) in fields {
             if known && is_option_none(strip_named(v)) {
@@ -566,8 +591,16 @@ impl Fmt {
                 continue;
             }
             n += 1;
-            self.build(&sep);
-            self.indent(indent, &quoted_name(name));
+            if n > 1 {
+                self.build(",");
+            }
+            self.build(self.newline);
+            self.indent(indent, "");
+            if lexer::is_identifier(name) {
+                self.build(name);
+            } else {
+                crate::value::quote_string(&mut self.out, name);
+            }
             let is_opt_field = Ty::of(v).is_option();
             if is_opt_field {
                 self.build("?");
@@ -577,7 +610,6 @@ impl Fmt {
                 self.build(" ");
             }
             self.value(indent, v, known, true, is_opt_field);
-            sep = format!(",{}", self.newline);
         }
         if n == 0 {
             self.build("}");
@@ -1086,14 +1118,14 @@ impl<'a> ElemHelper<'a> {
 /// Go's `formatPrimitive`.
 pub(super) fn format_primitive(s: &mut String, v: &Value) {
     match v {
-        Value::Uint8(x) => s.push_str(&x.to_string()),
-        Value::Uint16(x) => s.push_str(&x.to_string()),
-        Value::Uint32(x) => s.push_str(&x.to_string()),
-        Value::Uint64(x) => s.push_str(&x.to_string()),
-        Value::Int8(x) => s.push_str(&x.to_string()),
-        Value::Int16(x) => s.push_str(&x.to_string()),
-        Value::Int32(x) => s.push_str(&x.to_string()),
-        Value::Int64(x) => s.push_str(&x.to_string()),
+        Value::Uint8(x) => push_uint(s, u64::from(*x)),
+        Value::Uint16(x) => push_uint(s, u64::from(*x)),
+        Value::Uint32(x) => push_uint(s, u64::from(*x)),
+        Value::Uint64(x) => push_uint(s, *x),
+        Value::Int8(x) => push_int(s, i64::from(*x)),
+        Value::Int16(x) => push_int(s, i64::from(*x)),
+        Value::Int32(x) => push_int(s, i64::from(*x)),
+        Value::Int64(x) => push_int(s, *x),
         Value::Duration(x) => s.push_str(&format_duration(*x)),
         Value::Timestamp(x) => s.push_str(&format_timestamp(*x)),
         Value::Float16(x) | Value::Float32(x) => s.push_str(&format_float(f64::from(*x), true)),
@@ -1108,7 +1140,7 @@ pub(super) fn format_primitive(s: &mut String, v: &Value) {
                 if matches!(i, 4 | 6 | 8 | 10) {
                     s.push('-');
                 }
-                s.push_str(&format!("{b:02x}"));
+                push_hex_byte(s, *b);
             }
         }
         Value::Null => s.push_str("null"),
@@ -1126,8 +1158,39 @@ pub(super) fn format_primitive(s: &mut String, v: &Value) {
 fn push_hex(s: &mut String, b: &[u8]) {
     s.push_str("0x");
     for byte in b {
-        s.push_str(&format!("{byte:02x}"));
+        push_hex_byte(s, *byte);
     }
+}
+
+fn push_hex_byte(s: &mut String, b: u8) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    s.push(char::from(HEX[usize::from(b >> 4)]));
+    s.push(char::from(HEX[usize::from(b & 15)]));
+}
+
+/// Appends the decimal digits of `v` (as `v.to_string()`, without
+/// allocating).
+pub fn push_uint(s: &mut String, mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    // The digits are ASCII.
+    s.push_str(std::str::from_utf8(&buf[i..]).expect("ASCII digits"));
+}
+
+/// Appends `v` in decimal (as `v.to_string()`, without allocating).
+pub fn push_int(s: &mut String, v: i64) {
+    if v < 0 {
+        s.push('-');
+    }
+    push_uint(s, v.unsigned_abs());
 }
 
 /// Go's `StreamFormatter.formatTypeDecls`: emits a declaration of each

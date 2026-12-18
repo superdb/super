@@ -25,7 +25,7 @@ mod literal;
 mod parser;
 mod unicode_tables;
 
-pub use formatter::quoted_name;
+pub use formatter::{push_int, push_uint, quoted_name};
 pub use lexer::{is_identifier, is_type_name};
 
 impl From<lexer::LexError> for Error {
@@ -136,6 +136,8 @@ pub struct Formatter {
     pretty: usize,
     decls: HashSet<String>,
     superfused: bool,
+    /// Kept between values for its buffers.
+    fmt: Option<formatter::Fmt>,
 }
 
 impl Default for Formatter {
@@ -158,6 +160,7 @@ impl Formatter {
             pretty,
             decls: HashSet::new(),
             superfused: false,
+            fmt: None,
         }
     }
 
@@ -173,6 +176,13 @@ impl Formatter {
     /// types it refers to that weren't declared by earlier calls, each on a
     /// line of its own.
     pub fn format(&mut self, v: &Value) -> String {
+        let mut out = String::new();
+        self.format_to(v, &mut out);
+        out
+    }
+
+    /// Appends what [`Formatter::format`] returns to `out`.
+    pub fn format_to(&mut self, v: &Value, out: &mut String) {
         let defused;
         let v = if !self.superfused && v.contains_super() {
             defused = v.defuse_for_display();
@@ -180,13 +190,18 @@ impl Formatter {
         } else {
             v
         };
-        let mut f = formatter::Fmt::new(self.pretty);
+        let mut f = self
+            .fmt
+            .take()
+            .unwrap_or_else(|| formatter::Fmt::new(self.pretty));
+        f.reset();
         f.defused = !self.superfused;
         if formatter::value_type_decls(&mut f, &mut self.decls, v) {
             formatter::type_value_decls(&mut f, &mut self.decls, v);
         }
         f.value_and_decorate(v);
-        f.out
+        out.push_str(&f.out);
+        self.fmt = Some(f);
     }
 }
 

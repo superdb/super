@@ -130,6 +130,23 @@ impl BytesTable {
         self.offsets.push(self.bytes.len() as u32);
     }
 
+    /// Appends the values of the table whose offsets and bytes are
+    /// `offsets` and `bytes`, in one copy.
+    pub fn extend(&mut self, offsets: &[u32], bytes: &[u8]) {
+        if offsets.len() < 2 {
+            return;
+        }
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        let (first, last) = (offsets[0], offsets[offsets.len() - 1]);
+        let base = self.bytes.len() as u32;
+        self.bytes
+            .extend_from_slice(&bytes[first as usize..last as usize]);
+        self.offsets
+            .extend(offsets[1..].iter().map(|&o| o - first + base));
+    }
+
     /// Returns the number of values.
     pub fn len(&self) -> u32 {
         if self.offsets.is_empty() {

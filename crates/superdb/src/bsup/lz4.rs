@@ -124,6 +124,12 @@ impl Compressor {
         }
     }
 
+    /// Makes the compressor as new.  The table is read only where `in_use`
+    /// is set, so only that is cleared (as pierrec's `Compressor.reset`).
+    fn reset(&mut self) {
+        self.in_use.iter_mut().for_each(|w| *w = 0);
+    }
+
     /// Returns the position of a presumptive match for the hash `h`, which
     /// may be negative when `si` is in the first 64KiB.
     fn get(&self, h: u32, si: usize) -> isize {
@@ -167,11 +173,25 @@ fn put_len(dst: &mut Vec<u8>, mut n: usize) {
 /// pierrec's `CompressBlock` with a destination one byte shorter than
 /// `src`, which fails if the block doesn't fit.)
 pub(crate) fn compress(src: &[u8]) -> Option<Vec<u8>> {
+    thread_local! {
+        // A compressor per thread, as its table is too big to allocate and
+        // clear for each of a frame's many small segments (pierrec pools
+        // them).
+        static COMPRESSOR: std::cell::RefCell<Compressor> =
+            std::cell::RefCell::new(Compressor::new());
+    }
+    COMPRESSOR.with(|c| {
+        let mut c = c.borrow_mut();
+        c.reset();
+        compress_with(&mut c, src)
+    })
+}
+
+fn compress_with(c: &mut Compressor, src: &[u8]) -> Option<Vec<u8>> {
     if src.is_empty() {
         return None;
     }
     let cap = src.len() - 1;
-    let mut c = Compressor::new();
     let mut dst: Vec<u8> = Vec::with_capacity(cap);
     let (mut si, mut anchor) = (0usize, 0usize);
     let sn = src.len().saturating_sub(MF_LIMIT);
@@ -306,6 +326,9 @@ mod tests {
             }
             mixed.truncate(n);
             for src in [random, zeros, words, mixed] {
+                // The thread's compressor, used before on other input,
+                // compresses as a new one does.
+                assert_eq!(compress(&src), compress_with(&mut Compressor::new(), &src));
                 if let Some(c) = compress(&src) {
                     assert!(c.len() < src.len());
                     assert_eq!(decompress(&c, src.len()).unwrap(), src);

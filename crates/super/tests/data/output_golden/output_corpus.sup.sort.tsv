@@ -1,0 +1,3 @@
+
+--- stderr (exit status: 1)
+CSV output encountered non-record value: error("top")

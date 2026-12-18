@@ -1250,3 +1250,45 @@ fn to_values_too_deep() {
     assert!(err.contains("nested too deeply"), "{err}");
     crate::stack::grow(|| drop(v));
 }
+
+#[test]
+fn vbuild_const_and_dict_of_options() {
+    // A constant option, and a dict of one, which vbuild used to loop on
+    // forever: push_view_or_const leaves a constant option as it is.
+    let sctx = Context::new();
+    let typ = sctx.lookup_type_option(&Type::INT64);
+    let one: Any = OptionVec::new_some(typ.clone(), Int::new(Type::INT64, vec![7]).into()).into();
+    let c: Any = Const::new(one, 3).into();
+    let d: Any = Dict::new(c.clone(), vec![0, 2, 1, 0], vec![2, 1, 1]).into();
+    let mut b = vbuild::DynamicBuilder::new();
+    b.write(&c);
+    b.write(&d);
+    assert_eq!(sups(&b.build()), vec!["some(7)"; 7]);
+}
+
+#[test]
+fn vbuild_keeps_negative_zero() {
+    // Go's builders key floats with ==, so a -0 after a 0 in a constant
+    // or dict became 0 (port/DIVERGENCES.md, "vbuild: -0 becomes 0").
+    let f = |v: f64| -> Any { Float::new(Type::FLOAT64, vec![v]).into() };
+    let signs = |vec: &Any| -> Vec<bool> {
+        to_values(vec)
+            .unwrap()
+            .iter()
+            .map(|v| match v {
+                Value::Float64(x) => x.is_sign_negative(),
+                v => panic!("{v:?}"),
+            })
+            .collect()
+    };
+    let mut b = vbuild::new(&Type::FLOAT64);
+    b.write(&Const::new(f(0.0), 2).into());
+    b.write(&Const::new(f(-0.0), 1).into());
+    assert_eq!(signs(&b.build()), [false, false, true]);
+    let mut b = vbuild::new(&Type::FLOAT64);
+    let base: Any = Float::new(Type::FLOAT64, vec![0.0, 1.0]).into();
+    b.write(&Dict::new(base, vec![0, 1, 0], vec![2, 1]).into());
+    let base: Any = Float::new(Type::FLOAT64, vec![-0.0]).into();
+    b.write(&Dict::new(base, vec![0, 0], vec![2]).into());
+    assert_eq!(signs(&b.build()), [false, false, false, true, true]);
+}

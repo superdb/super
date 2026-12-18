@@ -265,29 +265,41 @@ impl<W: Write> Writer<W> {
 
     /// Go's `Write`: writes a record, quoting the fields that need it.
     pub fn write(&mut self, record: &[String]) -> Result<(), Error> {
+        let mut out = String::new();
+        for (n, field) in record.iter().enumerate() {
+            self.push_field(&mut out, n, field);
+        }
+        self.write_line(&mut out)
+    }
+
+    /// Appends field `n` of a record to `line` as [`Writer::write`]
+    /// would.
+    pub fn push_field(&self, line: &mut String, n: usize, field: &str) {
+        if n > 0 {
+            line.push(self.comma);
+        }
+        if !self.field_needs_quotes(field) {
+            line.push_str(field);
+            return;
+        }
+        line.push('"');
+        for c in field.chars() {
+            match c {
+                '"' => line.push_str("\"\""),
+                c => line.push(c),
+            }
+        }
+        line.push('"');
+    }
+
+    /// Writes the record whose fields [`Writer::push_field`] appended to
+    /// `line`, as [`Writer::write`] would.
+    pub fn write_line(&mut self, line: &mut String) -> Result<(), Error> {
         if !valid_delim(self.comma) {
             return Err(Error::new("csv: invalid field or comment delimiter"));
         }
-        let mut out = String::new();
-        for (n, field) in record.iter().enumerate() {
-            if n > 0 {
-                out.push(self.comma);
-            }
-            if !self.field_needs_quotes(field) {
-                out.push_str(field);
-                continue;
-            }
-            out.push('"');
-            for c in field.chars() {
-                match c {
-                    '"' => out.push_str("\"\""),
-                    c => out.push(c),
-                }
-            }
-            out.push('"');
-        }
-        out.push('\n');
-        self.w.write_all(out.as_bytes())?;
+        line.push('\n');
+        self.w.write_all(line.as_bytes())?;
         Ok(())
     }
 

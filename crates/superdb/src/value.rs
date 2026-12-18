@@ -293,6 +293,10 @@ impl Value {
 
     /// Returns true if a value of a super type is in the value.
     pub(crate) fn contains_super(&self) -> bool {
+        // A primitive value is answered without checking the stack.
+        if self.primitive().is_some() {
+            return false;
+        }
         crate::stack::grow(|| match self {
             Value::Super(..) => true,
             Value::Record(fields) => fields.iter().any(|(_, v)| v.contains_super()),
@@ -1176,7 +1180,23 @@ fn net_bytes(ip: &IpAddr, prefix: u8) -> Result<(Vec<u8>, Vec<u8>)> {
 /// union, option, named, ref or super value wraps is at the wrapper's level
 /// (see `Value::encode`).
 fn decode(sctx: &Context, ty: &Type, body: &[u8], level: usize) -> Result<Value> {
-    crate::stack::grow(|| {
+    decode_at(sctx, ty, body, level, 0)
+}
+
+/// [`decode`] at `calls` recursive calls deep.  Checking the stack takes a
+/// good part of the time to decode a small value, so it's checked every
+/// sixteen calls, which fit in the red zone.
+fn decode_at(sctx: &Context, ty: &Type, body: &[u8], level: usize, calls: usize) -> Result<Value> {
+    if calls % 16 == 0 {
+        crate::stack::grow(|| decode_(sctx, ty, body, level, calls))
+    } else {
+        decode_(sctx, ty, body, level, calls)
+    }
+}
+
+fn decode_(sctx: &Context, ty: &Type, body: &[u8], level: usize, calls: usize) -> Result<Value> {
+    let decode = |sctx, ty, body, level| decode_at(sctx, ty, body, level, calls + 1);
+    {
         if level > crate::MAX_DEPTH {
             return Err(Error::malformed("value nested too deeply"));
         }
@@ -1259,7 +1279,7 @@ fn decode(sctx: &Context, ty: &Type, body: &[u8], level: usize) -> Result<Value>
             }
             Type::Decimal(..) => Value::Reserved(ty.clone(), body.to_vec()),
         })
-    })
+    }
 }
 
 fn check_end(c: &Cursor) -> Result<()> {
@@ -1617,6 +1637,17 @@ impl fmt::Debug for Value {
 /// and use [`std::mem::take`] or [`Value::take`] instead.)
 impl Drop for Value {
     fn drop(&mut self) {
+        // A value whose parts have no parts of their own (a record of
+        // primitive values, say) is dropped no deeper than this, so
+        // needn't be taken apart.
+        let shallow = match self {
+            Value::Record(fields) => fields.iter().all(|(_, v)| v.is_leaf()),
+            Value::Array(_, vals) | Value::Set(_, vals) => vals.iter().all(Value::is_leaf),
+            _ => self.is_leaf(),
+        };
+        if shallow {
+            return;
+        }
         let mut parts = Vec::new();
         self.take_parts(&mut parts);
         while let Some(mut v) = parts.pop() {

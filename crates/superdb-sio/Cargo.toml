@@ -17,6 +17,8 @@ stacker = "0.1"
 superdb = { path = "../superdb" }
 # Go's unicode tables (IsPrint, IsSpace) for Zeek and CSV.
 superdb-regexp = { path = "../superdb-regexp" }
+# Writers take vectors (Go's writers are vio.Pushers).
+superdb-vector = { path = "../superdb-vector" }
 
 [dev-dependencies]
 # The scale of the randomized tests (SUPER_TEST_SCALE).

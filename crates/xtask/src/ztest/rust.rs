@@ -181,7 +181,11 @@ fn run_query(
     opts: &WriterOpts,
 ) -> (Vec<u8>, Option<String>) {
     let mut out = Vec::new();
-    let writer = match anyio::new_writer(&rctx.sctx, &mut out, opts) {
+    let opts = WriterOpts {
+        defuse: Some(superdb_runtime::expr::writer_defuse()),
+        ..opts.clone()
+    };
+    let writer = match anyio::new_writer(&rctx.sctx, &mut out, &opts) {
         Ok(w) => w,
         Err(e) => return (Vec::new(), Some(sio_error(e).to_string())),
     };
@@ -202,19 +206,14 @@ fn run_query(
     (out, err.map(|e| e.to_string()))
 }
 
-/// Writes the values of the vectors pushed to it with a writer of
-/// `superdb_sio` (as Go's writers do with `sbuf.WriteVec`).
+/// Pushes the vectors pushed to it to a writer of `superdb_sio` (Go's
+/// writers are the query's pushers).
 struct ValueWriter<'w> {
     writer: anyio::BoxWriter<'w>,
 }
 
 impl Pusher for ValueWriter<'_> {
     fn push(&mut self, vec: &Any) -> superdb_runtime::Result<()> {
-        let vals = superdb_vector::to_values(vec)
-            .map_err(|e| superdb_runtime::Error::new(e.to_string()))?;
-        for v in vals {
-            self.writer.write(&v).map_err(sio_error)?;
-        }
-        Ok(())
+        self.writer.push(vec).map_err(sio_error)
     }
 }

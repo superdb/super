@@ -167,6 +167,12 @@ impl Union {
         &self.values
     }
 
+    /// Returns the tag in the union type of the type of each vector of
+    /// [`Union::values`].
+    pub fn type_tags(&self) -> &[usize] {
+        &self.type_tags
+    }
+
     /// Returns the tags, which index [`Union::values`].
     pub fn tags(&self) -> &[u32] {
         &self.dynamic().tags

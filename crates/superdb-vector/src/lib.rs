@@ -22,6 +22,7 @@ mod apply;
 mod array;
 pub mod bitvec;
 mod bool;
+pub mod bsup;
 mod bytes;
 mod combine;
 mod constant;
@@ -61,13 +62,14 @@ mod uint;
 mod union;
 mod uuid;
 mod valuebuilder;
+pub mod vbuild;
 pub mod vcache;
 mod view;
 
 #[cfg(test)]
 mod tests;
 
-pub use any::{Any, from_values, to_value, to_values, type_at, value_at};
+pub use any::{Any, from_values, to_value, to_values, type_at, type_at_is_dynamic, value_at};
 pub(crate) use apply::stitch;
 pub use apply::{
     APPLY_DEFUSE_MISSINGS, APPLY_NONE, APPLY_RIP_OPTIONS, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS,

@@ -549,10 +549,12 @@ differences.
   `{a:[]::[int64]}`.  The same happens inside one value, since the
   elements of a container are a vector too:
   `[[]::[super(int64|null)],[super(1::(int64|null),<int64>)]]` is
-  written as `[[]::[int64],[1]]`.  `Value::defuse` and SUP formatting
-  defuse each value, and each part of a value, apart from the others,
-  so Rust writes `[[],[1]]`.
-- Where: `crates/superdb/src/value.rs` (`defuse`); Go's
+  written as `[[]::[int64],[1]]`.  The defuser in front of Rust's
+  writers (the runtime's vector `SuperDefuse`) defuses each value, and
+  each part of a value, apart from the others, so Rust writes
+  `[[],[1]]`.
+- Where: `crates/superdb-runtime/src/expr/superdefuse.rs`, which
+  `writer_defuse` hands the writers; Go's
   `runtime/expr/superdefuse.go`.  The SUP harness lists the case as a
   known difference.  Not yet fixed in Go.
 
@@ -4042,6 +4044,64 @@ differences.
   column z.  Rust gives `<{x:u,z:u}>`: the column's type is u.
 - Where: `crates/superdb-db/src/cast.rs` (`denull`); Go's
   `db/cast.go`.
+
+## BSUP column frames: the order of a frame's vectors varies from run to run (Go bug, fixed in Rust)
+
+- What: when the vectors pushed into one column frame include the same
+  type more than once (e.g. a type that ends one batch and starts the
+  next, with another type between), Go's `MergeSameTypesInDynamic`
+  merges them by iterating a Go map, so the order of the frame's
+  vectors, and so its tags and locators, changes from run to run:
+
+      super -f bsup -framecap 100000 -o a.bsup <a file of mixed types>
+
+  written twice can give different bytes, though both read back as the
+  same values.  Rust keeps the vectors in the order their types first
+  appear, which is Go's order whenever it doesn't merge, so Rust's
+  output is deterministic and is Go's bytes for every input where Go's
+  is.
+- Where: `crates/superdb-vector/src/vbuild.rs`
+  (`merge_same_types_in_dynamic`); Go's `vector/vbuild/merge.go`.
+
+## -framecap past 2^32 - 1 wraps (Go bug, fixed in Rust)
+
+- What: Go compares the number of values in a BSUP frame with the frame
+  cap truncated to 32 bits (`uint32(c.framecap)` in `ColumnWriter.Push`,
+  `uint32(opt.FrameCap)` for row frames), so `-framecap 4294967296`
+  acts as 0 and `-framecap 4294967297` as 1: both end a frame after
+  every batch pushed to the writer, as small caps do (frames end only
+  between pushes):
+
+      seq 1 30000 | super -i line -f bsup -framecap 4294967297 -o out.bsup -
+
+  Go writes 300 frames (one per batch of 100 lines); so does Rust with
+  `-framecap 1`.  Rust compares the cap as 64 bits, so a cap that large
+  puts every value in one frame.
+- Where: `crates/superdb-vector/src/bsup/writer.rs`; Go's
+  `bsup/writer.go`.
+
+## vbuild: -0 becomes 0 (Go bug, fixed in Rust)
+
+- What: Go's vector builders (`vector/vbuild`) key float constants and
+  dict entries with a Go `map[float64]` and `==`, where 0 and -0 are
+  equal, so a -0 that follows a 0 in a constant or dict is built as 0.
+  `collect` and the BSUP writer build vectors this way.  Two files with
+  constant columns, one of 0 and one of -0:
+
+      echo '{x:0.} {x:0.}' | super -f bsup -o z1.bsup -
+      echo '{x:-0.} {x:-0.}' | super -f bsup -o z2.bsup -
+      cat z1.bsup z2.bsup > z.bsup
+      super -s -c "values 1./x" z.bsup                              # +Inf +Inf -Inf -Inf
+      super -s -c "collect(x) | unnest this | values 1./this" z.bsup  # Go: +Inf +Inf +Inf +Inf
+      super -f bsup z.bsup | super -s -c "values 1./x" -            # Go: +Inf +Inf +Inf +Inf
+
+  (Go's SUP formats -0 as `0.`, so `1./x` shows the sign.)  Rust gives
+  `+Inf +Inf -Inf -Inf` for all three.
+- Why: Rust keys floats by their bits, with every NaN still a key of its
+  own as in Go, so a value's bits are kept and the BSUP bytes are Go's
+  for every input without both 0 and -0.
+- Where: `crates/superdb-vector/src/vbuild.rs` (`FloatKey`); Go's
+  `vector/vbuild/generic.go`.
 
 ## super db load: no progress display
 

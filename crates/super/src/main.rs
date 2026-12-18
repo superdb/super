@@ -25,6 +25,13 @@ mod signals;
 mod terminal;
 mod typer;
 
+/// mimalloc rather than the system allocator: query output is made of
+/// many small values (records of strings, say), and glibc's malloc and
+/// free took half the time to make and write them (as
+/// crates/super/tests/output_bench.rs measures).
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// The error for something Go's `super` does that the port can't yet.
 pub fn unsupported(what: &str) -> String {
     format!("not yet supported by the Rust port: {what}")

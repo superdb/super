@@ -43,6 +43,8 @@ pub struct WriterOpts {
 pub struct Writer<W: Write> {
     writer: W,
     formatter: superdb::sup::Formatter,
+    /// The text of the value being written, kept for its buffer.
+    buf: String,
 }
 
 impl<W: Write> Writer<W> {
@@ -51,7 +53,11 @@ impl<W: Write> Writer<W> {
         if opts.superfused {
             formatter = formatter.superfused();
         }
-        Writer { writer, formatter }
+        Writer {
+            writer,
+            formatter,
+            buf: String::new(),
+        }
     }
 
     /// Returns the underlying writer.
@@ -62,9 +68,10 @@ impl<W: Write> Writer<W> {
 
 impl<W: Write> crate::Writer for Writer<W> {
     fn write(&mut self, val: &Value) -> Result<(), Error> {
-        let s = self.formatter.format(val);
-        self.writer.write_all(s.as_bytes())?;
-        self.writer.write_all(b"\n")?;
+        self.buf.clear();
+        self.formatter.format_to(val, &mut self.buf);
+        self.buf.push('\n');
+        self.writer.write_all(self.buf.as_bytes())?;
         Ok(())
     }
 

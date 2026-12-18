@@ -1,0 +1,45 @@
+{a:1,s:"x",f:1.5,b:true}
+{a:2,s:"y",f:-0.,b:false}
+{a:3,s:"\"quoted\"\n\ttab é",f:+Inf,b:null}
+{a:null,s:null,f:NaN,b:true}
+{u8:1::uint8,u16:2::uint16,u32:3::uint32,u64:18446744073709551615::uint64,i8:-1::int8,i16:-2::int16,i32:-3::int32,i64:-9223372036854775808}
+{f16:1.5::float16,f32:0.1::float32,f64:0.1,d:1h2m3s,t:2025-01-02T03:04:05.123456789Z,ip4:10.0.0.1,ip6:fe80::1,net:10.1.0.0/16,net6:fe80::/64}
+{bytes:0x0102ff,empty:0x,uuid:01234567-89ab-cdef-0123-456789abcdef,ty:<{a:int64,b:[string]}>,ty2:<int64>,str:""}
+{n:null,arr:[1,2,3],earr:[]::[int64],sarr:["a",null],narr:[[1],[2,3],[]::[int64]]}
+{set:set[3,1,2,1],eset:set[]::set[string],set1:set["one"],sets:set[set[1],set[1,2]]}
+{map:map{"b":2,"a":1},emap:map{}::map{string:int64},map1:map{1:"x"},mapr:map{{k:1}:[1,2]}}
+{u:1::(int64|string),u2:"s"::(int64|string),u3:[1,"a"],un:null}
+{e:"HEARTS"::enum(HEARTS,SPADES),e2:"SPADES"::enum(HEARTS,SPADES)}
+{err:error("boom"),err2:error({msg:"x",code:1}),errn:error(null)}
+type port=uint16
+type rec={a:int64}
+{p:80::port,r:{a:1}::rec,pa:[80::port,81::port]}
+{nested:{a:{b:{c:{d:[{e:1}]}}}},x:1}
+error("top")
+1
+"string"
+[1,2]
+set[1]
+map{"k":"v"}
+null
+1::(int64|string)
+80::port
+{a:1,o?:2}
+{a:1,o?:none::int64}
+{a:2,o?:none::int64}
+{a:3,o?:3}
+none
+0.0.0.0
+::
+type foo={a:int64}
+type bar={a:string}
+{a:1}::foo
+{a:"x"}::bar
+{f:{a:1}::foo,u:{a:"y"}::bar::(foo|bar)}
+[{a:1}::foo,{a:2}::foo]
+{x:1}
+{a:super(1::(int64|missing),<int64>),b:super(missing::(int64|missing),<missing>)}
+{a:super(missing::(int64|missing),<missing>),b:super(2::(int64|missing),<int64>)}
+{r:{x:1,y:"a"}}
+{r:{x:2,y:"b"}}
+{r:{x:3,y:"a"}}
