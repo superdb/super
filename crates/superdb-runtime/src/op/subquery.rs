@@ -129,7 +129,7 @@ impl Evaluator for Subquery {
             };
             vecs.push(vec);
         }
-        build_dynamic(&self.rctx, vecs, this.len())
+        build_dynamic(vecs, this.len())
     }
 }
 
@@ -232,12 +232,12 @@ fn pull_nonempty(p: &mut BoxPuller) -> Result<Option<Any>> {
 /// Go's `vbuild.DynamicBuilder` as `Subquery.Eval` uses it: the
 /// one-value vectors `vecs`, in order, as one vector, which is a Dynamic
 /// if their types differ.
-fn build_dynamic(rctx: &Context, vecs: Vec<Any>, n: u32) -> Any {
+fn build_dynamic(vecs: Vec<Any>, n: u32) -> Any {
     if vecs.len() == 1 {
         return vecs.into_iter().next().expect("one vector");
     }
     let d: Any = Dynamic::new((0..n).collect(), vecs).into();
     // A body's result may itself be a Dynamic (of one value), so flatten
     // those before merging the vectors of each type.
-    merge_same_types(&rctx.sctx, &stitch_vec(&d))
+    merge_same_types(&stitch_vec(&d))
 }

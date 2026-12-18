@@ -1366,7 +1366,7 @@ impl FrameLoader {
                 }
             }
             let d = Dynamic::new(unwrap_or_clone(tags), vecs);
-            return Ok(match merge_same_types(&self.sctx, &d.into()) {
+            return Ok(match merge_same_types(&d.into()) {
                 Any::Dynamic(d) => Union::from_dynamic(&self.sctx, d).into(),
                 vec => vec,
             });

@@ -176,7 +176,7 @@ impl SuperDefuse {
             let mut vecs: Vec<Any> = Vec::new();
             let mut some_tags: Option<Vec<u32>> = None;
             if let Some(some) = some {
-                let some = merge_same_types(sctx, &self.eval1(some));
+                let some = merge_same_types(&self.eval1(some));
                 let somes = match &some {
                     Any::Dynamic(d) => {
                         some_tags = Some(d.tags.clone());
@@ -222,7 +222,7 @@ impl SuperDefuse {
                     }
                 })
                 .collect();
-            merge_same_types(sctx, &Dynamic::new(out_tags, vecs).into())
+            merge_same_types(&Dynamic::new(out_tags, vecs).into())
         })
     }
 
@@ -289,7 +289,7 @@ impl SuperDefuse {
                 Array::new(sctx.lookup_type_array(&inner.typ()), offsets, inner).into()
             }
         };
-        let inner = merge_same_types(&sctx, &self.eval1(&values));
+        let inner = merge_same_types(&self.eval1(&values));
         let (tags, inners, offs) = split_list_by_types(&sctx, &offsets, &inner, false);
         let mut vals: Vec<Any> = inners
             .into_iter()
@@ -314,7 +314,7 @@ impl SuperDefuse {
             };
             self.defuse_list(&one)
         };
-        apart_empties(&sctx, out, &offsets, &alone)
+        apart_empties(out, &offsets, &alone)
     }
 
     fn defuse_map(&mut self, input: &Any) -> Any {
@@ -335,7 +335,7 @@ impl SuperDefuse {
         )
         .into();
         let alone = self.defuse_map(&one);
-        apart_empties(&self.rctx.sctx, out, &vmap.offsets, &alone)
+        apart_empties(out, &vmap.offsets, &alone)
     }
 
     fn defuse_error(&mut self, input: &Any) -> Any {
@@ -520,12 +520,7 @@ fn has_empty_beside_others(offsets: &[u32]) -> bool {
 /// its neighbors: only its super types become none, while its other
 /// element, key and value types are kept.  (Go gives it the type the
 /// neighbors' elements defuse to; see DIVERGENCES.md.)
-fn apart_empties(
-    sctx: &superdb_vector::types::Context,
-    out: Any,
-    offsets: &[u32],
-    alone: &Any,
-) -> Any {
+fn apart_empties(out: Any, offsets: &[u32], alone: &Any) -> Any {
     let n = offsets.len() - 1;
     let (tags, pieces) = match &out {
         Any::Dynamic(d) => (d.tags.clone(), d.values.clone()),
@@ -573,7 +568,7 @@ fn apart_empties(
             }
         })
         .collect();
-    merge_same_types(sctx, &Dynamic::new(tags, values).into())
+    merge_same_types(&Dynamic::new(tags, values).into())
 }
 
 /// The vector defuser of the writers of `superdb_sio::anyio::new_writer`

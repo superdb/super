@@ -442,7 +442,7 @@ impl SuperDefuse {
         let valid = match valid_vecs.len() {
             0 => None,
             1 => valid_vecs.pop(),
-            _ => Some(merge(&self.rctx.sctx, &valid_tags, &valid_vecs)),
+            _ => Some(merge(&valid_tags, &valid_vecs)),
         };
         (new_tags, valid, errs)
     }

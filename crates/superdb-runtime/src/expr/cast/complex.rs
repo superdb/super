@@ -740,7 +740,7 @@ impl ComplexCaster<'_> {
             .map(|v| v.unwrap_or_else(|| Empty::new(Type::NULL).into()))
             .collect();
         let d = flatten_unions(&Arc::new(Dynamic::new(tags, vals)));
-        let mut values = crate::expr::merge::merge_same_types(sctx, &Any::Dynamic(d));
+        let mut values = crate::expr::merge::merge_same_types(&Any::Dynamic(d));
         if let Any::Dynamic(d) = values {
             values = Union::from_dynamic(sctx, d).into();
         }

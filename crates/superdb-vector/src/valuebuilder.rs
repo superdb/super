@@ -74,6 +74,41 @@ impl DynamicValueBuilder {
     }
 }
 
+/// The part of `typ` that keeps [`new_value_builder`] from building
+/// vectors of `typ`, if any: the type `any`, which no vector has, or a
+/// union member whose type has no values yet (see [`is_unimplemented`]),
+/// whose builder turns its values into errors, which the union can't
+/// hold.  The builders panic on these, as Go's do, so readers check types
+/// with this first.
+pub fn unbuildable(typ: &Type) -> Option<Type> {
+    fn walk(t: &Type, seen: &mut std::collections::HashSet<u32>) -> Option<Type> {
+        match view(t) {
+            TypeView::Primitive(Primitive::Any) => return Some(t.clone()),
+            TypeView::Primitive(_) | TypeView::Enum(_) | TypeView::Decimal => return None,
+            _ if !seen.insert(t.type_id()) => return None,
+            _ => {}
+        }
+        crate::stack::grow(|| match view(t) {
+            TypeView::Union(types) => types
+                .iter()
+                .find(|m| is_unimplemented(m))
+                .cloned()
+                .or_else(|| types.iter().find_map(|m| walk(m, seen))),
+            TypeView::Record(fields) => fields.iter().find_map(|f| walk(&f.ty, seen)),
+            TypeView::Map(k, v) => walk(k, seen).or_else(|| walk(v, seen)),
+            TypeView::Array(e)
+            | TypeView::Set(e)
+            | TypeView::Error(e)
+            | TypeView::Named(_, e)
+            | TypeView::Ref(_, e)
+            | TypeView::Super(e)
+            | TypeView::Option(e) => walk(e, seen),
+            _ => None,
+        })
+    }
+    walk(typ, &mut std::collections::HashSet::new())
+}
+
 /// Go's `NewValueBuilder`: a builder of a vector of type `typ`.
 ///
 /// # Panics

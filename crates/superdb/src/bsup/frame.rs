@@ -897,6 +897,24 @@ impl RowFrame {
     /// Go's `DeserializeValues`: the values of the frame, whose types are
     /// created in `sctx`.
     pub fn values(&self, sctx: &Context) -> Result<Vec<Value>> {
+        let mut out = Vec::new();
+        self.read_values(sctx, |ty, body| -> Result<()> {
+            out.push(Value::decode(sctx, ty, body)?);
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    /// Calls `f` with the type and body of each value of the frame, in
+    /// order, whose types are created in `sctx` (the loop of Go's
+    /// `RowFrame.Deserialize`, which hands each to a vector builder).  It
+    /// stops at the first error from `f`.  The bodies aren't checked: see
+    /// [`Value::check`].
+    pub fn read_values<E: From<Error>>(
+        &self,
+        sctx: &Context,
+        mut f: impl FnMut(&Type, &[u8]) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
         let body = self
             .frame
             .read(
@@ -910,13 +928,18 @@ impl RowFrame {
         let mut defs = TypeDefsMapper::new(sctx, Arc::new(defs));
         super::column::lookup(&mut defs, self.header.fused_type)?;
         let mut c = Cursor::new(values);
-        let mut out = Vec::new();
+        // Runs of values of one type are common, so the last type is kept
+        // to skip the mapper's lookup.
+        let mut last: Option<(u32, Type)> = None;
         while !c.is_empty() {
             let id = c.uvarint_u32()?;
-            let ty = super::column::lookup(&mut defs, id)?;
-            out.push(Value::decode(sctx, &ty, c.body()?)?);
+            let ty = match &last {
+                Some((last_id, ty)) if *last_id == id => ty,
+                _ => &last.insert((id, super::column::lookup(&mut defs, id)?)).1,
+            };
+            f(ty, c.body()?)?;
         }
-        Ok(out)
+        Ok(())
     }
 }
 

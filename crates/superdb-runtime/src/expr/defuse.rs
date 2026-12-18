@@ -83,7 +83,7 @@ fn defuse1(sctx: &Context, vec: &Any) -> Any {
             // the pieces have distinct types.  (Go leaves them separate,
             // so the union type it builds from them has duplicate members
             // and values are lost; see DIVERGENCES.md.)
-            let out = crate::expr::merge::merge_same_types(sctx, &out);
+            let out = crate::expr::merge::merge_same_types(&out);
             if let Any::Dynamic(d) = &out {
                 // If the Dynamic has a single vector with values, return it.
                 let mut nonempty = d.values.iter().filter(|v| !v.is_empty());
@@ -236,7 +236,7 @@ pub fn split_list_by_types(
         return (Vec::new(), vec![elements.clone()], vec![offsets.to_vec()]);
     }
     let slot_types = slot_types_in_list(sctx, elements, offsets);
-    let elements = &flatten_pieces(sctx, elements);
+    let elements = &flatten_pieces(elements);
     // Group the lists by element type in order of first appearance.
     let mut keys: Vec<SlotKey> = Vec::new();
     let mut groups: HashMap<SlotKey, Vec<u32>> = HashMap::new();
@@ -302,8 +302,8 @@ pub(crate) fn split_map(
     }
     let key_types = slot_types_in_list(sctx, keys, offsets);
     let val_types = slot_types_in_list(sctx, vals, offsets);
-    let keys = &flatten_pieces(sctx, keys);
-    let vals = &flatten_pieces(sctx, vals);
+    let keys = &flatten_pieces(keys);
+    let vals = &flatten_pieces(vals);
     let n = offsets.len() - 1;
     let mut mkeys: Vec<MapSlotKey> = Vec::new();
     let mut groups: HashMap<MapSlotKey, Vec<u32>> = HashMap::new();
@@ -492,11 +492,11 @@ struct Pieces(Any);
 /// pieces of one type (e.g., map values downcast from different unions).
 /// (Go takes a union piece for none of its members' types and panics or
 /// mixes up values; see DIVERGENCES.md.)
-fn flatten_pieces(sctx: &Context, elements: &Any) -> Pieces {
-    Pieces(flatten_unions_in(sctx, elements))
+fn flatten_pieces(elements: &Any) -> Pieces {
+    Pieces(flatten_unions_in(elements))
 }
 
-fn flatten_unions_in(sctx: &Context, elements: &Any) -> Any {
+fn flatten_unions_in(elements: &Any) -> Any {
     let Any::Dynamic(d) = elements else {
         return elements.clone();
     };
@@ -509,14 +509,14 @@ fn flatten_unions_in(sctx: &Context, elements: &Any) -> Any {
         })
         .collect();
     if unions.iter().all(Option::is_none) {
-        return crate::expr::merge::merge_same_types(sctx, elements);
+        return crate::expr::merge::merge_same_types(elements);
     }
     let mut bases = Vec::with_capacity(d.values.len());
     let mut flat: Vec<Option<std::sync::Arc<Dynamic>>> = Vec::with_capacity(d.values.len());
     let mut values = Vec::new();
     for (v, u) in d.values.iter().zip(unions) {
         bases.push(values.len() as u32);
-        match u.map(|u| flatten_unions_in(sctx, &u)) {
+        match u.map(|u| flatten_unions_in(&u)) {
             Some(Any::Dynamic(inner)) => {
                 values.extend(inner.values.iter().cloned());
                 flat.push(Some(inner));
@@ -544,10 +544,9 @@ fn flatten_unions_in(sctx: &Context, elements: &Any) -> Any {
             }
         })
         .collect();
-    crate::expr::merge::merge_same_types(
-        sctx,
-        &Any::Dynamic(std::sync::Arc::new(Dynamic::new(tags, values))),
-    )
+    crate::expr::merge::merge_same_types(&Any::Dynamic(std::sync::Arc::new(Dynamic::new(
+        tags, values,
+    ))))
 }
 
 /// Groups lists by element type, keeping empty lists apart from lists with

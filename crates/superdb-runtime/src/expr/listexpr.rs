@@ -182,7 +182,7 @@ fn build_list(sctx: &superdb::Context, elems: &[ListElem], input: &[Any]) -> (Ve
 /// to rebuild a union whose members they changed.
 pub(super) fn merge_into_one(sctx: &superdb::Context, tags: Vec<u32>, vecs: Vec<Any>) -> Any {
     let d = flatten_unions(&Arc::new(Dynamic::new(tags, vecs)));
-    let inner = merge_same_types(sctx, &Any::Dynamic(d));
+    let inner = merge_same_types(&Any::Dynamic(d));
     match inner {
         Any::Dynamic(d) => Union::from_dynamic(sctx, d).into(),
         inner => inner,

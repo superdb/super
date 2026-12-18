@@ -24,6 +24,7 @@ use superdb::bsup::{
 use crate::scode::{self, Addr, Prefix};
 use crate::types::{OPTION_SOME_TAG, union_types};
 use crate::types::{Primitive, Type, TypeDefsEncoder, TypeView, decode_value, view};
+use crate::vbuild::FloatKey;
 use crate::{Any, BytesTable, Const, Dict, Dynamic, Float, Int, TypeValue, Uint, Union};
 
 /// The callback of [`Encoder::stats`] (Go's `CollectStatsFunc`): the least
@@ -474,25 +475,6 @@ fn bytes_dict(prim: Primitive, table: &BytesTable) -> Option<Any> {
         return Some(Const::new(vec, table.len()).into());
     }
     Some(Dict::new(vec, index, counts).into())
-}
-
-/// A float keyed as Go's `map[float64]` keys it (see `vbuild`).
-#[derive(Clone, Copy)]
-struct FloatKey(f64);
-
-impl PartialEq for FloatKey {
-    fn eq(&self, other: &FloatKey) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl Eq for FloatKey {}
-
-impl Hash for FloatKey {
-    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        let v = if self.0 == 0.0 { 0.0 } else { self.0 };
-        v.to_bits().hash(h)
-    }
 }
 
 /// The least and greatest of `vals` by `cmp`, the first of equals.

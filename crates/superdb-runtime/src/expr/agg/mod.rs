@@ -40,20 +40,27 @@ pub mod slow;
 pub mod sum;
 pub mod union;
 
+#[cfg(test)]
+mod oracle;
+#[cfg(test)]
+mod tests;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use superdb::Value;
 use superdb_vector::scode::{self, Builder};
 use superdb_vector::types::{Primitive, Type, TypeView, view};
+use superdb_vector::vbuild::merge_same_types_in_dynamic;
 use superdb_vector::{
-    Any, Array, DynamicValueBuilder, NoneVec, Null, combine, pick, push_view_or_const, under,
-    value_at,
+    Any, Array, Dynamic, DynamicValueBuilder, NoneVec, Null, combine, flatten_unions, pick,
+    push_view_or_const, under, value_at,
 };
 
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::expr::coerce::{is_float, is_signed, is_unsigned};
+use crate::expr::defuse::split_list_by_types;
 
 /// An aggregation over a set of groups, holding the state of every group
 /// (Go's `AggFunc`, with `ScalarAggFunc`'s `ConsumeAll`).  Groups are
@@ -440,82 +447,69 @@ pub(crate) fn build_values(rctx: &Context, vals: &[TypedBytes]) -> Any {
 }
 
 /// Go's `buildArrays`: an array vector of length `n` whose slot g holds,
-/// in order, the values of `vals` whose group is g.  The element type of
-/// each group's array is the type of its values (a union when they are
-/// mixed).  Groups with no values get an empty array or, if
-/// `null_if_empty`, a null.
+/// in order, the values of `vals` whose group is `groups[i]` = g.  The
+/// element type of each group's array is the type of its values (a union
+/// when they are mixed), as if each group were built separately.  Groups
+/// with no values get an empty array or, if `null_if_empty`, a null.
 ///
-/// Go builds the arrays with vectors: it sorts the values by group into
-/// one vector of all the values and splits each group's values by type.
-/// If all the values have one type, that's every array's element type,
-/// even when it's a union.  Otherwise, the vector is a Dynamic, whose
-/// anonymous union values Go flattens into their members' values (as in
-/// an array literal) before splitting, so each array's element type is
-/// the union of its values' flattened types.  This does the same value
-/// by value.
+/// As in Go, the values are sorted by group into one vector with a
+/// permutation pick, a Dynamic's anonymous union values are flattened
+/// into their members' values (as in an array literal) and its vectors of
+/// one type merged, and the arrays are split by element type.
 pub(crate) fn build_arrays(
     rctx: &Context,
     n: u32,
     groups: &[u32],
-    vals: &[TypedBytes],
+    vals: &Any,
     null_if_empty: bool,
 ) -> Any {
     let sctx = &rctx.sctx;
-    let mut by_group: Vec<Vec<&TypedBytes>> = vec![Vec::new(); n as usize];
-    for (g, v) in groups.iter().zip(vals) {
-        if let Some(list) = by_group.get_mut(*g as usize) {
-            list.push(v);
-        }
+    // Stable counting sort of the values by group.
+    let mut counts = vec![0u32; n as usize];
+    for &g in groups {
+        counts[g as usize] += 1;
     }
-    let one_type = vals
-        .first()
-        .is_some_and(|v0| vals.iter().all(|v| v.typ == v0.typ));
-    let mut out = DynamicValueBuilder::new();
+    // Empty groups are left out of the arrays so they don't take on the
+    // element type of other groups and are combined in at the end.
     let mut empties: Vec<u32> = Vec::new();
-    let mut arrays: Vec<(Type, Vec<u8>)> = Vec::with_capacity(n as usize);
-    for (g, list) in by_group.iter().enumerate() {
-        if list.is_empty() {
+    let mut pos = vec![0u32; n as usize];
+    let mut offsets: Vec<u32> = Vec::with_capacity(n as usize + 1);
+    offsets.push(0);
+    for (g, &count) in counts.iter().enumerate() {
+        if count == 0 {
             empties.push(g as u32);
             continue;
         }
-        let elems: Vec<TypedBytes> = if one_type {
-            list.iter().map(|v| (*v).clone()).collect()
-        } else {
-            list.iter().map(|v| flatten_union_value(v)).collect()
-        };
-        let mut types: Vec<Type> = Vec::new();
-        for e in &elems {
-            if !types.contains(&e.typ) {
-                types.push(e.typ.clone());
-            }
-        }
-        let mut body = Vec::new();
-        let elem_type = if types.len() == 1 {
-            for e in &elems {
-                scode::append(&mut body, &e.body);
-            }
-            types.pop().unwrap()
-        } else {
-            let union = sctx.must_lookup_type_union(&types);
-            for e in &elems {
-                let tag = union.union_tag(&e.typ).unwrap_or(0);
-                let mut b = Builder::new();
-                scode::begin_union(&mut b, tag);
-                b.append(&e.body);
-                b.end_container();
-                body.extend_from_slice(b.bytes());
-            }
-            union
-        };
-        arrays.push((sctx.lookup_type_array(&elem_type), body));
+        let start = *offsets.last().unwrap();
+        pos[g] = start;
+        offsets.push(start + count);
     }
     if empties.len() as u32 == n {
         return empty_arrays(rctx, n, null_if_empty);
     }
-    for (typ, body) in &arrays {
-        out.write(typ, body);
+    let mut perm = vec![0u32; groups.len()];
+    for (row, &g) in groups.iter().enumerate() {
+        perm[pos[g as usize] as usize] = row as u32;
+        pos[g as usize] += 1;
     }
-    let out = out.build(sctx);
+    let mut vals = pick(vals, &perm);
+    if let Any::Dynamic(d) = &vals {
+        // Anonymous union members are flattened into their elemental
+        // types (as in an array literal) since a union can't contain an
+        // anonymous union.
+        vals = merge_same_types_in_dynamic(&flatten_unions(d));
+    }
+    let (tags, inners, offs) = split_list_by_types(sctx, &offsets, &vals, false);
+    let mut arrays: Vec<Any> = inners
+        .into_iter()
+        .zip(offs)
+        .map(|(inner, off)| Array::new(sctx.lookup_type_array(&inner.typ()), off, inner).into())
+        .collect();
+    let out = if arrays.len() == 1 {
+        arrays.pop().unwrap()
+    } else {
+        Dynamic::new(tags, arrays).into()
+    };
     if empties.is_empty() {
         return out;
     }
@@ -527,26 +521,12 @@ pub(crate) fn build_arrays(
 }
 
 /// `n` empty arrays of none or, if `null`, nulls.
-fn empty_arrays(rctx: &Context, n: u32, null: bool) -> Any {
+pub(crate) fn empty_arrays(rctx: &Context, n: u32, null: bool) -> Any {
     if null {
         return Null::new(n).into();
     }
     let atyp = rctx.sctx.lookup_type_array(&Type::NONE);
     Array::new(atyp, vec![0; n as usize + 1], NoneVec::new(0).into()).into()
-}
-
-/// Go's `FlattenUnions` for one value: the member value of a value of an
-/// anonymous union type, recursively.
-fn flatten_union_value(v: &TypedBytes) -> TypedBytes {
-    let mut v = v.clone();
-    while let TypeView::Union(_) = view(&v.typ) {
-        let d = v.deunion();
-        if d.typ == v.typ {
-            break;
-        }
-        v = d;
-    }
-    v
 }
 
 /// Go's `compareNaNLast`: like `partial_cmp` but orders NaN after all

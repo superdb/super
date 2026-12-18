@@ -1213,6 +1213,9 @@ impl Context {
                     for _ in 0..n {
                         types.push(self.decode(c, depth, scope)?);
                     }
+                    if crate::types::has_duplicates(&types) {
+                        return Err(Error::malformed("union has a member twice"));
+                    }
                     self.lookup_type_union(&types)
                         .ok_or_else(|| Error::malformed("union member is a union"))?
                 }
