@@ -161,7 +161,7 @@ impl Command for Db {
         }
         res?;
         if query.stats.get() {
-            print_stats(&progress);
+            crate::cli::queryflags::print_stats(&progress);
         }
         Ok(())
     }
@@ -233,27 +233,6 @@ pub fn copy_query(
         std::mem::forget(q);
     }
     (res, progress)
-}
-
-/// Go's `queryflags.PrintStats`.
-fn print_stats(p: &Progress) {
-    let fields = [
-        ("bytes_scanned", p.bytes_scanned),
-        ("values_scanned", p.values_scanned),
-        ("frames_scanned", p.frames_scanned),
-        (
-            "frames_skipped_search_filter",
-            p.frames_skipped_search_filter,
-        ),
-        ("frames_skipped_meta_filter", p.frames_skipped_meta_filter),
-        ("frames_skipped_data_filter", p.frames_skipped_data_filter),
-        ("values_skipped_data_filter", p.values_skipped_data_filter),
-        ("meta_bytes_loaded", p.meta_bytes_loaded),
-        ("data_bytes_loaded", p.data_bytes_loaded),
-        ("type_bytes_loaded", p.type_bytes_loaded),
-    ];
-    let body: Vec<String> = fields.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-    eprintln!("{{{}}}", body.join(","));
 }
 
 /// Runs `query` (one plain query) on `db` and writes its values with the

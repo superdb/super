@@ -328,10 +328,26 @@ fn compare(
     if let Some(name) = subquery_name(query) {
         return one_line_names(&go_val, &rust_val, name);
     }
+    let mut diffs = Vec::new();
+    differences(&go_val, &rust_val, String::new(), &mut diffs);
+    // Rust reads a scan in order wherever Go does and more often (never
+    // the other way), wherever the query's results depend on the order.
+    let n = diffs.len();
+    diffs.retain(|(path, g, r)| {
+        !(path.ends_with(".pushdown.unordered") && g == "true" && r == "false")
+    });
+    if diffs.is_empty() {
+        return Outcome::Expected(UNORDERED);
+    }
     if let Some(pin) = expected(query, optimize, parallel) {
-        let mut diffs = Vec::new();
-        differences(&go_val, &rust_val, String::new(), &mut diffs);
         return pin.check_dag(&diffs);
+    }
+    if diffs.len() < n {
+        let (path, g, r) = &diffs[0];
+        return Outcome::Mismatch(
+            format!("different DAGs at {}", path_category(path)),
+            format!("at {path}:\n  go:   {g}\n  rust: {r}"),
+        );
     }
     let (path, g, r) = first_difference(&go_val, &rust_val, String::new());
     Outcome::Mismatch(
@@ -339,6 +355,10 @@ fn compare(
         format!("at {path}:\n  go:   {g}\n  rust: {r}"),
     )
 }
+
+/// The DIVERGENCES.md section of the scans Rust reads in order and Go
+/// doesn't.
+const UNORDERED: &str = "optimizer: an unordered scan changes the results of head, tail, uniq, distinct and sort (Go bug, fixed in Rust)";
 
 /// The tails of the semantic pass's errors for what isn't ported yet: an
 /// expression its local interpreter can't evaluate at compile time.
@@ -857,6 +877,26 @@ const EXPECTED_PARALLELIZED: &[Pin] = &[
 /// Pins for the optimized DAG that differ from those in [`EXPECTED`]: the
 /// same Go bugs, seen after the optimizer has moved things around.
 const EXPECTED_OPTIMIZED: &[Pin] = &[
+    Pin {
+        query: "from 'a.json' | where a.b.c >= 1.5 and x == null",
+        why: "optimizer: zone-map pruning skips frames holding a matching bool (Go bug, fixed in Rust)",
+        // Go's meta filter also prunes on x == null, which no zone map
+        // bounds; Rust's is only the a.b.c half.
+        rust: Rust::Dags(&[
+            (".body[0].pushdown.meta_filter.projection.len", "3", "1"),
+            (".body[0].pushdown.meta_filter.expr.op", "\"and\"", "\">=\""),
+            (
+                ".body[0].pushdown.meta_filter.expr.lhs.kind",
+                "BinaryExpr",
+                "CallExpr",
+            ),
+            (
+                ".body[0].pushdown.meta_filter.expr.rhs.kind",
+                "BinaryExpr",
+                "PrimitiveExpr",
+            ),
+        ]),
+    },
     Pin {
         query: "select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)",
         why: "semantic: comparing expressions panics on some operators",

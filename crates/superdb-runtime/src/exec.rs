@@ -502,6 +502,8 @@ pub struct Query {
     /// What the query's functions and materialized queries build, which
     /// they refer to weakly (see [`QueryState`]).
     _state: Option<QueryState>,
+    /// What the query's scans have read and skipped.
+    progress: Arc<superdb::progress::Meter>,
 }
 
 impl Query {
@@ -515,7 +517,14 @@ impl Query {
             mux: Mux::new(rctx, outputs, leaves),
             deletes: b.deletes().clone(),
             _state: b.take_state(),
+            progress: b.progress().clone(),
         })
+    }
+
+    /// What the query's scans have read and skipped so far (Go's
+    /// `Meter.Progress`).
+    pub fn progress(&self) -> superdb::progress::Progress {
+        self.progress.progress()
     }
 
     /// The data objects that the query's deleters matched (Go's

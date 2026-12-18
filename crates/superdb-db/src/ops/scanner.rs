@@ -12,7 +12,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use superdb::Value;
-use superdb::bsup::{FrameIter, ReadAt, Seekable, Stream};
+use superdb::bsup::{ReadAt, Seekable, Stream};
 use superdb_runtime::bsupio::{Pushdown, Reader};
 use superdb_runtime::context::Context;
 use superdb_runtime::error::{Error as RtError, Result as RtResult};
@@ -213,7 +213,6 @@ pub(crate) fn object_reader(
     object: &Object,
     pushdown: Pushdown,
 ) -> RtResult<BoxPuller> {
-    let frames = object_frames(table, object)?;
     // Each object is read on the scan's thread, as Go's table scanner
     // reads it: a query's parallelism comes from scanning partitions on
     // parallel paths, and a merge may have many objects open at once.
@@ -221,16 +220,14 @@ pub(crate) fn object_reader(
         concurrent_readers: 1,
         ..pushdown
     };
-    Ok(Box::new(Reader::from_frames(rctx, frames, pushdown)))
-}
-
-/// The frames of `object`.
-pub(crate) fn object_frames(table: &Table, object: &Object) -> RtResult<Box<dyn FrameIter>> {
     let r = table.open_object(object)?;
-    Ok(match r.size() {
-        Ok(size) => Box::new(Seekable::new(Arc::new(StorageReadAt::new(r, size)))),
-        Err(_) => Box::new(Stream::new(r)),
-    })
+    Ok(Box::new(match r.size() {
+        Ok(size) => {
+            let seekable = Seekable::new(Arc::new(StorageReadAt::new(r, size)));
+            Reader::from_seekable(rctx, seekable, pushdown)?
+        }
+        Err(_) => Reader::from_frames(rctx, Box::new(Stream::new(r)), pushdown),
+    }))
 }
 
 /// A storage object read at offsets (Go passes its `storage.Reader`, an

@@ -46,6 +46,7 @@ pub mod expr;
 pub mod op;
 pub mod projection;
 pub mod rungen;
+pub mod search;
 pub mod vhash;
 pub mod vio;
 

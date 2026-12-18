@@ -13,6 +13,7 @@ mod colwriter;
 mod frame;
 mod intcomp;
 mod lz4;
+mod raw;
 mod reader;
 mod writer;
 mod zonemap;
@@ -23,9 +24,10 @@ pub use frame::{
     Segment, Stream, SuperFooter, TypeDefReader, COMPRESSION_LZ4, COMPRESSION_NONE, KIND_CONST,
     KIND_DICT, KIND_NONE, KIND_PLAIN, MAX_LOCATOR_DEPTH,
 };
+pub use raw::{RawFrame, RawReader};
 pub use reader::{Item, Reader};
 pub use writer::{Writer, WriterOptions};
-pub use zonemap::ZoneMaps;
+pub use zonemap::{bounds_cover, bounds_cover_all, compare_nets, ZoneMaps};
 
 /// Go's `compressBuffer`: `src` compressed with LZ4 if that makes it
 /// smaller, or `None`.

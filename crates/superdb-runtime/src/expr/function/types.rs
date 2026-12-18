@@ -24,9 +24,7 @@ use super::{Function, Spec};
 use crate::context::Context;
 use crate::expr::logic::{eval_or, flatten_bool};
 use crate::expr::typeassert::is_type;
-use crate::expr::{
-    CATCH_ALL, CATCH_NONE, Evaluator, SuperChecker, SuperDefuse, apply_all, catch, unsupported,
-};
+use crate::expr::{CATCH_ALL, CATCH_NONE, Evaluator, SuperDefuse, apply_all, catch};
 
 /// The function `name` if it's one of this module's.
 pub(super) fn lookup(rctx: &Arc<Context>, name: &str) -> Option<Spec> {
@@ -351,20 +349,18 @@ impl Function for ErrorFn {
 
 /// Go's `Kind`.
 pub struct KindFn {
-    rctx: Arc<Context>,
-    has_super: SuperChecker,
+    defuse: SuperDefuse,
 }
 
 impl KindFn {
     fn new(rctx: &Arc<Context>) -> KindFn {
         KindFn {
-            rctx: rctx.clone(),
-            has_super: SuperChecker::default(),
+            defuse: SuperDefuse::new(rctx),
         }
     }
 
     fn call1(&mut self, vec: &Any) -> Any {
-        if self.has_super.check(&vec.typ()) {
+        if self.defuse.has_super(&vec.typ()) {
             // Superdefuse changes the kind only of a super value (or a
             // union containing one).
             match vec.kind() {
@@ -387,15 +383,33 @@ impl KindFn {
 
     /// Go's `superKind`: the kinds of the superdefused values of `sup`,
     /// which are the kinds of their subtypes except for type values, whose
-    /// kind is the kind of the type value.
-    fn super_kind(&mut self, sup: &superdb_vector::Super) -> Any {
+    /// kind is the kind of the type value.  Only the type values are
+    /// superdefused.
+    fn super_kind(&mut self, sup: &Arc<superdb_vector::Super>) -> Any {
         let types = sup.subtypes.types();
-        let has_type_values = types.iter().any(|t| *t.under() == Type::TYPE);
-        if !has_type_values {
+        let index: Vec<u32> = types
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| *t.under() == Type::TYPE)
+            .map(|(i, _)| i as u32)
+            .collect();
+        if index.is_empty() {
             return kind(&Any::TypeValue(sup.subtypes.clone()));
         }
-        // Go superdefuses the type values, which needs Go's Downcast.
-        unsupported(&self.rctx, "kind of super type values", sup.values.len())
+        let defused = self.defuse.eval(&pick(&Any::Super(sup.clone()), &index));
+        let n = types.len() as u32;
+        let type_kinds = apply_all(APPLY_NONE, |vecs| kind(&vecs[0]), vec![defused]);
+        let mut out = StringVec::new_empty(n);
+        let mut j = 0;
+        for (i, typ) in types.iter().enumerate() {
+            if index.get(j) == Some(&(i as u32)) {
+                out.append(&string_value(&type_kinds, j as u32));
+                j += 1;
+            } else {
+                out.append(kind_string(typ.kind()));
+            }
+        }
+        out.into()
     }
 }
 

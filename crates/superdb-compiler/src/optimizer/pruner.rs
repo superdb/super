@@ -181,7 +181,7 @@ fn new_metadata_pruner(pred: &Expr) -> Option<Expr> {
                     let lit = PrimitiveExpr {
                         value: superdb::sup::quoted_string(&e.literal),
                     };
-                    Some(metadata_pruner_pred("==", this, &lit))
+                    metadata_pruner_pred("==", this, &lit)
                 }
                 _ => None,
             },
@@ -245,7 +245,7 @@ fn meta_pruner_binary_expr(e: &BinaryExpr) -> Option<Expr> {
         }
         "==" | "<" | "<=" | ">" | ">=" => {
             let (this, literal, op) = literal_comparison(e)?;
-            Some(metadata_pruner_pred(op, this, literal))
+            metadata_pruner_pred(op, this, literal)
         }
         "in" => {
             let Some(Expr::ThisExpr(this)) = &e.lhs else {
@@ -271,7 +271,9 @@ fn meta_pruner_binary_expr(e: &BinaryExpr) -> Option<Expr> {
             };
             let mut ret: Option<Expr> = None;
             for l in literals {
-                let b = metadata_pruner_pred("==", this, l);
+                // A literal no zone map bounds could match a value in any
+                // frame, so the "in" can't rule a frame out.
+                let b = metadata_pruner_pred("==", this, l)?;
                 ret = Some(match ret {
                     None => b,
                     Some(ret) => new_binary("or", ret, b),
@@ -298,11 +300,17 @@ fn literals_in_array_or_set(elems: &[VectorElem]) -> Vec<&PrimitiveExpr> {
     literals
 }
 
-fn metadata_pruner_pred(op: &str, this: &ThisExpr, literal: &PrimitiveExpr) -> Expr {
+/// Returns a pruner for a comparison of the column at `this` with
+/// `literal`, or `None` if zone maps don't bound the values that might
+/// match it (see [`bounded_literal`]).
+fn metadata_pruner_pred(op: &str, this: &ThisExpr, literal: &PrimitiveExpr) -> Option<Expr> {
+    if !bounded_literal(literal) {
+        return None;
+    }
     let min = || zone_map_this("min", this);
     let max = || zone_map_this("max", this);
     let lit = || Expr::from(literal.clone());
-    match op {
+    Some(match op {
         "<" => compare("<", min(), lit()),
         "<=" => compare("<=", min(), lit()),
         ">" => compare(">", max(), lit()),
@@ -312,7 +320,55 @@ fn metadata_pruner_pred(op: &str, this: &ThisExpr, literal: &PrimitiveExpr) -> E
             compare(">=", lit(), min()),
             compare("<=", lit(), max()),
         ),
-    }
+    })
+}
+
+/// Whether the zone maps of BSUP column frames bound every value that a
+/// comparison with `literal` might be true of.  A comparison of values of
+/// different types is an error, except among numbers, so only the values
+/// of the literal's type, or of any number type for a number, might match.
+/// The writer bounds the values of the number types, strings, bytes,
+/// UUIDs, IPs and nets, but not bools or type values (except in a frame
+/// where a column holds only one), so a frame whose bound values all miss
+/// the literal may hold a bool or type value that matches.  (Go's pruner
+/// prunes on any literal: see DIVERGENCES.md.)  A null never compares
+/// true, but it has no bounds either, so it isn't pruned on.
+fn bounded_literal(literal: &PrimitiveExpr) -> bool {
+    use superdb::{Primitive as P, Type};
+    let Ok(v) = superdb::sup::parse_value(&superdb::Context::new(), &literal.value) else {
+        return false;
+    };
+    let Type::Primitive(p) = v.typ(&superdb::Context::new()).under().clone() else {
+        return false;
+    };
+    matches!(
+        p,
+        P::Uint8
+            | P::Uint16
+            | P::Uint32
+            | P::Uint64
+            | P::Int8
+            | P::Int16
+            | P::Int32
+            | P::Int64
+            | P::Duration
+            | P::Timestamp0
+            | P::Timestamp3
+            | P::Timestamp6
+            | P::Timestamp
+            | P::TimestampNtz0
+            | P::TimestampNtz3
+            | P::TimestampNtz6
+            | P::TimestampNtz
+            | P::Float16
+            | P::Float32
+            | P::Float64
+            | P::Bytes
+            | P::String
+            | P::Uuid
+            | P::Ip
+            | P::Net
+    )
 }
 
 /// Returns the reference to the stat (i.e., "min" or "max") of the column
@@ -326,4 +382,58 @@ fn zone_map_this(stat: &str, this: &ThisExpr) -> Expr {
     let mut path = vec![stat.to_string()];
     path.extend(chain_path(&this.chain));
     new_this_path(&path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use superdb_dag::{ArrayExpr, VectorValue};
+
+    fn this_x() -> Expr {
+        new_this_path(&["x".to_string()])
+    }
+
+    fn meta(op: &str, rhs: Expr) -> Option<Expr> {
+        new_meta_filter(&new_binary(op, this_x(), rhs)).and_then(|f| f.expr)
+    }
+
+    fn array(lits: &[&str]) -> Expr {
+        ArrayExpr {
+            elems: lits
+                .iter()
+                .map(|l| {
+                    VectorElem::from(VectorValue {
+                        expr: Some(primitive(l)),
+                    })
+                })
+                .collect(),
+        }
+        .into()
+    }
+
+    #[test]
+    fn unbounded_literals_dont_prune() {
+        // Zone maps don't bound bools, type values or nulls, so a frame
+        // whose bounds miss such a literal may still hold a match.
+        for lit in ["true", "false", "<int64>", "null"] {
+            for op in ["==", "<", "<=", ">", ">="] {
+                assert!(meta(op, primitive(lit)).is_none(), "x {op} {lit}");
+            }
+            assert!(meta("in", array(&["1", lit])).is_none(), "x in [1,{lit}]");
+        }
+        // Literals of the types zone maps bound still prune.
+        for lit in [
+            "1",
+            "1.5",
+            "\"a\"",
+            "0x01",
+            "1h",
+            "2020-01-01T00:00:00Z",
+            "1.2.3.4",
+            "1.2.3.0/24",
+        ] {
+            assert!(meta("==", primitive(lit)).is_some(), "x == {lit}");
+        }
+        assert!(meta("in", array(&["1", "2"])).is_some());
+    }
 }

@@ -301,7 +301,10 @@ impl DbBuilder for QueryOps {
                     &rctx,
                     Box::new(slicer),
                     table,
-                    Pushdown::default(),
+                    Pushdown {
+                        progress: b.progress().clone(),
+                        ..Pushdown::default()
+                    },
                 ))
             }
             Op::DeleterScan(o) => {
@@ -318,6 +321,7 @@ impl DbBuilder for QueryOps {
                     parent,
                     table,
                     keep,
+                    b.progress().clone(),
                     b.deletes().clone(),
                 ))
             }

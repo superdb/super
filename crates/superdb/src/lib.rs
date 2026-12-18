@@ -59,6 +59,7 @@ mod error;
 mod fuser;
 pub mod marshal;
 mod nfc;
+pub mod progress;
 pub mod schema;
 pub mod ser;
 mod stack;

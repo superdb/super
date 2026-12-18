@@ -232,6 +232,16 @@ pub struct TypeValueShadow {
 }
 
 impl TypeValueShadow {
+    /// The node of the vector.
+    pub fn node(&self) -> Node {
+        self.node
+    }
+
+    /// The segment of the type IDs.
+    pub fn values(&self) -> Segment {
+        self.values
+    }
+
     fn new(node: Node, values: Segment) -> Arc<TypeValueShadow> {
         Arc::new(TypeValueShadow {
             node,

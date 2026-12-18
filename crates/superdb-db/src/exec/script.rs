@@ -88,7 +88,7 @@ impl Script {
 
     fn finish_query(&mut self) {
         if let Some(mut q) = self.query.take() {
-            add_progress(&mut self.progress, &q.progress());
+            self.progress.add(&q.progress());
             let _ = q.pull(true);
         }
         // Dropping the query's context cancels it.
@@ -287,7 +287,7 @@ impl Script {
         let qctx = ChildContext::new(&self.rctx);
         let mut q = self.compile(qctx.ctx(), &stmt.body)?;
         let r = self.load(&table, &mut q, shaper);
-        add_progress(&mut self.progress, &q.progress());
+        self.progress.add(&q.progress());
         let _ = q.pull(true);
         let (n, commit) = r?;
         Ok(Value::record([
@@ -336,19 +336,6 @@ fn drop_table(root: &Root, stmt: &ast::DropTableStmt) -> Result<()> {
         Err(e) => return Err(e),
     };
     root.remove_table(id)
-}
-
-fn add_progress(p: &mut Progress, q: &Progress) {
-    p.bytes_scanned += q.bytes_scanned;
-    p.values_scanned += q.values_scanned;
-    p.frames_scanned += q.frames_scanned;
-    p.frames_skipped_search_filter += q.frames_skipped_search_filter;
-    p.frames_skipped_meta_filter += q.frames_skipped_meta_filter;
-    p.frames_skipped_data_filter += q.frames_skipped_data_filter;
-    p.values_skipped_data_filter += q.values_skipped_data_filter;
-    p.meta_bytes_loaded += q.meta_bytes_loaded;
-    p.data_bytes_loaded += q.data_bytes_loaded;
-    p.type_bytes_loaded += q.type_bytes_loaded;
 }
 
 /// The time now in nanoseconds since the Unix epoch (Go's `nano.Now`).
@@ -531,7 +518,7 @@ impl Query for Script {
     fn progress(&self) -> Progress {
         let mut p = self.progress;
         if let Some(q) = &self.query {
-            add_progress(&mut p, &q.progress());
+            p.add(&q.progress());
         }
         p
     }

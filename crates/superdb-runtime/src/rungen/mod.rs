@@ -69,6 +69,9 @@ pub struct Builder {
     /// The builder of the query's database operators, once one is needed,
     /// which the builders of recursive calls share.
     db: Arc<std::sync::OnceLock<Arc<dyn DbBuilder>>>,
+    /// What the query's scans have read and skipped (Go's `progress`),
+    /// which the builders of recursive calls share.
+    progress: Arc<superdb::progress::Meter>,
 }
 
 impl Builder {
@@ -85,7 +88,13 @@ impl Builder {
             state: None,
             deletes: Arc::default(),
             db: Arc::default(),
+            progress: Arc::default(),
         }
+    }
+
+    /// What the query's scans have read and skipped (Go's `Meter`).
+    pub fn progress(&self) -> &Arc<superdb::progress::Meter> {
+        &self.progress
     }
 
     /// The query's context.
@@ -645,13 +654,13 @@ impl Builder {
 
     /// Go's `compilePushdown`, for the BSUP reader: the projection, with
     /// the types of its assertions resolved in the query's type context,
-    /// the data filter, and the environment's number of concurrent
-    /// readers.  The search filter only lets Go's reader skip
-    /// frames, and the meta filter is for tables, so they're left out.
+    /// the filters, the environment's number of concurrent readers, and
+    /// the query's meter.
     pub fn compile_pushdown(
         &mut self,
         p: &superdb_dag::op::Pushdown,
     ) -> Result<crate::bsupio::Pushdown> {
+        use std::sync::{Arc, Mutex};
         use superdb_vector::projection::{AssertPath, Projection};
         let mut asserts = Vec::with_capacity(p.assert_projection.len());
         for a in &p.assert_projection {
@@ -670,27 +679,56 @@ impl Builder {
             &p.type_projection,
             Projection::unflatten_asserts(&asserts),
         );
+        let filter_projection = |f: &superdb_dag::op::ScanFilter| {
+            Projection::maybe(
+                f.has_projection,
+                &f.projection,
+                &f.type_projection,
+                Projection::all(),
+            )
+        };
         // Go's concurrent pullers each compile the filter; here each of
         // the readers' threads may evaluate one at once.
         let readers = self.env.reader_opts.concurrent_readers.max(1);
         let data_filter = match &p.data_filter {
             Some(df) => Some(crate::bsupio::DataFilter::new(
-                Projection::maybe(
-                    df.has_projection,
-                    &df.projection,
-                    &df.type_projection,
-                    Projection::all(),
-                ),
+                filter_projection(df),
                 (0..readers)
                     .map(|_| self.compile_expr_opt(&df.expr))
                     .collect::<Result<_>>()?,
             )),
             None => None,
         };
+        let meta_filter = match &p.meta_filter {
+            Some(mf) => {
+                let expr = self.compile_expr_opt(&mf.expr)?;
+                Some(crate::bsupio::MetaFilter {
+                    projection: filter_projection(mf),
+                    not_expr: Arc::new(Mutex::new(Box::new(crate::expr::logic::Not::new(
+                        &self.rctx, expr,
+                    )))),
+                    // The meta filter is the pruner's of the data filter.
+                    in_paths: p
+                        .data_filter
+                        .as_ref()
+                        .and_then(|df| df.expr.as_ref())
+                        .and_then(in_container_paths),
+                })
+            }
+            None => None,
+        };
+        let search_filter = match p.search_filter.as_ref().and_then(|sf| sf.expr.as_ref()) {
+            Some(e) => search::compile_search(self.sctx(), e)?.map(Arc::new),
+            None => None,
+        };
         Ok(crate::bsupio::Pushdown {
             projection,
             data_filter,
             concurrent_readers: readers,
+            unordered: p.unordered,
+            meta_filter,
+            search_filter,
+            progress: self.progress.clone(),
         })
     }
 
@@ -965,4 +1003,106 @@ fn is_const_vector_elems(elems: &[dag::VectorElem]) -> bool {
         dag::VectorElem::VectorValue(v) => v.expr.as_ref().is_some_and(is_const),
         dag::VectorElem::Spread(_) => false,
     })
+}
+
+/// The paths of the values `e` compares with a container literal by `in`
+/// (`x in [1,2]` is true of `[1,2]`), or `None` if `e` can't be read.
+/// The DAG is read as its marshaled value, whose `in`s are binary
+/// expressions of op "in", so no expression is missed.
+fn in_container_paths(e: &superdb_dag::Expr) -> Option<Vec<Vec<String>>> {
+    use superdb::Value;
+    fn kind(v: &Value) -> Option<&str> {
+        match v.field("kind") {
+            Some(Value::String(k)) => Some(k),
+            _ => None,
+        }
+    }
+    fn walk(v: &Value, out: &mut Vec<Vec<String>>) -> Option<()> {
+        match v {
+            Value::Record(fields) => {
+                if kind(v) == Some("BinaryExpr")
+                    && matches!(v.field("op"), Some(Value::String(op)) if op == "in")
+                    && let (Some(lhs), Some(rhs)) = (v.field("lhs"), v.field("rhs"))
+                    && kind(lhs) == Some("ThisExpr")
+                    && matches!(
+                        kind(rhs),
+                        Some("ArrayExpr" | "SetExpr" | "RecordExpr" | "MapExpr")
+                    )
+                {
+                    let Some(Value::Array(_, chain)) = lhs.field("chain") else {
+                        return None;
+                    };
+                    let mut path = Vec::new();
+                    // Each element of the chain is a field, {ID:name,...}.
+                    for c in chain {
+                        let Some(Value::String(s)) = c.field("ID") else {
+                            return None;
+                        };
+                        path.push(s.clone());
+                    }
+                    out.push(path);
+                }
+                for (_, f) in fields {
+                    walk(f, out)?;
+                }
+            }
+            Value::Array(_, vs) | Value::Set(_, vs) => {
+                for x in vs {
+                    walk(x, out)?;
+                }
+            }
+            Value::Union(_, x) | Value::Named(_, x) => walk(x, out)?,
+            _ => {}
+        }
+        Some(())
+    }
+    let v = superdb_dag::marshal::marshal(e).ok()?;
+    let mut out = Vec::new();
+    walk(&v, &mut out)?;
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use superdb_compiler::{compiler, parser};
+    use superdb_dag::Op;
+
+    /// The `in_container_paths` of the data filter of the scan of
+    /// `query`'s optimized DAG.
+    fn paths(query: &str) -> Option<Vec<Vec<String>>> {
+        let ast = parser::parse_text(query).unwrap();
+        let env = compiler::Environment {
+            dynamic: true,
+            ..Default::default()
+        };
+        let mut main = compiler::analyze(&ast, &env, false).unwrap();
+        compiler::optimize(&mut main, &env, 0).unwrap();
+        let Op::FileScan(scan) = &main.body[0] else {
+            panic!("{:?}", main.body[0]);
+        };
+        let df = scan.pushdown.data_filter.as_ref().unwrap();
+        super::in_container_paths(df.expr.as_ref().unwrap())
+    }
+
+    #[test]
+    fn in_container_paths_of_filters() {
+        let p = |names: &[&[&str]]| -> Option<Vec<Vec<String>>> {
+            Some(
+                names
+                    .iter()
+                    .map(|n| n.iter().map(|s| s.to_string()).collect())
+                    .collect(),
+            )
+        };
+        assert_eq!(paths("from 'f.bsup' | where x == 1"), p(&[]));
+        assert_eq!(paths("from 'f.bsup' | where x in [1,2]"), p(&[&["x"]]));
+        assert_eq!(
+            paths("from 'f.bsup' | where x == 1 or (y.z in {a:1} and w in set[3])"),
+            p(&[&["y", "z"], &["w"]])
+        );
+        assert_eq!(
+            paths("from 'f.bsup' | search x in [1] and 'k'"),
+            p(&[&["x"]])
+        );
+    }
 }
