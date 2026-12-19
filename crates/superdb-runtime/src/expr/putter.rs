@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use superdb_vector::{APPLY_NONE, Any, Dynamic, Error as ErrorVec, Kind, pick};
+use superdb_vector::{APPLY_NONE, Any, Dynamic, Error as ErrorVec, Kind, pick, stitch_vec};
 
 use super::mapspread::{as_union, string_keyed_map};
 use super::{BoxEval, Evaluator, SuperDefuse, apply_all};
@@ -56,7 +56,10 @@ impl Evaluator for Putter {
                     .enumerate()
                     .map(|(tag, member)| put(sctx, e, member, &pick(vec, &rev[tag])))
                     .collect();
-                Dynamic::new(d.tags.clone(), outs).into()
+                // A member's result may itself be a Dynamic (e.g., a put
+                // into a field of a union), which is flattened, as apply
+                // does, since a Dynamic's vectors aren't Dynamics.
+                stitch_vec(&Dynamic::new(d.tags.clone(), outs).into())
             },
             vec![vec],
         )

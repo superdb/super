@@ -35,3 +35,14 @@ go_struct! {
         pub type_projection: Vec<Path> => "type_projection",
     }
 }
+
+/// A guard of a projection, which Go doesn't have: the value at `path`
+/// is needed in full if `non_record` is set and it isn't a record, or if
+/// it's a record that may have any of the paths in `has`.  Otherwise the
+/// projection at `path` applies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuardPath {
+    pub path: Path,
+    pub non_record: bool,
+    pub has: Vec<Path>,
+}

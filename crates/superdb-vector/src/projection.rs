@@ -5,6 +5,8 @@
 //! that's [`Projection::all`], an inner `None`, and Go's `len(p)` is
 //! [`Projection::len`], which is 0 for both.
 
+use crate::types::{Type, TypeView, view};
+
 /// A path of field names (Go's `field.Path`).  An empty path is `this`.
 pub type Path = Vec<String>;
 
@@ -31,8 +33,26 @@ pub fn dotted(s: &str) -> Path {
 /// of an assertion node (as a type assertion would match it), its data is
 /// projected with the node's projection, but where it has none of the
 /// types, only its type is needed.
+///
+/// A projection may be guarded (see [`Guard`], which Go doesn't have): it
+/// needs all of a value that isn't a record, or all of a record that may
+/// have certain paths, and otherwise the guard's inner projection.  A
+/// guarded projection has no nodes and is [`Projection::is_all`], so a
+/// reader that doesn't resolve guards (see [`Projection::resolve_guard`])
+/// loads all of the value, which is slower but correct.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Projection(Option<Vec<ProjectionNode>>);
+pub struct Projection(Option<Vec<ProjectionNode>>, Option<Box<Guard>>);
+
+/// The guard of a guarded [`Projection`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guard {
+    /// All of a value that isn't a record is needed.
+    pub non_record: bool,
+    /// All of a record that may have any of these paths is needed.
+    pub has: Vec<Path>,
+    /// The projection otherwise.
+    pub inner: Projection,
+}
 
 /// A node of a [`Projection`] (Go's `field.ProjectionNode`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,17 +126,17 @@ pub struct AssertPath {
 impl Projection {
     /// All of the data (Go's nil projection).
     pub const fn all() -> Projection {
-        Projection(None)
+        Projection(None, None)
     }
 
     /// None of the data (Go's empty, non-nil projection).
     pub fn none() -> Projection {
-        Projection(Some(Vec::new()))
+        Projection(Some(Vec::new()), None)
     }
 
     /// The projection of `nodes`.
     pub fn of(nodes: Vec<ProjectionNode>) -> Projection {
-        Projection(Some(nodes))
+        Projection(Some(nodes), None)
     }
 
     /// Go's `NewProjection`: the projection of the data at `paths`.
@@ -150,7 +170,8 @@ impl Projection {
         p.insert_asserts(asserts)
     }
 
-    /// Returns true for [`Projection::all`] (Go's `p == nil`).
+    /// Returns true for [`Projection::all`] (Go's `p == nil`), and for a
+    /// guarded projection, which may need all of the data.
     pub fn is_all(&self) -> bool {
         self.0.is_none()
     }
@@ -287,6 +308,10 @@ impl Projection {
 
     /// Go's `Contains`: true if the data of `q` is in the projection.
     pub fn contains(&self, q: &Projection) -> bool {
+        if self.1.is_some() {
+            // A guarded projection may load only its inner projection.
+            return q.is_empty();
+        }
         if self.is_all() {
             return true;
         }
@@ -316,6 +341,75 @@ impl Projection {
             }
         }
         true
+    }
+
+    /// The guard, if the projection is guarded.
+    pub fn guard(&self) -> Option<&Guard> {
+        self.1.as_deref()
+    }
+
+    /// True if the projection has a guard at any depth.
+    pub fn has_guards(&self) -> bool {
+        self.1.is_some() || self.nodes().iter().any(|n| n.proj.has_guards())
+    }
+
+    /// Guards the value at `path` (see [`Guard`]).  If all of it is
+    /// already needed, it needs no guard.  Guards must be inserted outer
+    /// ones first.
+    pub fn insert_guard(mut self, path: &[String], non_record: bool, has: Vec<Path>) -> Projection {
+        if let Some(g) = &mut self.1 {
+            if path.is_empty() {
+                g.non_record |= non_record;
+                g.has.extend(has);
+            } else {
+                g.inner = std::mem::take(&mut g.inner).insert_guard(path, non_record, has);
+            }
+            return self;
+        }
+        if self.is_all() || (!non_record && has.is_empty()) {
+            return self;
+        }
+        let Some((first, rest)) = path.split_first() else {
+            return Projection(
+                None,
+                Some(Box::new(Guard {
+                    non_record,
+                    has,
+                    inner: self,
+                })),
+            );
+        };
+        let i = match self.index(first) {
+            Some(i) => i,
+            None => {
+                self.push(ProjectionNode::field(first.clone(), Projection::none()));
+                self.len() - 1
+            }
+        };
+        let n = self.node_mut(i);
+        n.proj = std::mem::take(&mut n.proj).insert_guard(rest, non_record, has);
+        self
+    }
+
+    /// Resolves the guard (if any) of a projection of values of type
+    /// `typ`: all of the data if the guard needs all of any value of the
+    /// type, and otherwise its inner projection.  The values of a union or
+    /// an option are each projected for their own type, so for one that
+    /// needs no data of any member, this returns `None`: the guard is
+    /// resolved for each member.  (A union that needs all of the data of a
+    /// member needs all of it, as put and rename wrap the value of the
+    /// union, whose type has the other members' types.)
+    pub fn resolve_guard(&self, typ: &Type) -> Option<Projection> {
+        let Some(g) = &self.1 else {
+            return Some(self.clone());
+        };
+        if needs_all(g, typ) {
+            return Some(Projection::all());
+        }
+        match view(typ.under()) {
+            TypeView::Union(_) | TypeView::Option(_) => None,
+            _ => Some(g.inner.clone()),
+        }
     }
 
     /// Go's `IsEmpty`: true for [`Projection::none`].
@@ -397,6 +491,43 @@ impl Projection {
         }
         out
     }
+}
+
+/// True if `g` needs all of a value of type `typ`.
+fn needs_all(g: &Guard, typ: &Type) -> bool {
+    crate::stack::grow(|| match view(typ.under()) {
+        TypeView::Union(types) => types.iter().any(|t| needs_all(g, t)),
+        // A none is not a record.
+        TypeView::Option(t) => g.non_record || needs_all(g, t),
+        TypeView::Super(_) => true,
+        under => {
+            (g.non_record && !matches!(under, TypeView::Record(_)))
+                || g.has.iter().any(|p| may_have(typ, p))
+        }
+    })
+}
+
+/// True if a value of type `typ` may have the field at `path`: if a
+/// record on the path has the field, or a union or a super type on the
+/// path may lead to one, or a map with string keys is on the path (whose
+/// keys a rename renames as fields).
+fn may_have(typ: &Type, path: &[String]) -> bool {
+    crate::stack::grow(|| {
+        let Some((first, rest)) = path.split_first() else {
+            return true;
+        };
+        match view(typ.under()) {
+            TypeView::Record(fields) => fields
+                .iter()
+                .find(|f| f.name == *first)
+                .is_some_and(|f| may_have(&f.ty, rest)),
+            TypeView::Union(types) => types.iter().any(|t| may_have(t, path)),
+            TypeView::Option(t) => may_have(t, path),
+            TypeView::Map(k, _) => *k.under() == Type::STRING,
+            TypeView::Super(_) => true,
+            _ => false,
+        }
+    })
 }
 
 fn flatten_asserts(p: &Projection, path: &[String], parent: i64, out: &mut Vec<AssertPath>) {
@@ -529,6 +660,49 @@ mod tests {
                 .is_all()
         );
         assert_eq!(p.paths(), vec![path(&["a"]), path(&["c"])]);
+    }
+
+    #[test]
+    fn guards() {
+        use crate::types::{Context, Field};
+        let sctx = Context::new();
+        let rec = sctx
+            .lookup_type_record(vec![
+                Field::new("a", Type::INT64),
+                Field::new(
+                    "b",
+                    sctx.lookup_type_record(vec![Field::new("c", Type::INT64)])
+                        .unwrap(),
+                ),
+            ])
+            .unwrap();
+        let arr = sctx.lookup_type_array(&rec);
+        let a = Projection::new(&[path(&["a"])]);
+        let g = a.clone().insert_guard(&[], true, vec![path(&["b", "c"])]);
+        // Code that doesn't resolve guards sees all of the data.
+        assert!(g.is_all() && !g.is_empty() && g.nodes().is_empty());
+        assert!(!g.contains(&a) && g.contains(&Projection::none()));
+        assert!(Projection::all().contains(&g) && !a.contains(&g));
+        // A record that has a guarded path needs all of it, as does a
+        // value that isn't a record.
+        assert_eq!(g.resolve_guard(&rec), Some(Projection::all()));
+        assert_eq!(g.resolve_guard(&arr), Some(Projection::all()));
+        let g = a.clone().insert_guard(&[], true, vec![path(&["b", "x"])]);
+        assert_eq!(g.resolve_guard(&rec), Some(a.clone()));
+        // A union is resolved for each member unless one needs all.
+        let u = sctx.must_lookup_type_union(&[rec.clone(), Type::INT64]);
+        assert_eq!(g.resolve_guard(&u), Some(Projection::all()));
+        let no_rec = a.clone().insert_guard(&[], false, vec![path(&["x"])]);
+        assert_eq!(no_rec.resolve_guard(&u), None);
+        assert_eq!(no_rec.resolve_guard(&Type::INT64), Some(a.clone()));
+        // A guard below the top, and one where all is already needed.
+        let nested = a.clone().insert_guard(&path(&["b"]), true, Vec::new());
+        assert!(nested.lookup("b").unwrap().guard().is_some());
+        assert!(nested.has_guards() && !a.has_guards());
+        assert_eq!(
+            Projection::all().insert_guard(&[], true, Vec::new()),
+            Projection::all()
+        );
     }
 
     #[test]

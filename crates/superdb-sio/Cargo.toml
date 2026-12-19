@@ -22,6 +22,8 @@ flate2 = "1"
 half = "2"
 # Go's errno names (goerr).
 libc = "0.2"
+# Substring search for the JSON reader's guard checks.
+memchr = "2"
 # Go's Parquet codecs (snappy, gzip, brotli, lz4, zstd) and nothing more;
 # the canonical extension types mark JSON (read as bytes) and UUID columns.
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "arrow_canonical_extension_types", "brotli", "flate2-rust_backend", "lz4", "snap", "zstd"] }

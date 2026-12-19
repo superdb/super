@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::Uuid;
 use crate::expr::{Expr, SortExpr};
-use crate::field::{AssertPath, Path};
+use crate::field::{AssertPath, GuardPath, Path};
 use crate::marshal::{go_interface, go_struct};
 use crate::typedefs::TypeDefs;
 
@@ -441,6 +441,13 @@ go_struct! {
         pub meta_filter: Option<ScanFilter> => "meta_filter",
         pub search_filter: Option<ScanFilter> => "search_filter",
         pub unordered: bool => "unordered",
+    }
+    rust_only {
+        /// The guards of the projection (Go has none): where all of a
+        /// value is needed if it isn't a record or if it may have certain
+        /// paths, outer ones first.  They're not part of Go's DAG, so a
+        /// DAG read from Go has none.
+        pub guard_projection: Vec<GuardPath>,
     }
 }
 

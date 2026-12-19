@@ -76,6 +76,62 @@ macro_rules! go_struct {
             }
         };
     };
+    // A struct with fields that only Rust has, in a `rust_only` block
+    // after the Go fields.  They're neither read nor written, so the
+    // struct marshals as Go's does, and a struct read from Go's DAG has
+    // their defaults.
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident {
+            $(
+                $(#[$fmeta:meta])*
+                pub $field:ident : $ty:ty => $go:literal
+            ),* $(,)?
+        }
+        rust_only {
+            $(
+                $(#[$rmeta:meta])*
+                pub $rfield:ident : $rty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            $( $(#[$fmeta])* #[serde(rename = $go)] pub $field: $ty, )*
+            $( $(#[$rmeta])* #[serde(skip)] pub $rfield: $rty, )*
+        }
+
+        impl $name {
+            /// The Go struct's `Kind`, if it has one.
+            pub const KIND: Option<&'static str> = None;
+        }
+
+        impl superdb::Marshal for $name {
+            fn lookup_type(m: &superdb::Marshaler) -> superdb::Result<superdb::Type> {
+                #[allow(unused_mut)]
+                let mut fields: Vec<(&str, superdb::Type)> = Vec::new();
+                $( fields.push(($go, m.lookup_type::<$ty>()?)); )*
+                m.lookup_type_record(fields)
+            }
+            fn encode_any(&self, m: &superdb::Marshaler) -> superdb::Result<superdb::Value> {
+                Ok(self.encode_typed(m)?.0)
+            }
+            fn encode_typed(
+                &self,
+                m: &superdb::Marshaler,
+            ) -> superdb::Result<(superdb::Value, superdb::Type)> {
+                #[allow(unused_mut)]
+                let mut fields: Vec<(&str, superdb::Value, superdb::Type)> = Vec::new();
+                $(
+                    let (v, t) = m.encode_value_typed(&self.$field)?;
+                    fields.push(($go, v, t));
+                )*
+                m.encode_record_typed(fields)
+            }
+        }
+    };
     (
         $(#[$meta:meta])*
         pub struct $name:ident $([$kind:ident])? {
