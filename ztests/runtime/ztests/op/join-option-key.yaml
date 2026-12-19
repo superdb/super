@@ -1,0 +1,64 @@
+# A hash join matches an option key with a key equal to its payload, as ==
+# compares them, so an option's none matches only a none.
+spq: |
+  values {id:1,x?:1},{id:2,x?:none::int64},{id:3,x?:3}
+  | left join (values {y:1},{y:3}) on left.x == right.y
+  | sort left.id
+
+output: |
+  {left:{id:1,x?:1},right:{y:1}}
+  {left:{id:2,x?:none::int64}}
+  {left:{id:3,x?:3},right:{y:3}}
+
+---
+
+spq: |
+  values {y:1},{y:3}
+  | right join (values {id:1,x?:1},{id:2,x?:none::int64},{id:3,x?:3}) on left.y == right.x
+  | sort right.id
+
+output: |
+  {left:{y:1},right:{id:1,x?:1}}
+  {right:{id:2,x?:none::int64}}
+  {left:{y:3},right:{id:3,x?:3}}
+
+---
+
+spq: |
+  values {id:1,x?:1},{id:2,x?:none::int64}
+  | join (values {y?:1},{y?:none::int64}) on left.x == right.y
+  | sort left.id
+
+output: |
+  {left:{id:1,x?:1},right:{y?:1}}
+  {left:{id:2,x?:none::int64},right:{y?:none::int64}}
+
+---
+
+# A join on several conditions compares each pair of keys as == does.
+spq: |
+  values {id:1,x?:1,z:5},{id:2,x?:none::int64,z:5},{id:3,x?:1,z:6}
+  | left join (values {y:1,w:5},{y?:none::int64,w:5}) on left.x == right.y and left.z == right.w
+  | sort left.id
+
+output: |
+  {left:{id:1,x?:1,z:5},right:{y:1,w:5}}
+  {left:{id:2,x?:none::int64,z:5},right:{y?:none::int64,w:5}}
+  {left:{id:3,x?:1,z:6}}
+
+---
+
+# A record written as a key compares as == compares it, so an option in the
+# record isn't compared by its payload.
+spq: |
+  join (values {y:1}) on {a:left.x} == {a:right.y}
+  | sort left.id
+
+flags: -dynamic
+
+input: |
+  {id:1,x:some(1)}
+  {id:2,x:1}
+
+output: |
+  {left:{id:2,x:1},right:{y:1}}

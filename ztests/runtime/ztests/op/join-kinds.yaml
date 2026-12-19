@@ -1,0 +1,194 @@
+skip: TBD fix SQL missing fields
+
+script: |
+  echo === anti hash
+  super -s -c 'anti join (from B.sup) on left.a=right.b | values left | sort a' A.sup
+  echo === anti nested loop
+  super -s -c 'anti join (from B.sup) on left.a>right.b | values left | sort a' A.sup
+  echo === left hash
+  super -s -c 'left join (from B.sup) on left.a=right.b | values {...left,hit:right.sb} | sort a, hit' A.sup
+  echo === left nested loop
+  super -s -c 'left join (from B.sup) on left.a>right.b | values {...left,hit:right.sb} | sort a, hit' A.sup
+  echo === inner hash
+  super -s -c 'inner join (from B.sup) on left.a=right.b | values {...left,hit:right.sb} | sort a, hit' A.sup
+  echo === inner nested loop
+  super -s -c 'inner join (from B.sup) on left.a>right.b | values {...left,hit:right.sb} | sort a, hit' A.sup
+  echo === right hash
+  super -s -c 'right join (from C.sup) on right.c=left.b | values {...right,hit:left.sb} | sort c, hit' B.sup
+  echo === right nested loop
+  super -s -c 'right join (from C.sup) on right.c>left.b | values {...right,hit:left.sb} | sort c, hit' B.sup
+  echo === cross
+  super -s -c 'cross join (from C.sup) | values {...left,...right} | sort b, sb, c' B.sup
+
+inputs:
+  - name: A.sup
+    data: |
+      {a:10,sa:"a0"}
+      {a:15,sa:"a8"}
+      {a:20,sa:"a1"}
+      {a:25,sa:"a7"}
+      {a:30,sa:"a2"}
+      {a:35,sa:"a6"}
+      {a:40,sa:"a3"}
+      {a:45,sa:"a5"}
+      {a:50,sa:"a4"}
+      {a:null,sa:"anull"}
+      {anti_a:"Anti hash join output must not contain this record."}
+  - name: B.sup
+    data: |
+      {b:20,sb:"b20.1"}
+      {b:20,sb:"b20.2"}
+      {b:40,sb:"b40"}
+      {b:40,sb:"b40.2"}
+      {b:60,sb:"b60"}
+      {b:null,sb:"bnull"}
+  - name: C.sup
+    data: |
+      {c:15,sc:"c8"}
+      {c:20,sc:"c1"}
+      {c:25,sc:"c7"}
+      {c:30,sc:"c2"}
+      {c:35,sc:"c6"}
+      {c:40,sc:"c3"}
+      {c:null,sc:"cnull"}
+
+outputs:
+  - name: stdout
+    data: |
+      === anti hash
+      {a:10,sa:"a0"}
+      {a:15,sa:"a8"}
+      {a:25,sa:"a7"}
+      {a:30,sa:"a2"}
+      {a:35,sa:"a6"}
+      {a:45,sa:"a5"}
+      {a:50,sa:"a4"}
+      {a:null,sa:"anull"}
+      === anti nested loop
+      {a:10,sa:"a0"}
+      {a:15,sa:"a8"}
+      {a:20,sa:"a1"}
+      {a:null,sa:"anull"}
+      {anti_a:"Anti hash join output must not contain this record."}
+      === left hash
+      {a:10,sa:"a0",hit:error("missing")}
+      {a:15,sa:"a8",hit:error("missing")}
+      {a:20,sa:"a1",hit:"b20.1"}
+      {a:20,sa:"a1",hit:"b20.2"}
+      {a:25,sa:"a7",hit:error("missing")}
+      {a:30,sa:"a2",hit:error("missing")}
+      {a:35,sa:"a6",hit:error("missing")}
+      {a:40,sa:"a3",hit:"b40"}
+      {a:40,sa:"a3",hit:"b40.2"}
+      {a:45,sa:"a5",hit:error("missing")}
+      {a:50,sa:"a4",hit:error("missing")}
+      {a:null,sa:"anull",hit:error("missing")}
+      === left nested loop
+      {a:10,sa:"a0",hit:error("missing")}
+      {a:15,sa:"a8",hit:error("missing")}
+      {a:20,sa:"a1",hit:error("missing")}
+      {a:25,sa:"a7",hit:"b20.1"}
+      {a:25,sa:"a7",hit:"b20.2"}
+      {a:30,sa:"a2",hit:"b20.1"}
+      {a:30,sa:"a2",hit:"b20.2"}
+      {a:35,sa:"a6",hit:"b20.1"}
+      {a:35,sa:"a6",hit:"b20.2"}
+      {a:40,sa:"a3",hit:"b20.1"}
+      {a:40,sa:"a3",hit:"b20.2"}
+      {a:45,sa:"a5",hit:"b20.1"}
+      {a:45,sa:"a5",hit:"b20.2"}
+      {a:45,sa:"a5",hit:"b40"}
+      {a:45,sa:"a5",hit:"b40.2"}
+      {a:50,sa:"a4",hit:"b20.1"}
+      {a:50,sa:"a4",hit:"b20.2"}
+      {a:50,sa:"a4",hit:"b40"}
+      {a:50,sa:"a4",hit:"b40.2"}
+      {a:null,sa:"anull",hit:error("missing")}
+      {anti_a:"Anti hash join output must not contain this record.",hit:error("missing")}
+      === inner hash
+      {a:20,sa:"a1",hit:"b20.1"}
+      {a:20,sa:"a1",hit:"b20.2"}
+      {a:40,sa:"a3",hit:"b40"}
+      {a:40,sa:"a3",hit:"b40.2"}
+      === inner nested loop
+      {a:25,sa:"a7",hit:"b20.1"}
+      {a:25,sa:"a7",hit:"b20.2"}
+      {a:30,sa:"a2",hit:"b20.1"}
+      {a:30,sa:"a2",hit:"b20.2"}
+      {a:35,sa:"a6",hit:"b20.1"}
+      {a:35,sa:"a6",hit:"b20.2"}
+      {a:40,sa:"a3",hit:"b20.1"}
+      {a:40,sa:"a3",hit:"b20.2"}
+      {a:45,sa:"a5",hit:"b20.1"}
+      {a:45,sa:"a5",hit:"b20.2"}
+      {a:45,sa:"a5",hit:"b40"}
+      {a:45,sa:"a5",hit:"b40.2"}
+      {a:50,sa:"a4",hit:"b20.1"}
+      {a:50,sa:"a4",hit:"b20.2"}
+      {a:50,sa:"a4",hit:"b40"}
+      {a:50,sa:"a4",hit:"b40.2"}
+      === right hash
+      {c:15,sc:"c8",hit:error("missing")}
+      {c:20,sc:"c1",hit:"b20.1"}
+      {c:20,sc:"c1",hit:"b20.2"}
+      {c:25,sc:"c7",hit:error("missing")}
+      {c:30,sc:"c2",hit:error("missing")}
+      {c:35,sc:"c6",hit:error("missing")}
+      {c:40,sc:"c3",hit:"b40"}
+      {c:40,sc:"c3",hit:"b40.2"}
+      {c:null,sc:"cnull",hit:error("missing")}
+      === right nested loop
+      {c:15,sc:"c8",hit:error("missing")}
+      {c:20,sc:"c1",hit:error("missing")}
+      {c:25,sc:"c7",hit:"b20.1"}
+      {c:25,sc:"c7",hit:"b20.2"}
+      {c:30,sc:"c2",hit:"b20.1"}
+      {c:30,sc:"c2",hit:"b20.2"}
+      {c:35,sc:"c6",hit:"b20.1"}
+      {c:35,sc:"c6",hit:"b20.2"}
+      {c:40,sc:"c3",hit:"b20.1"}
+      {c:40,sc:"c3",hit:"b20.2"}
+      {c:null,sc:"cnull",hit:error("missing")}
+      === cross
+      {b:20,sb:"b20.1",c:15,sc:"c8"}
+      {b:20,sb:"b20.1",c:20,sc:"c1"}
+      {b:20,sb:"b20.1",c:25,sc:"c7"}
+      {b:20,sb:"b20.1",c:30,sc:"c2"}
+      {b:20,sb:"b20.1",c:35,sc:"c6"}
+      {b:20,sb:"b20.1",c:40,sc:"c3"}
+      {b:20,sb:"b20.1",c:null,sc:"cnull"}
+      {b:20,sb:"b20.2",c:15,sc:"c8"}
+      {b:20,sb:"b20.2",c:20,sc:"c1"}
+      {b:20,sb:"b20.2",c:25,sc:"c7"}
+      {b:20,sb:"b20.2",c:30,sc:"c2"}
+      {b:20,sb:"b20.2",c:35,sc:"c6"}
+      {b:20,sb:"b20.2",c:40,sc:"c3"}
+      {b:20,sb:"b20.2",c:null,sc:"cnull"}
+      {b:40,sb:"b40",c:15,sc:"c8"}
+      {b:40,sb:"b40",c:20,sc:"c1"}
+      {b:40,sb:"b40",c:25,sc:"c7"}
+      {b:40,sb:"b40",c:30,sc:"c2"}
+      {b:40,sb:"b40",c:35,sc:"c6"}
+      {b:40,sb:"b40",c:40,sc:"c3"}
+      {b:40,sb:"b40",c:null,sc:"cnull"}
+      {b:40,sb:"b40.2",c:15,sc:"c8"}
+      {b:40,sb:"b40.2",c:20,sc:"c1"}
+      {b:40,sb:"b40.2",c:25,sc:"c7"}
+      {b:40,sb:"b40.2",c:30,sc:"c2"}
+      {b:40,sb:"b40.2",c:35,sc:"c6"}
+      {b:40,sb:"b40.2",c:40,sc:"c3"}
+      {b:40,sb:"b40.2",c:null,sc:"cnull"}
+      {b:60,sb:"b60",c:15,sc:"c8"}
+      {b:60,sb:"b60",c:20,sc:"c1"}
+      {b:60,sb:"b60",c:25,sc:"c7"}
+      {b:60,sb:"b60",c:30,sc:"c2"}
+      {b:60,sb:"b60",c:35,sc:"c6"}
+      {b:60,sb:"b60",c:40,sc:"c3"}
+      {b:60,sb:"b60",c:null,sc:"cnull"}
+      {b:null,sb:"bnull",c:15,sc:"c8"}
+      {b:null,sb:"bnull",c:20,sc:"c1"}
+      {b:null,sb:"bnull",c:25,sc:"c7"}
+      {b:null,sb:"bnull",c:30,sc:"c2"}
+      {b:null,sb:"bnull",c:35,sc:"c6"}
+      {b:null,sb:"bnull",c:40,sc:"c3"}
+      {b:null,sb:"bnull",c:null,sc:"cnull"}

@@ -1,0 +1,56 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db ls -s
+  echo ===
+  super db create -q -orderby ts:desc logs
+  super db load -q -use logs babble.sup
+  super db ls -f bsup | super -S -c "drop id,ts" -
+  echo ===
+  super db -S -c "from logs@main:objects | drop id | min:=superdefuse(min),max:=superdefuse(max)"
+
+inputs:
+  - name: babble.sup
+    source: ../../testdata/babble.sup
+
+#XXX this is fixed
+# The keys field should be labeled with (field.)Path.
+# See bug #2576
+outputs:
+  - name: stdout
+    data: |
+      ===
+      type "order.Which" = string
+      type "field.Path" = [string]
+      type "order.SortKey" = {
+        order: "order.Which",
+        path: "field.Path"
+      }
+      type "order.SortKeys" = ["order.SortKey"]
+      {
+        name: "logs",
+        sortkeys: [
+          {
+            order: "desc",
+            path: [
+              "ts"
+            ]
+          }
+        ]::order.SortKeys,
+        objectcap: 1048576::uint64,
+        framecap: 20000::uint64,
+        type: 0x,
+        sql: false
+      }
+      ===
+      {
+        type: <{
+          ts: timestamp,
+          s: string,
+          v: int64
+        }>,
+        min: 2020-04-21T22:40:30.06852324Z,
+        max: 2020-04-22T01:23:40.0622373Z,
+        count: 1000::uint64,
+        size: 27822
+      }

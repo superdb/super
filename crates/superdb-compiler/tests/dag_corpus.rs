@@ -11,8 +11,8 @@
 //! doesn't depend on the working directory.  The Go bugs that Rust fixes
 //! (see port/DIVERGENCES.md) are listed here as expected differences.
 //!
-//! It runs `$SUPER` on the queries in `$SUPER_SRC` (default
-//! `~/repo/super-pin`).  Without `SUPER` it reports that it skipped and
+//! It runs `$SUPER` on the queries in the workspace's `ztests/`
+//! and `book/`.  Without `SUPER` it reports that it skipped and
 //! passes.  `DAG_CORPUS_FILTER`, if set, keeps only the queries whose
 //! text contains it, and `DAG_CORPUS_VERBOSE` prints every mismatch
 //! before the assertion's (truncated) list.
@@ -22,7 +22,7 @@ mod corpus;
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -76,16 +76,17 @@ fn run(optimize: bool, parallel: usize) {
         report!("SKIPPED dag_corpus::{name}: SUPER is not set");
         return;
     };
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
-        src.join("compiler/parser").is_dir(),
-        "SUPER_SRC: {} is not a super source tree",
+        src.join("runtime/ztests").is_dir(),
+        "{} doesn't hold the ztests (see cargo xtask import-tests)",
         src.display()
     );
     let mut queries = corpus::ztest_queries(&src);
-    queries.extend(corpus::book_queries(&src));
+    queries.extend(corpus::book_queries(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../.."
+    ))));
     queries.extend(corpus::line_queries(
         &src.join("compiler/parser/valid.spq"),
         "compiler/parser/valid.spq",

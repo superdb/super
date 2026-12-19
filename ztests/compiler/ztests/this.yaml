@@ -1,0 +1,7 @@
+spq: 'values {yodawg:this,b:this==this}'
+
+input: |
+  {a:1}
+
+output: |
+  {yodawg:{a:1},b:true}

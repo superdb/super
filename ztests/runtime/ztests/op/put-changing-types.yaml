@@ -1,0 +1,11 @@
+# Tests that put handles different output types for the same input
+# type correctly
+spq: 'put y := x > 0 ? "string" : x'
+
+input: |
+  {x:0::int32}
+  {x:1::int32}
+
+output: |
+  {x:0::int32,y:0::int32}
+  {x:1::int32,y:"string"}

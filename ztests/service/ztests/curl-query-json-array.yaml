@@ -1,0 +1,12 @@
+script: |
+  source service.sh
+  super db create -q test
+  curl -H "Accept: application/json" -d '{"query":"from :tables | cut name"}' $DB_URL/query
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      [{"name":"test"}]

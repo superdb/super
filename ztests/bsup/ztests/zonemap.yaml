@@ -1,0 +1,22 @@
+script: |
+  super -o t1.bsup in.sup
+  seq 20 | super -inputcap=10 -framecap=10 -o t2.bsup -c '{x:this}' -
+  cat t1.bsup t2.bsup > test.bsup
+  super dev bsup -headers=false -zonemaps -s test.bsup
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:{b:1,c:"foo"}}
+      {a:{b:2,c:"bar"}}
+      {a:{b:"zz"}}
+      {a:1}
+
+# The zone map of a, which is both a column and a record in the first file's
+# frame, is kept and the zone maps of a.b and a.c are dropped.
+outputs:
+  - name: stdout
+    data: |
+      {offset:0::uint64,min:{a:1},max:{a:1}}
+      {offset:0::uint64,min:{x:1},max:{x:10}}
+      {offset:95::uint64,min:{x:11},max:{x:20}}

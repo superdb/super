@@ -1,0 +1,11 @@
+spq: sort x, y
+
+input: |
+  {x:null,y:2}
+  {x:null,y:1}
+  {x:null,y:3}
+
+output: |
+  {x:null,y:1}
+  {x:null,y:2}
+  {x:null,y:3}

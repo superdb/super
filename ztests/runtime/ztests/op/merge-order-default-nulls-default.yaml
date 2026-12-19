@@ -1,0 +1,20 @@
+spq: fork ( pass ) ( pass ) | merge s
+
+input: |
+  {s:"a"}
+  {s:"b"}
+  {s:"c"}
+  {s:null}
+  {}
+
+output: |
+  {s:"a"}
+  {s:"a"}
+  {s:"b"}
+  {s:"b"}
+  {s:"c"}
+  {s:"c"}
+  {s:null}
+  {}
+  {s:null}
+  {}

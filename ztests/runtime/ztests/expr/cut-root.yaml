@@ -1,0 +1,11 @@
+spq: 'put x:=this'
+
+input: |
+  {a:null}
+  {a:{b:null}}
+  {a:{b:1::int32}}
+
+output: |
+  {a:null,x:{a:null}}
+  {a:{b:null},x:{a:{b:null}}}
+  {a:{b:1::int32},x:{a:{b:1::int32}}}

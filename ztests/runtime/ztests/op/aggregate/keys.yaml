@@ -1,0 +1,10 @@
+# Test that key values are deunioned and defused.
+spq: count() by this
+
+input: |
+  1
+  1::(int64|null)
+  super(1::(int64|null),<int64>)
+
+output: |
+  {that:1,count:3}

@@ -1,0 +1,10 @@
+script: |
+  super -s -c 'from conn.parquet | aggregate count()'
+
+inputs:
+  - name: conn.parquet
+
+outputs:
+  - name: stdout
+    data: |
+      10

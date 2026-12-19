@@ -1,0 +1,17 @@
+# Test that SUP types are mapped into proper equivalent Zeek types.
+
+spq: pass
+
+flags: -f zeek
+
+input: |
+  {b:0::uint8,i16:0::int16,u16:0::uint16,i32:0::int32,u32:0::uint32,i64:0,u64:0::uint64,a:10.1.2.3,n:10.0.0.0/8,d:16m40s}
+
+output: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #fields	b	i16	u16	i32	u32	i64	u64	a	n	d
+  #types	int	int	int	int	int	int	count	addr	subnet	interval
+  0	0	0	0	0	0	0	10.1.2.3	10.0.0.0/8	1000.000000

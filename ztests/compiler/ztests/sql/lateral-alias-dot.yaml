@@ -1,0 +1,5 @@
+spq: |
+  select x.q as z from (select {q:1} as x)
+
+output: |
+  {z:1}

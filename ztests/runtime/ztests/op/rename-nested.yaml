@@ -1,0 +1,24 @@
+spq: rename id.dst:=id.resp_h, id.src:=id.orig_h, net:=id
+
+input: |
+  type port=uint16
+  {id:{orig_h:10.164.94.120,orig_p:39681::port,resp_h:10.47.3.155,resp_p:3389::port}}
+  {id:{orig_h:10.164.94.121,orig_p:39681::port,resp_h:10.47.3.155,resp_p:3390::port}}
+  {id:{orig_p:39681::port,resp_p:3389::port}}
+
+output: |
+  type port=uint16
+  {net:{src:10.164.94.120,orig_p:39681::port,dst:10.47.3.155,resp_p:3389::port}}
+  {net:{src:10.164.94.121,orig_p:39681::port,dst:10.47.3.155,resp_p:3390::port}}
+  {net:{orig_p:39681::port,resp_p:3389::port}}
+
+---
+
+# Test nested renamed records in vector runtime are deeply renamed.
+spq: rename x.x:=x.y | values x
+
+input: |
+  {x:{y:1}}
+
+output: |
+  {x:1}

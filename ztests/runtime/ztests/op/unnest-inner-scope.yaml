@@ -1,0 +1,10 @@
+spq: |
+  unnest this into (
+    fn addbar(a): ( a || " bar" )
+    values addbar(this)
+  )
+
+input: '["foo"]'
+
+output: |
+  "foo bar"

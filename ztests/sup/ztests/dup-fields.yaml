@@ -1,0 +1,13 @@
+spq: pass
+
+input: |
+  {foo:1,bar:3}
+  {bar:1,foo:1}
+  {foo:1}
+  {foo:1,bar:1}
+
+output: |
+  {foo:1,bar:3}
+  {bar:1,foo:1}
+  {foo:1}
+  {foo:1,bar:1}

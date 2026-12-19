@@ -1,0 +1,13 @@
+spq: |
+  ? a is(s2,<string>)
+
+input: |
+  {s1:"a",s2:"b"}
+  {s1:"b",s2:"b"}
+  {s1:"a",s2:0::int32}
+  {s1:"b",s2:0::int32}
+  {s1:"b",s2:"a"}
+
+output: |
+  {s1:"a",s2:"b"}
+  {s1:"b",s2:"a"}

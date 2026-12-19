@@ -1,0 +1,58 @@
+script: |
+  super -o test.bsup -
+  super dev vector project -s test.bsup x y z
+  echo ===
+  super dev vector project -s test.bsup s
+  echo ===
+  super dev vector project -s test.bsup x s
+  echo ===
+  super dev vector project -s test.bsup s x
+  echo ===
+  super dev vector project -s test.bsup y w.y
+  echo ===
+  echo '1 2 3' | super -o test2.bsup -
+  super dev vector project -s test2.bsup x
+inputs:
+  - name: stdin
+    data: |
+      {x:1,y:2,s:"foo"}
+      {x:3,y:4}
+      {x:3,y:4,s:"bar"}
+      {x:3,y:4}
+      {s:"baz",w:{y:5}}
+outputs:
+  - name: stdout
+    data: |
+      {x:1,y:2,z:missing}
+      {x:3,y:4,z:missing}
+      {x:3,y:4,z:missing}
+      {x:3,y:4,z:missing}
+      {x:missing,y:missing,z:missing}
+      ===
+      {s:"foo"}
+      {s:missing}
+      {s:"bar"}
+      {s:missing}
+      {s:"baz"}
+      ===
+      {x:1,s:"foo"}
+      {x:3,s:missing}
+      {x:3,s:"bar"}
+      {x:3,s:missing}
+      {x:missing,s:"baz"}
+      ===
+      {s:"foo",x:1}
+      {s:missing,x:3}
+      {s:"bar",x:3}
+      {s:missing,x:3}
+      {s:"baz",x:missing}
+      ===
+      {y:2,w:missing}
+      {y:4,w:missing}
+      {y:4,w:missing}
+      {y:4,w:missing}
+      {y:missing,w:{y:5}}
+      ===
+      1
+      2
+      3

@@ -1,0 +1,9 @@
+spq: 'cut x:=network_of(addr)'
+
+input: |
+  {addr:fe80::215:17ff:fe84:c13f}
+  {addr:10.0.0.1}
+
+output: |
+  {x:error({message:"network_of: not an IPv4 address",on:fe80::215:17ff:fe84:c13f})}
+  {x:10.0.0.0/8}

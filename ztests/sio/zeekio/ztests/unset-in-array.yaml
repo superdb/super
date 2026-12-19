@@ -1,0 +1,20 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	ArrayUnsets
+  #open	2020-01-14-19-11-57
+  #fields	vector_int
+  #types	vector[int]
+  123,-,456
+  (empty)
+  -
+  #close	2020-01-14-20-00-00
+
+output: |
+  {_path:"ArrayUnsets",vector_int:[123,null,456]::(null|[int64|null])}
+  {_path:"ArrayUnsets",vector_int:[]::[int64|null]::(null|[int64|null])}
+  {_path:"ArrayUnsets",vector_int:null::(null|[int64|null])}

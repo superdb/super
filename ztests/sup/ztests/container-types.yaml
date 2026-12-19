@@ -1,0 +1,17 @@
+spq: pass
+
+input: |
+  map{2:"2",1:"1",3:"3"}
+  set[3,2,1,1,2,3]
+  1::int32::(int32|string)
+  ""::(int32|string)
+  {map:map{2:"2",1:"1",3:"3"}}
+  {set:set[3,2,1,1,2,3]}
+
+output: |
+  map{1:"1",2:"2",3:"3"}
+  set[1,2,3]
+  1::int32::(int32|string)
+  ""::(int32|string)
+  {map:map{1:"1",2:"2",3:"3"}}
+  {set:set[1,2,3]}

@@ -1,0 +1,120 @@
+spq: pass
+
+flags: -f sup -pretty 4
+
+input: |
+  type port=uint16
+  type flow={orig_h:ip,orig_p:port,resp_h:ip,resp_port:port}
+  type zenum=string
+  {_path:"conn",ts:2018-03-24T17:15:20.600725Z,id:{orig_h:10.47.1.152,orig_p:49562,resp_h:23.217.103.245,resp_port:80}::flow,proto:"tcp"::zenum}
+  {_path:"conn",ts:2018-03-24T17:15:20.6008Z,id:{orig_h:10.128.0.207,orig_p:13,resp_h:10.47.19.254,resp_port:14}::flow,proto:"icmp"::zenum}
+  {_path:"conn",ts:2018-03-24T17:15:20.60131Z,id:{orig_h:10.128.0.207,orig_p:59777,resp_h:10.47.28.6,resp_port:443}::flow,proto:"tcp"::zenum}
+  {flows:[{orig_h:10.47.1.152,orig_p:49562,resp_h:23.217.103.245,resp_port:80}::flow]}
+  {flows:[{orig_h:10.47.1.152,orig_p:49562,resp_h:23.217.103.245,resp_port:80}::flow,{orig_h:10.128.0.207,orig_p:13,resp_h:10.47.19.254,resp_port:14}::flow]}
+  {ips:set[10.0.0.1,192.168.1.1]}
+  {nums:set[1::uint64,2::uint64,3::uint64]}
+  {u:12::uint64::(uint64|string)}
+  {u:"foo"::(uint64|string)}
+  {m:map{"a":1::int32,"b":2::int32,"c":3::int32}}
+  {m:map{"d":5::int32,"e":6::int32}}
+
+output: |
+  type port = uint16
+  type flow = {
+      orig_h: ip,
+      orig_p: port,
+      resp_h: ip,
+      resp_port: port
+  }
+  type zenum = string
+  {
+      _path: "conn",
+      ts: 2018-03-24T17:15:20.600725Z,
+      id: {
+          orig_h: 10.47.1.152,
+          orig_p: 49562,
+          resp_h: 23.217.103.245,
+          resp_port: 80
+      }::flow,
+      proto: "tcp"::zenum
+  }
+  {
+      _path: "conn",
+      ts: 2018-03-24T17:15:20.6008Z,
+      id: {
+          orig_h: 10.128.0.207,
+          orig_p: 13,
+          resp_h: 10.47.19.254,
+          resp_port: 14
+      }::flow,
+      proto: "icmp"::zenum
+  }
+  {
+      _path: "conn",
+      ts: 2018-03-24T17:15:20.60131Z,
+      id: {
+          orig_h: 10.128.0.207,
+          orig_p: 59777,
+          resp_h: 10.47.28.6,
+          resp_port: 443
+      }::flow,
+      proto: "tcp"::zenum
+  }
+  {
+      flows: [
+          {
+              orig_h: 10.47.1.152,
+              orig_p: 49562,
+              resp_h: 23.217.103.245,
+              resp_port: 80
+          }::flow
+      ]
+  }
+  {
+      flows: [
+          {
+              orig_h: 10.47.1.152,
+              orig_p: 49562,
+              resp_h: 23.217.103.245,
+              resp_port: 80
+          }::flow,
+          {
+              orig_h: 10.128.0.207,
+              orig_p: 13,
+              resp_h: 10.47.19.254,
+              resp_port: 14
+          }::flow
+      ]
+  }
+  {
+      ips: set[
+          10.0.0.1,
+          192.168.1.1
+      ]
+  }
+  {
+      nums: set[
+          1::uint64,
+          2::uint64,
+          3::uint64
+      ]
+  }
+  {
+      u: 12::uint64::(uint64|string)
+  }
+  {
+      u: "foo"::(uint64|string)
+  }
+  {
+      m: map{
+          "a": 1::int32,
+          "b": 2::int32,
+          "c": 3::int32
+      }
+  }
+  {
+      m: map{
+          "d": 5::int32,
+          "e": 6::int32
+      }
+  }

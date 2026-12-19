@@ -1,0 +1,11 @@
+spq: pass
+
+flags: -f csv -noheader
+
+input: |
+  {a:1,b:2}
+  {a:"one",b:"two"}
+
+output: |
+  1,2
+  one,two

@@ -1,0 +1,19 @@
+script: |
+  super -s -I count.spq in.sup
+
+inputs:
+  - name: count.spq
+    data: |
+      c
+        :=
+          count()
+  - name: in.sup
+    data: |
+      {s:"1"}
+      {s:"2"}
+      {s:"3"}
+
+outputs:
+  - name: stdout
+    data: |
+      {c:3}

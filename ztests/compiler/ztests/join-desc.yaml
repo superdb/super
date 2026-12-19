@@ -1,0 +1,57 @@
+script: |
+  super -s -I file.spq > file.sup
+  super db init -q test
+  super db attach -q test
+  super db create -q -use -orderby likes:desc people 
+  super db load -q people.sup
+  super db create -q -use -orderby flavor:desc fruits
+  super db load -q fruits.sup
+  super db -s -I table.spq > table.sup
+
+inputs:
+  - name: people.sup
+    data: |
+      {"name":"morgan","age":61,"likes":"tart"}
+      {"name":"quinn","age":14,"likes":"sweet","note":"many kids enjoy sweets"}
+      {"name":"jessie","age":30,"likes":"plain"}
+      {"name":"chris","age":47,"likes":"tart"}
+  - name: fruits.sup
+    data: |
+      {"name":"apple","color":"red","flavor":"tart"}
+      {"name":"banana","color":"yellow","flavor":"sweet"}
+      {"name":"avocado","color":"green","flavor":"savory"}
+      {"name":"strawberry","color":"red","flavor":"sweet"}
+      {"name":"dates","color":"brown","flavor":"sweet","note":"in season"}
+      {"name":"figs","color":"brown","flavor":"plain"}
+  - name: file.spq
+    data: |
+      from fruits.sup | sort -r flavor
+      | join (from people.sup | sort -r likes) on left.flavor=right.likes 
+      | values {...left,eater:right.name}
+      | sort name
+  - name: table.spq
+    data: |
+      from fruits
+      | join (from people) on left.flavor=right.likes
+      | values {...left,eater:right.name}
+      | sort name
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: file.sup
+    data: |
+      {name:"apple",color:"red",flavor:"tart",eater:"morgan"}
+      {name:"apple",color:"red",flavor:"tart",eater:"chris"}
+      {name:"banana",color:"yellow",flavor:"sweet",eater:"quinn"}
+      {name:"dates",color:"brown",flavor:"sweet",note:"in season",eater:"quinn"}
+      {name:"figs",color:"brown",flavor:"plain",eater:"jessie"}
+      {name:"strawberry",color:"red",flavor:"sweet",eater:"quinn"}
+  - name: table.sup
+    data: |
+      {name:"apple",color:"red",flavor:"tart",eater:"morgan"}
+      {name:"apple",color:"red",flavor:"tart",eater:"chris"}
+      {name:"banana",color:"yellow",flavor:"sweet",eater:"quinn"}
+      {name:"dates",color:"brown",flavor:"sweet",note:"in season",eater:"quinn"}
+      {name:"figs",color:"brown",flavor:"plain",eater:"jessie"}
+      {name:"strawberry",color:"red",flavor:"sweet",eater:"quinn"}

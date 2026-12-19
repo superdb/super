@@ -1,0 +1,22 @@
+script: |
+  super -o a.parquet -c "{a:this}" a.sup
+  super -s -c "select T from a.parquet T"
+  ! super -s -c "select T from a.sup T"
+
+inputs:
+  - name: a.sup
+    data: |
+      1
+      2
+      3
+outputs:
+  - name: stdout
+    data: |
+      {T:{a:1}}
+      {T:{a:2}}
+      {T:{a:3}}
+  - name: stderr
+    data: |
+      cannot use unqualified reference "T" when table of same name is in scope (consider qualified reference) at line 1, column 8:
+      select T from a.sup T
+             ~

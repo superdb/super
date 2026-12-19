@@ -21,8 +21,8 @@
 //! skipped: any other exclusion fails the test, since it means a query was
 //! compiled differently than the ztest runner compiles it.
 //!
-//! It runs `$SUPER` on the ztests under `$SUPER_SRC` (default
-//! `~/repo/super-pin`).  Without SUPER it skips, loudly.
+//! It runs `$SUPER` on the ztests in the workspace's `ztests/`.  Without
+//! SUPER it skips, loudly.
 
 mod common;
 mod ztest;
@@ -44,11 +44,9 @@ const MODES: &[(&str, &[&str])] = &[
     ("-P 2", &["-P", "2"]),
 ];
 
-fn super_src() -> PathBuf {
-    match std::env::var("SUPER_SRC") {
-        Ok(s) if !s.is_empty() => PathBuf::from(s),
-        _ => PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"),
-    }
+/// The workspace's copy of Go's ztests (see `cargo xtask import-tests`).
+fn ztests_dir() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"))
 }
 
 /// Returns the input flags of a ztest's `flags` (Go's `inputflags`), which
@@ -138,11 +136,11 @@ fn corpus() {
     let Some(cmd) = super_cmd("the DAG corpus test") else {
         return;
     };
-    let root = super_src();
+    let root = ztests_dir();
     let files = ztest::files(&root);
     assert!(
         !files.is_empty(),
-        "no ztests under {} (set SUPER_SRC)",
+        "no ztests under {} (see cargo xtask import-tests)",
         root.display()
     );
     let mut tests = Vec::new();

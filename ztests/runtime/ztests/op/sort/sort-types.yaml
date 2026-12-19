@@ -1,0 +1,87 @@
+spq: "sort this"
+
+input: |
+  <error(enum(b,c,d))>
+  <error(enum(a,c,d))>
+  <enum(b,c,d)>
+  <enum(a,b,c)>
+  <{x:string}|{x:int64}>
+  <{a:net}|{x:int64}>
+  <{x:string}|{x:int64,y:int64}>
+  <map{bool:string}>
+  <map{float64:uint8}>
+  <map{float64:string}>
+  <[net]>
+  <[uint8]>
+  <set[ip]>
+  <set[timestamp]>
+  <{x:int64,y:int64}>
+  <{x:string}>
+  <{x:uint16}>
+  type named2=type
+  <named2>
+  <type>
+  type named1=type
+  <named1>
+  <float64>
+  <uint16>
+  <uint64>
+  <net>
+  <int32>
+  <uint32>
+  <int64>
+  <duration>
+  <null>
+  <timestamp>
+  <float32>
+  <float16>
+  <bool>
+  <bytes>
+  <int16>
+  <string>
+  <uint8>
+  <ip>
+  <int8>
+
+output: |
+  type named1=type
+  <named1>
+  type named2=type
+  <named2>
+  <uint8>
+  <uint16>
+  <uint32>
+  <uint64>
+  <int8>
+  <int16>
+  <int32>
+  <int64>
+  <duration>
+  <timestamp>
+  <float16>
+  <float32>
+  <float64>
+  <bool>
+  <bytes>
+  <string>
+  <ip>
+  <net>
+  <type>
+  <null>
+  <{x:uint16}>
+  <{x:string}>
+  <{x:int64,y:int64}>
+  <[uint8]>
+  <[net]>
+  <set[timestamp]>
+  <set[ip]>
+  <map{float64:uint8}>
+  <map{float64:string}>
+  <map{bool:string}>
+  <{a:net}|{x:int64}>
+  <{x:int64}|{x:string}>
+  <{x:string}|{x:int64,y:int64}>
+  <enum(a,b,c)>
+  <enum(b,c,d)>
+  <error(enum(a,c,d))>
+  <error(enum(b,c,d))>

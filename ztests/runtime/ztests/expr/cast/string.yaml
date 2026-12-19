@@ -1,0 +1,66 @@
+spq: this::string
+
+input: |
+  1
+  2
+  type named=int64
+  3::named
+  null
+  null::({}|null)
+  1::uint32
+  2::uint32
+  3.5
+  4.3::float16
+  4.3::float32
+  4.3
+  2023-10-19T23:11:20.999803Z
+  2024-10-19T23:11:20.999803Z
+  1m
+  5h
+  127.0.0.1
+  127.0.0.2
+  2001:db8:abcd:0012::/64
+  1.2.3.4/32
+  0x68692c20776f726c64
+  0x666f6f20626172
+  0x00
+  0xc328
+  "hi, world"
+  "foo bar"
+  {foo:"bar"}
+  [1,2,3]
+  "e2"::enum(e1,e2)
+  super(1::(int64|null),<int64>)
+  error("bad")
+
+output: |
+  "1"
+  "2"
+  "3"
+  null::(string|null)
+  null::(string|null)
+  "1"
+  "2"
+  "3.5"
+  "4.3007812"
+  "4.3"
+  "4.3"
+  "2023-10-19T23:11:20.999803Z"
+  "2024-10-19T23:11:20.999803Z"
+  "1m"
+  "5h"
+  "127.0.0.1"
+  "127.0.0.2"
+  "2001:db8:abcd:12::/64"
+  "1.2.3.4/32"
+  "hi, world"
+  "foo bar"
+  "\u0000"
+  error({message:"cannot cast to string: invalid UTF-8",on:0xc328})
+  "hi, world"
+  "foo bar"
+  "{foo:\"bar\"}"
+  "[1,2,3]"
+  "e2"
+  "1"
+  error("bad")

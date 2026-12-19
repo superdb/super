@@ -1,0 +1,15 @@
+spq: |
+  fork
+    ( head 1 )
+    ( head 2 )
+  | head 1
+
+input: |
+  1
+  2
+  3
+  4
+  5
+
+output: |
+  1

@@ -1,0 +1,10 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {type:<{a:int64}>}
+
+output: |
+  type
+  <{a:int64}>

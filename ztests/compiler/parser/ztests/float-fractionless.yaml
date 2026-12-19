@@ -1,0 +1,6 @@
+spq: 'values 1.'
+
+input: '{}'
+
+output: |
+  1.

@@ -1,0 +1,12 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {null:null}
+  {null:null}
+
+output: |+
+  null
+
+

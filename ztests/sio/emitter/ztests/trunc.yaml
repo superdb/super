@@ -1,0 +1,18 @@
+script: |
+  super -s -o out.sup long.sup
+  super -s -o out.sup short.sup
+  super -s out.sup
+
+inputs:
+  - name: short.sup
+    data: |
+      {a:"hello"}
+  - name: long.sup
+    data: |
+      {a:"hello"}
+      {a:"there"}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:"hello"}

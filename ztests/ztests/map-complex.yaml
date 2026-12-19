@@ -1,0 +1,7 @@
+spq: 'put x:=m["b"].a'
+
+input: |
+  {m:map{"a":{a:1::int32,b:2::int32},"b":{a:2::int32,b:3::int32},"c":{a:3::int32,b:4::int32}}}
+
+output: |
+  {m:map{"a":{a:1::int32,b:2::int32},"b":{a:2::int32,b:3::int32},"c":{a:3::int32,b:4::int32}},x:2::int32}

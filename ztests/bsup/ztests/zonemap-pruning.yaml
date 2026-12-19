@@ -1,0 +1,296 @@
+# Field names in the data can't collide with the names in the zone map records.
+script: |
+  seq 30 | super -inputcap=10 -framecap=10 -o t.bsup -c '{min:this,max:{min:this*2}}' -
+  echo "=== min > 25" >&2
+  super -s -stats -c "from t.bsup | where min > 25 | count()"
+  echo "=== max.min <= 4" >&2
+  super -s -stats -c "from t.bsup | where max.min <= 4 | count()"
+
+outputs:
+  - name: stdout
+    data: |
+      5
+      2
+  - name: stderr
+    regexp: |
+      === min > 25
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+      === max.min <= 4
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+
+---
+
+# A file without any zone maps (e.g., of bools) isn't skipped, even when the
+# column is referenced in SQL.
+script: |
+  super -inputcap=1 -framecap=1 -o t.bsup -
+  super -s -c "select * from 't.bsup' where k = true"
+
+inputs:
+  - name: stdin
+    data: |
+      {k:true}
+      {k:false}
+
+outputs:
+  - name: stdout
+    data: |
+      {k:true}
+
+---
+
+# A column not in a frame is missing from the frame's zone map record, so the
+# frame isn't skipped.
+script: |
+  super -inputcap=1 -framecap=1 -o t.bsup -
+  echo "=== x > 2" >&2
+  super -s -stats -c "select * from 't.bsup' where x > 2 | count()"
+  echo "=== z.w > 5" >&2
+  super -s -stats -c "select * from 't.bsup' where z.w > 5 | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {x:1}
+      {x:3,y:"a"}
+      {z:{w:2}}
+      {x:10}
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      0
+  - name: stderr
+    regexp: |
+      === x > 2
+      .*frames_scanned:3,.*frames_skipped_meta_filter:1,.*
+      === z.w > 5
+      .*frames_scanned:3,.*frames_skipped_meta_filter:1,.*
+
+---
+
+# A path that's a column and a record in the same frame (the first) or in
+# different frames (the second and third) keeps the column's zone maps and
+# drops the record's, so the first frame isn't skipped for a < 5 and the
+# second isn't skipped for either.
+script: |
+  super -inputcap=2 -framecap=2 -o t.bsup -
+  echo "=== a < 5" >&2
+  super -s -stats -c "from t.bsup | where is(a, <int64>) and a < 5 | count()"
+  echo "=== a > 5" >&2
+  super -s -stats -c "from t.bsup | where is(a, <int64>) and a > 5 | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {a:1}
+      {a:{b:2}}
+      {a:{b:3}}
+      {a:{b:4}}
+      {a:9}
+      {a:10}
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      2
+  - name: stderr
+    regexp: |
+      === a < 5
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+      === a > 5
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+
+---
+
+# The zone maps of values that aren't records are at the empty path (min and
+# max themselves).  Since the empty path is a column, the zone maps of the
+# records in the same super frame are dropped and their frame isn't skipped.
+script: |
+  seq 30 | super -inputcap=10 -framecap=10 -o t.bsup -c 'values this > 20 ? {x:this} : this' -
+  super dev bsup -headers=false -zonemaps -s t.bsup
+  super -s -stats -c "from t.bsup | where is(this, <int64>) and this > 15 | count()"
+
+outputs:
+  - name: stdout
+    data: |
+      {offset:0::uint64,min:1::(int64|missing),max:10::(int64|missing)}
+      {offset:80::uint64,min:11::(int64|missing),max:20::(int64|missing)}
+      {offset:160::uint64,min:missing::(int64|missing),max:missing::(int64|missing)}
+      5
+  - name: stderr
+    regexp: |
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+
+---
+
+# Strings longer than 32 bytes are truncated in zone maps, rounding the
+# maximum up, so frames whose strings differ only after 32 bytes aren't
+# distinguished but are never skipped wrongly.
+script: |
+  super -inputcap=1 -framecap=1 -o t.bsup -
+  super dev bsup -headers=false -zonemaps -s t.bsup
+  echo "=== s == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5" >&2
+  super -s -stats -c "from t.bsup | where s == 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5' | count()"
+  echo "=== s == b" >&2
+  super -s -stats -c "from t.bsup | where s == 'b' | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"}
+      {s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5"}
+      {s:"b"}
+
+outputs:
+  - name: stdout
+    data: |
+      {offset:0::uint64,min:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},max:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"}}
+      {offset:105::uint64,min:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},max:{s:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"}}
+      {offset:210::uint64,min:{s:"b"},max:{s:"b"}}
+      1
+      1
+  - name: stderr
+    regexp: |
+      === s == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5
+      .*frames_scanned:2,.*frames_skipped_meta_filter:1,.*
+      === s == b
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+
+---
+
+# A comparison with none doesn't skip a frame, since the frame's zone map
+# omits nones, whether from an optional field or from a missing one.
+script: |
+  super -o t.bsup -
+  super -s -c "from t.bsup | where this?.a == none"
+  echo ===
+  super -s -c "from t.bsup | where a == none"
+
+inputs:
+  - name: stdin
+    data: |
+      {a?:1,b:1}
+      {a?:none::int64,b:2}
+      {b:3}
+
+outputs:
+  - name: stdout
+    data: |
+      {a?:none::int64,b:2}
+      {b:3}
+      ===
+      {a?:none::int64,b:2}
+
+---
+
+# An in whose list has an element other than a literal doesn't skip frames.
+script: |
+  super -o t.bsup -
+  super -s -c "from t.bsup | where a in [1,b]"
+  echo ===
+  super -o u.bsup -c "values {a?:1},{a?:none::int64},{a?:3}"
+  super -s -c "from u.bsup | where a in [1,none::int64]"
+
+inputs:
+  - name: stdin
+    data: |
+      {a:1,b:2}
+      {a:3,b:3}
+      {a:5,b:6}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1,b:2}
+      {a:3,b:3}
+      ===
+      {a?:1}
+      {a?:none::int64}
+
+---
+
+# A frame's zone map orders NaN after all other floats, as comparisons do, so
+# its minimum is its least number unless all its values are NaN, and its
+# maximum is NaN if it has one.  A frame whose matches are numbers isn't
+# skipped because it also holds NaN.
+script: |
+  super -inputcap=2 -framecap=2 -o t.bsup -
+  super dev bsup -headers=false -zonemaps t.bsup | super -s -c 'values {min:min.x,max:max.x}' -
+  echo "=== x < 15." >&2
+  super -s -stats -c "from t.bsup | where x < 15. | values id"
+  super -s -c "from t.bsup | where x == 30. | values id"
+
+inputs:
+  - name: stdin
+    data: |
+      {id:1,x:NaN}
+      {id:2,x:10.}
+      {id:3,x:30.}
+      {id:4,x:NaN}
+      {id:5,x:NaN}
+      {id:6,x:NaN}
+
+outputs:
+  - name: stdout
+    data: |
+      {min:10.,max:NaN}
+      {min:30.,max:NaN}
+      {min:NaN,max:NaN}
+      2
+      3
+  - name: stderr
+    regexp: |
+      === x < 15.
+      .*frames_scanned:1,.*frames_skipped_meta_filter:2,.*
+
+---
+
+# A frame's zone map orders nets as comparisons do, IPv4 before IPv6, also
+# when it's merged from more than one column at a path (here, of the IPv4 and
+# IPv6 nets, which are in different record types).
+script: |
+  super -o t.bsup -
+  super dev bsup -headers=false -zonemaps t.bsup | super -s -c 'values {min:min.n,max:max.n}' -
+  for q in 'n == 192.168.0.0/16' 'n in [::/0, ::1/128]' 'n < ::1/128' 'n > 255.0.0.0/8'; do
+    echo "// $q"
+    super -s -c "from t.bsup | where $q | values id"
+  done
+  echo "=== n < 10.0.0.0/8" >&2
+  super -s -stats -c "from t.bsup | where n < 10.0.0.0/8 | count()"
+
+inputs:
+  - name: stdin
+    data: |
+      {id:1,n:10.0.0.0/8}
+      {id:2,n:::/0,x:1}
+      {id:3,n:2001:db8::/32,x:1}
+      {id:4,n:255.0.0.0/8}
+      {id:5,n:::1/128,x:1}
+      {id:6,n:192.168.0.0/16}
+
+outputs:
+  - name: stdout
+    data: |
+      {min:10.0.0.0/8,max:2001:db8::/32}
+      // n == 192.168.0.0/16
+      6
+      // n in [::/0, ::1/128]
+      2
+      5
+      // n < ::1/128
+      1
+      2
+      4
+      6
+      // n > 255.0.0.0/8
+      2
+      3
+      5
+      0
+  - name: stderr
+    regexp: |
+      === n < 10.0.0.0/8
+      .*frames_scanned:0,.*frames_skipped_meta_filter:1,.*

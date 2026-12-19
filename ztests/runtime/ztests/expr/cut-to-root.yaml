@@ -1,0 +1,9 @@
+spq: values a
+
+input: |
+  {a:{b:null}}
+  {a:{b:1}}
+
+output: |
+  {b:null}
+  {b:1}

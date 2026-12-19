@@ -1,0 +1,11 @@
+spq: sort host
+
+input: |
+  {host:127.0.0.2}
+  type ipaddr=ip
+  {host:127.0.0.1::ipaddr}
+
+output: |
+  type ipaddr=ip
+  {host:127.0.0.1::ipaddr}
+  {host:127.0.0.2}

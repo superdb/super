@@ -1,11 +1,10 @@
 //! An S3 server for tests: rustfs, started as Go's `testdata/s3.sh`
 //! starts it, but bound to 127.0.0.1.
 //!
-//! rustfs is a download (`make bin/rustfs` in Go's tree fetches the
-//! release Go's CI uses), so tests that need it skip when it isn't found.
-//! [`find`] looks for it in `$RUSTFS`, then on `PATH`, then at
-//! `$SUPER_SRC/bin/rustfs` (`SUPER_SRC` defaults to `~/repo/super-pin`, as
-//! for the other tests that use Go's tree).
+//! rustfs is a download (`make bin/rustfs` fetches the release Go's CI
+//! uses, as Go's Makefile does), so tests that need it skip when it isn't
+//! found.  [`find`] looks for it in `$RUSTFS`, then on `PATH`, then at
+//! `bin/rustfs` in this workspace.
 
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -32,11 +31,7 @@ pub fn find() -> Option<PathBuf> {
             }
         }
     }
-    let src = std::env::var_os("SUPER_SRC")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("repo/super-pin")))?;
-    let p = src.join("bin/rustfs");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/rustfs");
     p.is_file().then_some(p)
 }
 

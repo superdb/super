@@ -1,0 +1,40 @@
+script: |
+  super -s -c "avg(n)" in.sup > avg.sup
+  super -s -c "count()" in.sup > count.sup
+  super -s -c "dcount(n)" in.sup in.sup > dcount.sup
+  # "with -limit 1" exercises the partials paths.
+  super -s -c "dcount(n) with -limit 1" in.sup in.sup > dcount-partials.sup
+  super -s -c "any(n)" in.sup > any.sup
+  super -s -c "min(n)" in.sup > min.sup
+  super -s -c "max(n)" in.sup > max.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {n:0::int32}
+      {n:5::int32}
+      {n:10::int32}
+
+outputs:
+  - name: avg.sup
+    data: |
+      5.
+  - name: count.sup
+    data: |
+      3
+  - name: dcount.sup
+    data: |
+      3
+  - name: dcount-partials.sup
+    data: |
+      3
+  # Note: min/max shouldn't be int64 (especially for uint)  Issue #1506.
+  - name: any.sup
+    data: |
+      0::int32
+  - name: min.sup
+    data: |
+      0
+  - name: max.sup
+    data: |
+      10

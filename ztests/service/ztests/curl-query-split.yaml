@@ -1,0 +1,23 @@
+# Test the output mux to make sure channel end messages appear in JSUP
+
+skip: TBD replace deprecated JSUP control
+
+script: |
+  source service.sh
+  super db create -q test
+  super db load -q -use test -
+  curl --stderr ignore -H "Accept: application/x-jsup" -d '{"query":"from test | fork ( output main ) ( output test )"}' $DB_URL/query\?ctrl=true |
+      super -s -c "? QueryChannelEnd | sort value.channel" -
+
+inputs:
+  - name: service.sh
+  - name: stdin
+    data: |
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}
+
+outputs:
+  - name: stdout
+    data: |
+      {type:"QueryChannelEnd",value:{channel:"main"}}
+      {type:"QueryChannelEnd",value:{channel:"test"}}

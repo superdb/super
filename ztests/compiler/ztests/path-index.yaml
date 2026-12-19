@@ -1,0 +1,7 @@
+spq: 'put this["x.y"]:=lower(this["x.y"])'
+
+input: |
+  {"x.y":"Hello, World"}
+
+output: |
+  {"x.y":"hello, world"}

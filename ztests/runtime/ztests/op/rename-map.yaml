@@ -1,0 +1,17 @@
+# rename renames the keys of a map with string keys like fields.
+spq: |
+  rename c:=a, s.y:=s.x
+
+flags: -dynamic
+
+input: |
+  map{"a":1,"b":2}
+  map{"a":1,"c":2}
+  {a:1,s:map{"x":1,"z":2}}
+  {a:1,s:{x:1,z:2}}
+
+output: |
+  map{"b":2,"c":1}
+  error({message:"rename: duplicate field: \"c\"",on:map{"a":1,"c":2}})
+  {c:1,s:map{"y":1,"z":2}}
+  {c:1,s:{y:1,z:2}}

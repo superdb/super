@@ -1,0 +1,23 @@
+skip: source services.sh s3://bucket/db doesn't work
+
+script: |
+  source services.sh s3://bucket/db
+  super db create -attach $DB_URL test
+  echo ===
+  super db drop -attach $DB_URL test
+  echo ===
+  super db ls -attach $DB_URL
+  echo ===
+
+inputs:
+  - name: services.sh
+    source: ../services.sh
+
+outputs:
+  - name: stdout
+    data: |
+      test: table created
+      ===
+      test: table dropped
+      ===
+      ===

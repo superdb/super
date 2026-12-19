@@ -1,0 +1,9 @@
+script: |
+  super compile -C -O -dynamic 'from f | values {...{a}}, {...{...{b}}}'
+
+outputs:
+  - name: stdout
+    data: |
+      file f project [a,b]
+      | values {a:a}, {b:b}
+      | output main

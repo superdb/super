@@ -1,0 +1,13 @@
+script: |
+  . http.bash
+  super -s -c 'count()' $http_base_url/babble.sup
+
+inputs:
+  - name: http.bash
+  - name: babble.sup
+    source: ../../../testdata/babble.sup
+
+outputs:
+  - name: stdout
+    data: |
+      1000

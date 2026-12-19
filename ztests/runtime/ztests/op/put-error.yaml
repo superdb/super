@@ -1,0 +1,11 @@
+# Tests that warnings are propagated and that we only warn once
+# for a given error.
+spq: put y := sqrt(x)
+
+input: |
+  {x:-1::int32}
+  {x:-2::int32}
+
+output: |
+  {x:-1::int32,y:NaN}
+  {x:-2::int32,y:NaN}

@@ -1,0 +1,10 @@
+spq: |
+  type person = {name:string,likes:string,age:int64}
+  values cast(this,<person>)
+
+input: |
+  {name:"steve",likes:"spicy",age:"52"}
+
+output: |
+  type person={name:string,likes:string,age:int64}
+  {name:"steve",likes:"spicy",age:52}::person

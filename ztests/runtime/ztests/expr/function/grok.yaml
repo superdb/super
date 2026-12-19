@@ -1,0 +1,75 @@
+spq: grok(pattern, input, defs)
+
+input: |
+  {
+    pattern: "%{TIMESTAMP_ISO8601:event_time} %{LOGLEVEL:log_level} %{GREEDYDATA:log_message}",
+    input: "2020-09-16T04:20:42.45+01:00 DEBUG This is a sample debug log message",
+    defs: ""
+  }
+  {
+    pattern: "%{ONE:zero}-%{TWO:three}",
+    input: "0-1-2",
+    defs: "ONE \\d\nTWO %{ONE:one}-%{ONE:two}"
+  }
+  // Ignores type annotation.
+  {
+    pattern: "%{INT:int:int64}",
+    input: "'0'",
+    defs: ""
+  }
+  // Check to see that duplicate fields are squashed. This is not great but
+  // this is what grokconstructor.appspot.com does.
+  {
+    pattern: "%{INT:one} %{INT:one}",
+    input: "1 2",
+    defs: ""
+  }
+  // Differentiate between no keys and a non-match
+  {
+    pattern: "%{INT}",
+    input: "1",
+    defs: ""
+  }
+  {
+    pattern: "%{INT}",
+    input: "foo",
+    defs: ""
+  }
+  {pattern: null,input: "foo",defs: null}
+  {pattern: "%{INT:int}",input:null,defs: null}
+  // union-typed args
+  {
+    pattern: "%{INT:int}"::(string|int64),
+    input: "1"::(string|int64),
+    defs: ""::(string|int64),
+  }
+  // Error cases
+  {
+    pattern: "%{INT:int}",
+    input: "string value",
+    defs: ""
+  }
+  {
+    pattern: "%{DOESNOTEXIST:dne}",
+    input: "foo",
+    defs: ""
+  }
+  {pattern: 1,input: "foo",defs: ""}
+  {pattern: "%{INT:int}",input:1,defs: ""}
+  {pattern: "%{INT:int}",input:"1",defs:1}
+
+output: |
+  {event_time:"2020-09-16T04:20:42.45+01:00",log_level:"DEBUG",log_message:"This is a sample debug log message"}
+  {zero:"0",three:"1-2",one:"1",two:"2"}
+  {int:"0"}
+  {one:"2"}
+  {}
+  error({message:"grok: value does not match pattern",on:"foo"})
+  null
+  null
+  {int:"1"}
+  error({message:"grok: value does not match pattern",on:"string value"})
+  error({message:"grok: the 'DOESNOTEXIST' pattern doesn't exist",on:"%{DOESNOTEXIST:dne}"})
+  error({message:"grok: pattern argument must be a string",on:1})
+  error({message:"grok: input argument must be a string",on:1})
+  error({message:"grok: definitions argument must be a string",on:1})

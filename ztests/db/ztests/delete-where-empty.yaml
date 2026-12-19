@@ -1,0 +1,13 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q test
+  echo '{ts:0}' | super db load -q -
+  ! super db delete -where 'ts > 1'
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      empty transaction

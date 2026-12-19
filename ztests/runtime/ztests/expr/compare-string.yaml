@@ -1,0 +1,12 @@
+spq: values a>=b,a<=b,a<=c,a>=c,a>c,a<c
+
+input: |
+  {a:"x",b:"y",c:"x"}
+
+output: |
+  false
+  true
+  true
+  true
+  false
+  false

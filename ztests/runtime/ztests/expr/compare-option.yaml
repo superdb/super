@@ -1,0 +1,102 @@
+# An equality operator compares an option with a value that isn't an option
+# by its payload, and an option's none equals no such value.
+spq: values some(1) == 1, 1 == some(1), some(2) == 1, none::int64 == 1, none::int64 != 1
+
+output: |
+  true
+  true
+  false
+  false
+  true
+
+---
+
+# An option's none equals a plain none, as it equals another option's none.
+spq: values none::int64 == none, some(1) == none, none::int64 != none
+
+output: |
+  true
+  false
+  false
+
+---
+
+spq: values {x?:1},{x?:none::int64} | where x == 1
+
+output: |
+  {x?:1}
+
+---
+
+spq: values {x?:1},{x?:none::int64} | where x != 1
+
+output: |
+  {x?:none::int64}
+
+---
+
+# ?. doesn't unwrap the option it reads.
+spq: values {x?:1},{x?:none::int64} | values {y:this?.x}
+
+output: |
+  {y?:1}
+  {y?:none::int64}
+
+---
+
+spq: values x == 1, x != 1
+
+flags: -dynamic
+
+input: |
+  {x:some(1)}
+  {x:none::int64}
+  {x:1}
+
+output: |
+  true
+  false
+  false
+  true
+  true
+  false
+
+---
+
+# in compares an option on its left-hand side by its payload, as == does.
+spq: |
+  values some(1) in [1,2], some(3) in [1,2], none::int64 in [1,2],
+    none::int64 in [1,none::int64], some(1) in set[1], some(1) not in [1]
+
+output: |
+  true
+  false
+  false
+  true
+  true
+  false
+
+---
+
+spq: values {x?:1},{x?:none::int64},{x?:3} | where x in [1,2]
+
+output: |
+  {x?:1}
+
+---
+
+# nullif() and map indexing compare an option as == does.
+spq: values {x?:1},{x?:none::int64} | values {n:nullif(x, 1), m:map{1:"one"}[x]}
+
+output: |
+  {n:null,m:"one"}
+  {n?:none::int64}
+
+---
+
+# A plain none index finds an option's none key when the types are known
+# statically.
+spq: values map{some(1):"one",none::int64:"none"}[none]
+
+output: |
+  "none"

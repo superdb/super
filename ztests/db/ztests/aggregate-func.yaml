@@ -1,0 +1,22 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby s:asc data
+  head -2 in.sup | super db load -q -use data -
+  tail -3 in.sup | super db load -q -use data -
+  super db -s -c 'from data | union(s) by len(s) | sort this'
+
+inputs:
+  - name: in.sup
+    data: |
+      {s:"a"}
+      {s:"ab"}
+      {s:"bc"}
+      {s:"d"}
+      {s:"e"}
+
+outputs:
+  - name: stdout
+    data: |
+      {len:1,union:set["a","d","e"]}
+      {len:2,union:set["ab","bc"]}

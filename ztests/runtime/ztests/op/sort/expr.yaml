@@ -1,0 +1,13 @@
+spq: sort lower(this)
+
+input: |
+  "foo"
+  "C"
+  "a"
+  "Bar"
+
+output: |
+  "a"
+  "Bar"
+  "C"
+  "foo"

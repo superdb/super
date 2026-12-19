@@ -1,0 +1,10 @@
+spq: count() by arr | sort
+
+input: |
+  {arr:null,val:2::int32}
+  {arr:[1::int32,2::int32],val:2::int32}
+  {arr:[1::int32,2::int32],val:3::int32}
+
+output: |
+  {arr:null,count:1}
+  {arr:[1::int32,2::int32],count:2}

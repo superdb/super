@@ -1,0 +1,14 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {a:"hello",b:"world"}
+  {a:"goodnight",b:"gracie"}
+  {a:",",b:"gracie"}
+
+output: |
+  a,b
+  hello,world
+  goodnight,gracie
+  ",",gracie

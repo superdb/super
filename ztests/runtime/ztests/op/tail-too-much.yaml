@@ -1,0 +1,10 @@
+spq: tail 2
+
+input: |
+  1
+  2
+  3
+
+output: |
+  2
+  3

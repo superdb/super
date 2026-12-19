@@ -1,0 +1,28 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q p1
+  super db create -q p2
+  super db rename p2 p3
+  echo ===
+  super db ls | sort
+  echo ===
+  super db drop -f p1
+  echo ===
+  ! super db rename p1 p4
+  ! super db rename p2 p4
+
+outputs:
+  - name: stdout
+    regexp: |
+      table [0-9a-f-]{36} renamed from p2 to p3
+      ===
+      p1 [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000
+      p3 [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000
+      ===
+      table deleted: p1
+      ===
+  - name: stderr
+    data: |
+      p1: table not found
+      p2: table not found

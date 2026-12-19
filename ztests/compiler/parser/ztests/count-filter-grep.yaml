@@ -1,0 +1,20 @@
+script: |
+  super -s -c 'count() filter ( grep("foo", this) )' in.sup
+  echo ===
+  super -s -c "?foo | count()" in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {_path:"conn"}
+      {_path:"foo"}
+      {_path:"conn"}
+      {a:["foo","bar"]}
+      {a:["bar"]}
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      ===
+      2

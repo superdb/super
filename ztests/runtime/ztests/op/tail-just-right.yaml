@@ -1,0 +1,10 @@
+spq: tail 5
+
+input: &input |
+  1
+  2
+  3
+  1::(int64|null)
+  null::(int64|null)
+
+output: *input

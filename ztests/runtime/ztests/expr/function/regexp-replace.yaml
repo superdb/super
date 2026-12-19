@@ -1,0 +1,26 @@
+spq: regexp_replace(in, re, new)
+
+input: |
+  {in:"-ab-axxb-",re:"ax*b",new:"T"}
+  {in:"-ab-axxb-",re:"a(x*)b",new:"$1"}
+  {in:"-ab-axxb-",re:"a(?P<X>x*)b",new:"$X"}
+  {in:"Foo bar",re:"Foo",new:"foo"}
+  {in:"", re:"a(x*)b",new:""}
+  {in:"foo",re:null,new:null}
+  {in:null,re:"foo",new:"bar"}
+  {in:"Foo bar"::(string|int64),re:"Foo"::(string|int64),new:"foo"::(string|int64)}
+  // error cases
+  {in:"seafood fool",re:"foo(.?",new:"food"}
+  {in:4,re:5,new:["foo"]}
+
+output: |
+  "-T-T-"
+  "--xx-"
+  "--xx-"
+  "foo bar"
+  ""
+  null
+  null
+  "foo bar"
+  error({message:"regexp_replace: invalid regular expression: missing closing )",on:"foo(.?"})
+  error({message:"regexp_replace: string arg required",on:4})

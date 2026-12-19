@@ -1,0 +1,6 @@
+spq: '? bjørndal'
+
+input: '"bjørndal"'
+
+output: |
+  "bjørndal"

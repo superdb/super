@@ -1,0 +1,18 @@
+script: |
+  super -s in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      type city_schema={city:string,state:string,population:int64}
+      {city:"Berkeley",state:"CA",population:121643}::city_schema
+      {city:"Broad Cove",state:"ME",population:806}::city_schema
+      {city:"Sioux Falls",state:"SD",population:192517}::city_schema
+
+outputs:
+  - name: stdout
+    data: |
+      type city_schema={city:string,state:string,population:int64}
+      {city:"Berkeley",state:"CA",population:121643}::city_schema
+      {city:"Broad Cove",state:"ME",population:806}::city_schema
+      {city:"Sioux Falls",state:"SD",population:192517}::city_schema

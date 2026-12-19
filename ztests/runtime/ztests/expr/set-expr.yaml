@@ -1,0 +1,14 @@
+# Test set expression as const.
+spq: const s = set[ 192.168.2.0/24, 192.168.1.0/24, 192.168.2.0/24 ] values s
+
+output: |
+  set[192.168.1.0/24,192.168.2.0/24]
+
+---
+
+# Test empty set expression.
+spq: |
+  values set[]
+
+output: |
+  set[]

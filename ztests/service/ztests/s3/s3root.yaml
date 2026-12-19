@@ -1,0 +1,29 @@
+skip: "issue #2651"
+
+script: |
+  source services.sh s3://bucket/db
+  super db new -S 20KiB test
+  super db use -q test
+  super db post babble.sup >/dev/null
+  echo ===
+  super db info | egrep -v 'id'
+  echo ===
+  super db get -s 's=="harefoot-raucous"'
+
+inputs:
+  - name: babble.sup
+    source: ../../../testdata/babble.sup
+  - name: services.sh
+    source: ../services.sh
+
+outputs:
+  - name: stdout
+    data: |
+      test: table created
+      ===
+      test
+        name: test
+        span: 2020-04-21T22:40:30Z+2h43m9.993714061s
+        size: 34.30KB
+      ===
+      {ts:2020-04-21T22:41:21.0613914Z,s:"harefoot-raucous",v:137}

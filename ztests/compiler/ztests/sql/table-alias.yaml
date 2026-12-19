@@ -1,0 +1,39 @@
+script: |
+  super -s -c "select T.a,b x from (values (1,'foo'),(3,'bar')) as T(a, b)"
+  echo ===
+  super -s -c "values {x:1},{x:2}"
+  echo ===
+  super -s -c "select * from (select T.a,b x from (values (1,'foo'),(3,'bar')) as T(a, b)) as T2(c,d)"
+  echo ===
+  super -s -c "select * from (select T.a,b x from (values (1,'foo'),(3,'bar')) as T ( a, b)) as T2(d)"
+  echo ===
+  super -s -c "select * from (values (1),(2),(3))"
+  echo ===
+  super -s -c 'select V.s from (select sum(a) as s from (values (1),(2)) as T(a)) as V'
+  echo ===
+  super -o f.parquet -c 'values {f:1},{f:2}'
+  super -s -c 'select T.a from f.parquet as T(a)'
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1,x:"foo"}
+      {a:3,x:"bar"}
+      ===
+      {x:1}
+      {x:2}
+      ===
+      {c:1,d:"foo"}
+      {c:3,d:"bar"}
+      ===
+      {d:1}
+      {d:3}
+      ===
+      {column1:1}
+      {column1:2}
+      {column1:3}
+      ===
+      {s:3}
+      ===
+      {a:1}
+      {a:2}

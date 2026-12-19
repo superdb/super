@@ -1,0 +1,145 @@
+spq: superfuse | superdefuse(this)
+
+input: &input |
+  [{x:1},{y:1}]
+
+output: *input
+
+---
+
+spq: superfuse | superdefuse(this)
+
+input: &input |
+  "foo"::(int64|string)
+  type named1=string
+  "foo"::named1
+  type named2=int64|string
+  "foo"::named2
+
+output: *input
+
+---
+
+spq: superfuse(this)
+
+input: |
+  []
+  [{id:1,s:"foo"},{id:2,s:null}]
+
+output: |
+  <super([super({id:int64,s:super(string|null)})])>
+
+---
+
+spq: superfuse(this)
+
+input: |
+  [{id:1,s:"foo"},{id:2,s:null}]
+  []
+
+output: |
+  <super([super({id:int64,s:super(string|null)})])>
+
+---
+
+spq: superfuse | superdefuse(this)
+
+input: &input |
+  [{id:1,s:"foo"},{id:2,s:null}]
+  []
+
+output: *input
+
+---
+
+spq: superfuse | superdefuse(this)
+
+input: &input |
+  []
+  [{id:1,s:"foo"},{id:2,s:null}]
+
+output: *input
+
+---
+
+spq: superfuse | superdefuse(this)
+
+input: &input |
+  {x:1,y:{z:"foo"}}
+  {x:2,y:{z:"bar",w:true}}
+  {x:3}
+
+output: *input
+
+---
+
+spq: superfuse(this)
+
+input: |
+  some(1)
+  2
+
+output: |
+  <super(int64|option(int64))>
+
+---
+
+spq: superfuse(this)
+
+input: |
+  2
+  some(1)
+
+output: |
+  <super(int64|option(int64))>
+
+---
+
+spq: superfuse
+
+flags: -superfused
+
+input: |
+  {x:true}
+  {}
+  {x?:1}
+  {x:2}
+
+output: |
+  {x:super(true::(int64|bool|missing|option(int64)),<bool>)}
+  {x:super(missing::(int64|bool|missing|option(int64)),<missing>)}
+  {x:super(some(1)::(int64|bool|missing|option(int64)),<option(int64)>)}
+  {x:super(some(2)::(int64|bool|missing|option(int64)),<int64>)}
+
+---
+
+spq: superfuse | values x
+
+flags: -superfused -dynamic
+
+input: |
+  {x:true}
+  {}
+  {x?:1}
+  {x:2}
+
+output: |
+  super(true::(int64|bool|missing|option(int64)),<bool>)
+  error("no such field x")
+  super(some(1)::(int64|bool|missing|option(int64)),<option(int64)>)
+  super(some(2)::(int64|bool|missing|option(int64)),<int64>)
+
+---
+
+spq: superfuse
+
+flags: -superfused
+
+input: |
+  {x:1}
+  {x?:2}
+
+# note no super on outer record
+output: |
+  {x:super(some(1)::(int64|option(int64)),<int64>)}
+  {x:super(some(2)::(int64|option(int64)),<option(int64)>)}

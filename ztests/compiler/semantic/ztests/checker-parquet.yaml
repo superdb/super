@@ -1,0 +1,26 @@
+script: |
+  super -o t.parquet -c "values {x:1,y:2}"
+  ! super -c "from t.parquet | values z"
+  echo === auto-detection >&2
+  # Standard input is dynamically typed unless -static.
+  super -s -c "from 'stdio:stdin' | values z" < t.parquet >&2
+  ! super -static -c "from 'stdio:stdin' | values z" < t.parquet
+  echo === multiple files >&2
+  super -o a.parquet -c "values {a:1}"
+  ! super -c "values z" a.parquet t.parquet 
+
+outputs:
+  - name: stderr
+    data: |
+      no such field "z" at line 1, column 25:
+      from t.parquet | values z
+                              ~
+      === auto-detection
+      error("no such field z")
+      no such field "z" at line 1, column 29:
+      from 'stdio:stdin' | values z
+                                  ~
+      === multiple files
+      no such field "z" at line 1, column 8:
+      values z
+             ~

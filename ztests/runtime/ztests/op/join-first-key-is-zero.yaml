@@ -1,0 +1,9 @@
+spq: |
+  fork ( pass ) ( pass )
+  | join using (a)
+  | values left
+
+input: &input |
+  {a:0}
+
+output: *input

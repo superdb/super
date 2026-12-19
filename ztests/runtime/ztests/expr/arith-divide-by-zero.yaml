@@ -1,0 +1,20 @@
+spq: values a/b, a%b
+
+input: |
+  {a:null,b:0::uint64}
+  {a:2::uint64,b:null}
+  {a:5::uint64,b:0::uint64}
+  {a:1.,b:0.}
+  {a:-1.,b:0.}
+
+output: |
+  null
+  null
+  null
+  null
+  error("divide by zero")
+  error("divide by zero")
+  +Inf
+  error("type float64 incompatible with '%' operator")
+  -Inf
+  error("type float64 incompatible with '%' operator")

@@ -1,0 +1,7 @@
+spq: values <{}>
+
+input: |
+  null
+
+output: |
+  <{}>

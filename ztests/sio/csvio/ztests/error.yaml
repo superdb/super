@@ -1,0 +1,22 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {error:error(null)}
+  {error:error(1)}
+  {error:error("")}
+  {error:error("\"")}
+  {error:error(",")}
+  {error:error("\\u002d")}
+  {error:error("\\u005c")}
+
+output: |
+  error
+  error(null)
+  error(1)
+  "error("""")"
+  "error(""\"""")"
+  "error("","")"
+  "error(""\\u002d"")"
+  "error(""\\u005c"")"

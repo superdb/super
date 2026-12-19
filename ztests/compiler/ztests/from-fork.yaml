@@ -1,0 +1,13 @@
+script: |
+  super -s -c 'fork (from in.sup ) ( from in.sup ) | fork ( count() ) ( count() )'
+
+inputs:
+  - name: in.sup
+    data: |
+      1
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      2

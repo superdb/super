@@ -1,0 +1,12 @@
+script: |
+  super compile -C -dag 'fn h(e): ( len(e) != 0 ) h(this)'
+
+outputs:
+  - name: stdout
+    data: |
+      fn 0/h(e): (
+        len(e)!=0
+      )
+      null
+      | where 0(this)
+      | output main

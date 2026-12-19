@@ -1,0 +1,17 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	conn
+  #open	2020-08-24-00-25-01
+  #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	proto	service	duration	orig_bytes	resp_bytes	conn_state	local_orig	local_resp	missed_bytes	history	orig_pkts	orig_ip_bytes	resp_pkts	resp_ip_bytes	tunnel_parents	orig_cc	resp_cc	id.orig_h_name.src	id.orig_h_name.vals	id.resp_h_name.src	id.resp_h_name.vals
+  #types	time	string	addr	port	addr	port	enum	string	interval	count	count	string	bool	bool	count	string	count	count	count	count	set[string]	string	string	string	set[string]	string	set[string]
+  1598243094.015046	CWjxkd3jpmxuvN21uj	10.124.2.117	61927	10.70.70.70	8080	tcp	-	0.002716	0	77	SF	F	F	0	FdfR	3	120	2	157	-	-	-	-	-	SSL_SNI	oneclient.sfx.ms,bats.video.yahoo.com,ctldl.windowsupdate.com,tapestry.tapad.com,www.gstatic.com,www.google.com:443,c.clicktale.net,eb2.3lift.com:443,13-237-209-96.expertcity.com:443,pr-bh.ybp.yahoo.com:443,clientservices.googleapis.com:443,js-sec.indexww.com:443,collect.tealiumiq.com,www.pacast.com,oneclient.sfx.ms:443,clientservices.googleapis.com,bats.video.yahoo.com:443,www.youtube.com
+
+output: |
+  type port=uint16
+  type zenum=string
+  {_path:"conn",ts:2020-08-24T04:24:54.015046Z::(timestamp|null),uid:"CWjxkd3jpmxuvN21uj"::(string|null),id:{orig_h:10.124.2.117::(ip|null),orig_p:61927::port::(port|null),resp_h:10.70.70.70::(ip|null),resp_p:8080::port::(port|null),orig_h_name:{src:null::(string|null),vals:null::(null|set[string|null])},resp_h_name:{src:"SSL_SNI"::(string|null),vals:set["www.pacast.com","c.clicktale.net","www.gstatic.com","www.youtube.com","oneclient.sfx.ms","eb2.3lift.com:443","tapestry.tapad.com","www.google.com:443","bats.video.yahoo.com","oneclient.sfx.ms:443","collect.tealiumiq.com","js-sec.indexww.com:443","ctldl.windowsupdate.com","pr-bh.ybp.yahoo.com:443","bats.video.yahoo.com:443","clientservices.googleapis.com","13-237-209-96.expertcity.com:443","clientservices.googleapis.com:443"]::set[string|null]::(null|set[string|null])}},proto:"tcp"::zenum::(zenum|null),service:null::(string|null),duration:2.716ms::(duration|null),orig_bytes:0::uint64::(uint64|null),resp_bytes:77::uint64::(uint64|null),conn_state:"SF"::(string|null),local_orig:false::(bool|null),local_resp:false::(bool|null),missed_bytes:0::uint64::(uint64|null),history:"FdfR"::(string|null),orig_pkts:3::uint64::(uint64|null),orig_ip_bytes:120::uint64::(uint64|null),resp_pkts:2::uint64::(uint64|null),resp_ip_bytes:157::uint64::(uint64|null),tunnel_parents:null::(null|set[string|null]),orig_cc:null::(string|null),resp_cc:null::(string|null)}

@@ -1,0 +1,43 @@
+script: |
+  source service.sh
+  super db ls -s
+  echo ===
+  super db create p1
+  super db create p2
+  echo ===
+
+  # Verify that the default output format is text of names only.
+  super db ls | sort
+  echo ===
+
+  # Verify that output flags are honored.
+  super db ls -f sup | super -i sup -f sup -c "cut name | sort name" -
+  echo ===
+  super db ls -f bsup | super -i bsup -f csv -c "cut name | sort name" -
+  echo ===
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stdout
+    regexp: |
+      ===
+      table created: p1 [0-9a-f-]{36}
+      table created: p2 [0-9a-f-]{36}
+      ===
+      p1 [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000
+      p2 [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000
+      ===
+      {
+        name: "p1"
+      }
+      {
+        name: "p2"
+      }
+      ===
+      name
+      p1
+      p2
+      ===

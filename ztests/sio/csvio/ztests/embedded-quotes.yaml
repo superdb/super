@@ -1,0 +1,16 @@
+script: super -i csv -S -
+
+inputs:
+  - name: stdin
+    data: |
+      field1, field2, field3
+      """,""",""" has a couple "" embedded quotes and a , comma",""" """
+
+outputs:
+  - name: stdout
+    data: |
+      {
+        field1: "\",\"",
+        field2: "\" has a couple \" embedded quotes and a , comma",
+        field3: "\" \""
+      }

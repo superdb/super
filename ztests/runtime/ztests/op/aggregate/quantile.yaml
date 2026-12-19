@@ -1,0 +1,117 @@
+# median and quantile interpolate linearly between the nearest values,
+# ignore values that aren't numbers, and are null for a group with no
+# numbers.
+spq: |
+  aggregate med:=median(n.ok()), lo:=quantile(n.ok(), 0.25), hi:=quantile(n.ok(), 0.75)
+    by key
+  | sort key
+
+input: |
+  {key:"a",n:4}
+  {key:"a",n:1::int32}
+  {key:"a",n:3.}
+  {key:"a",n:2}
+  {key:"a"}
+  {key:"b",n:10}
+  {key:"c",n:"x"}
+
+output: |
+  {key:"a",med:2.5,lo:1.75,hi:3.25}
+  {key:"b",med:10.,lo:10.,hi:10.}
+  {key:"c",med:null,lo:null,hi:null}
+
+---
+
+# The endpoints are the min and max, and the shortcut form works too.
+spq: |
+  quantile(this, 0)
+
+input: |
+  3
+  1
+  2
+
+output: |
+  1.
+
+---
+
+spq: |
+  quantile(this, 1)
+
+input: |
+  3
+  1
+  2
+
+output: |
+  3.
+
+---
+
+spq: |
+  lo:=quantile(x, 0.25) filter (x > 1), hi:=quantile(x, 1)
+
+input: |
+  {x:1}
+  {x:2}
+  {x:3}
+  {x:4}
+  {x:5}
+
+output: |
+  {lo:2.75,hi:5.}
+
+---
+
+# A quantile with a literal parameter is named for its percentile so
+# different quantiles get different names.
+spq: |
+  aggregate quantile(this, 0.25), quantile(this, 0.95), quantile(this, 0.999), quantile(this, 1), median(this)
+
+input: |
+  5
+  5
+
+output: |
+  {p25:5.,p95:5.,p99_9:5.,p100:5.,median:5.}
+
+---
+
+# Interpolating between two infinite values is the infinity, not NaN.
+spq: |
+  aggregate med:=median(this), q:=quantile(this, 0.75)
+
+input: |
+  1.
+  +Inf
+  +Inf
+
+output: |
+  {med:+Inf,q:+Inf}
+
+---
+
+spq: |
+  aggregate quantile(this, 2)
+
+input: |
+  1
+
+error: |
+  quantile: second argument must be a number from 0 to 1 at line 1, column 26:
+  aggregate quantile(this, 2)
+                           ~
+
+---
+
+spq: |
+  aggregate sum(this, 1)
+
+input: |
+  1
+
+error: |
+  sum: too many arguments at line 1, column 21:
+  aggregate sum(this, 1)
+                      ~

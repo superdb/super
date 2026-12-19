@@ -1,0 +1,27 @@
+spq: |
+  type conn = {_path:string, id:{src:ip,dst:ip}, etc:string}
+  type dns = {_path:string, id:{src:ip,dst:ip}, query:string, query_size:uint64}
+  const schemas = map{
+    "conn": conn,
+    "dns": dns
+  }
+  switch schemas[_path].is_ok()
+    case true ( cut schema:=schemas[_path] )
+    case false ( put _UNCLASSIFIED:=true )
+  | sort this
+
+input: |
+  {_path:"conn",id:{src:"192.168.1.1",dst:"192.168.1.2"},etc:"foo"}
+  {_path:"dns",id:{src:"192.168.1.1",dst:"192.168.1.2"},query:"www.google.com",query_size:23}
+  {_path:"conn",id:{src:"192.168.1.1",dst:"192.168.1.3"},etc:"foo"}
+  {_path:"unknown",x:"has unknown _path"}
+  {y:"has no _path"}
+
+output: |
+  type conn={_path:string,id:{src:ip,dst:ip},etc:string}
+  {schema:<conn>}
+  {schema:<conn>}
+  type dns={_path:string,id:{src:ip,dst:ip},query:string,query_size:uint64}
+  {schema:<dns>}
+  {y:"has no _path",_UNCLASSIFIED:true}
+  {_path:"unknown",x:"has unknown _path",_UNCLASSIFIED:true}

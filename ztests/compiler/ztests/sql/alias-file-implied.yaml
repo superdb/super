@@ -1,0 +1,14 @@
+script: |
+  mkdir -p path/to
+  super -o path/to/foo.parquet foo.sup
+  super -s -c 'select foo.id from path/to/foo.parquet'
+
+inputs:
+  - name: foo.sup
+    data: &data |
+      {id:1}
+      {id:2}
+
+outputs:
+  - name: stdout
+    data: *data

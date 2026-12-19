@@ -1,0 +1,17 @@
+spq: values cast(this, <[string]>)
+
+input: |
+  null
+  [null]
+  set[null]
+  ["1","2"]
+  [1,2]
+  set[1,2]
+
+output: |
+  null::(null|[string])
+  [null]::[string|null]
+  [null]::[string|null]
+  ["1","2"]
+  ["1","2"]
+  ["1","2"]

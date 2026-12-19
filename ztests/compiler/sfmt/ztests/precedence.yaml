@@ -1,0 +1,16 @@
+script: |
+  while read -r line; do
+    super compile -C "$line"
+  done < inputs.spq
+
+inputs:
+  - name: inputs.spq
+    data: &inputs |
+      values (10+2)/8
+      values 8/(10+2)
+      where (y==2 or x==4) and z==5
+      where !(ts<=2)
+
+outputs:
+  -  name: stdout
+     data: *inputs

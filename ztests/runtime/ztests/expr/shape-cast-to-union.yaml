@@ -1,0 +1,19 @@
+spq: |
+  type string_named=string
+  type union=int64|string|string_named
+  values cast(this, <{a:union}>)
+
+input: |
+  {a:null}
+  {a:1}
+  {a:"hello"}
+  type string_named=string
+  {a:"goodbye"::string_named}
+
+output: |
+  type string_named=string
+  type union=string_named|int64|string
+  {a:null::(union|null)}
+  {a:1::union}
+  {a:"hello"::union}
+  {a:"goodbye"::string_named::union}

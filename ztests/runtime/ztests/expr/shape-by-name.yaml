@@ -1,0 +1,11 @@
+spq: cast(this, s)
+
+input: |
+  {s:"foo",x:1}
+  {s:"bar",x:2,y:3}
+
+output: |
+  type foo={s:string,x:int64}
+  {s:"foo",x:1}::foo
+  type bar={s:string,x:int64,y:int64}
+  {s:"bar",x:2,y:3}::bar

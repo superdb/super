@@ -1,0 +1,34 @@
+script: |
+  super -s -c 'select * from "a.sup" | search 13'
+  echo ===
+  super -s -c 'select * from "messy.sup" | search bar or s::int64==4'
+  echo ===
+  super -s -c 'select * from "b.sup" | search len(b) >= 3'
+
+inputs:
+  - name: a.sup
+    data: |
+      {c:1,a:11}
+      {c:2,a:12}
+      {c:3,a:13}
+      {c:4,a:14}
+  - name: b.sup
+    data: |
+      {b:[1,2],c:2}
+      {b:[3,4,5],c:3}
+      {b:[6,7],c:5}
+  - name: messy.sup
+    data: |
+      {x:1,s:"foo"}
+      {x:2,s:"bar"}
+      {x:3,s:4}
+
+outputs:
+  - name: stdout
+    data: |
+      {c:3,a:13}
+      ===
+      {x:2,s:"bar"}
+      {x:3,s:4}
+      ===
+      {b:[3,4,5],c:3}

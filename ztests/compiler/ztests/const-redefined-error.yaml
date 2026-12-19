@@ -1,0 +1,9 @@
+spq: |
+  type myport=int16 
+  type myport=int32 
+  put b:=this::('myport')
+
+error: |
+  type "myport" already exists at line 2, column 6:
+  type myport=int32 
+       ~~~~~~

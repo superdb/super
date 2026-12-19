@@ -1,0 +1,6 @@
+spq: pass
+
+input: '1'
+
+output: |
+  1

@@ -1,0 +1,54 @@
+?foo
+?foo | count()
+count() with -limit 10
+count() by _path with -limit 10
+count() by _path,every(1h) with -limit 10
+where x==1
+_path=='conn'
+_path=='conn' and id.resp_p==80
+count(), sum(foo)
+aggregate p:=quantile(x, 0.9) filter (x>0) by k
+quantile(x, 0.5) by k
+aggregate s:=sum(x)*2, r:=sum(x)/count() by k
+aggregate sum(x)/count()
+fork ( count() by _path ) ( count() by addr )
+switch case grep("foo") ( count() by _path ) case field==1 ( count() by addr )
+count() by _path | count() by addr
+fork ( count() by _path ) ( sort ) | fork ( count() by addr )
+switch case grep("foo") ( count() by _path ) case field==1 ( sort ) | switch default ( count() by addr )
+sort -r
+sort -r a, b, c
+sort -r a, b, c
+count() | sort
+top 1
+top 1 -flush
+? foo\tbar
+? foo\\x11bar
+? foo\\x11\bar
+? *abc*
+field==null
+count() by _path,ts:=every(3600s)
+s=="harefoot-raucous"
+s=='/a/b'
+search _path=='http' and windows
+f(1) and g(2) or h(3)
+? NaN
+? +Inf
+? -Inf
+? Inf
+nullkeys()
+truevals()
+falsevals()
+values 2600:1901:101::/126, ::1/1, 2001:0db8:85a3:0000:0000:8a2e:0370:7334/55
+fn head(): (1) fn tail(): (1) fn uniq(): (1) fn pass(): (1) head() | tail() | uniq() | pass()
+from http://x/
+from s3://x/
+SELECT CASE (1) WHEN 1 THEN 'match' ELSE 'no match' END AS result;
+select 'a' as x; values 1 | head
+create table if not exists t (a int not null, b varchar(10) null, c {x:int64}) order by a desc
+type foo={a:int64} create super table t foo|string; insert into t (a) values (1), (2); drop table if exists t
+insert into "t" from 'x.json' | where a > 1;
+const x = 1; values x
+insert into baz (values 1,2|{x:this,y:this*2}); insert into baz (select 5, 6)
+values a.(string) ?? "x", b.(int64|string), this.({x:int64}).x, c.d.(foo)?.e
+values match x when int64 this+1 when string then upper(this) else 0 end, match this when {a:int64} a when Push ref, match s:=upper(s) with that:=this, n when string that.n else 0

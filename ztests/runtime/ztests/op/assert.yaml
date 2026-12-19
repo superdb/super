@@ -1,0 +1,17 @@
+spq: assert a==1
+
+flags: -dynamic
+
+input: |
+  {a:1}
+  {a:1::(int64|null)}
+  {a:2}
+  1
+  {a:2::(int64|null)}
+
+output: |
+  {a:1}
+  {a:1::(int64|null)}
+  error({message:"assertion failed",expr:"a==1",on:{a:2}})
+  error({message:"==: error value encountered",on:error("cannot access field 'a' of int64")})
+  error({message:"assertion failed",expr:"a==1",on:{a:2::(int64|null)}})

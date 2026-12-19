@@ -1,0 +1,13 @@
+script: |
+  source service.sh
+  super db create -q test/new
+  curl -X DELETE $DB_URL/table/test%2Fnew
+  curl -X DELETE $DB_URL/table/test%2Fnew
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {"type":"Error","kind":"item does not exist","error":"test/new: table not found"}

@@ -1,0 +1,12 @@
+script: |
+  super -s -c 'type port = uint16 values 80::port'
+  super -s -c '"foo"::(uint16|string)'
+  super -s -c '{x:1}::{x:uint16}'
+
+outputs:
+  - name: stdout
+    data: |
+      type port=uint16
+      80::port
+      "foo"::(uint16|string)
+      {x:1::uint16}

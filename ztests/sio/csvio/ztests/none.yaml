@@ -1,0 +1,9 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {a:missing::(int64|missing)}
+
+output: "a\n\
+  \n"

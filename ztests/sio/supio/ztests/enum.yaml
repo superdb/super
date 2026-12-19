@@ -1,0 +1,19 @@
+spq: pass
+
+flags: -f sup -pretty 4
+
+input: |
+  {flip:"HEADS"::enum(HEADS,TAILS)}
+  {flip:"TAILS"::enum(HEADS,TAILS)}
+  {flip:"HEADS"::enum(HEADS,TAILS)}
+
+output: |
+  {
+      flip: "HEADS"::enum(HEADS,TAILS)
+  }
+  {
+      flip: "TAILS"::enum(HEADS,TAILS)
+  }
+  {
+      flip: "HEADS"::enum(HEADS,TAILS)
+  }

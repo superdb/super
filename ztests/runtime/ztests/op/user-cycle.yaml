@@ -1,0 +1,10 @@
+spq: |
+  op callA: (callB)
+  op callB: (callC)
+  op callC: (callA)
+  callA
+
+error: |
+  operator cycle found: callA -> callB -> callC -> callA -> etc... at line 3, column 12:
+  op callC: (callA)
+             ~~~~~

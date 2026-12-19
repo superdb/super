@@ -1,0 +1,8 @@
+# Tests integer division by zero error
+spq: put y := x / 0
+
+input: |
+  {x:1::int32}
+
+output: |
+  {x:1::int32,y:error("divide by zero")}

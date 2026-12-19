@@ -1,0 +1,38 @@
+script: |
+  super compile -C -I test.spq
+  echo ===
+  super compile -dag -C -I test.spq
+
+inputs:
+  - name: test.spq
+    data: |
+      -- Expressions
+      values (unnest [this] | ?b)
+      -- Operators
+      | unnest [this]
+      | unnest [this] into ( ?b )
+
+outputs:
+  - name: stdout
+    data: |
+      values (
+        unnest [this]
+        | search b
+      )
+      | unnest [this]
+      | unnest [this] into (
+        search b
+      )
+      ===
+      null
+      | values (
+        unnest [this]
+        | where search("b"))
+      | unnest [this]
+      | unnest (
+        unnest [this]
+        | where search("b")
+        | aggregate
+            collect:=collect(this)
+        | values collect)
+      | output main

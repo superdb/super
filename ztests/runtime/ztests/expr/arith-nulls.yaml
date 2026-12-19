@@ -1,0 +1,35 @@
+spq: values a+b, a-b, a*b, a/b, a%b
+
+input: |
+  {a:1,b:null}
+  {a:null,b:1}
+  {a:null,b:null}
+  {a:null::(int64|null),b:2::(int64|null)}
+  {a:super(null::(int64|null),<null>),b:super(2::(int64|null),<int64>)}
+
+output: |
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null
+  null

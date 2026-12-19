@@ -1,0 +1,17 @@
+spq: pass
+
+input: |
+  #fields foo
+  #types string
+  😁
+  #fields foo
+  #path magic
+  😁
+  #fields foo
+  #path -
+  😁
+
+output: |
+  {foo:"😁"::(string|null)}
+  {_path:"magic",foo:"😁"::(string|null)}
+  {foo:"😁"::(string|null)}

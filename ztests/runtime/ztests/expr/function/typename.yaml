@@ -1,0 +1,13 @@
+spq: typename(name)
+
+input: |
+  type port=int16
+  {name:"port",p:80::port}
+  {name:"doesnotexit"}
+  {name:1}
+
+output: |
+  type port=int16
+  <port>
+  error({message:"typename: unknown type name",on:"doesnotexit"})
+  error({message:"typename: argument must be a string",on:1})

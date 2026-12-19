@@ -1,0 +1,10 @@
+spq: rename dst:=id.resp_h
+
+input: |
+  type port=uint16
+  {id:{orig_h:10.164.94.120,orig_p:39681::port,resp_h:10.47.3.155,resp_p:3389::port}}
+
+error: |
+  left-hand side and right-hand side must have the same depth (dst vs id.resp_h) at line 1, column 8:
+  rename dst:=id.resp_h
+         ~~~~~~~~~~~~~~

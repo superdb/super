@@ -1,0 +1,18 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db load -q -use test -
+  super db -j -c "from test | cut a,b"
+
+inputs:
+  - name: service.sh
+  - name: stdin
+    data: |
+      {ts:1970-01-01T00:00:02Z,a:"hello",b:"world"}
+      {ts:1970-01-01T00:00:01Z,a:"goodnight",b:"gracie"}
+
+outputs:
+  - name: stdout
+    data: |
+      {"a":"hello","b":"world"}
+      {"a":"goodnight","b":"gracie"}

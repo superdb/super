@@ -1,0 +1,15 @@
+spq: pass
+
+input: !!binary |
+  H4sICCPt+V0AA3plZWsuaW4ubG9nAH2PXUsrMRCGr2d/xYG9UTjG/dT2stZiFb2xBRGVkG
+  anbmS7CZnZRf+9abd+ICIJmZln3mTexIROecXW/3t8TcZRTMjyk8H/KMaN4ze5NthUcLAr
+  DqO4a7e6AR5FsVNcA1ETxTtEwASdqcBUwnrzLOvPzG0zj+QGtssc9OjJ2Ba0cTV60J3vEQ
+  jD6WWrNghB122wgkYRS9WgZ2jxlaXzlq22DSCxWjWG6iDSoS11rUwr18EFgW4MtgH95NSt
+  XlAzGKJuO3aQfdB9uW/2qjGV4uBShlHcURTzm8PwVRP8EXvTPoOqKg/OBndf2b71a1jZYP
+  0X1If51j8M6Oln+deLQ4jSYpzko7I8yUVS5kVWwHQ9O7Muq1frq3v3clHOK0gTEfapGCdQ
+  puM0h7IQWZ6I0akIF4oih+X1ok+zbZCz6fl8Jm8XE3l3uZzLyWwh02wkL6Y3cjGfZOUJHI
+  GurdFIgn1HjELbDSwDrpndcSrSXfFtRe8oe/bwfQIAAA==
+
+output: |
+  type port=uint16
+  {_path:"ssl",ts:2017-03-24T19:59:23.053424Z::(timestamp|null),uid:"CfEBop2hbfJYpjG5Hd"::(string|null),id:{orig_h:10.10.7.90::(ip|null),orig_p:51913::port::(port|null),resp_h:54.230.87.24::(ip|null),resp_p:443::port::(port|null)},version:"TLSv12"::(string|null),cipher:"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"::(string|null),curve:null::(string|null),server_name:"choices.truste.com"::(string|null),resumed:true::(bool|null),last_alert:null::(string|null),next_protocol:"http/1.1"::(string|null),established:true::(bool|null),cert_chain_fuids:null::(null|[string|null]),client_cert_chain_fuids:null::(null|[string|null]),subject:null::(string|null),issuer:null::(string|null),client_subject:null::(string|null),client_issuer:null::(string|null),validation_status:null::(string|null)}

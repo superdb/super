@@ -1,0 +1,11 @@
+spq: pass
+
+flags: -f json
+
+input: |
+  1::(int64|string)
+  "one"::(int64|string)
+
+output: |
+  1
+  "one"

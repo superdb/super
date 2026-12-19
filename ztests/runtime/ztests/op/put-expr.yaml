@@ -1,0 +1,7 @@
+spq: put 1+1
+
+input: |
+  {}
+
+output: |
+  {"1+1":2}

@@ -1,0 +1,13 @@
+spq: values this[0], this[1], this[2]
+
+input: |
+  [0,"hi",null]
+  set[0,"hi",null]
+
+output: |
+  0
+  "hi"
+  null
+  0
+  null
+  "hi"

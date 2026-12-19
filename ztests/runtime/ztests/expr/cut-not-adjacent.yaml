@@ -1,0 +1,27 @@
+script: |
+  ! super -s -c "cut rec.sub1,other,rec.sub2" in.sup
+  ! super -s -c "cut rec1.rec2.sub1,other,rec1.sub2" in.sup
+  ! super -s -c "cut rec1.rec2.sub1,other,rec1.rec2.sub2" in.sup
+  ! super -s -c "cut t.rec.sub1,t.other,t.rec.sub2" in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {rec:{sub1:0,sub2:0},other:0,rec1:{rec2:{sub1:0,sub2:0},sub2:0}}
+      {t:{rec:{sub1:0,sub2:0},other:0}}
+
+outputs:
+  - name: stderr
+    data: |
+      fields in record rec must be adjacent at line 1, column 5:
+      cut rec.sub1,other,rec.sub2
+          ~~~~~~~~~~~~~~~~~~~~~~~
+      fields in record rec1 must be adjacent at line 1, column 5:
+      cut rec1.rec2.sub1,other,rec1.sub2
+          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      fields in record rec1 must be adjacent at line 1, column 5:
+      cut rec1.rec2.sub1,other,rec1.rec2.sub2
+          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      fields in record t.rec must be adjacent at line 1, column 5:
+      cut t.rec.sub1,t.other,t.rec.sub2
+          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

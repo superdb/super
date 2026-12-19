@@ -1,0 +1,24 @@
+script: |
+  super -s -c "put x:=p1+1" in.sup
+  echo ===
+  super -s -c "put x:=p1>p2" in.sup
+  echo ===
+  super -s -c "put x:=a+p1+p2" in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      type port=uint16
+      {a:1::int32,p1:100::port,p2:200::port}
+
+outputs:
+  - name: stdout
+    data: |
+      type port=uint16
+      {a:1::int32,p1:100::port,p2:200::port,x:101}
+      ===
+      type port=uint16
+      {a:1::int32,p1:100::port,p2:200::port,x:false}
+      ===
+      type port=uint16
+      {a:1::int32,p1:100::port,p2:200::port,x:301::int32}

@@ -1,0 +1,21 @@
+skip: we no longer parallelize now when we clobber the sort key.  issue 2756
+
+script: super compile -C -P 2  "from 'table-ts' | put ts:=foo | rename foo:=boo | count()"
+
+outputs:
+  - name: stdout
+    data: |
+      from (
+        G2eDzBUfU6IEmUSGCa5kHyXMhoO =>
+          put ts:=foo
+          | rename foo:=boo
+          | aggregate partials-out
+              count:=count();
+        G2eDzBUfU6IEmUSGCa5kHyXMhoO =>
+          put ts:=foo
+          | rename foo:=boo
+          | aggregate partials-out
+              count:=count();
+      )
+      | aggregate partials-in
+          count:=count()

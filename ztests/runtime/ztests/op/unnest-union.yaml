@@ -1,0 +1,51 @@
+spq: |
+  unnest this
+
+input: |
+  [1, "foo"]::[int64|string]
+  [3, 4]::([int64]|ip)
+  "bar"::(int64|string)
+  null::(int64|null)
+
+output: |
+  1
+  "foo"
+  3
+  4
+  error({message:"unnest: encountered non-array value",on:"bar"})
+
+---
+
+spq: |
+  unnest a:=[{m:"bar",n:{m:"baz",b:[2]}}] with m:="foo"
+
+output: |
+  {a:{m:"bar",n:{m:"baz",b:[2]}},m:"foo"}
+
+---
+
+spq: |
+  unnest answer:=["bar"]::[string|null]::(null|[string|null]) with query:="foo"::(string|null)
+
+output: |
+  {answer:"bar",query:"foo"::(string|null)}
+
+---
+
+spq: |
+  unnest b with a:=0
+
+input: |
+  {b:[1]}
+  {b:[2,22::(int64|null)]}
+  {b:[3,33::(string|int64|null)]}
+  {b:[4,44::(bool|string|int64|null)]}
+
+output: |
+  {b:1,a:0}
+  {b:2,a:0}
+  {b:22,a:0}
+  {b:3,a:0}
+  {b:33,a:0}
+  {b:4,a:0}
+  {b:44,a:0}

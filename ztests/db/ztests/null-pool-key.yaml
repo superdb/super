@@ -1,0 +1,33 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  for o in asc desc; do
+    echo // $o
+    super db create -q -orderby k:$o $o
+    super db load -q -use $o in.sup
+    super db -s -c "from $o | k >= 1 and k <= 3"
+  done
+
+inputs:
+  - name: in.sup
+    data: |
+      {k:null,v:"null"}
+      {k:0,v:"zero"}
+      {k:1,v:"one"}
+      {k:2,v:"two"}
+      {k:3,v:"three"}
+      {k:4,v:"four"}
+
+outputs:
+  - name: stdout
+    data: |
+      // asc
+      {k:1,v:"one"}
+      {k:2,v:"two"}
+      {k:3,v:"three"}
+      // desc
+      {k:3,v:"three"}
+      {k:2,v:"two"}
+      {k:1,v:"one"}
+  - name: stderr
+    data: ''

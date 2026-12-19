@@ -1,0 +1,9 @@
+spq: |
+  values {x:{y:1}}.x.y, map{"a":1}.a
+
+input: |
+  null
+
+output: |
+  1
+  1

@@ -1,0 +1,14 @@
+spq: |
+  select a
+  from (
+    select *
+    from (values {a:1},{a:2},{a:3})
+    cross join (values {b:3},{b:4},{b:5})
+  )
+  cross join (values {c:4})
+  where b=c
+
+output: |
+  {a:1}
+  {a:2}
+  {a:3}

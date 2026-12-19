@@ -1,0 +1,11 @@
+spq: rename s2:=s | count() by s2 | sort s2
+
+# This test previously failed only for BSUP.
+# {s:"a"}
+# {s:"b"}
+# {s:"a"}
+input: !!binary e3M6ImEifQp7czoiYiJ9CntzOiJhIn0K
+
+output: |
+  {s2:"a",count:2}
+  {s2:"b",count:1}

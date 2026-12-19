@@ -1,0 +1,11 @@
+script: |
+  super -f arrows - | super -s -
+
+inputs:
+  - name: stdin
+    data: &stdin |
+      {x:1}
+
+outputs:
+  - name: stdout
+    data: *stdin

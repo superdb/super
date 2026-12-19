@@ -1,0 +1,35 @@
+script: |
+  super -s -c 'select a from "a.sup" where a < 13 or c==4'
+  echo ===
+  super -s -c 'select l.a,r.b from "a.sup" l join "b.sup" r on l.c==r.c where len(r.b) >= 3'
+  echo ===
+  super -s -c 'select l.a,m.s from "a.sup" l join "messy.sup" m on l.c==m.s::int64 where m.s::int64==4'
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:11,c:1}
+      {a:12,c:2}
+      {a:13,c:3}
+      {a:14,c:4}
+  - name: b.sup
+    data: |
+      {b:[1,2],c:2}
+      {b:[3,4,5],c:3}
+      {b:[6,7],c:5}
+  - name: messy.sup
+    data: |
+      {x:1,s:"foo"}
+      {x:2,s:"bar"}
+      {x:3,s:4}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:11}
+      {a:12}
+      {a:14}
+      ===
+      {a:13,b:[3,4,5]}
+      ===
+      {a:14,s:4}

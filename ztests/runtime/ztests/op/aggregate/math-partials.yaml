@@ -1,0 +1,34 @@
+# This test exercises the partials paths in the reduducers by doing an aggregate
+# with a single-row limit.  We also make sure the partials consumer can handle
+# an empty input by including a record for key "a" with no value field.
+script: |
+  super -s -c "avg(n.ok()) by key with -limit 1 | sort key" in.sup > avg.sup
+  super -s -c "count() by key with -limit 1 | sort key" in.sup > count.sup
+  super -s -c "min(n.ok()) by key with -limit 1 | sort key" in.sup > min.sup
+  super -s -c "max(n.ok()) by key with -limit 1 | sort key" in.sup > max.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {key:"a",n:0::int32}
+      {key:"a",n:5::int32}
+      {key:"b",n:10::int32}
+      {key:"a"}
+
+outputs:
+  - name: avg.sup
+    data: |
+      {key:"a",avg:2.5}
+      {key:"b",avg:10.}
+  - name: count.sup
+    data: |
+      {key:"a",count:3}
+      {key:"b",count:1}
+  - name: min.sup
+    data: |
+      {key:"a",min:0}
+      {key:"b",min:10}
+  - name: max.sup
+    data: |
+      {key:"a",max:5}
+      {key:"b",max:10}

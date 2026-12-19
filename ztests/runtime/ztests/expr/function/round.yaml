@@ -1,0 +1,23 @@
+spq: round(this)
+
+input: |
+  -1
+  2::uint64
+  1.5
+  2.4
+  1.5::(float64|string)
+  null
+  -1h30m
+  2024-01-01T00:00:00.5Z
+  "foo"
+
+output: |
+  -1
+  2::uint64
+  2.
+  2.
+  2.
+  null
+  error({message:"round: not a number",on:-1h30m})
+  error({message:"round: not a number",on:2024-01-01T00:00:00.5Z})
+  error({message:"round: not a number",on:"foo"})

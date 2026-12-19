@@ -1,0 +1,21 @@
+spq: put v:={s:s,x:x}
+
+flags: -dynamic
+
+input: |
+  {x:1::int32,s:"a"}
+  {x:2::int32,s:"b"}
+  {s:"x"}
+  {s:"b"}
+  {none:"bad"}
+  {x:1::int32,s:"a"}
+  {x:3::int32,s:"e"}
+
+output: |
+  {x:1::int32,s:"a",v:{s:"a",x:1::int32}}
+  {x:2::int32,s:"b",v:{s:"b",x:2::int32}}
+  {s:"x",v:{s:"x",x:error("no such field x")}}
+  {s:"b",v:{s:"b",x:error("no such field x")}}
+  {none:"bad",v:{s:error("no such field s"),x:error("no such field x")}}
+  {x:1::int32,s:"a",v:{s:"a",x:1::int32}}
+  {x:3::int32,s:"e",v:{s:"e",x:3::int32}}

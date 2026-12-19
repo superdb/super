@@ -1,0 +1,10 @@
+spq: |
+  op noparams: (
+    values "hello"
+  )
+  noparams
+
+input: "null"
+
+output: |
+  "hello"

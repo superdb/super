@@ -1,0 +1,11 @@
+spq: |
+  fn no_params(): (
+    "hello"
+  )
+  values no_params()
+
+input: |
+  null
+
+output: |
+  "hello"

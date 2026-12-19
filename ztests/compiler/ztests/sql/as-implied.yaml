@@ -1,0 +1,39 @@
+script: |
+  super -s -c "select a x from t.json"
+  echo ===
+  super -s -c "select a x, a as y, b z from t.json"
+  echo ===
+  super compile -C -O 'select a+1, a+2, a+1, a+3, a+1 from t.json'
+  echo ===
+  # Test that if a label and inferred label conflict the inferred label is
+  # changed.
+  super compile -C -O 'select a+1, a+1 as "a+1" from t.json'
+
+inputs:
+  - name: t.json
+    data: |
+      {"a":1,"b":1}
+      {"a":2,"b":1}
+      {"a":3,"b":2}
+      {"a":4,"b":2}
+
+outputs:
+  - name: stdout
+    data: |
+      {x:1}
+      {x:2}
+      {x:3}
+      {x:4}
+      ===
+      {x:1,y:1,z:1}
+      {x:2,y:2,z:1}
+      {x:3,y:3,z:2}
+      {x:4,y:4,z:2}
+      ===
+      file t.json format json project [a]
+      | values {"a+1":this!.a+1,"a+2":this!.a+2,"a+1_1":this!.a+1,"a+3":this!.a+3,"a+1_2":this!.a+1}
+      | output main
+      ===
+      file t.json format json project [a]
+      | values {"a+1":this!.a+1,"a+1_1":this!.a+1}
+      | output main

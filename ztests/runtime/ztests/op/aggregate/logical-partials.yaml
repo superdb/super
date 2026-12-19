@@ -1,0 +1,15 @@
+spq: 't1:=or(x>2),t2:=or(x>4),t3:=and(x>0),t4:=and(x>2),t5:=and(x>2) filter (x>2) by key with -limit 1 | sort this'
+
+flags: -dynamic
+
+input: |
+  {key:"a",x:1::int32}
+  {key:"a",x:-1::int32}
+  {key:"b",x:2::int32}
+  {key:"b",x:1::int32}
+  {key:"a"}
+  {key:"b",x:1::int32}
+
+output: |
+  {key:"a",t1:false,t2:false,t3:false,t4:false,t5:null}
+  {key:"b",t1:false,t2:false,t3:true,t4:false,t5:null}

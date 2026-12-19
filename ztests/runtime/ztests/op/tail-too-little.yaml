@@ -1,0 +1,8 @@
+spq: tail 4
+
+input: &input |
+  1
+  2
+  3
+
+output: *input

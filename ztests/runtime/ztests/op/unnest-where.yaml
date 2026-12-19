@@ -1,0 +1,9 @@
+spq: |
+  unnest this into ( where this > 1 )
+
+input: |
+  [1]
+  [2]
+
+output: |
+  2

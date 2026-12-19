@@ -1,0 +1,14 @@
+script: |
+  source service.sh
+  super db create -q test
+  ! super db load -q -use test -
+
+inputs:
+  - name: stdin
+    data: ''
+  - name: service.sh
+
+outputs:
+  - name: stderr
+    data: |
+      status code 400: no records in request

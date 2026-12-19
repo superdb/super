@@ -1,0 +1,46 @@
+script: |
+  super compile -C -O 'sort | head'
+  echo ===
+  super compile -C -O 'sort | tail'
+  echo ===
+  super compile -C -O 'sort -r a, b desc, c nulls first | head 3' in.sup
+  echo ===
+  super compile -C -O 'sort -r a, b desc, c nulls first | tail 3' in.sup
+  echo ===
+  super compile -C -O 'sort | head 1048577'
+  echo ===
+  super compile -C -O 'sort | tail 1048577'
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:1,b:1,c:1}
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | top 1
+      | output main
+      ===
+      null
+      | top -r 1
+      | output main
+      ===
+      file in.sup format sup type {a:int64,b:int64,c:int64} unordered
+      | top 3 a desc nulls last, b asc nulls last, c desc nulls first
+      | output main
+      ===
+      file in.sup format sup type {a:int64,b:int64,c:int64} unordered
+      | top 3 a asc nulls last, b desc nulls last, c asc nulls first
+      | output main
+      ===
+      null
+      | sort
+      | head 1048577
+      | output main
+      ===
+      null
+      | sort
+      | tail 1048577
+      | output main

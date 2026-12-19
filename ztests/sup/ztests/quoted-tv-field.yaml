@@ -1,0 +1,8 @@
+spq: pass
+
+input: &input |
+  {T:<{"":{}}>}
+  {T:<{"foo bar":{}}>}
+  {T:<{"@foo^":{}}>}
+
+output: *input

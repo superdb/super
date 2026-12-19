@@ -1,0 +1,16 @@
+spq: |
+  switch this
+    case 0 ( pass )
+    case 1 ( values 2 )
+  | switch this 
+    case 0 ( pass )
+    case 2 ( values 3 )
+  | switch
+    case this==0 ( pass )
+    case this==3 ( values 4 )
+
+input: |
+  1
+
+output: |
+  4

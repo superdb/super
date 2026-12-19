@@ -1,0 +1,18 @@
+script: |
+  super -s -c 'select {x:T.a,y:c,c} as outer from "a.sup" T'
+
+inputs:
+  - name: a.sup
+    data: |
+      {c:1,a:11}
+      {c:2,a:12}
+      {c:3,a:13}
+      {c:4,a:14}
+
+outputs:
+  - name: stdout
+    data: |
+      {outer:{x:11,y:1,c:1}}
+      {outer:{x:12,y:2,c:2}}
+      {outer:{x:13,y:3,c:3}}
+      {outer:{x:14,y:4,c:4}}

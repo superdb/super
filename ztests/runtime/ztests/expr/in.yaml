@@ -1,0 +1,130 @@
+spq: |
+  values [1 in this, 9 in this, null in this]
+
+flags: -dynamic
+
+input: |
+  1
+  {a:1}
+  {c0:null,c1:9}
+  [0,1,2]
+  [0,null,1]
+  [0,[1,2],3]
+  [0,[1,null],3]
+  set[0,1,2]
+  map{1:null}
+  map{null:1}
+  1::(int64|string)
+  {a:[0,1]::[int64|string]}
+  null
+  [error({message:"'in' operator: error value encountered",on:error(0)}),error({message:"'in' operator: error value encountered",on:error(0)}),error({message:"'in' operator: error value encountered",on:error(0)})]
+  [error(0),error(1)]
+  [error(0),null]
+
+output: |
+  [true,false,null]
+  [true,false,null]
+  [null,true,null]
+  [true,false,null]
+  [true,null,null]
+  [true,false,null]
+  [true,null,null]
+  [true,false,null]
+  [true,null,null]
+  [true,null,null]
+  [true,false,null]
+  [true,false,null]
+  [null,null,null]
+  [false,false,null]
+  [true,false,null]
+  [null,null,null]
+
+---
+
+spq: |
+  values this in [1,2::(int64|null),null,error(0)]
+
+input: |
+  1::(int64|null)
+  2
+  null
+  null::(int64|null)
+  error(0)
+
+output: |
+  true
+  true
+  null
+  null
+  error({message:"'in' operator: error value encountered",on:error(0)})
+
+---
+
+spq: |
+  values this in [{a:1},[2],set[3],map{4:4},"b"::enum(b,c)]
+
+flags: -dynamic
+
+input: |
+  {a:1}
+  {a:2}
+  [2]
+  [3]
+  set[3]
+  set[4]
+  map{4:4}
+  map{4:5}
+  "b"::enum(b,c)
+  "b"::enum(b,d)
+  [{a:1},[2],set[3],map{4:4},"b"::enum(b,c)]
+  super([super(2::(int64|{a:int64}),<int64>)],<[int64]>)
+
+output: |
+  true
+  false
+  true
+  false
+  true
+  false
+  true
+  false
+  true
+  error("left-hand side of in operator not compatible with array type")
+  true
+  true
+
+---
+
+# Test in expressions on a map constant.
+spq: |
+  const m = map{"a":1,"b":2}
+  values {b1: x in m,b2: "a" in a}
+
+flags: -dynamic
+
+input: |
+  {x:"a"}
+  {x:1}
+  {x:10}
+  {y:1}
+  {a:map{"a":"hello"}}
+
+output: |
+  {b1:true,b2:error({message:"'in' operator: error value encountered",on:error("no such field a")})}
+  {b1:true,b2:error({message:"'in' operator: error value encountered",on:error("no such field a")})}
+  {b1:false,b2:error({message:"'in' operator: error value encountered",on:error("no such field a")})}
+  {b1:error({message:"'in' operator: error value encountered",on:error("no such field x")}),b2:error({message:"'in' operator: error value encountered",on:error("no such field a")})}
+  {b1:error({message:"'in' operator: error value encountered",on:error("no such field x")}),b2:true}
+
+---
+
+# The payload of a nested option is searched.
+spq: values [1 in this, 2 in this]
+
+input: |
+  {a?:1}
+  {b:[some(2)]}
+
+output: |
+  [true,false]
+  [false,true]

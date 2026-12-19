@@ -1,0 +1,18 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db log -use test
+  super db -c 'from test@main:objects'
+  super db -c 'from test@main:partitions'
+  super db -c 'from test@main:rawlog'
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs: 
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: ""
+

@@ -1,0 +1,15 @@
+spq: levenshtein(a, b)
+
+input: |
+  {a: "kitten", b: "sitting"}
+  {a: "kitten", b: ""::(int64|string)}
+  {a: "", b: null}
+  {a: null, b: ""}
+  {a: 1, b: "kitten"}
+
+output: |
+  3
+  6
+  null
+  null
+  error({message:"levenshtein: string args required",on:1})

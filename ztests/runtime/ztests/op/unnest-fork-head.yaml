@@ -1,0 +1,11 @@
+spq: unnest this into ( fork ( head 1 ) )
+
+input: |
+  1
+  [1,2,3]
+  [4,5]
+
+output: |
+  error({message:"unnest: encountered non-array value",on:1})
+  1
+  4

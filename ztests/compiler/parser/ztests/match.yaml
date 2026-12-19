@@ -1,0 +1,10 @@
+spq: grep("a", this)
+
+input: |
+  {s1:"a",s2:"b"}
+  {s1:"b",s2:"a"}
+  {s1:"b",s2:"b"}
+
+output: |
+  {s1:"a",s2:"b"}
+  {s1:"b",s2:"a"}

@@ -1,0 +1,9 @@
+spq: aggregate count() filter (_path == 'conn')
+
+input: |
+  {_path:"conn"}
+  {_path:"dns"}
+  {_path:"conn"}
+
+output: |
+  2

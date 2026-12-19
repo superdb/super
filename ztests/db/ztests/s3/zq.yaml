@@ -1,0 +1,19 @@
+script: |
+  source s3.sh
+  aws s3api create-bucket --bucket bucket
+  super db init -q s3://bucket/db
+  super db attach -q s3://bucket/db
+  super db create -q logs
+  super db load -q -use logs babble.sup
+  super db -s -c "from logs | count()"
+
+inputs:
+  - name: babble.sup
+    source: ../../../testdata/babble.sup
+  - name: s3.sh
+    source: ../../../testdata/s3.sh
+
+outputs:
+  - name: stdout
+    data: |
+      1000

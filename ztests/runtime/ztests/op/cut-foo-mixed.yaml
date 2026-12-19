@@ -1,0 +1,25 @@
+spq: cut foo
+
+flags: -dynamic
+
+input: |
+  {bar:"bar1"}
+  {bar:"bar2"}
+  {bar:"bar3"}
+  {foo:"foo1"}
+  {foo:"foo2"}
+  {foo:"foo3"}
+  {bar:"bar1"}
+  {bar:"bar2"}
+  {bar:"bar3"}
+
+output: |
+  {foo:error("no such field foo")}
+  {foo:error("no such field foo")}
+  {foo:error("no such field foo")}
+  {foo:"foo1"}
+  {foo:"foo2"}
+  {foo:"foo3"}
+  {foo:error("no such field foo")}
+  {foo:error("no such field foo")}
+  {foo:error("no such field foo")}

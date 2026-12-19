@@ -20,7 +20,7 @@
 //! like `-o`, a shell loop) stops the simulation of its script, which is
 //! then reported as needing more than the I/O library.
 //!
-//! It runs `$SUPER` with `$SUPER_SRC` (default `~/repo/super-pin`), as
+//! It runs `$SUPER` on the workspace's `ztests/`, as
 //! `formats.rs` does, and is skipped without `SUPER`.  Run with
 //! `--nocapture` to see the prediction for each test.
 
@@ -754,9 +754,7 @@ fn script_io_matches_go() {
         report!("SKIPPED scripts::script_io_matches_go: SUPER is not set");
         return;
     };
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     let mut verdicts: BTreeMap<String, Verdict> = BTreeMap::new();
     let mut mismatches = Vec::new();
     for rel in xtask::runner::find_ztest_files(&src).unwrap() {

@@ -1,0 +1,24 @@
+script: super -s -I src.spq
+
+inputs:
+  - name: src.spq
+    data: |
+      const A=1
+      fork
+        ( from a.sup | put x:=A+1 )
+        ( from b.sup | put x:=A )
+      | sort x
+
+  - name: a.sup
+    data: |
+      {a:1}
+
+  - name: b.sup
+    data: |
+      {b:2}
+
+outputs:
+  - name: stdout
+    data: |
+      {b:2,x:1}
+      {a:1,x:2}

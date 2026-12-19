@@ -1,0 +1,11 @@
+spq: drop rec1
+
+input: |
+  type rec1_named={sub1:{foo:string,bar:string},sub2:{foo:string,bar:string}}
+  type rec2_named={foo:string}
+  type named={foo:string,rec1:rec1_named,rec2:rec2_named}
+  {foo:"outer2",rec1:{sub1:{foo:"foo1.2",bar:"bar1.2"},sub2:{foo:"foo2.2",bar:"bar2.2"}},rec2:{foo:"foo3.2"}}::named
+
+output: |
+  type rec2_named={foo:string}
+  {foo:"outer2",rec2:{foo:"foo3.2"}::rec2_named}

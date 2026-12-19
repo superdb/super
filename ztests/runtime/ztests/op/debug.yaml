@@ -1,0 +1,11 @@
+script: |
+  super -s -c 'values "foo", "bar" | debug f"debug: {this}" | values f"{this}2" | head 1'
+
+outputs:
+  - name: stdout
+    data: |
+      "foo2"
+  - name: stderr
+    data: |
+      "debug: foo"
+      "debug: bar"

@@ -1,0 +1,15 @@
+spq: sort -r s desc nulls last
+
+input: |
+  {s:"b"}
+  {s:null}
+  {s:"c"}
+  {}
+  {s:"a"}
+
+output: |
+  {s:"a"}
+  {s:"b"}
+  {s:"c"}
+  {}
+  {s:null}

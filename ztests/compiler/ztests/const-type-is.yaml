@@ -1,0 +1,10 @@
+spq: const t = <{a:string}> is(this, t)
+
+input: |
+  {a:"hello"}
+  {a:2}
+  {a:"world"}
+
+output: |
+  {a:"hello"}
+  {a:"world"}

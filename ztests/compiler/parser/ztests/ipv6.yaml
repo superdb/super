@@ -1,0 +1,9 @@
+spq: '? fe80::58d2:2d09:e8cb:a8ad OR ::58d2:2d09:e8cb:a8ad OR 2d09:e8cb:a8ad:: OR ::'
+
+input: &input |
+  {a:fe80::58d2:2d09:e8cb:a8ad}
+  {a:::58d2:2d09:e8cb:a8ad}
+  {a:2d09:e8cb:a8ad::}
+  {a:::}
+
+output: *input

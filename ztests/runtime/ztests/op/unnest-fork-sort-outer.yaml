@@ -1,0 +1,26 @@
+spq: |
+  unnest a into (
+    fork
+      ( head 1 )
+      ( values this+10 )
+  )
+  | sort this
+
+input: |
+  {a:[1,3,2]}
+  {a:[6,9,8,7]}
+  {a:[4,5]}
+
+output: |
+  1
+  4
+  6
+  11
+  12
+  13
+  14
+  15
+  16
+  17
+  18
+  19

@@ -1,0 +1,16 @@
+script: |
+  super -s -I countfile.spq -c countfile
+
+inputs:
+  - name: countfile.spq
+    data: |
+      op countfile: (
+        from test.sup | count()
+      )
+  - name: test.sup
+    data: '{} {} {} {}'
+
+outputs:
+  - name: stdout
+    data: |
+      4

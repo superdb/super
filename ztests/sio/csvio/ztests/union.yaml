@@ -1,0 +1,12 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {a:1::(int64|string)}
+  {a:"one"::(int64|string)}
+
+output: |
+  a
+  1
+  one

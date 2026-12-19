@@ -1,0 +1,8 @@
+spq: cut v:=a.f
+
+input: |
+  type foo={f:int8}
+  {a:{f:1::int8}::foo}
+
+output: |
+  {v:1::int8}

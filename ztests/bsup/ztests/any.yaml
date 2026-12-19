@@ -1,0 +1,15 @@
+script: |
+  super -o test.bsup in.sup
+  super -s -superfused test.bsup
+
+inputs:
+  - name: in.sup
+    data: &in |
+      1::any
+      "foo"::any
+      {x:1}::any
+      <string>::any
+
+outputs:
+  - name: stdout
+    data: *in

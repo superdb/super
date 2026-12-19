@@ -1,0 +1,10 @@
+spq: |
+  unnest num:=this with foo:="bar" into (sort num | values {num, foo})
+
+input: "[4,2,6,1]"
+
+output: |
+  {num:1,foo:"bar"}
+  {num:2,foo:"bar"}
+  {num:4,foo:"bar"}
+  {num:6,foo:"bar"}

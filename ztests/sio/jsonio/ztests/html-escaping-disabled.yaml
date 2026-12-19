@@ -1,0 +1,9 @@
+spq: pass
+
+flags: -f json
+
+input: &input |
+  "<>&"
+  {"<>&":"<>&"}
+
+output: *input

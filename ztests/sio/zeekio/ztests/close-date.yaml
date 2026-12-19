@@ -1,0 +1,15 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	a
+  #fields	ts	d
+  #types	time	double
+  10.000000	1
+  #close  2019-10-10-08-30-35
+
+output: |
+  {_path:"a",ts:1970-01-01T00:00:10Z::(timestamp|null),d:1.::(float64|null)}

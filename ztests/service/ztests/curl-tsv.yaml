@@ -1,0 +1,17 @@
+script: |
+  source service.sh
+  super db create -q -orderby a test
+  curl -H Content-Type:text/tab-separated-values --data-binary @in.tsv \
+    --fail $DB_URL/table/test/branch/main > /dev/null
+  curl -H Accept:text/tab-separated-values -d '{"query":"from test"}' $DB_URL/query
+
+inputs:
+  - name: in.tsv
+    data: &in_tsv |
+      a	b
+      1	2
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: *in_tsv

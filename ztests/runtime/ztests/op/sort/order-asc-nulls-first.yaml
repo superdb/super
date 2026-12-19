@@ -1,0 +1,15 @@
+spq: sort s asc nulls first
+
+input: |
+  {s:"b"}
+  {s:null}
+  {s:"c"}
+  {}
+  {s:"a"}
+
+output: |
+  {s:null}
+  {s:"a"}
+  {s:"b"}
+  {s:"c"}
+  {}

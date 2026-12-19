@@ -1,0 +1,14 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q test
+  echo '{x: "foo"}' | super db load -q -
+  super db -s -c 'from test | debug f"debug: {x}"'
+
+outputs:
+  - name: stdout
+    data: |
+      {x:"foo"}
+  - name: stderr
+    data: |
+      "debug: foo"

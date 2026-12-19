@@ -1,0 +1,15 @@
+spq: count() by key1 | sort key1
+
+input: |
+  {key1:"a",key2:"x",n:1::int32}
+  {key1:"a",key2:"y",n:2::int32}
+  {key1:"b",key2:"z",n:1::int32}
+  {key1:10.0.0.1,n:1::int32}
+  {key1:10.0.0.2,n:1::int32}
+  {key1:10.0.0.1,n:1::int32}
+
+output: |
+  {key1:"a",count:2}
+  {key1:"b",count:1}
+  {key1:10.0.0.1,count:2}
+  {key1:10.0.0.2,count:1}

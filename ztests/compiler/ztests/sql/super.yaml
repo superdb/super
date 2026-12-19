@@ -1,0 +1,15 @@
+script: |
+  super -s -c "SELECT * FROM test.sup"
+
+inputs:
+  - name: test.sup
+    data: |
+      type foo={a:int64}
+      {a:1}::foo
+      {a:2}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {a:2}

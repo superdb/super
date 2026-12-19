@@ -1,0 +1,9 @@
+spq: select count() as c1, count(*) as c2, count(a) as c3
+
+input: |
+  {a:"foo"}
+  {b:"foo"}
+  {a:null}
+
+output: |
+  {c1:3,c2:3,c3:1}

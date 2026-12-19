@@ -1,0 +1,9 @@
+spq: rename a := b
+
+flags: -dynamic
+
+input: |
+  1
+
+output: |
+  1

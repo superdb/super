@@ -21,24 +21,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the ztests of a super tree on the Rust runtime or a super
+    /// Run the ztests (in ztests/, or a super tree) on the Rust runtime or a super
     /// binary.
     Ztest(ZtestArgs),
     /// Measure time and memory of super binaries (and Go's) on a fixed
     /// set of workloads.  See port/notes/memory.md.
     Bench(crate::bench::BenchArgs),
+    /// Refresh ztests/ and book/ from a Go super tree, and report the
+    /// files added, removed and changed.
+    ImportTests(crate::import::ImportArgs),
 }
 
 #[derive(Args)]
 struct ZtestArgs {
     /// Run only tests whose id contains FILTER, or matches it as a glob
-    /// if it has * or ?.  Ids are paths relative to the super tree,
+    /// if it has * or ?.  Ids are paths relative to the tree (ztests/),
     /// plus /N (the test's 1-based index) in files with several tests.
     filters: Vec<String>,
-    /// Root of the super source tree.  [default: $SUPER_SRC, else
-    /// ~/repo/super-pin]
-    #[arg(long, value_name = "DIR")]
-    super_src: Option<PathBuf>,
+    /// The tree whose ztests to run: the root of a Go super tree, or a
+    /// copy like this repository's ztests/, which mirrors Go's paths.
+    /// [default: the ztests/ directory of this repository]
+    #[arg(long, visible_alias = "super-src", value_name = "DIR")]
+    tree: Option<PathBuf>,
     /// The Go super binary: it compiles queries for the Rust runtime, and
     /// with --runtime go it runs them.  Script tests run with its directory,
     /// as given (symlinks not resolved), first on PATH, so that directory
@@ -99,8 +103,8 @@ struct ZtestArgs {
     /// The skip list.  [default: port/ztests.skip]
     #[arg(long, value_name = "FILE")]
     skip_list: Option<PathBuf>,
-    /// The file holding the pinned super commit.  [default:
-    /// port/SUPER_PIN]
+    /// The file holding the pinned super commit, which a --tree is
+    /// checked against.  [default: port/SUPER_PIN]
     #[arg(long, value_name = "FILE")]
     pin: Option<PathBuf>,
 }
@@ -122,6 +126,7 @@ pub fn main() -> ExitCode {
     let res = match cli.cmd {
         Cmd::Ztest(args) => ztest(args),
         Cmd::Bench(args) => crate::bench::bench(args).map(|()| ExitCode::SUCCESS),
+        Cmd::ImportTests(args) => crate::import::import_tests(args).map(|()| ExitCode::SUCCESS),
     };
     // If a signal interrupted the run, the tests it killed failed, and
     // this thread may get here before the handler's thread exits.  Exit
@@ -143,23 +148,29 @@ fn port_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port")
 }
 
+/// The workspace's copy of Go's ztests and their data (see
+/// `cargo xtask import-tests`).
+pub fn ztests_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ztests")
+}
+
 fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
-    let root = match args.super_src.clone() {
-        Some(p) => p,
-        None => match std::env::var_os("SUPER_SRC") {
-            Some(p) => p.into(),
-            None => Path::new(&std::env::var("HOME").map_err(|_| "HOME not set")?)
-                .join("repo/super-pin"),
-        },
+    let root = match args.tree.clone() {
+        Some(p) => {
+            // A Go tree should be at the commit the pass list was made
+            // with.  (The in-repo copy is, by import-tests.)
+            let pin_path = args
+                .pin
+                .clone()
+                .unwrap_or_else(|| port_dir().join("SUPER_PIN"));
+            check_pin(&p, &pin_path);
+            p
+        }
+        None => ztests_dir(),
     };
     if !root.is_dir() {
-        return Err(format!("super tree {} is not a directory", root.display()));
+        return Err(format!("ztest tree {} is not a directory", root.display()));
     }
-    let pin_path = args
-        .pin
-        .clone()
-        .unwrap_or_else(|| port_dir().join("SUPER_PIN"));
-    check_pin(&root, &pin_path);
 
     let cases = runner::load(&root).map_err(|e| format!("{}: {}", root.display(), e))?;
     let selected: Vec<&Case> = cases
@@ -357,7 +368,7 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         }
         if args.filters.is_empty() {
             for id in pass.ids().filter(|id| !all_ids.contains(id)) {
-                bad.push(format!("{id}: not a test in the super tree"));
+                bad.push(format!("{id}: not a test in the tree"));
             }
         }
         if bad.is_empty() && not_run == 0 {

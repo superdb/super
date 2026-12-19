@@ -3,8 +3,9 @@
 //! Reader: each input is read with Go (`super -i json -f bsup -rows`) and
 //! with [`Reader`], and the values (compared with their types, as the Debug
 //! text of `superdb::Value`s) and the error message must match.  The inputs
-//! are every ztest input in `$SUPER_SRC` (whatever its format, so errors
-//! get exercised too), the `.json` files in `$SUPER_SRC`, the cases in
+//! are every ztest input in `ztests/` (whatever its format, so errors
+//! get exercised too), two `.json` files from Go's tree (in `ztests/` and
+//! `book/`), the cases in
 //! `tests/data/reader-cases.txt`, and generated cases (batch and buffer
 //! boundaries, deep nesting, `-json.maps`).
 //!
@@ -14,8 +15,8 @@
 //! every ztest input, the files in `crates/superdb/tests/data`, and
 //! `tests/data/writer-*.sup`.
 //!
-//! It runs `$SUPER` (the pinned Go `super`) with `$SUPER_SRC` (default
-//! `~/repo/super-pin`), the tree it was built from.  Without `SUPER` it
+//! It runs `$SUPER` (the pinned Go `super`) on the workspace's copy of
+//! Go's tests (`ztests/`, `book/`).  Without `SUPER` it
 //! reports that it skipped and passes.  Known mismatches (each recorded in
 //! port/DIVERGENCES.md) are counted by category and don't fail the test;
 //! any other mismatch does.  Where Rust fixes a Go reader bug that the
@@ -53,12 +54,10 @@ fn env(test: &str) -> Option<Env> {
         report!("SKIPPED interop::{test}: SUPER is not set");
         return None;
     };
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
-        src.join("sio/jsonio").is_dir(),
-        "SUPER_SRC: {} is not a super source tree",
+        src.join("runtime/ztests").is_dir(),
+        "{} doesn't hold the ztests (see cargo xtask import-tests)",
         src.display()
     );
     Some(Env {
@@ -914,7 +913,12 @@ fn reader_matches_go() {
         "book/src/tutorials/prs.json",
         "service/testdata/auth-public-jwks.json",
     ] {
-        if let Ok(data) = std::fs::read(env.src.join(rel)) {
+        // The book is at the top of the workspace, beside ztests/.
+        let path = match rel.strip_prefix("book/") {
+            Some(_) => env.src.join("..").join(rel),
+            None => env.src.join(rel),
+        };
+        if let Ok(data) = std::fs::read(path) {
             files.push(Input {
                 name: rel.to_string(),
                 data,

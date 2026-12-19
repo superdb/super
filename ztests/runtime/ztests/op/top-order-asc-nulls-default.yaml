@@ -1,0 +1,13 @@
+spq: top 3 s asc
+
+input: |
+  {s:"b"}
+  {s:null}
+  {s:"c"}
+  {}
+  {s:"a"}
+
+output: |
+  {s:"a"}
+  {s:"b"}
+  {s:"c"}

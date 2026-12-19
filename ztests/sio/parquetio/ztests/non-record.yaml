@@ -1,0 +1,13 @@
+script: |
+  ! super -f parquet -o /dev/null -
+
+inputs:
+  - name: stdin
+    data: |
+      1
+      2
+
+outputs:
+  - name: stderr
+    data: |
+      parquetio: not a record: 1

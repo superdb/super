@@ -1,0 +1,18 @@
+script: |
+  super -dynamic -e=false -i auto -s good.sup bad.sup
+
+inputs:
+  - name: good.sup
+    data: |
+      {_path:"conn",ts:1970-01-01T00:00:01Z}
+  - name: bad.sup
+    data: |
+      This is not a detectable format.
+
+outputs:
+  - name: stdout
+    data: |
+      {_path:"conn",ts:1970-01-01T00:00:01Z}
+  - name: stderr
+    regexp: |
+      bad.sup: format detection error.*

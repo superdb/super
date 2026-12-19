@@ -1,0 +1,35 @@
+spq: pass
+
+flags: -f json -pretty 4
+
+input: |
+  {
+    f1: 1.,
+    f2: true,
+    f3: null,
+    f4: "a string",
+    f5: [1,2,3],
+    f6: {foo: "bar"},
+    f7: {},
+    f8: map{},
+    f9: [],
+  }
+
+output: |
+  {
+      "f1": 1,
+      "f2": true,
+      "f3": null,
+      "f4": "a string",
+      "f5": [
+          1,
+          2,
+          3
+      ],
+      "f6": {
+          "foo": "bar"
+      },
+      "f7": {},
+      "f8": {},
+      "f9": []
+  }

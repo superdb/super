@@ -1,0 +1,14 @@
+# Tests a simple expression written into a new field
+spq: put y := x + 1
+
+input: |
+  {x:1::int32}
+  {x:2::int32}
+  {x:1::(int64|null)}
+  {x:null::(int64|null)}
+
+output: |
+  {x:1::int32,y:2}
+  {x:2::int32,y:3}
+  {x:1::(int64|null),y:2}
+  {x:null::(int64|null),y:null}

@@ -1,0 +1,11 @@
+spq: pass
+
+input: |
+  set[1,1,1,5,1]
+  set[null,127.0.0.1]
+  set[1.5,"foo",1.5]
+
+output: |
+  set[1,5]
+  set[null,127.0.0.1]
+  set["foo",1.5]

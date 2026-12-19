@@ -1,0 +1,9 @@
+# A set literal in a constant or a function body has a set type.
+spq: |
+  const s = set[1,4]
+  fn f(): set[1,4]
+  values s == set[1,4], f() == set[1,4]
+
+output: |
+  true
+  true

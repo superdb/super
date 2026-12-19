@@ -1,0 +1,15 @@
+script: |
+  source service.sh
+  super db create test
+  ! super db -c "from test@doesnotexist"
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stderr
+    data: |
+      "doesnotexist": branch not found at line 1, column 11:
+      from test@doesnotexist
+                ~~~~~~~~~~~~

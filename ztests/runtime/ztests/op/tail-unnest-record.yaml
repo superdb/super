@@ -1,0 +1,7 @@
+spq: |
+  unnest arr:=this with foo:="bar" into (tail 1 | values {num: arr, foo})
+
+input: '[1,2,3,4,5]'
+
+output: |
+  {num:5,foo:"bar"}

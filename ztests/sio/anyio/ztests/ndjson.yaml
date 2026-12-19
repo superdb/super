@@ -1,0 +1,7 @@
+spq: pass
+
+input: |
+  {"_path":"ssl","cert_chain_fuids":[],"cipher":"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256","client_cert_chain_fuids":[],"client_issuer":null,"client_subject":null,"curve":null,"established":true,"id":{"orig_h":"10.10.7.90","orig_p":51913,"resp_h":"54.230.87.24","resp_p":443},"issuer":null,"last_alert":null,"next_protocol":"http/1.1","resumed":true,"server_name":"choices.truste.com","subject":null,"ts":{"sec":1490385563,"ns":53424000},"uid":"CfEBop2hbfJYpjG5Hd","validation_status":null,"version":"TLSv12"}
+
+output: |
+  {_path:"ssl",cert_chain_fuids:[],cipher:"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",client_cert_chain_fuids:[],client_issuer:null,client_subject:null,curve:null,established:true,id:{orig_h:"10.10.7.90",orig_p:51913,resp_h:"54.230.87.24",resp_p:443},issuer:null,last_alert:null,next_protocol:"http/1.1",resumed:true,server_name:"choices.truste.com",subject:null,ts:{sec:1490385563,ns:53424000},uid:"CfEBop2hbfJYpjG5Hd",validation_status:null,version:"TLSv12"}

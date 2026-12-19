@@ -1,0 +1,10 @@
+# Tests writing a new record
+spq: put r2 := r
+
+input: |
+  {r:{s:"hello"}}
+  {r:{s:"world"}}
+
+output: |
+  {r:{s:"hello"},r2:{s:"hello"}}
+  {r:{s:"world"},r2:{s:"world"}}

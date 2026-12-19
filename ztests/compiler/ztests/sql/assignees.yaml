@@ -1,0 +1,25 @@
+script: |
+  super -s -I query.sql
+
+inputs:
+  - name: query.sql
+    data: |
+      FROM in.sup
+      | UNNEST [...assignees,assignee.ok()]
+      | WHERE this IS NOT NULL
+      | AGGREGATE count() BY assignee:=login
+      | ORDER BY count DESC, assignee DESC 
+      | LIMIT 5
+  - name: in.sup
+    data: |
+      {assignees:[{login:"joe"},{login:"fred"}]}
+      {assignee:{login:"sue"}}
+      {assignee:{login:"joe"}}
+      {assignees:[{login:"sue"}]}
+
+outputs:
+  - name: stdout
+    data: |
+      {assignee:"sue",count:2}
+      {assignee:"joe",count:2}
+      {assignee:"fred",count:1}

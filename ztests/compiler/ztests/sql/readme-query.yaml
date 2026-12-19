@@ -1,0 +1,45 @@
+script: |
+  super -s -I query.sql
+
+inputs:
+  - name: query.sql
+    data: |
+      FROM gha.sup
+      SELECT union(repo.name) AS repos, actor.login AS user
+      GROUP BY user
+      ORDER BY len(repos) DESC
+      LIMIT 2
+      | FORK
+        (
+          FROM f'{user}.sup'
+          SELECT login AS user, created_at::timestamp AS created_at
+        )
+        ( PASS )
+      | JOIN USING (user)
+      | VALUES {...left,repos:right.repos}
+      | SORT user
+        
+  - name: gha.sup
+    data: |
+      {repo:{name:"petroav/6.828"},actor:{login:"petroav"}}
+      {repo:{name:"rspt/rspt-theme"},actor:{login:"rspt"}}
+      {repo:{name:"izuzero/xe-module-ajaxboard"},actor:{login:"izuzero"}}
+      {repo:{name:"visionmedia/debug"},actor:{login:"SametSisartenep"}}
+      {repo:{name:"winterbe/streamjs"},actor:{login:"rspt"}}
+      {repo:{name:"hermanwahyudi/selenium"},actor:{login:"hermanwahyudi"}}
+      {repo:{name:"jdilt/jdilt.github.io"},actor:{login:"rspt"}}
+      {repo:{name:"sundaymtn/waterline"},actor:{login:"sundaymtn"}}
+      {repo:{name:"zhouzhi2015/temp"},actor:{login:"izuzero"}}
+      {repo:{name:"petrkutalek/png2pos"},actor:{login:"petrkutalek"}}
+  - name: izuzero.sup
+    data: |
+      {login:"izuzero",created_at:"2024-11-13T02:13:58.281661Z"}
+  - name: rspt.sup
+    data: |
+      {login:"rspt",created_at:"2024-11-13T02:14:27.813538Z"}
+
+outputs:
+  - name: stdout
+    data: |
+      {user:"izuzero",created_at:2024-11-13T02:13:58.281661Z,repos:set["zhouzhi2015/temp","izuzero/xe-module-ajaxboard"]}
+      {user:"rspt",created_at:2024-11-13T02:14:27.813538Z,repos:set["rspt/rspt-theme","winterbe/streamjs","jdilt/jdilt.github.io"]}

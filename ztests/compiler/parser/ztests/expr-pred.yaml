@@ -1,0 +1,10 @@
+spq: 'a+b>=2'
+
+input: |
+  {a:1::int32,b:2::int32}
+  {a:-1::int32,b:2::int32}
+  {a:1::int32,b:1::int32}
+
+output: |
+  {a:1::int32,b:2::int32}
+  {a:1::int32,b:1::int32}

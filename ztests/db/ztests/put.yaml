@@ -1,0 +1,74 @@
+# put(table, row) puts row into a table if the table has no row with row's
+# primary key (the table's primary sort key) and evaluates to a ref to the
+# row (the key with a ref type for the table), so putting a row whose key is
+# present changes nothing.  Table IDs in ref types are replaced by <msgs>.  The rows a query puts
+# are committed when its output is done or, if it loads data into another
+# table, just before that load is committed.  get sees them in the same
+# query.  A string table argument may name a branch as "table@branch".
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k msgs
+  super db create -q -orderby id traces
+  super db create -q nokey
+  echo === put
+  super db -s -c 'values {k:"a",content:"hello"},{k:"a",content:"dup"},{k:"b",content:"world"} | values put(msgs, this)' | sed -E 's/ref\([0-9a-f-]{36},/ref(<msgs>,/'
+  super db -s -c 'from msgs'
+  echo === present keys are skipped without a commit
+  super db -s -c 'values {k:"a",content:"other"} | values put(msgs, this) | values get(msgs, this)?.content'
+  super db log -use msgs | grep -c '^commit'
+  echo === unused and filtered puts still happen
+  super db -s -c 'values {id:put(msgs, {k:"c",content:"c"}), x:1} | values x'
+  super db -s -c 'values "d","e" | values {id:put(msgs, {k:this,content:this}), x:this} | where x=="d" | values id' | sed -E 's/ref\([0-9a-f-]{36},/ref(<msgs>,/'
+  super db -s -c 'values ["c","d","e"] | unnest this | values get(msgs, this)?.content'
+  echo === intern into msgs while loading traces
+  super db -s -c 'values {id:1,msgs:["hi","there","hi"]} | values {id, msgs:[unnest msgs | values put(msgs, {k:this, content:this})]} | load traces' > /dev/null
+  super db -s -c 'from traces | unnest msgs | values deref(this)?.content'
+  m=$(super db log -use msgs | awk '/^commit/ {print $2; exit}')
+  t=$(super db log -use traces | awk '/^commit/ {print $2; exit}')
+  [ "$m" \< "$t" ] && echo msgs committed before traces
+  echo === branches
+  super db branch -q -use msgs exp1
+  super db -s -c "values put('msgs@exp1', {k:'x',content:'on exp1'}) | values get('msgs@exp1', this)?.content"
+  super db -s -c "values get(msgs, 'x') ?? 'not on main'"
+  echo === errors
+  super db -s -c 'values put(msgs, {nokey:1})'
+  ! super db -s -c 'const x = put(msgs, {k:"q"}) values x'
+  ! super db -s -c 'values put(nokey, {k:"q"})'
+  ! super db -s -c "values put('msgs@$m', {k:'q'})" 2>&1 | grep -o 'cannot write to commit'
+
+outputs:
+  - name: stdout
+    data: |
+      === put
+      "a"::ref(<msgs>,string)
+      "a"::ref(<msgs>,string)
+      "b"::ref(<msgs>,string)
+      {k:"a",content:"hello"}
+      {k:"b",content:"world"}
+      === present keys are skipped without a commit
+      "hello"
+      1
+      === unused and filtered puts still happen
+      1
+      "d"::ref(<msgs>,string)
+      "c"
+      "d"
+      "e"
+      === intern into msgs while loading traces
+      "hi"
+      "there"
+      "hi"
+      msgs committed before traces
+      === branches
+      "on exp1"
+      "not on main"
+      === errors
+      error({message:"put: value has no primary key k",on:{nokey:1}})
+      cannot write to commit
+  - name: stderr
+    data: |
+      put cannot be used in a constant expression at line 1, column 11:
+      const x = put(msgs, {k:"q"}) values x
+                ~~~~~~~~~~~~~~~~~~
+      put: table "nokey" has no primary key (create it with a sort key)

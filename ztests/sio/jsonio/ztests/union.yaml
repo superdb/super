@@ -1,0 +1,14 @@
+spq: pass
+
+flags: -i json -f json
+
+input: &input |
+  1
+  2
+  {"x":1}
+  {"x":2}
+  true
+  false
+  null
+
+output: *input

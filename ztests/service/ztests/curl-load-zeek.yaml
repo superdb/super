@@ -1,0 +1,26 @@
+script: |
+  source service.sh
+  super db create -q test
+  curl -H Content-Type:application/x-zeek --data-binary @in.zeek \
+    --fail $DB_URL/table/test/branch/main | super -s -c commit:=0 -
+  echo //
+  super db -s -c 'from test'
+
+inputs:
+  - name: in.zeek
+    data: |
+      #separator \x09
+      #set_separator	,
+      #empty_field	(empty)
+      #unset_field	-
+      #fields	x
+      #types	int
+      1
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {commit:0,warnings:[]::[string]}
+      //
+      {x:1::(int64|null)}

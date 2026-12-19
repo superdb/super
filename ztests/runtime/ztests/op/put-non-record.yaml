@@ -1,0 +1,9 @@
+spq: put a:=1
+
+input: |
+  0
+  error("kaboom")
+
+output: |
+  error({message:"put: not a record",on:0})
+  error("kaboom")

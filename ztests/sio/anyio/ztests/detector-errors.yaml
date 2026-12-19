@@ -1,0 +1,11 @@
+script: |
+  ! super -s -
+
+inputs:
+  - name: stdin
+    data: |
+      This is not a detectable format.
+
+outputs:
+  - name: stderr
+    regexp: 'bsup:(.|\s)+csv:(.|\s)+json:(.|\s)+parquet:'

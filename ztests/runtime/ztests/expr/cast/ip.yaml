@@ -1,0 +1,30 @@
+spq: this::ip
+
+input: |
+  "foo"
+  "127.0.0.1"
+  "2001:0000:130F:0000:0000:09C0:876A:130B"
+  super("3000::"::(string|null),<string>)
+  null
+  null::({}|null)
+  1.1.1.1
+  type named=ip
+  1.1.1.2::named
+  34
+  35
+  "e2"::enum(e1,e2)
+  error("bad")
+
+output: |
+  error({message:"cannot cast to ip",on:"foo"})
+  127.0.0.1
+  2001:0:130f::9c0:876a:130b
+  3000::
+  null::(ip|null)
+  null::(ip|null)
+  1.1.1.1
+  1.1.1.2
+  error({message:"cannot cast to ip",on:34})
+  error({message:"cannot cast to ip",on:35})
+  error({message:"cannot cast to ip",on:"e2"::enum(e1,e2)})
+  error("bad")

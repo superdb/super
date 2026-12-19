@@ -1,0 +1,22 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby ts:desc logs
+  super db load -q -use logs babble.sup
+  super db -c "from logs@main:objects" | super -s -c "{min:superdefuse(min),max:superdefuse(max)}" -
+  super db drop -q -f logs
+  ! super db -c "from logs@main:objects"
+
+inputs:
+  - name: babble.sup
+    source: ../../testdata/babble.sup
+
+outputs:
+  - name: stdout
+    data: |
+      {min:2020-04-21T22:40:30.06852324Z,max:2020-04-22T01:23:40.0622373Z}
+  - name: stderr
+    data: |
+      logs: table not found at line 1, column 6:
+      from logs@main:objects
+           ~~~~

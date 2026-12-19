@@ -1,0 +1,49 @@
+script: |
+  super compile -C 'switch case grep("a", this) ( head ) case grep("c", this) ( tail )'
+  echo ===
+  super compile -C -dag 'switch case grep("a", this) ( head ) case grep("c", this) ( tail )'
+  echo ===
+  super compile -C 'switch case grep("a", this) ( head ) default ( tail )'
+  echo ===
+  super compile -C -dag 'switch case grep("a", this) ( head ) default ( tail )'
+
+outputs:
+  - name: stdout
+    data: |
+      switch
+      case grep("a", this) (
+        head
+      )
+      case grep("c", this) (
+        tail
+      )
+      ===
+      null
+      | switch
+        case regexp_search(r"a", this) (
+          head 1
+          | output main
+        )
+        case regexp_search(r"c", this) (
+          tail 1
+          | output main
+        )
+      ===
+      switch
+      case grep("a", this) (
+        head
+      )
+      default (
+        tail
+      )
+      ===
+      null
+      | switch
+        case regexp_search(r"a", this) (
+          head 1
+          | output main
+        )
+        case true (
+          tail 1
+          | output main
+        )

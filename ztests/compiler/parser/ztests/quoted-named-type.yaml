@@ -1,0 +1,10 @@
+spq: |
+  type `@foo`={x:int64}
+  values <"@foo">
+
+input: |
+  null
+
+output: |
+  type "@foo"={x:int64}
+  <"@foo">

@@ -1,0 +1,13 @@
+spq: "result.count:=count() by result.animal:=animal | sort this"
+
+input: |
+  {animal:"cat",s:"a",x:1::int32}
+  {animal:"dog",s:"b",x:1::int32}
+  {animal:"cat",s:"a",x:1::int32}
+  {animal:"elephant",s:"a",x:1::int32}
+  {animal:"cat",s:"b",x:1::int32}
+
+output: |
+  {result:{animal:"cat",count:3}}
+  {result:{animal:"dog",count:1}}
+  {result:{animal:"elephant",count:1}}

@@ -1,0 +1,11 @@
+spq: drop bar,blar
+
+input: |
+  {foo:"foo1",bar:"bar1",blar:"blar1"}
+  {foo:"foo2",bar:"bar2",blar:"blar2"}
+  {foo:"foo3",bar:"bar3",blar:"blar3"}
+
+output: |
+  {foo:"foo1"}
+  {foo:"foo2"}
+  {foo:"foo3"}

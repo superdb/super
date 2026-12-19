@@ -1,0 +1,13 @@
+spq: values abs(this),ceil(this),floor(this),log(this),pow(this,this),round(this),sqrt(this)
+
+input: |
+  1.::float32
+
+output: |
+  1.::float32
+  1.::float32
+  1.::float32
+  0.
+  1.
+  1.::float32
+  1.

@@ -1,0 +1,22 @@
+script: |
+  super -s -I query.spq
+
+inputs:
+  - name: query.spq
+    data: |
+      fork
+        ( from a.sup )
+        ( from b.sup )
+      | sort a
+  - name: a.sup
+    data: |
+      {a:1}
+  - name: b.sup
+    data: |
+      {a:2}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {a:2}

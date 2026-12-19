@@ -1,0 +1,92 @@
+spq: values {x?:1}
+
+output: |
+  {x?:1}
+
+---
+
+spq: values {x?:none::string}
+
+output: |
+  {x?:none::string}
+
+---
+
+spq: values {x?:1,y?:none::string}
+
+output: |
+  {x?:1,y?:none::string}
+
+
+---
+
+spq: values {x?:1,y?:none::string,z:1}
+
+output: |
+  {x?:1,y?:none::string,z:1}
+
+---
+
+spq: values {x?:1,y?:none::string,z:1} | values {...this}
+
+output: |
+  {x?:1,y?:none::string,z:1}
+
+---
+
+spq: values {x?:1,y?:none::string,z:1} | values {a:1,...this,b:1}
+
+output: |
+  {a:1,x?:1,y?:none::string,z:1,b:1}
+
+---
+
+spq: values {x?:1,y?:none::string,z:1} | values {a?:1,...this,b?:1}
+
+output: |
+  {a?:1,x?:1,y?:none::string,z:1,b?:1}
+
+---
+
+spq: values {x?:1,y:{x?:none::string},z:1} | values {a?:1,...y,b?:1}
+
+output: |
+  {a?:1,x?:none::string,b?:1}
+
+---
+
+spq: values {x:this}
+
+input: |
+  none
+
+output: |
+  {}
+
+---
+
+# An optional field holding a plain none is the same error as some(none).
+spq: values {x?:none}, {x:some(none)}
+
+output: |
+  {x:error("none cannot be some")}
+  {x:error("none cannot be some")}
+
+---
+
+# An optional field named by its expression is an option, as with a?:a, so
+# its none must be handled.
+spq: values {a:1} | values {?a} | values a+1
+
+error: |
+  option(int64): none not handled (consider ?? or ?.) at line 1, column 37:
+  values {a:1} | values {?a} | values a+1
+                                      ~
+
+---
+
+spq: values {a:1} | values {?a}, {a?:a} | values a ?? 0
+
+output: |
+  1
+  1

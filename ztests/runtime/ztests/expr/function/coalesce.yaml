@@ -1,0 +1,24 @@
+spq: coalesce(a, b, c)
+
+input: |
+  {a:null, b:error(0), c:"foo"::(uint64|string)}
+  {a:"bar"::string, b:error(0), c:1::uint64::(uint64|string)}
+  type port=int64
+  type err=error("string")
+  {a:error("missing")::err, b:2020::port, c:null}
+  {a:null, b:error("missing"), c:error(0)}
+  {a:null, b:"gotme", c:"ted sando"}
+  {a:null, b:error({x:1}), c:"foo"}
+  {a:null::(string|null), b:error(0)::(error(int64)|null), c:"foo"::(string|null)}
+  {a:super(null::(string|null),<null>), b:super(error(0)::(null|error(int64)),<error(int64)>), c:super("baz"::(int64|string|null),<string|null>)}
+
+output: |
+  "foo"::(uint64|string)
+  "bar"
+  type port=int64
+  2020::port
+  null
+  "gotme"
+  "foo"
+  "foo"::(string|null)
+  "baz"::(string|null)

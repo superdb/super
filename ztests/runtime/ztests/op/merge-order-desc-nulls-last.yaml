@@ -1,0 +1,20 @@
+spq: fork ( pass ) ( pass ) | merge s desc nulls last
+
+input: |
+  {s:"c"}
+  {s:"b"}
+  {s:"a"}
+  {s:null}
+  {}
+
+output: |
+  {s:"c"}
+  {s:"c"}
+  {s:"b"}
+  {s:"b"}
+  {s:"a"}
+  {s:"a"}
+  {s:null}
+  {}
+  {s:null}
+  {}

@@ -1,0 +1,111 @@
+spq: values map(this,&upper)
+
+input: |
+  ["foo","bar",null]
+  set["foo","bar",null]
+  "invalid"
+  ["foo","bar"]::([string]|int64)
+  super(["foo","bar",null]::(string|[string|null]),<[string|null]>)
+  null
+
+output: |
+  ["FOO","BAR",null]
+  set[null,"BAR","FOO"]
+  error({message:"map: expected array or set value",on:"invalid"})
+  ["FOO","BAR"]
+  ["FOO","BAR",null]
+  null
+  
+---
+
+# Test UDF.
+spq: |
+  fn castInt(v): (v::int64)
+  values map(this, &castInt)
+
+input: | 
+  ["1","2","foo"]
+
+output: |
+  [1,2,error({message:"cannot cast to int64",on:"foo"})]
+
+---
+
+spq: |
+  values map([1,2,3], lambda x: x=1?1:'foo'::(bool|string))
+
+output: |
+  [1,"foo","foo"]::[int64|bool|string]
+
+---
+
+# A function that gives elements of different types the same result type
+# gives an array or set of that type, not a union that lists it twice.
+spq: values map(this, &sqrt)
+
+input: |
+  [1,2.25]
+  set[1,2.25]
+  [1,2.25,"a"]
+
+output: |
+  [1.,1.5]
+  set[1.,1.5]
+  [1.,1.5,error({message:"sqrt: not a number",on:"a"})]
+
+---
+
+# Comparing such a result to an array used to panic.
+spq: |
+  values map(this, lambda x: cast(x, <string>)) == ["1","a"]
+
+input: |
+  [1,"a"]
+
+output: |
+  true
+
+---
+
+# Writing such a result as BSUP used to panic.
+script: |
+  super -f bsup -c 'values map([1,2.25], &sqrt)' | super -s -
+
+outputs:
+  - name: stdout
+    data: |
+      [1.,1.5]
+
+---
+
+# A function that gives two elements of a set the same result, or changes
+# their order, gives a set with each result once, in set order, like a set
+# literal.  len() and indexing used to see the duplicates and the old order.
+spq: |
+  values {m:map(this, lambda x: 10 - abs(x))} | values {m, len:len(m), first:m[0]}
+
+input: |
+  set[1,-1]
+  set[1,2,3]
+
+output: |
+  {m:set[9],len:1,first:9}
+  {m:set[7,8,9],len:3,first:7}
+
+---
+
+# map() over the sets of a filtered input, or over a constant set, gives
+# each value its own result, with each element once.
+spq: |
+  where k >= 2
+  | values {k, m:map(s, &abs), c:map(set[1,-1], &abs)}
+  | values {k, m, lm:len(m), c, lc:len(c)}
+
+input: |
+  {k:1,s:set[1,-1]}
+  {k:2,s:set[2,-2,3]}
+  {k:3,s:set[4,-5]}
+
+output: |
+  {k:2,m:set[2,3],lm:2,c:set[1],lc:1}
+  {k:3,m:set[4,5],lm:2,c:set[1],lc:1}

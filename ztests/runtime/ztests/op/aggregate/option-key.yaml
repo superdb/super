@@ -1,0 +1,100 @@
+# An option key is in the group of a key equal to its payload, as == compares
+# them, and the group's key is the payload.  An option's none is in the group
+# of a plain none (here, a missing field), whose record has no key field.
+# Keys of different number types are still different keys.
+spq: |
+  values {x?:1},{x:1},{x?:none::int64},{y:2},{x:1::int32}
+  | count() by this?.x
+  | sort this
+
+output: |
+  {count:2}
+  {x:1::int32,count:1}
+  {x:1,count:2}
+
+---
+
+# An optional field's values are unwrapped even with no plain values.
+spq: |
+  values {x?:1},{x?:none::int64},{x?:1}
+  | count() by x
+  | sort this
+
+output: |
+  {count:1}
+  {x:1,count:2}
+
+---
+
+# The second form outputs each key, so the none key is dropped, and the
+# keys' type is the payload type.
+spq: |
+  values {x?:1},{x:1},{x?:none::int64},{x:2}
+  | aggregate by x
+  | values this + 1
+  | sort this
+
+output: |
+  2
+  3
+
+---
+
+# A key that may be an option's none may be missing from the output.
+spq: values {x?:1},{x?:none::int64} | count() by x | values x
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 56:
+  values {x?:1},{x?:none::int64} | count() by x | values x
+                                                         ~
+
+---
+
+# Likewise in a function body, which is checked for each call.
+spq: |
+  fn keys(a): ([unnest a | count() by x | values x + 1])
+  values keys([{x?:1},{x?:none::int64}])
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 48:
+  fn keys(a): ([unnest a | count() by x | values x + 1])
+                                                 ~
+
+---
+
+# The distinct values of an aggregate function's argument are found as group
+# keys are, so an option's none is a plain none, which collect skips.
+spq: |
+  values some(1),1,none::int64,1::int32
+  | aggregate cd:=count(distinct this), col:=collect(distinct this)
+
+output: |
+  {cd:2,col:[1,1::int32]}
+
+---
+
+# Likewise for dcount, which skips a none as other aggregate functions do.
+spq: dcount(x)
+
+input: |
+  {x?:1}
+  {x?:none::int64}
+  {x:1}
+  {x:1::int32}
+
+output: |
+  2
+
+---
+
+# An option whose payload is a union counts as its payload's value, as a
+# union does.
+spq: dcount(x)
+
+input: |
+  {x:1::option(int64|string)}
+  {x:1::(int64|string)}
+  {x:1}
+
+output: |
+  1

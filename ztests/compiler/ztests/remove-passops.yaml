@@ -1,0 +1,14 @@
+script: super compile -C -O 'from /dev/null | x>1 | pass | pass | x>2 | pass'
+
+outputs:
+  - name: stdout
+    data: |
+      file /dev/null
+        meta-filter project [max.x] (
+          compare(max.x, 1, true)>0 and compare(max.x, 2, true)>0
+        )
+        data-filter project [x] (
+          x>1 and x>2
+        )
+      | where x>1 and x>2
+      | output main

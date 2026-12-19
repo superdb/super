@@ -1,0 +1,24 @@
+script: |
+  super -s -c 'SELECT i, SUM(i) FROM in.sup GROUP BY i ORDER BY 1;'
+  ! super -c 'values {a:1,b:1} | SELECT a, b ORDER BY 3'
+
+inputs:
+  - name: in.sup
+    data: |
+      {i:1}
+      {i:2}
+      {i:3}
+      {i:null}
+    
+outputs:
+  - name: stdout
+    data: |
+      {i:1,SUM:1}
+      {i:2,SUM:2}
+      {i:3,SUM:3}
+      {i:null,SUM:null}
+  - name: stderr
+    data: |
+      column 3 is out of range at line 1, column 41:
+      values {a:1,b:1} | SELECT a, b ORDER BY 3
+                                              ~

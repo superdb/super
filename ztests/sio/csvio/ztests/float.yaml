@@ -1,0 +1,35 @@
+spq: pass
+
+flags: -f csv
+
+# 1e-45 and 5e-324 are the smallest nonzero float32 and float64.
+# 3.4028235e+38 and 1.7976931348623157e+308 are the maximum float32 and
+# float64.
+input: |
+  {f16:+Inf::float16,f32:+Inf::float32,f64:+Inf}
+  {f16:-Inf::float16,f32:-Inf::float32,f64:-Inf}
+  {f16:NaN::float16,f32:NaN::float32,f64:NaN}
+  {f16:0.::float16,f32:0.::float32,f64:0.}
+  {f16:1.::float16,f32:1.::float32,f64:1.}
+  {f16:-1.::float16,f32:-1.::float32,f64:-1.}
+  {f16:2.2::float16,f32:2.2::float32,f64:2.2}
+  {f16:-2.2::float16,f32:-2.2::float32,f64:-2.2}
+  {f16:5.9604645e-08::float16,f32:1e-45::float32,f64:5e-324}
+  {f16:-5.9604645e-08::float16,f32:-1e-45::float32,f64:-5e-324}
+  {f16:65504.::float16,f32:3.4028235e+38::float32,f64:1.7976931348623157e+308}
+  {f16:-65504.::float16,f32:-3.4028235e+38::float32,f64:-1.7976931348623157e+308}
+
+output: |
+  f16,f32,f64
+  +Inf,+Inf,+Inf
+  -Inf,-Inf,-Inf
+  NaN,NaN,NaN
+  0,0,0
+  1,1,1
+  -1,-1,-1
+  2.1992188,2.2,2.2
+  -2.1992188,-2.2,-2.2
+  5.9604645e-08,1e-45,5e-324
+  -5.9604645e-08,-1e-45,-5e-324
+  65504,3.4028235e+38,1.7976931348623157e+308
+  -65504,-3.4028235e+38,-1.7976931348623157e+308

@@ -1,0 +1,32 @@
+# SUP formats a ref as its key decorated with its ref type and reads it back
+# with the same type, including a ref whose key type is a union in a
+# container, which is decorated by the container's type, or in a union.
+script: |
+  super -s in.sup > out.sup
+  cat out.sup
+  super -s -c 'values typeof(this)' in.sup > in.types
+  super -s -c 'values typeof(this)' out.sup > out.types
+  cmp in.types out.types && echo same types
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:1::int32,b:"x"}::ref(01a2655e-0000-7000-8000-000000000000,{a:int32,b:string})
+      "s"::(int64|string)::ref(01a2655e-0000-7000-8000-000000000000,int64|string)
+      [1::ref(01a2655e-0000-7000-8000-000000000000,int64|string),"s"::ref(01a2655e-0000-7000-8000-000000000000,int64|string)]
+      map{"k":"s"::ref(01a2655e-0000-7000-8000-000000000000,int64|string)}
+      some(1::ref(01a2655e-0000-7000-8000-000000000000,int64))
+      error(1::ref(01a2655e-0000-7000-8000-000000000000,int64))
+      1::ref(01a2655e-0000-7000-8000-000000000000,int64|string)::(ref(01a2655e-0000-7000-8000-000000000000,int64|string)|bool)
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1,b:"x"}::ref(01a2655e-0000-7000-8000-000000000000,{a:int32,b:string})
+      "s"::ref(01a2655e-0000-7000-8000-000000000000,int64|string)
+      [1,"s"]::[ref(01a2655e-0000-7000-8000-000000000000,int64|string)]
+      map{"k":"s"}::map{string:ref(01a2655e-0000-7000-8000-000000000000,int64|string)}
+      some(1::ref(01a2655e-0000-7000-8000-000000000000,int64))
+      error(1::ref(01a2655e-0000-7000-8000-000000000000,int64))
+      1::ref(01a2655e-0000-7000-8000-000000000000,int64|string)::(ref(01a2655e-0000-7000-8000-000000000000,int64|string)|bool)
+      same types

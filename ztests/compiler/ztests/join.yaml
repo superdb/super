@@ -1,0 +1,47 @@
+script: |
+  super compile -dag -C 'fork (values {jkey:1}) (values {kkey:1}) | join as {j,k} on k.kkey=j.jkey'
+  ! super compile -dag -C 'fork (pass) (pass) | join as {j,j} on key'
+  echo // === >&2
+  ! super compile -dag -C 'fork (pass) (pass) | join on foo.key=left.key'
+  echo // === >&2
+  ! super compile -dag -C 'fork (pass) (pass) | join on this=1'
+  echo // === >&2
+  ! super compile -dag -C 'cross join on left.key=1+2'
+
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | fork
+        (
+          values {jkey:1}
+        )
+        (
+          values {kkey:1}
+        )
+      | inner join as {j,k} on k.kkey==j.jkey
+      | output main
+  - name: stderr
+    data: |
+      left and right join aliases cannot be the same at line 1, column 30:
+      fork (pass) (pass) | join as {j,j} on key
+                                   ~~~~~
+      // ===
+      no such field "foo" at line 1, column 30:
+      fork (pass) (pass) | join on foo.key=left.key
+                                   ~~~
+      no such field "key": . applied to null at line 1, column 43:
+      fork (pass) (pass) | join on foo.key=left.key
+                                                ~~~
+      // ===
+      join expression cannot refer to "this" at line 1, column 30:
+      fork (pass) (pass) | join on this=1
+                                   ~~~~~~
+      type mismatch: {left:null,right:null} == int64 at line 1, column 30:
+      fork (pass) (pass) | join on this=1
+                                   ~~~~~~
+      // ===
+      parse error at line 1, column 12:
+      cross join on left.key=1+2
+             === ^ ===

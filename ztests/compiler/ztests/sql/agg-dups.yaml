@@ -1,0 +1,15 @@
+script: |
+  super compile -C -O "select max(a),max(a) from (values (1),(2)) T(a) order by max(a)"
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | values {column1:1}, {column1:2}
+      | values {a:this!.column1}
+      | aggregate
+          t0:=max(this!.a)
+      | values {g:this,out:{max:t0,max_1:t0}}
+      | sort g.t0 asc nulls last
+      | values out
+      | output main

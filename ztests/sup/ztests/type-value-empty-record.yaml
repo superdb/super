@@ -1,0 +1,7 @@
+spq: pass
+
+input: &input |
+  <{}>
+  {typ:<{}>}
+
+output: *input

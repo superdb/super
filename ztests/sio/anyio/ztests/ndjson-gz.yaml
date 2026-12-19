@@ -1,0 +1,13 @@
+spq: pass
+
+input: !!binary |
+  H4sICDmVe18AA291dC5uZGpzb24AbZFbSwMxEIXf/RnzXOJmL73sW61LV9EXtyAiEtJs6q
+  akm5BLEUr/u7OtVRQhhOTMzMc5yQGY5aGDErzXMAIhXWCi46pnm6haD+XrG6rKdtJh0+qh
+  YdXitq7YUzNnz3erms2rhtF0ypaLR9bU87QYDxitZI+g/2nnovI+DtA+av0t+rjeShG+1e
+  j28nKRPvC1Vr6TLZTBRTkChacDGKfe2ZCBJgTXhMwS9HBSLZQFndFsBE56e2oqcpJmCZlO
+  SJrDl45teZ4dEfjLlOY+MK4xxUXp5Udg1plghNEI60Kw15TQMyjufqx5idYd6/kOA4DojB
+  LSE6z5IIkwO5z4Ezb4IUyPe5HlaZ4kyUARUNJ8lmTTohgPDuOQGRab6sbYtFtv7l/sdlnU
+  LfL2XKuWB2V6hk8Vor+Q0YhH9fyBe5rC8eoTRjsGvfkBAAA=
+
+output: |
+  {_path:"ssl",cert_chain_fuids:[],cipher:"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",client_cert_chain_fuids:[],client_issuer:null,client_subject:null,curve:null,established:true,id:{orig_h:"10.10.7.90",orig_p:51913,resp_h:"54.230.87.24",resp_p:443},issuer:null,last_alert:null,next_protocol:"http/1.1",resumed:true,server_name:"choices.truste.com",subject:null,ts:{ns:53424000,sec:1490385563},uid:"CfEBop2hbfJYpjG5Hd",validation_status:null,version:"TLSv12"}

@@ -1,0 +1,106 @@
+script: |
+  echo === forward-sorted ===
+  super -s -c "count() by ts | sort this" in.sup
+  echo === forward-sorted-with-null ===
+  super -s -c "count() by ts | sort this" in-with-null.sup
+  echo === forward-sorted-bucket ===
+  super -s -c "count() by ts:=bucket(ts, 1s) | sort this" in.sup
+  echo === forward-sorted-bucket-null ===
+  super -s -c "count() by ts:=bucket(ts, 1s) | sort this" in-with-null.sup
+  echo === forward-sorted-record-key ===
+  super -s -c "count() by foo | sort this" in-record-key.sup
+  echo === forward-sorted-nested-key ===
+  super -s -c "count() by foo.a | sort this" in-record-key.sup
+  echo === forward-sorted-record-key-null ===
+  super -s -c "count() by foo | sort this" in-record-key-null.sup
+  echo === forward-sorted-nested-key-null ===
+  super -s -c "count() by foo | sort this" in-record-key-null.sup
+  echo === reverse-sorted ===
+  super -s -c "count() by ts | sort this" in-rev.sup
+  echo === reverse-sorted-null ===
+  super -s -c "count() by ts:=bucket(ts, 1s) | sort this" in-rev.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {ts:1970-01-01T00:00:01Z}
+      {ts:1970-01-01T00:00:01Z}
+      {ts:1970-01-01T00:00:02Z}
+      {ts:1970-01-01T00:00:03Z}
+  - name: in-with-null.sup
+    data: |
+      {ts:1970-01-01T00:00:01Z}
+      {ts:1970-01-01T00:00:01Z}
+      {ts:1970-01-01T00:00:02Z}
+      {ts:1970-01-01T00:00:03Z}
+      {ts:null}
+  - name: in-record-key.sup
+    data: |
+      {foo:{a:"aaa"}}
+      {foo:{a:"baa"}}
+  - name: in-record-key-null.sup
+    data: |
+      {foo:{a:"aaa"}}
+      {foo:{a:"baa"}}
+      {foo:{a:null}}
+  - name: in-rev.sup
+    data: |
+      {ts:1970-01-01T00:00:10Z}
+      {ts:1970-01-01T00:00:08Z}
+      {ts:1970-01-01T00:00:07Z}
+      {ts:1970-01-01T00:00:06Z}
+      {ts:1970-01-01T00:00:02Z}
+      {ts:1970-01-01T00:00:01Z}
+      {ts:null}
+
+outputs:
+  - name: stdout
+    data: |
+      === forward-sorted ===
+      {ts:1970-01-01T00:00:02Z,count:1}
+      {ts:1970-01-01T00:00:01Z,count:2}
+      {ts:1970-01-01T00:00:03Z,count:1}
+      === forward-sorted-with-null ===
+      {ts:1970-01-01T00:00:02Z,count:1}
+      {ts:1970-01-01T00:00:01Z,count:2}
+      {ts:1970-01-01T00:00:03Z,count:1}
+      {ts:null,count:1}
+      === forward-sorted-bucket ===
+      {ts:1970-01-01T00:00:02Z,count:1}
+      {ts:1970-01-01T00:00:01Z,count:2}
+      {ts:1970-01-01T00:00:03Z,count:1}
+      === forward-sorted-bucket-null ===
+      {ts:1970-01-01T00:00:02Z,count:1}
+      {ts:1970-01-01T00:00:01Z,count:2}
+      {ts:1970-01-01T00:00:03Z,count:1}
+      {ts:null,count:1}
+      === forward-sorted-record-key ===
+      {foo:{a:"aaa"},count:1}
+      {foo:{a:"baa"},count:1}
+      === forward-sorted-nested-key ===
+      {a:"aaa",count:1}
+      {a:"baa",count:1}
+      === forward-sorted-record-key-null ===
+      {foo:{a:"aaa"},count:1}
+      {foo:{a:"baa"},count:1}
+      {foo:{a:null},count:1}
+      === forward-sorted-nested-key-null ===
+      {foo:{a:"aaa"},count:1}
+      {foo:{a:"baa"},count:1}
+      {foo:{a:null},count:1}
+      === reverse-sorted ===
+      {ts:1970-01-01T00:00:02Z,count:1}
+      {ts:1970-01-01T00:00:01Z,count:1}
+      {ts:1970-01-01T00:00:07Z,count:1}
+      {ts:1970-01-01T00:00:06Z,count:1}
+      {ts:1970-01-01T00:00:08Z,count:1}
+      {ts:1970-01-01T00:00:10Z,count:1}
+      {ts:null,count:1}
+      === reverse-sorted-null ===
+      {ts:1970-01-01T00:00:02Z,count:1}
+      {ts:1970-01-01T00:00:01Z,count:1}
+      {ts:1970-01-01T00:00:07Z,count:1}
+      {ts:1970-01-01T00:00:06Z,count:1}
+      {ts:1970-01-01T00:00:08Z,count:1}
+      {ts:1970-01-01T00:00:10Z,count:1}
+      {ts:null,count:1}

@@ -1,0 +1,67 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby a test
+  super db compile -C -P 2 'from test | top' | sed -e 's/table .*/.../'
+  echo ===
+  super db compile -C -P 2 'from test | top 3 a' | sed -e 's/table .*/.../'
+  echo ===
+  super db compile -C -P 2 'from test | top 3 b desc' | sed -e 's/table .*/.../'
+  echo ===
+  super compile -C -P 2 -dynamic 'from test.bsup | top 3 a, b desc nulls last | values c'
+
+outputs:
+  - name: stdout
+    data: |
+      lister ...
+      | scatter
+        (
+          seqscan ...
+        )
+        (
+          seqscan ...
+        )
+      | combine
+      | top 1
+      | output main
+      ===
+      lister ...
+      | scatter
+        (
+          seqscan ...
+          | top 3 a asc nulls last
+        )
+        (
+          seqscan ...
+          | top 3 a asc nulls last
+        )
+      | merge a asc nulls last
+      | head 3
+      | output main
+      ===
+      lister ...
+      | scatter
+        (
+          seqscan ...
+          | top 3 b desc nulls last
+        )
+        (
+          seqscan ...
+          | top 3 b desc nulls last
+        )
+      | merge b desc nulls last
+      | head 3
+      | output main
+      ===
+      file test.bsup format bsup unordered project [a,b,c]
+      | scatter
+        (
+          top 3 a asc nulls last, b desc nulls last
+        )
+        (
+          top 3 a asc nulls last, b desc nulls last
+        )
+      | merge a asc nulls last, b desc nulls last
+      | head 3
+      | values c
+      | output main

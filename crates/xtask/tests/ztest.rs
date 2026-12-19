@@ -156,7 +156,7 @@ impl Cli {
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
         cmd.arg("ztest")
-            .arg("--super-src")
+            .arg("--tree")
             .arg(&self.tree)
             .arg("--super")
             .arg(&self.super_bin)

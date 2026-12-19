@@ -1,0 +1,11 @@
+spq: sort len(this)
+
+input: |
+  "333"
+  "22"
+  "1"
+
+output: |
+  "1"
+  "22"
+  "333"
