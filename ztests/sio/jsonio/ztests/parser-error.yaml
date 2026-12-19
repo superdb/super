@@ -1,0 +1,30 @@
+# Test parse error on EOF.
+spq: pass
+
+flags: -i json
+
+input: |
+  1
+  null
+  {
+    "x":1
+  }
+  true
+  [1,2]
+  {"x":}
+  {"x":1}
+
+error: |
+  stdio:stdin: line 8: invalid JSON value
+
+---
+
+# Test that we don't get a parser error on file with whitespace at the end.
+spq: pass
+
+flags: -i json -f json
+
+input: "{\"x\":1}\n       \n\n\n\t"
+       
+output: |
+  {"x":1}

@@ -1,0 +1,46 @@
+# new join changes this so that in order to get this test to work you need to
+# have to be able to swap a path element in a multi-level path. Skip until we
+# sort this out.
+skip: "incompatible with new join"
+
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby flavor:asc fruit
+  super db create -q -orderby likes:asc people
+  super db load -q -use fruit fruit.sup
+  super db load -q -use people people.sup
+  super db -s -I test.spq
+
+inputs:
+  - name: test.spq
+    data: |
+      op test(ltable, rtable, lkey, rkey, ldest, rsrc): (
+        from eval(ltable)
+        | inner join ( from eval(rtable) ) on lkey = rkey ldest := rsrc
+      )
+      test("fruit", "people", flavor, likes, eater, name)
+  - name: fruit.sup
+    data: |
+      {name:"apple",color:"red",flavor:"tart"}
+      {name:"banana",color:"yellow",flavor:"sweet"}
+      {name:"avocado",color:"green",flavor:"savory"}
+      {name:"strawberry",color:"red",flavor:"sweet"}
+      {name:"dates",color:"brown",flavor:"sweet",note:"in season"}
+      {name:"figs",color:"brown",flavor:"plain"}
+  - name: people.sup
+    data: |
+      {name:"morgan",age:61,likes:"tart"}
+      {name:"quinn",age:14,likes:"sweet",note:"many kids enjoy sweets"}
+      {name:"jessie",age:30,likes:"plain"}
+      {name:"chris",age:47,likes:"tart"}
+
+outputs:
+  - name: stdout
+    data: |
+      {name:"figs",color:"brown",flavor:"plain",eater:"jessie"}
+      {name:"dates",color:"brown",flavor:"sweet",note:"in season",eater:"quinn"}
+      {name:"banana",color:"yellow",flavor:"sweet",eater:"quinn"}
+      {name:"strawberry",color:"red",flavor:"sweet",eater:"quinn"}
+      {name:"apple",color:"red",flavor:"tart",eater:"chris"}
+      {name:"apple",color:"red",flavor:"tart",eater:"morgan"}

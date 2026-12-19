@@ -1,0 +1,73 @@
+# Casting the singleton none to an option type yields the option's none
+# and casting none to a non-option type T is shorthand for option(T).
+spq: |
+  values
+    cast(none,<option(int64)>),
+    [1,none],
+    [1,none]::[option(int64)],
+    -- [1,none::int64]::[option(int64)], -- this one is problematic... need to fix cast
+    {a:[none,1]}::{a:[option(int64)]},
+    none::int64,
+    none::option(int64),
+    none::(int64|string),
+    typeof([]),
+    typeof(set[]),
+    typeof(map{}),
+    missing ?? 123 -- this is missing because ?? doesn't do missing and missings shouldn't really happen
+
+
+output: |
+  none::int64
+  [1]
+  [some(1)]
+  {a:[some(1)]}
+  none::int64
+  none::int64
+  none::option(int64|string)
+  <[none]>
+  <set[none]>
+  <map{none:none}>
+  missing
+
+---
+
+spq: values none ?? 1
+
+output: |
+  1
+
+---
+
+spq: values [1,none,2] | values this[1]+1
+
+output: |
+  3
+
+---
+
+spq: values {a:none},{a:1} | sort a
+
+output: |
+  {a:1}
+  {}
+
+---
+
+# Likewise, casting none to a named type T is shorthand for option(T) unless T
+# is an option type or a union with none.
+spq: |
+  type port=int64
+  type o=option(int64)
+  type u=int64|none
+  values none::port, typeof(none::port), none::o, typeof(none::o), none::u, typeof(none::u)
+
+output: |
+  type port=int64
+  none::port
+  <option(port)>
+  type o=option(int64)
+  none::o
+  <o>
+  type u=int64|none
+  none::u
+  <u>

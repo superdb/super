@@ -1,0 +1,17 @@
+# This test simply converts some SUP to BSUP then runs it through 
+# the vector cache to exercise the logic that builds values from 
+# cached vectors.
+script: |
+  super -o test.bsup -
+  super dev vector copy -s test.bsup
+
+inputs:
+  - name: stdin
+    data: &input |
+      {x:1,y:4}
+      {x:2,y:3}
+      {x:3,y:2}
+
+outputs:
+  - name: stdout
+    data: *input

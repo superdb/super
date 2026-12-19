@@ -1,0 +1,13 @@
+spq: top 3 s desc nulls last
+
+input: |
+  {s:"b"}
+  {s:null}
+  {s:"c"}
+  {}
+  {s:"a"}
+
+output: |
+  {}
+  {s:"c"}
+  {s:"b"}

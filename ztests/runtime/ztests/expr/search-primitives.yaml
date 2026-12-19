@@ -1,0 +1,12 @@
+spq: '?foo'
+
+input: |
+  "foo"
+  "bar"
+  "foo"
+  super("foo"::(int64|string),<string>)
+
+output: |
+  "foo"
+  "foo"
+  "foo"

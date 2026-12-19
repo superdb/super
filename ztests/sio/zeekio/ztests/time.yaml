@@ -1,0 +1,26 @@
+spq: pass
+
+flags: -f zeek
+
+input: |
+  {_path:"conn",ts:2015-03-05T14:25:14.419939Z,ts2:1970-01-01T00:00:01Z}
+  {_path:"conn",ts:2015-03-05T14:25:14.4199391Z,ts2:1970-01-01T00:00:01Z}
+  {_path:"conn",ts:2015-03-05T14:25:14.419939Z,ts2:1970-01-01T00:00:01Z}
+  {_path:"conn",ts:1924-10-29T09:34:45.580061Z,ts2:1970-01-01T00:00:01Z}
+  {_path:"conn",ts:null::(timestamp|null),ts2:null::(timestamp|null)}
+
+output: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	conn
+  #fields	ts	ts2
+  #types	time	time
+  1425565514.419939	1.000000
+  1425565514.419939100	1.000000
+  1425565514.419939	1.000000
+  -1425565514.419939	1.000000
+  #fields	ts	ts2
+  #types	time	time
+  -	-

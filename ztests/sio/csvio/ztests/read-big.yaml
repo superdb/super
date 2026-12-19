@@ -1,0 +1,126 @@
+spq: pass
+
+flags: -i csv -pretty 2
+
+input: |
+  "@timestamp","@version",DestinationHostname,DestinationIsIpv6,DestinationPort,DestinationPortName,Initiated,Protocol,RuleName,SourceHostname,SourceIsIpv6,SourcePort,SourcePortName,"_id","_index","_score","_type","beat_hostname","beat_name","beat_version","dst_ip_addr","dst_ip_public","dst_ip_rfc","dst_ip_type","dst_ip_version","dst_is_ipv6","etl_host_agent_ephemeral_uid","etl_host_agent_type","etl_host_agent_uid","etl_kafka_offset","etl_kafka_partition","etl_kafka_time","etl_kafka_topic","etl_pipeline","etl_processed_time","etl_version","event_id","event_original_message","event_original_time","event_recorded_time","event_timezone","host_name",level,"log_name","meta_dst_ip_geo.as_org","meta_dst_ip_geo.asn","meta_dst_ip_geo.city_name","meta_dst_ip_geo.continent_code","meta_dst_ip_geo.country_code2","meta_dst_ip_geo.country_code3","meta_dst_ip_geo.country_name","meta_dst_ip_geo.dma_code","meta_dst_ip_geo.latitude","meta_dst_ip_geo.location","meta_dst_ip_geo.longitude","meta_dst_ip_geo.postal_code","meta_dst_ip_geo.region_code","meta_dst_ip_geo.region_name","meta_dst_ip_geo.timezone","meta_user_name_is_machine",opcode,"process_guid","process_id","process_name","process_path","provider_guid","record_number","rule_technique_id","rule_technique_name","source_name","src_ip_addr","src_ip_public","src_ip_rfc","src_ip_type","src_ip_version","src_is_ipv6",tags,task,"thread_id",type,"user_account","user_domain","user_name",version,"z_elastic_ecs.ecs.version","z_elastic_ecs.event.action","z_elastic_ecs.event.code","z_elastic_ecs.event.created","z_elastic_ecs.event.kind","z_elastic_ecs.event.provider","z_elastic_ecs.user.domain","z_elastic_ecs.user.identifier","z_elastic_ecs.user.name","z_elastic_ecs.user.type"
+  "Aug 17, 2021 @ 06:13:56.633",1,"-",false,443,"-",true,tcp,"technique_id=T1036,technique_name=Masquerading","-",false,58293,"-",b4737ce8a587da5ae13eaafdcdd6d456c29912ce,"logs-endpoint-winevent-sysmon-2021.08.17",,"_doc",Destin,Destin,"7.14.0","13.64.21.67",true,"RFC_1366",public,4,false,"880ed19f-3192-4240-85a0-e075180d09f0",winlogbeat,"5d967cf7-6ef5-4dc2-87c4-82ec2a31cdc6",15626,0,1629737229583,winlogbeat,"[""all-filter-0098"",""all-add_processed_timestamp"",""fingerprint-winlogbeats7"",""winlogbeat_7_and_above-field_nest_cleanup"",""winlogbeat_7_and_above-field_cleanups"",""1500"",""winevent-ip_conversion-SourceIp_and_DestinationIp"",""1522"",""winevent-sysmon-all-1531"",""sysmon-all-extract_domain_and_user_name"",""general_rename-various_global_options"",""general_rename-ProcessGuid"",""general_rename-ProcessId"",""general_rename-Image"",""split-process_path-grok-process_name"",""provider_guid-cleanup"",""process_guid-cleanup"",""dst_ip_addr_clean_and_public"",""dst_ip_addr_geo_city"",""dst_ip_addr_geo_asn"",""src_ip_addr_clean_and_public"",""winevent-hostname-cleanup"",""winevent-user_name-is-machine-account"",""final-cleanup-message_field""]","Aug 23, 2021 @ 16:47:51.826","2020.04.19.01",3,"Network connection detected:
+  RuleName: technique_id=T1036,technique_name=Masquerading
+  UtcTime: 2021-08-17 06:13:56.633
+  ProcessGuid: {af7cc946-0306-611b-2b01-000000000600}
+  ProcessId: 1140
+  Image: C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.2107.4-0\MsMpEng.exe
+  User: NT AUTHORITY\SYSTEM
+  Protocol: tcp
+  Initiated: true
+  SourceIsIpv6: false
+  SourceIp: 10.10.10.100
+  SourceHostname: -
+  SourcePort: 58293
+  SourcePortName: -
+  DestinationIsIpv6: false
+  DestinationIp: 13.64.21.67
+  DestinationHostname: -
+  DestinationPort: 443
+  DestinationPortName: -","2021-08-17T06:13:56.633Z","2021-08-23T16:47:09.583Z",UTC,"destin.strand.local",information,"Microsoft-Windows-Sysmon/Operational","Microsoft Corporation","8,075","San Jose",NA,US,US,"United States",807,"37.3388","{
+    ""lat"": 37.3388,
+    ""lon"": -121.8914
+  }","-121.8914",95141,CA,California,"America/Los_Angeles",false,Info,"af7cc946-0306-611b-2b01-000000000600","1,140","msmpeng.exe","c:\programdata\microsoft\windows defender\platform\4.18.2107.4-0\msmpeng.exe","5770385f-c22a-43e0-bf4c-06f5698ffbd9","25,987",T1036,Masquerading,"Microsoft-Windows-Sysmon","10.10.10.100",false,"RFC_1918",private,4,false,,"Network connection detected (rule: NetworkConnect)","1,088",wineventlog,"nt authority\system","nt authority",system,5,"1.10.0","Network connection detected (rule: NetworkConnect)",3,"2021-08-23T16:47:10.838Z",event,"Microsoft-Windows-Sysmon","NT AUTHORITY","S-1-5-18",SYSTEM,User
+
+output: |
+  {
+    "@timestamp": "Aug 17, 2021 @ 06:13:56.633",
+    "@version": 1.,
+    DestinationHostname: "-",
+    DestinationIsIpv6: false,
+    DestinationPort: 443.,
+    DestinationPortName: "-",
+    Initiated: true,
+    Protocol: "tcp",
+    RuleName: "technique_id=T1036,technique_name=Masquerading",
+    SourceHostname: "-",
+    SourceIsIpv6: false,
+    SourcePort: 58293.,
+    SourcePortName: "-",
+    _id: "b4737ce8a587da5ae13eaafdcdd6d456c29912ce",
+    _index: "logs-endpoint-winevent-sysmon-2021.08.17",
+    _score: null,
+    _type: "_doc",
+    beat_hostname: "Destin",
+    beat_name: "Destin",
+    beat_version: "7.14.0",
+    dst_ip_addr: "13.64.21.67",
+    dst_ip_public: true,
+    dst_ip_rfc: "RFC_1366",
+    dst_ip_type: "public",
+    dst_ip_version: 4.,
+    dst_is_ipv6: false,
+    etl_host_agent_ephemeral_uid: "880ed19f-3192-4240-85a0-e075180d09f0",
+    etl_host_agent_type: "winlogbeat",
+    etl_host_agent_uid: "5d967cf7-6ef5-4dc2-87c4-82ec2a31cdc6",
+    etl_kafka_offset: 15626.,
+    etl_kafka_partition: 0.,
+    etl_kafka_time: 1629737229583.,
+    etl_kafka_topic: "winlogbeat",
+    etl_pipeline: "[\"all-filter-0098\",\"all-add_processed_timestamp\",\"fingerprint-winlogbeats7\",\"winlogbeat_7_and_above-field_nest_cleanup\",\"winlogbeat_7_and_above-field_cleanups\",\"1500\",\"winevent-ip_conversion-SourceIp_and_DestinationIp\",\"1522\",\"winevent-sysmon-all-1531\",\"sysmon-all-extract_domain_and_user_name\",\"general_rename-various_global_options\",\"general_rename-ProcessGuid\",\"general_rename-ProcessId\",\"general_rename-Image\",\"split-process_path-grok-process_name\",\"provider_guid-cleanup\",\"process_guid-cleanup\",\"dst_ip_addr_clean_and_public\",\"dst_ip_addr_geo_city\",\"dst_ip_addr_geo_asn\",\"src_ip_addr_clean_and_public\",\"winevent-hostname-cleanup\",\"winevent-user_name-is-machine-account\",\"final-cleanup-message_field\"]",
+    etl_processed_time: "Aug 23, 2021 @ 16:47:51.826",
+    etl_version: "2020.04.19.01",
+    event_id: 3.,
+    event_original_message: "Network connection detected:\nRuleName: technique_id=T1036,technique_name=Masquerading\nUtcTime: 2021-08-17 06:13:56.633\nProcessGuid: {af7cc946-0306-611b-2b01-000000000600}\nProcessId: 1140\nImage: C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.2107.4-0\\MsMpEng.exe\nUser: NT AUTHORITY\\SYSTEM\nProtocol: tcp\nInitiated: true\nSourceIsIpv6: false\nSourceIp: 10.10.10.100\nSourceHostname: -\nSourcePort: 58293\nSourcePortName: -\nDestinationIsIpv6: false\nDestinationIp: 13.64.21.67\nDestinationHostname: -\nDestinationPort: 443\nDestinationPortName: -",
+    event_original_time: "2021-08-17T06:13:56.633Z",
+    event_recorded_time: "2021-08-23T16:47:09.583Z",
+    event_timezone: "UTC",
+    host_name: "destin.strand.local",
+    level: "information",
+    log_name: "Microsoft-Windows-Sysmon/Operational",
+    "meta_dst_ip_geo.as_org": "Microsoft Corporation",
+    "meta_dst_ip_geo.asn": "8,075",
+    "meta_dst_ip_geo.city_name": "San Jose",
+    "meta_dst_ip_geo.continent_code": "NA",
+    "meta_dst_ip_geo.country_code2": "US",
+    "meta_dst_ip_geo.country_code3": "US",
+    "meta_dst_ip_geo.country_name": "United States",
+    "meta_dst_ip_geo.dma_code": 807.,
+    "meta_dst_ip_geo.latitude": 37.3388,
+    "meta_dst_ip_geo.location": "{\n  \"lat\": 37.3388,\n  \"lon\": -121.8914\n}",
+    "meta_dst_ip_geo.longitude": -121.8914,
+    "meta_dst_ip_geo.postal_code": 95141.,
+    "meta_dst_ip_geo.region_code": "CA",
+    "meta_dst_ip_geo.region_name": "California",
+    "meta_dst_ip_geo.timezone": "America/Los_Angeles",
+    meta_user_name_is_machine: false,
+    opcode: "Info",
+    process_guid: "af7cc946-0306-611b-2b01-000000000600",
+    process_id: "1,140",
+    process_name: "msmpeng.exe",
+    process_path: "c:\\programdata\\microsoft\\windows defender\\platform\\4.18.2107.4-0\\msmpeng.exe",
+    provider_guid: "5770385f-c22a-43e0-bf4c-06f5698ffbd9",
+    record_number: "25,987",
+    rule_technique_id: "T1036",
+    rule_technique_name: "Masquerading",
+    source_name: "Microsoft-Windows-Sysmon",
+    src_ip_addr: "10.10.10.100",
+    src_ip_public: false,
+    src_ip_rfc: "RFC_1918",
+    src_ip_type: "private",
+    src_ip_version: 4.,
+    src_is_ipv6: false,
+    tags: null,
+    task: "Network connection detected (rule: NetworkConnect)",
+    thread_id: "1,088",
+    type: "wineventlog",
+    user_account: "nt authority\\system",
+    user_domain: "nt authority",
+    user_name: "system",
+    version: 5.,
+    "z_elastic_ecs.ecs.version": "1.10.0",
+    "z_elastic_ecs.event.action": "Network connection detected (rule: NetworkConnect)",
+    "z_elastic_ecs.event.code": 3.,
+    "z_elastic_ecs.event.created": "2021-08-23T16:47:10.838Z",
+    "z_elastic_ecs.event.kind": "event",
+    "z_elastic_ecs.event.provider": "Microsoft-Windows-Sysmon",
+    "z_elastic_ecs.user.domain": "NT AUTHORITY",
+    "z_elastic_ecs.user.identifier": "S-1-5-18",
+    "z_elastic_ecs.user.name": "SYSTEM",
+    "z_elastic_ecs.user.type": "User"
+  }

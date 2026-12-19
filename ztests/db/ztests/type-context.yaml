@@ -1,0 +1,23 @@
+skip: re-enable this test when DB returns type for database tables
+
+# This test makes sure the type context from metadata processing doesn't 
+# leak into the flowgraph, except for metaqueries, where it should.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q tmp
+  echo '1 2' | super db load -q -use tmp -
+  echo '3' | super db load -q -use tmp -
+  super db -s -c 'from tmp | values typeof(<"data.Object">)'
+  echo ===
+  super db -s -c 'from tmp@main:objects | values typeof(<"data.Object">)'
+
+outputs:
+  - name: stdout
+    data: |
+      <error(string)>
+      <error(string)>
+      <error(string)>
+      ===
+      <type>
+      <type>

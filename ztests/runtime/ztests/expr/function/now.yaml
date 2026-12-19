@@ -1,0 +1,11 @@
+spq: |
+  const t1 = now()
+  values t1, now()
+  | values this::string ~ '[0-9TZ:\\-\\.]+'
+
+input: |
+  null
+
+output: |
+  true
+  true

@@ -1,0 +1,17 @@
+spq: count:=count()
+
+input: |
+  {_path:"conn",foo:"1"}
+  {_path:"conn",foo:"2"}
+  {_path:"conn",foo:"3"}
+  {_path:"conn",foo:"4"}
+  {_path:"conn",foo:"5"}
+  {_path:"conn",foo:"6"}
+  {_path:"conn",foo:"7"}
+  {_path:"conn",foo:"8"}
+  {_path:"conn",foo:"9"}
+  {_path:"conn",foo:"10"}
+  error("missing")
+
+output: |
+  {count:11}

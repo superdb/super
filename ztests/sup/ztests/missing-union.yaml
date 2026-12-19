@@ -1,0 +1,7 @@
+spq: pass
+
+input: &input |
+  missing::(int64|string|missing)
+  none::option(int64|string)
+
+output: *input

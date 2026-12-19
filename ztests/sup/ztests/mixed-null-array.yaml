@@ -1,0 +1,26 @@
+script: |
+  super -s in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      [1,null]
+      [null,2]
+      [null,null]
+      [null::(int64|string|null),"foo"::(int64|string|null),3::(int64|string|null)]
+      {version:[1,null]}
+      {version:[null,2]}
+      {version:[null,null]}
+      {version:[null::(int64|string|null),"foo"::(int64|string|null),3::(int64|string|null)]}
+
+outputs:
+  - name: stdout
+    data: |
+      [1,null]
+      [null,2]
+      [null,null]
+      [null,"foo",3]
+      {version:[1,null]}
+      {version:[null,2]}
+      {version:[null,null]}
+      {version:[null,"foo",3]}

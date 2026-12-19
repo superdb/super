@@ -1,0 +1,27 @@
+script: |
+  ! super -c 'pragma doesnotexist = 0 values null'
+  echo // === >&2
+  ! super -c 'pragma index_base = 0 pragma index_base = 1 values null'
+  echo // === >&2
+  ! super -c 'pragma index_base = "foo" values null'
+  echo // === >&2
+  ! super -c 'pragma index_base = -1 values null'
+
+outputs:
+  - name: stderr
+    data: |
+      unknown pragma "doesnotexist" at line 1, column 8:
+      pragma doesnotexist = 0 values null
+             ~~~~~~~~~~~~
+      // ===
+      "index_base" redefined at line 1, column 30:
+      pragma index_base = 0 pragma index_base = 1 values null
+                                   ~~~~~~~~~~
+      // ===
+      expected integer at line 1, column 21:
+      pragma index_base = "foo" values null
+                          ~~~~~
+      // ===
+      expected positive integer at line 1, column 21:
+      pragma index_base = -1 values null
+                          ~~

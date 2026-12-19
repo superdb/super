@@ -1,0 +1,42 @@
+spq: union(this)
+
+input: |
+  {x:1,s:"a"}
+  {x:2,s:"b"}
+  {x:1,s:"a"}
+  {x:3,s:"e"}
+
+output: |
+  set[{x:1,s:"a"},{x:2,s:"b"},{x:3,s:"e"}]
+
+---
+
+spq: union(this)
+
+input: |
+  []::[string]
+  null
+
+output: |
+  set[null,[]::[string]]
+  
+---
+
+spq: union(this)
+
+input: |
+  1::(int64|string)
+  1::(int64|string)
+
+output: |
+  set[1]
+
+---
+
+# Test empty unions
+spq: union(this) filter(false)
+
+input: '1'
+
+output: |
+  null

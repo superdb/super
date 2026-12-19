@@ -1,0 +1,10 @@
+spq: |
+  type foo=int64
+  values 1::foo
+
+input: |
+  null
+
+output: |
+  type foo=int64
+  1::foo

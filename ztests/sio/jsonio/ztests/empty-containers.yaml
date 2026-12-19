@@ -1,0 +1,9 @@
+spq: pass
+
+flags: -f json
+
+input: |
+  {dns:["google.com"],uri:[]::[string],email:set[],ip:null}
+
+output: |
+  {"dns":["google.com"],"uri":[],"email":[],"ip":null}

@@ -1,0 +1,13 @@
+script: |
+  DB_EXTRA_FLAGS=-rootcontentfile=f source service.sh
+  curl $DB_URL
+
+inputs:
+  - name: f
+    data: &f |
+      Hello, world!
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: *f

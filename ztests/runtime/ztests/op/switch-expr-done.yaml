@@ -1,0 +1,24 @@
+spq: |
+  switch a
+    case 1 ( head 1 )
+    case 2 ( tail 1 )
+    default ( pass )
+  | sort b
+
+input: |
+  {a:1,b:1}
+  {a:2,b:2}
+  {a:3,b:3}
+  {a:1,b:4}
+  {a:2,b:5}
+  {a:3,b:6}
+  {a:1,b:7}
+  {a:2,b:8}
+  {a:3,b:9}
+
+output: |
+  {a:1,b:1}
+  {a:3,b:3}
+  {a:3,b:6}
+  {a:2,b:8}
+  {a:3,b:9}

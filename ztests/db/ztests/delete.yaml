@@ -1,0 +1,33 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q -orderby x:desc test
+  super db load -q 1.sup
+  id=$(super db -f line -c "from test@main:objects | values id")
+  super db load -q 2.sup
+  super db -s -c "from test"
+  echo === | tee /dev/stderr
+  super db delete -q $id
+  super db -s -c "from test"
+  echo === | tee /dev/stderr
+  ! super db delete -q 01a11990-01e3-72b1-b6d8-f827e2b05374
+
+inputs:
+  - name: 1.sup
+    data: "{x:1}"
+  - name: 2.sup
+    data: "{x:2}"
+
+outputs:
+  - name: stdout
+    data: |
+      {x:2}
+      {x:1}
+      ===
+      {x:2}
+      ===
+  - name: stderr
+    data: |
+      ===
+      ===
+      01a11990-01e3-72b1-b6d8-f827e2b05374: commit object not found

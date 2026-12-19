@@ -1,0 +1,13 @@
+script: |
+  super -s -c 'fork (from a.sup) (pass)' a.sup
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {a:1}

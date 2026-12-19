@@ -1,0 +1,13 @@
+script: |
+  source s3.sh
+  aws s3api create-bucket --bucket bucket
+  ! super -s s3://bucket/does/not/exist
+
+inputs:
+  - name: s3.sh
+    source: ../../../testdata/s3.sh
+
+outputs:
+  - name: stderr
+    data: |
+      s3://bucket/does/not/exist: file does not exist

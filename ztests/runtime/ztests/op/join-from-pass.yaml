@@ -1,0 +1,23 @@
+script: super -s -I join.spq left.sup
+
+inputs:
+  - name: join.spq
+    data: |
+      fork
+        ( pass )
+        ( head 1 | from right.sup )
+      | inner join on left.x=right.y 
+      | values {...left,matched:true}
+  - name: left.sup
+    data: |
+      {x:1,s:"one"}
+      {x:2,s:"two"}
+      {x:3,s:"three"}
+  - name: right.sup
+    data: |
+      {y:2,y:"y-two"}
+
+outputs:
+  - name: stdout
+    data: |
+      {x:2,s:"two",matched:true}

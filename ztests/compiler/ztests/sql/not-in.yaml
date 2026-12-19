@@ -1,0 +1,9 @@
+spq: values this not in (41,42)
+
+input: |
+  40
+  41
+
+output: |
+  true
+  false

@@ -1,0 +1,8 @@
+# Add \a and \v when they can be be represented in a SUP string
+# (https://github.com/superdb/super/issues/3041).
+spq: '? /\f\t\n\r\(\)\*\+\.\/\?\[\]\{\}/'
+
+input: &input |
+  {a:"\f\t\n\r()*+./?[]{}"}
+
+output: *input

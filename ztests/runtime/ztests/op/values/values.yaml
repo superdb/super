@@ -1,0 +1,16 @@
+spq: values a,123
+
+flags: -dynamic
+
+input: |
+  {a:1}
+  {b:1}
+  {a:[3,2,1,0]}
+
+output: |
+  1
+  123
+  error("no such field a")
+  123
+  [3,2,1,0]
+  123

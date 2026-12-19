@@ -1,0 +1,15 @@
+script: |
+  seq 10 | super -s -c 'skip 1 | head 1' -
+  seq 1000 | super -s -c 'skip 900 | head 1' -
+  ! super -c 'skip "hello"'
+
+outputs:
+  - name: stdout
+    data: |
+      2
+      901
+  - name: stderr
+    data: |
+      expected integer at line 1, column 6:
+      skip "hello"
+           ~~~~~~~

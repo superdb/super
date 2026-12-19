@@ -1,0 +1,15 @@
+spq: upper(this)
+
+input: |
+  "fOo"
+  127.0.0.1
+  null
+  "BaR"::(string|int64)
+  1::(string|int64)
+
+output: |
+  "FOO"
+  error({message:"upper: string arg required",on:127.0.0.1})
+  null
+  "BAR"
+  error({message:"upper: string arg required",on:1})

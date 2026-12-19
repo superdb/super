@@ -1,0 +1,15 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q logs
+  super db load -q -use logs babble.sup
+  super db -c "from logs | count()" | super -s -
+
+inputs:
+  - name: babble.sup
+    source: ../../testdata/babble.sup
+
+outputs:
+  - name: stdout
+    data: |
+      1000

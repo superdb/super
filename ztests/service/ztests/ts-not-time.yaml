@@ -1,0 +1,15 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db load -q -use test -
+  super db -s -c 'from test'
+
+inputs:
+  - name: service.sh
+  - name: stdin
+    data: &stdin |
+      {ts:"A field named ts usually has type time, but this one does not."}
+
+outputs:
+  - name: stdout
+    data: *stdin

@@ -1,0 +1,43 @@
+spq: values this, "==="
+
+flags: -pretty 4
+
+input: |
+  <{foo:int64}|{bar:string}|uint64>
+  type named=set[{foo:int64}|uint64]
+  <named>
+  <map{{x:string}:{ip:ip,port:uint16}}>
+  <map{string:uint64}>
+  <[int64]>
+  <error([string])>
+  <[[string]]>
+
+output: |
+  <uint64|{
+      bar: string
+  }|{
+      foo: int64
+  }>
+  "==="
+  type named = set[uint64|{
+      foo: int64
+  }]
+  <named>
+  "==="
+  <map{
+      {
+          x: string
+      }: {
+          ip: ip,
+          port: uint16
+      }
+  }>
+  "==="
+  <map{string:uint64}>
+  "==="
+  <[int64]>
+  "==="
+  <error([string])>
+  "==="
+  <[[string]]>
+  "==="

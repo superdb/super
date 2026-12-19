@@ -1,0 +1,7 @@
+spq: c:=b::string,d:=base64(b) | e:=base64(d)::string
+
+input: |
+  {b:0x68692c20776f726c64}
+
+output: |
+  {b:0x68692c20776f726c64,c:"hi, world",d:"aGksIHdvcmxk",e:"hi, world"}

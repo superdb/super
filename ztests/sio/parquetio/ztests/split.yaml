@@ -1,0 +1,13 @@
+script: |
+  super -o out -split . -f parquet -
+  super -s -c "sort this" out-*.parquet
+
+inputs:
+  - name: stdin
+    data: &input |
+      {s:"hello"}
+      {x:1}
+
+outputs:
+  - name: stdout
+    data: *input

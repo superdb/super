@@ -1,0 +1,6 @@
+spq: |
+  values 1,2 | values case when this==1 then 'foo' end
+
+output: |
+  "foo"
+  error("case: no clause matched and no else provided")

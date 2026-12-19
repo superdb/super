@@ -1,0 +1,9 @@
+script: |
+  ! super -c 'select * from ( select * from a )'
+
+outputs:
+  - name: stderr
+    data: |
+      file does not exist at line 1, column 31:
+      select * from ( select * from a )
+                                    ~

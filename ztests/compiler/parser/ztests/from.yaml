@@ -1,0 +1,25 @@
+script: |
+  super compile -C 'fork ( from a | ?x table b)'
+  echo === No spaces around parentheses.
+  super compile -C 'from a'
+  super compile -C 'from http://a'
+  echo === No space before vertical bar.
+  super compile -C 'from a| ?b'
+  super compile -C 'from http://a| ?b'
+
+outputs:
+  - name: stdout
+    data: |
+      fork
+        (
+          from a
+          | search x and table and b
+        )
+      === No spaces around parentheses.
+      from a
+      from "http://a"
+      === No space before vertical bar.
+      from a
+      | search b
+      from "http://a"
+      | search b

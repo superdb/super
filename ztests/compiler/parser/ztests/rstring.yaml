@@ -1,0 +1,10 @@
+spq: |
+  values r'', r"", r'foo', r'\f\o\o\n', r"bar", r"\b\a\r\n"
+
+output: |
+  ""
+  ""
+  "foo"
+  "\\f\\o\\o\\n"
+  "bar"
+  "\\b\\a\\r\\n"

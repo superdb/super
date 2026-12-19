@@ -1,0 +1,7 @@
+script: |
+  super compile -C 'values f"hello {f"world"}"'
+
+outputs:
+  - name: stdout
+    data: |
+      values f"hello {f"world"}"

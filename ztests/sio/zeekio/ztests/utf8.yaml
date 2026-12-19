@@ -1,0 +1,28 @@
+spq: pass
+
+flags: -f zeek
+
+# Note the \x syntax is not valid in a SUP string so there is not a way
+# to get \x Zeek TSV escapes into th TSV output unless we add support
+# for bytes type to zeekio, in which case we can have support functions
+# to parse into and out of \x strings in zeek TSV.  We could also change
+# the SUP spec to explicitly say \x is allowed and is ignored except for
+# functions that translate such a string to bytes.
+
+input: |
+  {_path:"",foo:"😁"}
+  {_path:"magic",foo:"😁"}
+  {_path:"",foo:"foo😁bar\\x00\\x01baz"}
+
+output: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #fields	foo
+  #types	string
+  😁
+  #path	magic
+  😁
+  #path	-
+  foo😁bar\\x00\\x01baz

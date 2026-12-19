@@ -1,0 +1,11 @@
+spq: cut foo,bar
+
+input: |
+  {foo:"foo1",bar:"bar1"}
+  {foo:"foo2",bar:"bar2"}
+  {foo:"foo3",bar:"bar3"}
+
+output: |
+  {foo:"foo1",bar:"bar1"}
+  {foo:"foo2",bar:"bar2"}
+  {foo:"foo3",bar:"bar3"}

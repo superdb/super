@@ -1,0 +1,9 @@
+spq: unnest this into ( uniq )
+
+input: |
+  [1,2,2,4]
+
+output: |
+  1
+  2
+  4

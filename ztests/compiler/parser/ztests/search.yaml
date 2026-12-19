@@ -1,0 +1,10 @@
+spq: '?bar'
+
+input: |
+  {s1:"foo",s2:"bar"}
+  {s1:"foo",s2:null}
+  {s1:null,s2:"bar"}
+
+output: |
+  {s1:"foo",s2:"bar"}
+  {s1:null,s2:"bar"}

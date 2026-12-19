@@ -1,0 +1,20 @@
+script: |
+  super -s -c 'from a.sup | inner join (from b.sup) on left.a=right.b | values left | sort'
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+      {a:2}
+      {a:3}
+  - name: b.sup
+    data: |
+      {b:1}
+      {b:3}
+      {b:4}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {a:3}

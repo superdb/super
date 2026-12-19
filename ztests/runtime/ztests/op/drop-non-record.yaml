@@ -1,0 +1,7 @@
+spq: drop x
+
+input: |
+  1
+
+output: |
+  1

@@ -1,0 +1,4 @@
+spq: values (values 1,2,3)
+
+output: |
+  error("query expression produced multiple values (consider [subquery])")

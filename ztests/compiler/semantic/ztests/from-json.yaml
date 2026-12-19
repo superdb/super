@@ -1,0 +1,16 @@
+script: |
+  super -static -s -c 'select a.x from a.json a'
+
+inputs:
+  - name: a.json
+    data: |
+      {"x":1}
+      {"x":2}
+      {"y":1,"x":{"b":1}}
+
+outputs:
+  - name: stdout
+    data: |
+      {x:1}
+      {x:2}
+      {x:{b:1}}

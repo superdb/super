@@ -1,0 +1,13 @@
+spq: count() by newkey:=key1 | sort newkey
+
+input: |
+  {key1:"a",key2:"x",n:1::int32}
+  {key1:"a",key2:"y",n:2::int32}
+  {key1:"b",key2:"z",n:1::int32}
+  {key1:null,key2:null,n:3::int32}
+  {key1:null,key2:null,n:4::int32}
+
+output: |
+  {newkey:"a",count:2}
+  {newkey:"b",count:1}
+  {newkey:null,count:2}

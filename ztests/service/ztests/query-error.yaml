@@ -1,0 +1,23 @@
+script: |
+  source service.sh
+  ! super db -c 'from HEAD'
+  ! super db -c 'from :unknownmeta'
+  ! super db -c 'from doesnotexist'
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stderr
+    data: |
+      HEAD: table not found at line 1, column 6:
+      from HEAD
+           ~~~~
+      unknown database metadata type "unknownmeta" in from operator at line 1, column 6:
+      from :unknownmeta
+           ~~~~~~~~~~~~
+      doesnotexist: table not found at line 1, column 6:
+      from doesnotexist
+           ~~~~~~~~~~~~
+      

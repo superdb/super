@@ -1,0 +1,8 @@
+spq: values 1 <> 2, 'foo' <> 'foo'
+
+input: |
+  null
+
+output: |
+  true
+  false

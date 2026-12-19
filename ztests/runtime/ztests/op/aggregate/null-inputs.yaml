@@ -1,0 +1,9 @@
+spq: sum(val) by key | sort
+
+input: |
+  {key:"key1",val:5}
+  {key:"key2",val:null}
+
+output: |
+  {key:"key1",sum:5}
+  {key:"key2",sum:null}

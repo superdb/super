@@ -1,0 +1,18 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #empty_field	(empty)
+  #unset_field	-
+  #path	a
+  #fields	ts	d
+  #types	time	double
+  10.0	1.0
+  #path	b
+  #fields	ts	d
+  #types	time	int
+  11.0	1
+
+output: |
+  {_path:"a",ts:1970-01-01T00:00:10Z::(timestamp|null),d:1.::(float64|null)}
+  {_path:"b",ts:1970-01-01T00:00:11Z::(timestamp|null),d:1::(int64|null)}

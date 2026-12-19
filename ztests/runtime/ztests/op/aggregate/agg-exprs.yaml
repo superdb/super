@@ -1,0 +1,108 @@
+# Outputs may be expressions over aggregate functions, which may refer to
+# the keys, and the outputs follow the keys in order.
+spq: |
+  aggregate s:=sum(x)*2, r:=sum(x)/count(), n:=count(), kx:=sum(x)/k by k
+  | sort k
+
+input: |
+  {k:1,x:1}
+  {k:1,x:3}
+  {k:5,x:5}
+
+output: |
+  {k:1,s:8,r:2,n:2,kx:4}
+  {k:5,s:10,r:5,n:1,kx:1}
+
+---
+
+# An output refers to a key by its output name even when the input has no
+# field by that name.
+spq: |
+  aggregate r:=sum(x)/k by k:=y
+
+input: |
+  {y:2,x:4}
+  {y:2,x:6}
+
+output: |
+  {k:2,r:5}
+
+---
+
+# Without the aggregate keyword or keys, an assignment over aggregate
+# functions is an aggregation, not a put.
+spq: |
+  s:=sum(x)*2, c:=count()+1
+
+input: |
+  {x:1}
+  {x:3}
+
+output: |
+  {s:8,c:3}
+
+---
+
+# A single unnamed output is emitted as a value.
+spq: |
+  aggregate sum(x)*2
+
+input: |
+  {x:1}
+  {x:3}
+
+output: |
+  8
+
+---
+
+spq: |
+  aggregate pct:=100.0*count() filter (s=="err")/count(), q:=quantile(x, 0.5)+1
+
+input: |
+  {s:"ok",x:1}
+  {s:"err",x:2}
+  {s:"ok",x:3}
+  {s:"ok",x:4}
+
+output: |
+  {pct:25.,q:3.5}
+
+---
+
+# Aggregate functions in records and maps are replaced.
+spq: |
+  aggregate r:={lo:min(x),hi:max(x)}, m:=map{"s":sum(x)}
+
+input: |
+  {x:1}
+  {x:2}
+
+output: |
+  {r:{lo:1,hi:2},m:map{"s":3}}
+
+---
+
+spq: |
+  aggregate r:=sum(x)/y by k
+
+input: |
+  {k:1,x:1,y:1}
+
+error: |
+  aggregate: y must be a grouping key or inside an aggregate function at line 1, column 21:
+  aggregate r:=sum(x)/y by k
+                      ~
+
+---
+
+spq: |
+  aggregate s:=sum(x), x:=1
+
+input: |
+  {x:1}
+
+error: |
+  aggregate: output must call an aggregate function at line 1, column 25:
+  aggregate s:=sum(x), x:=1
+                          ~

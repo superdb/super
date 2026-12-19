@@ -9,8 +9,8 @@
 //! any that aren't, it has `super` format both as SUP and compares the
 //! text, so a difference in encoding can't hide a difference in value.
 //!
-//! It runs `$SUPER` on the queries in `$SUPER_SRC` (default
-//! `~/repo/super-pin`), the super source tree that `$SUPER` was built
+//! It runs `$SUPER` on the queries in the workspace's `ztests/`
+//! and `book/`, copied from the super source tree that `$SUPER` was built
 //! from: the ztest and book queries, the lines of
 //! `compiler/parser/valid.spq`, and the lines of `data/extra.spq`, which
 //! produce node kinds the others don't.  A query that `super compile`
@@ -21,7 +21,7 @@
 mod corpus;
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -41,16 +41,14 @@ fn corpus_round_trip() {
         report!("SKIPPED ast_corpus::corpus_round_trip: SUPER is not set");
         return;
     };
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
-        src.join("compiler/ast").is_dir(),
-        "SUPER_SRC: {} is not a super source tree",
+        src.join("runtime/ztests").is_dir(),
+        "{} doesn't hold the ztests (see cargo xtask import-tests)",
         src.display()
     );
     let ztests = corpus::ztest_queries(&src);
-    let book = corpus::book_queries(&src);
+    let book = corpus::book_queries(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")));
     let valid = corpus::line_queries(
         &src.join("compiler/parser/valid.spq"),
         "compiler/parser/valid.spq",

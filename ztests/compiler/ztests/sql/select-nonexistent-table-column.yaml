@@ -1,0 +1,7 @@
+spq: |
+  SELECT t.x FROM (SELECT 1 as y) t
+
+error: |
+  column "x" does not exist in table "t" at line 1, column 8:
+  SELECT t.x FROM (SELECT 1 as y) t
+         ~~~

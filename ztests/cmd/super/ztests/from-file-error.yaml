@@ -1,0 +1,12 @@
+script: |
+  ! super -dynamic -I query.spq
+
+inputs:
+  - name: query.spq
+    data: |
+      from a.sup
+
+outputs:
+  - name: stderr
+    regexp: |
+      a.sup: file does not exist.*

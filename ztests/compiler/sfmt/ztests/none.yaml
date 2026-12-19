@@ -1,0 +1,13 @@
+script: |
+  super compile -C 'this==missing'
+  echo ===
+  super compile -C -dag 'this==missing'
+
+outputs:
+  -  name: stdout
+     data: |
+       where this==missing
+       ===
+       null
+       | where this==missing
+       | output main

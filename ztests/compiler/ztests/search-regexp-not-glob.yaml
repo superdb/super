@@ -1,0 +1,7 @@
+spq: |
+  ? /.*/
+
+input: &input |
+  "a"
+
+output: *input

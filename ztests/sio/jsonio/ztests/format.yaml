@@ -1,0 +1,18 @@
+spq: pass
+
+flags: -f json
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	conn
+  #fields	foo	bar
+  #types	string	string
+  key1 value1	key2 value1
+  key1 value2	key2 value2
+
+output: |
+  {"_path":"conn","foo":"key1 value1","bar":"key2 value1"}
+  {"_path":"conn","foo":"key1 value2","bar":"key2 value2"}

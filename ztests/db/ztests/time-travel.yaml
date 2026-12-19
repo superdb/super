@@ -1,0 +1,40 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q TABLE
+  a=$(super db load a.sup | head -1 | awk '{print $1}')
+  b=$(super db load b.sup | head -1 | awk '{print $1}')
+  super db -s -c "from TABLE | sort this"
+  echo === AT a
+  super db -s -c "from TABLE@$a | sort this"
+  echo === AT b
+  super db -s -c "from TABLE@$b | sort this"
+  super db revert -q $a
+  echo === with A deleted
+  super db -s -c "from TABLE | sort this"
+  echo === at B before A deleted
+  super db -s -c "from TABLE@$b | sort this"
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+  - name: b.sup
+    data: |
+      {b:1}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {b:1}
+      === AT a
+      {a:1}
+      === AT b
+      {a:1}
+      {b:1}
+      === with A deleted
+      {b:1}
+      === at B before A deleted
+      {a:1}
+      {b:1}

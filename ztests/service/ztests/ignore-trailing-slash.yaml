@@ -1,0 +1,12 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db ls -attach "$DB_URL/"
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    regexp: |
+      test [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000

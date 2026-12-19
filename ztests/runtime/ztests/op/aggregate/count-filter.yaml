@@ -1,0 +1,15 @@
+spq: |
+  aggregate
+    num_requests := count()
+    filter (log_time >= 2012-10-01T00:00:00Z)
+    by client_ip
+  | sort client_ip
+
+input: |
+  {log_time:2012-01-01T00:00:44Z,client_ip:249.92.17.134}
+  {log_time:2012-10-01T00:24:30Z,client_ip:249.92.17.134}
+  {log_time:2012-05-12T10:23:22Z,client_ip:251.58.48.137}
+
+output: |
+  {client_ip:249.92.17.134,num_requests:1}
+  {client_ip:251.58.48.137,num_requests:0}

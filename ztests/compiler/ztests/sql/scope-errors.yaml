@@ -1,0 +1,45 @@
+script: |
+  ! super -s -c "select * from (select 1 as a, 2 as b) t1 join (select 2 as b) on a=b"
+  echo === 1>&2
+  ! super -dynamic -s -c "select * from a.json join b.json on a=b"
+  echo === 1>&2
+  ! super -dynamic -s -c "select * from (select 2 as x) as a join b.json on x=b.c"
+  echo === 1>&2
+  ! super -dynamic -s -c "select * from (select 2 as x) a join b.json a on a.x=a.y"
+
+outputs:
+  - name: stderr
+    data: |
+      ambiguous unqualified column "b" at line 1, column 68:
+      select * from (select 1 as a, 2 as b) t1 join (select 2 as b) on a=b
+                                                                         ~
+      ===
+      join on dynamic column "a" requires table-qualified reference at line 1, column 37:
+      select * from a.json join b.json on a=b
+                                          ~
+      join on dynamic column "b" requires table-qualified reference at line 1, column 39:
+      select * from a.json join b.json on a=b
+                                            ~
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      select * from a.json join b.json on a=b
+             ~
+      ===
+      join on dynamic column "x" requires table-qualified reference at line 1, column 51:
+      select * from (select 2 as x) as a join b.json on x=b.c
+                                                        ~
+      join on dynamic column "b" requires table-qualified reference at line 1, column 53:
+      select * from (select 2 as x) as a join b.json on x=b.c
+                                                          ~~~
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      select * from (select 2 as x) as a join b.json on x=b.c
+             ~
+      ===
+      join on dynamic column "a" requires table-qualified reference at line 1, column 50:
+      select * from (select 2 as x) a join b.json a on a.x=a.y
+                                                       ~~~
+      join on dynamic column "a" requires table-qualified reference at line 1, column 54:
+      select * from (select 2 as x) a join b.json a on a.x=a.y
+                                                           ~~~
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      select * from (select 2 as x) a join b.json a on a.x=a.y
+             ~

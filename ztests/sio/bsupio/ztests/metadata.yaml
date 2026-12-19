@@ -1,0 +1,12 @@
+script: |
+  super -o t.bsup -
+  super -s -c 'from t.bsup | where x?.y==1'
+
+inputs:
+  - name: stdin
+    data: &stdin |
+      {x?:{y:1}}
+
+outputs:
+  - name: stdout
+    data: *stdin

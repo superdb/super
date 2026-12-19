@@ -1,0 +1,15 @@
+spq: |
+  unnest b with w:=a into (
+    values {x:w,y:b}
+  )
+
+input: |
+  {a:1,b:[10,11]}
+  {a:2,b:[12,13,14]}
+
+output: |
+  {x:1,y:10}
+  {x:1,y:11}
+  {x:2,y:12}
+  {x:2,y:13}
+  {x:2,y:14}

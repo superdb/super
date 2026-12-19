@@ -1,0 +1,19 @@
+skip: need to address defusion of any values
+
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -use test
+  seq -f '{ts:%g,y:3.14,z:"foo"}' 50000 | super db load -q -
+  super db manage -log.path=/dev/null -q -vectors
+  super dev vector search -s "ts == 50000"
+  echo "// ==="
+  super dev vector search -s "ts == 20000 or ts == 40000"
+
+outputs:
+  - name: stdout
+    data: |
+      {ts:50000,y:3.14,z:"foo"}
+      // ===
+      {ts:40000,y:3.14,z:"foo"}
+      {ts:20000,y:3.14,z:"foo"}

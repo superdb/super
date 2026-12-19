@@ -1,0 +1,10 @@
+script: |
+  ! super db -attach=path/to/superdb ls
+
+outputs:
+  - name: stderr
+    regexp: |
+      .* database does not exist
+      \(hint: run 'super db init .*path/to/superdb' to initialize a database at this location\)
+  - name: stdout
+    data: ""

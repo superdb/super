@@ -1,0 +1,31 @@
+script: |
+  source service.sh
+  super db create -q test
+  a=$(super db load -use test a.sup | head -1 | awk '{print $1}')
+  b=$(super db load -use test b.sup | head -1 | awk '{print $1}')
+  super db -s -c "from test | sort this"
+  super db revert -q -use test $a
+  echo ===
+  super db -s -c "from test | sort this"
+  super db revert -q -use test $b
+  echo ===
+  super db -s -c "from test | sort this"
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+  - name: b.sup
+    data: |
+      {b:1}
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {b:1}
+      ===
+      {b:1}
+      ===

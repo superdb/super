@@ -1,0 +1,126 @@
+spq: values [1,"2"] | infer 
+
+output: |
+  [1,2]
+
+---
+
+spq: values [1,"foo"] | infer 
+
+output: |
+  [1,"foo"]
+
+---
+
+spq: infer 2 | sort this
+
+input: |
+  {y:"2"}
+  {y:"3"}
+  {y:"foo"}
+
+# the error below will be replaced in a subsequent PR when we fix 
+# cast to return a status so we can easily revert to the original value here
+
+output: |
+  {y:2}
+  {y:3}
+  error({message:"inference cast failed (try larger sample size)",on:{y:"foo"}})
+
+---
+
+spq: infer | sort this
+
+input: |
+  {x:"1"}
+  {y:"2"}
+  {ts:"Jun 1, 2025"}
+  {a:["true","false"]}
+  {b:["1","2"]}
+  {ts:"Jun 2, 2025"}
+  {y:"foo"}
+  super({x?:"4",y?:none::string},<{x:string}>)
+
+output: |
+  {a:[true,false]}
+  {b:[1,2]}
+  {ts:2025-06-02T00:00:00Z}
+  {ts:2025-06-01T00:00:00Z}
+  {x:1}
+  {x:4}
+  {y:"2"}
+  {y:"foo"}
+
+---
+
+spq: unnest this into ( infer | sort this )
+
+input: |
+  ["1","2"]
+  ["192.168.1.1","10.0.0.1"]
+  ["1",2]
+
+output: |
+  1
+  2
+  10.0.0.1
+  192.168.1.1
+  1
+  2
+
+---
+
+spq: fuse | infer | sort this
+
+input: |
+  {x:"1"}
+  {y:"2"}
+  {ts:"Jun 1, 2025"}
+  {a:["true","false"]}
+  {b:["1","2"]}
+  {ts:"Jun 2, 2025"}
+  {y:"foo"}
+
+output: |
+  {a:missing::(missing|[bool]),b:missing::(missing|[int64]),ts:missing::(timestamp|missing),x:1::(int64|missing),y:missing::(string|missing)}
+  {a:missing::(missing|[bool]),b:missing::(missing|[int64]),ts:missing::(timestamp|missing),x:missing::(int64|missing),y:"2"::(string|missing)}
+  {a:missing::(missing|[bool]),b:missing::(missing|[int64]),ts:missing::(timestamp|missing),x:missing::(int64|missing),y:"foo"::(string|missing)}
+  {a:missing::(missing|[bool]),b:missing::(missing|[int64]),ts:2025-06-02T00:00:00Z::(timestamp|missing),x:missing::(int64|missing),y:missing::(string|missing)}
+  {a:missing::(missing|[bool]),b:missing::(missing|[int64]),ts:2025-06-01T00:00:00Z::(timestamp|missing),x:missing::(int64|missing),y:missing::(string|missing)}
+  {a:missing::(missing|[bool]),b:[1,2]::(missing|[int64]),ts:missing::(timestamp|missing),x:missing::(int64|missing),y:missing::(string|missing)}
+  {a:[true,false]::(missing|[bool]),b:missing::(missing|[int64]),ts:missing::(timestamp|missing),x:missing::(int64|missing),y:missing::(string|missing)}
+
+---
+
+spq: infer | sort this
+
+input: |
+  {x:"192.168.1.1"::(string|int64|ip)}
+  {x:1}
+  {x:"192.168.1.2"::(string|int64|ip)}
+  {x:3::(string|int64|ip)}
+  {x:"foo"}
+  {x:10.0.0.1::(string|int64|ip)}
+
+# errors below are a bug in cast... we should fix
+
+output: |
+  {x:1}
+  {x:"foo"}
+  {x:3::(int64|ip)}
+  {x:10.0.0.1::(int64|ip)}
+  error({message:"inference cast failed (try larger sample size)",on:{x:"192.168.1.1"::(int64|string|ip)}})
+  error({message:"inference cast failed (try larger sample size)",on:{x:"192.168.1.2"::(int64|string|ip)}})
+
+---
+
+spq: infer
+
+input: |
+  log_time,client_ip,request,status_code,object_size
+  2012-01-01 00:00:00,25.152.171.147,/books/Six_Easy_Pieces.html,404,271
+  2012-01-01 00:00:03,243.180.100.114,/slideshow/1.jpg,304,0
+
+output: |
+  {log_time:2012-01-01T00:00:00Z,client_ip:25.152.171.147,request:"/books/Six_Easy_Pieces.html",status_code:404.,object_size:271.}
+  {log_time:2012-01-01T00:00:03Z,client_ip:243.180.100.114,request:"/slideshow/1.jpg",status_code:304.,object_size:0.}

@@ -1,0 +1,18 @@
+script: |
+  super -s -I count.spq in.sup
+
+inputs:
+  - name: count.spq
+    data: |
+      ?2 | c  := count() --,
+          , sum(v) -- moon
+  - name: in.sup
+    data: |
+      {v:1}
+      {v:2}
+      {v:3}
+
+outputs:
+  - name: stdout
+    data: |
+      {c:1,sum:2}

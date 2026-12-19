@@ -1,0 +1,13 @@
+spq: pass
+
+input: &input |
+  error(null)
+  error({})
+  error(1::(int64|string))
+  type named1=int64
+  error(2::named1)
+  type named2=error(int64)
+  error(3)::named2
+  error({a:1::named1,b:2::named1})
+
+output: *input

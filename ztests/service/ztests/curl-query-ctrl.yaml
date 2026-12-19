@@ -1,0 +1,29 @@
+skip: TBD replace deprecated JSUP control
+
+script: |
+  source service.sh
+  super db create -q test
+  echo '{ts:0}' | super db load -use test -q - 
+  echo // control messages enabled
+  curl -H "Accept: application/x-jsup" -d '{"query":"from test@main"}' $DB_URL/query?ctrl=T \
+    | sed -E '/QueryStats/s/[0-9]{3,}/xxx/g' # for JSUP
+  echo // control messages disabled
+  curl -H "Accept: application/x-jsup" -d '{"query":"from test@main"}' $DB_URL/query?ctrl=F
+  echo // invalid ctrl value
+  curl -H "Accept: application/x-jsup" -d '{"query":"from test@main"}' $DB_URL/query?ctrl=Foo
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      // control messages enabled
+      {"type":"QueryChannelSet","value":{"channel":"main"}}
+      {"type":{"kind":"record","id":32,"fields":[{"name":"ts","type":{"kind":"primitive","name":"int64"},"opt":false}]},"value":["0"]}
+      {"type":"QueryChannelEnd","value":{"channel":"main"}}
+      {"type":"QueryStats","value":{"start_time":{"sec":xxx,"ns":xxx},"update_time":{"sec":xxx,"ns":xxx},"bytes_read":1,"bytes_matched":1,"records_read":1,"records_matched":1}}
+      // control messages disabled
+      {"type":{"kind":"record","id":32,"fields":[{"name":"ts","type":{"kind":"primitive","name":"int64"},"opt":false}]},"value":["0"]}
+      // invalid ctrl value
+      {"type":"Error","kind":"invalid operation","error":"invalid query param \"Foo\": strconv.ParseBool: parsing \"Foo\": invalid syntax"}

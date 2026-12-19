@@ -1,0 +1,13 @@
+spq: |
+  fn fib(n): (
+    n <= 1 ? n : fib(n-1) + fib(n-2)
+  )
+  values fib(this)
+
+input: |
+  3
+  10
+
+output: |
+  2
+  55

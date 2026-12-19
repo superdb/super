@@ -8,7 +8,7 @@
 //!
 //! This runner does the same, with two differences.  It finds rustfs
 //! where `superdb_testutil::rustfs::find` looks (`$RUSTFS`, `PATH`,
-//! `$SUPER_SRC/bin`), and when there is none it reports those tests as
+//! `bin/rustfs` from `make bin/rustfs`), and when there is none it reports those tests as
 //! unavailable rather than failing them, so machines without rustfs (CI
 //! today, a Mac) still pass.  And it puts a directory of stand-ins first
 //! on those tests' `PATH`:

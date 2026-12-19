@@ -1,0 +1,35 @@
+script: |
+  super -s -I query.sql
+  echo ===
+  super -static -s -c "SELECT * FROM 'data.csv' WHERE NOT Country = 'Spain';"
+  echo ===
+  super -s -c "select 'a' || 'b' | count()"
+  echo ===
+  super -s -c "SELECT - - 34 + - 26 + - 34 + - 34;"
+
+
+inputs:
+  - name: query.sql
+    data: |
+      SELECT NOT 10 BETWEEN 15 AND
+          CASE WHEN true THEN 20 END
+         AND 1+2 IN [3,4,5] OR 'foo'||'bar' IN NULL as c0,
+       'foo' LIKE 'f' || '%' OR false as c1,
+       CASE WHEN true THEN 'x' END || 'y' as c2
+  - name: data.csv
+    data: |
+      Country,Language
+      Spain,Spanish
+      France,French
+
+outputs:
+  - name: stdout
+    data: |
+      {c0:true,c1:true,c2:"xy"}
+      ===
+      {Country:"France",Language:"French"}
+      ===
+      1
+      ===
+      {"--34+-26+-34+-34":-60}
+

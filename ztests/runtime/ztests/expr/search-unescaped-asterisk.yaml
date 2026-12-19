@@ -1,0 +1,11 @@
+spq: '? A\=*'
+
+input: |
+  {s:"A=B"}
+  {s:"A=*"}
+  {s:null}
+  {s:""}
+
+output: |
+  {s:"A=B"}
+  {s:"A=*"}

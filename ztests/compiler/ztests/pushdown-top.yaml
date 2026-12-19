@@ -1,0 +1,29 @@
+script: |
+  super compile -C -O 'from /dev/null | top'
+  echo ===
+  super compile -C -O 'from /dev/null | top | values a'
+  echo ===
+  super compile -C -O 'from /dev/null | top 2 a'
+  echo ===
+  super compile -C -O 'from /dev/null | top 2 a | values b'
+
+outputs:
+  - name: stdout
+    data: |
+      file /dev/null unordered
+      | top 1
+      | output main
+      ===
+      file /dev/null unordered
+      | top 1
+      | values a
+      | output main
+      ===
+      file /dev/null unordered
+      | top 2 a asc nulls last
+      | output main
+      ===
+      file /dev/null unordered project [a,b]
+      | top 2 a asc nulls last
+      | values b
+      | output main

@@ -1,0 +1,17 @@
+spq: pass
+
+flags: -f zeek
+
+input: |
+  type port=uint16
+  {_path:"smb_cmd",ts:2009-11-19T01:41:47.85978Z,uid:"Chjxid42dvvzIzdeG8",id:{orig_h:192.168.1.102,orig_p:1076::port,resp_h:192.168.1.1,resp_p:139::port},referenced_file:{ts:2009-11-19T01:41:47.85978Z,uid:"Chjxid42dvvzIzdeG8",id:{orig_h:192.168.1.102,orig_p:1076::port,resp_h:192.168.1.1,resp_p:139::port},fuid:"ZYjxid42dvvzIzdeG8"}}
+
+output: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	smb_cmd
+  #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	referenced_file.ts	referenced_file.uid	referenced_file.id.orig_h	referenced_file.id.orig_p	referenced_file.id.resp_h	referenced_file.id.resp_p	referenced_file.fuid
+  #types	time	string	addr	port	addr	port	time	string	addr	port	addr	port	string
+  1258594907.859780	Chjxid42dvvzIzdeG8	192.168.1.102	1076	192.168.1.1	139	1258594907.859780	Chjxid42dvvzIzdeG8	192.168.1.102	1076	192.168.1.1	139	ZYjxid42dvvzIzdeG8

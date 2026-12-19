@@ -1,0 +1,15 @@
+spq: 'values case when x==1 then "foo" when x==2 then "bar" else {y:12} end'
+
+flags: -dynamic
+
+input: |
+  {x:1}
+  {x:2,y:3}
+  {x:3}
+  1
+
+output: |
+  "foo"
+  "bar"
+  {y:12}
+  error({message:"==: error value encountered",on:error("cannot access field 'x' of int64")})

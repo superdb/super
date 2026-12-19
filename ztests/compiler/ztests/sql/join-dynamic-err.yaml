@@ -1,0 +1,27 @@
+script: |
+  ! super -s -c "select * from a.sup t1 join b.sup t2 on t1=t2"
+
+inputs:
+  - name: a.sup
+    data: |
+      1
+      2
+      3
+  - name: b.sup
+    data: |
+      2
+      3
+      4
+
+outputs:
+  - name: stderr
+    data: |
+      join on dynamic column "t1" requires table-qualified reference at line 1, column 41:
+      select * from a.sup t1 join b.sup t2 on t1=t2
+                                              ~~
+      join on dynamic column "t2" requires table-qualified reference at line 1, column 44:
+      select * from a.sup t1 join b.sup t2 on t1=t2
+                                                 ~~
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      select * from a.sup t1 join b.sup t2 on t1=t2
+             ~

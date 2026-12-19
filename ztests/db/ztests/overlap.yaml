@@ -1,0 +1,41 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q -orderby ts:desc logs
+  super db load -q babble-split1.sup
+  super db load -q babble-split2.sup
+  super db -S -c "from logs@main:objects | sort -r size | drop id | min:=superdefuse(min),max:=superdefuse(max)"
+
+inputs:
+  - name: babble.sup
+    source: ../../testdata/babble.sup
+  - name: babble-split1.sup
+    source: ../../testdata/babble-split1.sup
+  - name: babble-split2.sup
+    source: ../../testdata/babble-split2.sup
+
+outputs:
+  - name: stdout
+    data: |
+      {
+        type: <{
+          ts: timestamp,
+          s: string,
+          v: int64
+        }>,
+        min: 2020-04-21T22:40:30.06852324Z,
+        max: 2020-04-22T01:23:40.0622373Z,
+        count: 500::uint64,
+        size: 15602
+      }
+      {
+        type: <{
+          ts: timestamp,
+          s: string,
+          v: int64
+        }>,
+        min: 2020-04-21T22:40:49.0635839Z,
+        max: 2020-04-22T01:23:21.06632034Z,
+        count: 500::uint64,
+        size: 15574
+      }

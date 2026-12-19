@@ -1,0 +1,14 @@
+spq: |
+  pass
+
+input: |
+  type flip=enum(HEADS,TAILS)
+  "HEADS"::flip
+  "TAILS"::flip
+  "HEADS"::flip
+
+output: |
+  type flip=enum(HEADS,TAILS)
+  "HEADS"::flip
+  "TAILS"::flip
+  "HEADS"::flip

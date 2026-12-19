@@ -1,0 +1,39 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q fruit
+  super db create -q person
+  super db load -q -use fruit fruit.sup
+  super db load -q -use person person.sup
+  super db -s -I join.spq
+
+inputs:
+  - name: fruit.sup
+    data: |
+      type fruit={name:string,color:string,flavor:string}
+      {name:"apple",color:"red",flavor:"tart"}::fruit
+      {name:"banana",color:"yellow",flavor:"sweet"}::fruit
+      {name:"strawberry",color:"red",flavor:"sweet"}::fruit
+      {name:"dates",color:"brown",flavor:"sweet"}::fruit
+      {name:"figs",color:"brown",flavor:"plain"}::fruit
+      {name:"pomegranate",color:"red",flavor:"tart"}::fruit
+  - name: person.sup
+    data: |
+      type person={name:string,likes:string,age:int64}
+      {name:"bob",likes:"tart",age:61}::person
+      {name:"joe",likes:"sweet",age:14}::person
+      {name:"jim",likes:"plain",age:30}::person
+  - name: join.spq
+    data: |
+      fork
+        ( from fruit )
+        ( from person )
+      | join as {f,p} on f.flavor=p.likes
+      | aggregate likes:=union(f.name) by name:=p.name | sort name
+
+outputs:
+  - name: stdout
+    data: |
+      {name:"bob",likes:set["apple","pomegranate"]}
+      {name:"jim",likes:set["figs"]}
+      {name:"joe",likes:set["dates","banana","strawberry"]}

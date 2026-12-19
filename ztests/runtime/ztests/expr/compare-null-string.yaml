@@ -1,0 +1,11 @@
+spq: put eq := (a == b), ne := (a != b)
+
+input: |
+  {a:"s",b:null}
+  {a:"s"}
+  {b:null}
+
+output: |
+  {a:"s",b:null,eq:null,ne:null}
+  {a:"s",eq:error({message:"==: error value encountered",on:error("no such field b")}),ne:error({message:"!=: error value encountered",on:error("no such field b")})}
+  {b:null,eq:error({message:"==: error value encountered",on:error("no such field a")}),ne:error({message:"!=: error value encountered",on:error("no such field a")})}

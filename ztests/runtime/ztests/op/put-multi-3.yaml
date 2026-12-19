@@ -1,0 +1,10 @@
+# Test overwriting multiple fields out of order
+spq: put b:=a, a:=b
+
+input: |
+  {a:1::int32,b:2::int32}
+  {a:3::int32,b:4::int32}
+
+output: |
+  {a:2::int32,b:1::int32}
+  {a:4::int32,b:3::int32}

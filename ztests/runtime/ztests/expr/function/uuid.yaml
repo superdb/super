@@ -1,0 +1,17 @@
+# uuid() returns a new version 7 UUID.  Conversions between uuid, string,
+# and bytes are done with cast.
+spq: values typeof(uuid()), len(uuid()::bytes), uuid() != uuid()
+
+output: |
+  <uuid>
+  16
+  true
+
+---
+
+spq: values uuid(1)
+
+error: |
+  too many arguments at line 1, column 8:
+  values uuid(1)
+         ~~~~~~~

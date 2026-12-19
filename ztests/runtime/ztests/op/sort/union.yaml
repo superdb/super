@@ -1,0 +1,23 @@
+# Ensure values are deunioned before sort so they do not
+# fallback to bytes.Compare.
+spq: sort this
+
+input: |
+  null
+  null::(int64|null)
+  1
+  2::(int64|null)
+  2
+  1::(int64|null)
+  null::(int64|null)
+  null
+
+output: |
+  1
+  1::(int64|null)
+  2::(int64|null)
+  2
+  null
+  null::(int64|null)
+  null::(int64|null)
+  null

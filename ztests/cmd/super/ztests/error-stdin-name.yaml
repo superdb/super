@@ -1,0 +1,14 @@
+script: |
+  ! super -
+
+inputs:
+  - name: stdin
+    data: |
+      type "0"={a:int64}
+      {a:1}::"0"
+      {b:2}::"1"
+
+outputs:
+  - name: stderr
+    data: |
+      stdio:stdin: no such type name: "1"

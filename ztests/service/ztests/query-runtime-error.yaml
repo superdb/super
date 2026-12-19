@@ -1,0 +1,15 @@
+script: |
+  source service.sh
+  super db create -use -q test
+  echo '{}' | super db load -q -
+  curl -D headers.out -s -H 'Accept: application/x-parquet' -d '{"query":"from test"}' $DB_URL/query 
+  rid=$(sed -n 's/^X-Request-Id: \(.\{36\}\).*$/\1/p' headers.out)
+  curl -H 'Accept: application/json' $DB_URL/query/status/$rid
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {"error":"parquetio: unsupported type: empty record"}

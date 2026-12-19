@@ -1,0 +1,16 @@
+script: |
+  ! super -i auto /dev/zero
+
+outputs:
+  - name: stderr
+    data: |
+      /dev/zero: format detection error
+      	arrows: arrow/ipc: could not read message schema: EOF
+      	bsup: unknown header magic: "\u0000\u0000\u0000\u0000"
+      	csv: line 1: bufio: buffer full
+      	json: line 1: value exceeded max buffer size
+      	line: auto-detection not supported
+      	parquet: invalid header
+      	sup: short buffer
+      	tsv: line 1: bufio: buffer full
+      	zeek: line 1: line too long

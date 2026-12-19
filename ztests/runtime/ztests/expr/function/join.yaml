@@ -1,0 +1,59 @@
+spq: |
+  values join(this, "->")
+
+input: |
+  ["foo","bar","baz"]
+  ["foo"]
+  null
+  [null]
+  []::[string]
+  [""]
+  "not an array"
+
+
+output: |
+  "foo->bar->baz"
+  "foo"
+  null
+  error({message:"join: array of string arg required",on:[null]})
+  ""
+  ""
+  error({message:"join: array of string arg required",on:"not an array"})
+
+---
+
+# Single arg
+spq: |
+  join(this)
+
+input: |
+  ["f",".bar.com"]
+
+output: |
+  "f.bar.com"
+
+---
+
+# Bad separator arg
+spq: join(["foo","bar"], this)
+
+input: |
+  null
+  1
+
+output: |
+  null
+  error({message:"join: separator must be string",on:1})
+
+---
+
+# An array written as a literal in the query, for two input values
+spq: values join(["foo","bar"], "-")
+
+input: |
+  1
+  2
+
+output: |
+  "foo-bar"
+  "foo-bar"

@@ -1,0 +1,15 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	ssl
+  #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	cipher	curve	server_name	resumed	last_alert	next_protocol	established	cert_chain_fuids	client_cert_chain_fuids	subject	issuer	client_subject	client_issuer	validation_status
+  #types	time	string	addr	port	addr	port	string	string	string	string	bool	string	string	bool	vector[string]	vector[string]	string	string	string	string	string
+  1490385563.053424	CfEBop2hbfJYpjG5Hd	10.10.7.90	51913	54.230.87.24	443	TLSv12	TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256	-	choices.truste.com	T	-	http/1.1	T	-	-	-	-	-	-	-
+
+output: |
+  type port=uint16
+  {_path:"ssl",ts:2017-03-24T19:59:23.053424Z::(timestamp|null),uid:"CfEBop2hbfJYpjG5Hd"::(string|null),id:{orig_h:10.10.7.90::(ip|null),orig_p:51913::port::(port|null),resp_h:54.230.87.24::(ip|null),resp_p:443::port::(port|null)},version:"TLSv12"::(string|null),cipher:"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"::(string|null),curve:null::(string|null),server_name:"choices.truste.com"::(string|null),resumed:true::(bool|null),last_alert:null::(string|null),next_protocol:"http/1.1"::(string|null),established:true::(bool|null),cert_chain_fuids:null::(null|[string|null]),client_cert_chain_fuids:null::(null|[string|null]),subject:null::(string|null),issuer:null::(string|null),client_subject:null::(string|null),client_issuer:null::(string|null),validation_status:null::(string|null)}

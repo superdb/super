@@ -1,0 +1,8 @@
+spq: |
+  values a >= b or a <= b
+
+input: |
+  {a:1,b:null}
+
+output: |
+  null

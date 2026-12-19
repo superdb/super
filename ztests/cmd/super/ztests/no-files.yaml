@@ -1,0 +1,9 @@
+script: |
+  ! super -s doesnotexist
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      doesnotexist: file does not exist

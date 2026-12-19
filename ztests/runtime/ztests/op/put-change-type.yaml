@@ -1,0 +1,11 @@
+spq: put x:=network_of(addr)
+
+input: |
+  {addr:10.0.0.1}
+  {addr:fe80::215:17ff:fe84:c13f}
+  {addr:10.0.0.1}
+
+output: |
+  {addr:10.0.0.1,x:10.0.0.0/8}
+  {addr:fe80::215:17ff:fe84:c13f,x:error({message:"network_of: not an IPv4 address",on:fe80::215:17ff:fe84:c13f})}
+  {addr:10.0.0.1,x:10.0.0.0/8}

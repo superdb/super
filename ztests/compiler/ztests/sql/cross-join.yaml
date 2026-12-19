@@ -1,0 +1,16 @@
+spq: |
+  select *
+  from (values {a:1},{a:2},{a:3}) as Ta
+       cross join (values {b:4},{b:5},{b:6}) as Tb
+  order by Ta.a, Tb.b
+
+output: |
+  {a:1,b:4}
+  {a:1,b:5}
+  {a:1,b:6}
+  {a:2,b:4}
+  {a:2,b:5}
+  {a:2,b:6}
+  {a:3,b:4}
+  {a:3,b:5}
+  {a:3,b:6}

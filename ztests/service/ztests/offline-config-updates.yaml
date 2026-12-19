@@ -1,0 +1,19 @@
+script: |
+  source service.sh
+  super db create -q -attach $DB_PATH test
+  super db ls
+  echo ===
+  super db drop -q -attach $DB_PATH -f test
+  super db ls
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stdout
+    regexp: |
+      test [0-9a-f-]{36} unsorted objectcap 1048576 framecap 20000
+      ===
+  - name: stderr
+    data: ""

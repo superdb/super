@@ -1,0 +1,18 @@
+spq: |
+  switch a
+    case 2 ( put v:='two' )
+    case 1 ( put v:='one' )
+    case 3 ( ? null )
+    default ( count:=count() | put a:=-1 )
+  | sort a
+
+input: |
+  {a:1,s:"a"}
+  {a:2,s:"B"}
+  {a:3,s:"c"}
+  {a:4,s:"c"}
+
+output: |
+  {count:1,a:-1}
+  {a:1,s:"a",v:"one"}
+  {a:2,s:"B",v:"two"}

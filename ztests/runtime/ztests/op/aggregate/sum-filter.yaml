@@ -1,0 +1,12 @@
+spq: lg:=sum(x) filter (x>=5), sm:=sum(x) filter (x<8)
+
+input: |
+  {x:1::int32}
+  {x:10::int32}
+  {x:5::int32}
+  {x:6::int32}
+  {x:-1::int32}
+  {x:12::int32}
+
+output: |
+  {lg:33,sm:11}

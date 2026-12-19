@@ -1,0 +1,15 @@
+script: |
+  super -o test.bsup -
+  super dev vector copy -s test.bsup
+
+inputs:
+  - name: stdin
+    data: &input |
+      type foo={x:int64,y:int64}
+      {x:1,y:4}::foo
+      {x:2,y:3}::foo
+      {x:3,y:2}::foo
+
+outputs:
+  - name: stdout
+    data: *input

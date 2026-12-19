@@ -1,0 +1,17 @@
+spq: replace(s, old, new)
+
+input: |
+  {s:"oink oink oink", old:"oink", new: "moo"}
+  {s:"oink oink oink", old:"oink"::(string|int64), new: "moo"}
+  {s:null, old:"oink", new: "moo"}
+  {s:"oink oink oink", old:null, new: "moo"}
+  {s:"oink oink oink", old:"oink", new: null}
+  {s:1., old:"oink", new: "moo"}
+
+output: |
+  "moo moo moo"
+  "moo moo moo"
+  null
+  null
+  null
+  error({message:"replace: string arg required",on:1.})

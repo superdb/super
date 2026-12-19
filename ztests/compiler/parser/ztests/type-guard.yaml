@@ -1,0 +1,17 @@
+script: |
+  super -I bug.spq -s -
+
+inputs:
+  - name: stdin
+    data: |
+      {x:1}
+  - name: bug.spq
+    data: |
+      type netx=uint16
+      type foo={bar:netx}
+      pass
+
+outputs:
+  - name: stdout
+    data: |
+      {x:1}

@@ -1,0 +1,15 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q test
+  super db load -use test in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {x:1}
+
+outputs:
+  - name: stdout
+    regexp: |
+      [0-9a-f-]{36} committed

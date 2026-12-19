@@ -1,0 +1,11 @@
+spq: sum(this), max(this), min(this), avg(this)
+
+input: |
+  -2
+  2.5
+  2::uint32
+  1::(int64|null)
+  null::(int64|null)
+
+output: |
+  {sum:3.5,max:2.5,min:-2.,avg:0.875}

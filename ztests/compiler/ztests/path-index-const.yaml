@@ -1,0 +1,7 @@
+spq: 'const x="y" put this[x]:=lower(this[x])'
+
+input: |
+  {y:"Hello, World"}
+
+output: |
+  {y:"hello, world"}

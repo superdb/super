@@ -1,0 +1,8 @@
+spq: values this
+
+input: &input |
+  type foo=int64
+  type foo2=string
+  1::foo::(foo|foo2)
+
+output: *input

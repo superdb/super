@@ -1,0 +1,10 @@
+spq: s IS NULL
+
+input: |
+  {s:"A=B"}
+  {s:"A=*"}
+  {s:null}
+  {s:""}
+
+output: |
+  {s:null}

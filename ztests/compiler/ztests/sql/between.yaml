@@ -1,0 +1,45 @@
+
+script: |
+  super -dynamic -s -c 'select val between lower and upper as x from in.sup'
+  echo ===
+  super -dynamic -s -c 'select val not between lower and upper as x from in.sup'
+  echo ===
+  super -s -c 'values  "Cat" BETWEEN upper(lower) And upper(upper)' in.sup
+  echo ===
+  super -s -c 'values  "Cat" NOT BETWEEN upper(lower) And upper(upper)' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {val:1,lower:5,upper:10}
+      {val:8,lower:5,upper:10}
+      {val:22,lower:5,upper:10}
+      {val:"a",lower:"bee",upper:"eel"}
+      {val:"cat",lower:"bee",upper:"eel"}
+
+outputs:
+  - name: stdout
+    data: |
+      {x:false}
+      {x:true}
+      {x:false}
+      {x:false}
+      {x:true}
+      ===
+      {x:true}
+      {x:false}
+      {x:true}
+      {x:true}
+      {x:false}
+      ===
+      error({message:">=: error value encountered",on:error({message:"upper: string arg required",on:5})})
+      error({message:">=: error value encountered",on:error({message:"upper: string arg required",on:5})})
+      error({message:">=: error value encountered",on:error({message:"upper: string arg required",on:5})})
+      true
+      true
+      ===
+      error({message:"'not' operator: error value encountered",on:error({message:">=: error value encountered",on:error({message:"upper: string arg required",on:5})})})
+      error({message:"'not' operator: error value encountered",on:error({message:">=: error value encountered",on:error({message:"upper: string arg required",on:5})})})
+      error({message:"'not' operator: error value encountered",on:error({message:">=: error value encountered",on:error({message:"upper: string arg required",on:5})})})
+      false
+      false

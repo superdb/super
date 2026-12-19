@@ -1,0 +1,9 @@
+spq: by x:=network_of(addr) | sort this
+
+input: |
+  {addr:10.0.0.1}
+  {addr:fe80::215:17ff:fe84:c13f}
+
+output: |
+  {x:10.0.0.0/8}
+  {x:error({message:"network_of: not an IPv4 address",on:fe80::215:17ff:fe84:c13f})}

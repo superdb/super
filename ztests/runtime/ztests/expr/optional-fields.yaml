@@ -1,0 +1,238 @@
+spq: values a,b
+
+input: |
+  {a:1,b?:"foo"}
+  {a:1,b?:none::string}
+  {a:1,b:1}
+
+output: |
+  1
+  some("foo")
+  1
+  none::string
+  1
+  1
+
+---
+
+spq: values flatten(this)
+
+input: |
+  {a:1,b?:"foo"}
+  {a:1,b?:none::string}
+  {a:1,b:1}
+
+output: |
+  [{path:["a"],value:1},{path:["b"],value?:"foo"}]
+  [{path:["a"],value:1}]
+  [{path:["a"],value:1},{path:["b"],value:1}]
+
+---
+
+spq: collect(this)
+
+input: |
+  {a:1,b?:"foo"}
+  {a:1,b?:none::string}
+  {a:1,b:1}
+
+output: |
+  [{a:1,b?:"foo"},{a:1,b?:none::string},{a:1,b:1}]
+
+---
+
+spq: avg(b)
+
+input: |
+  {a:1,b?:"foo"}
+  {a:1,b?:none::string}
+  {a:1,b:1}
+
+output: |
+  1.
+
+---
+
+spq: values cast(this, <{a:string,b?:string}>)
+
+input: |
+  {a:1,b?:"foo"}
+  {a:1,b?:none::string}
+  {a:1,b:2}
+
+output: |
+  {a:"1",b?:"foo"}
+  {a:"1",b?:none::string}
+  {a:"1",b?:"2"}
+
+---
+
+spq: values this[2]
+
+input: |
+  {a:1,b?:"foo",c:1}
+  {a:1,b?:none::string,c:2}
+  {a:1,b:2,c:3}
+  {a:1,b:2,c?:"foo"}
+  {a:1,b:2,c?:none::string}
+
+output: |
+  1
+  2
+  3
+  some("foo")
+  none::string
+
+---
+
+spq: values b
+
+input: |
+  {b?:"foo"}
+  {b?:none::string}
+
+output: |
+  some("foo")
+  none::string
+
+---
+
+spq: values b
+
+input: |
+  {b?:none::string}
+
+output: |
+  none::string
+
+---
+
+spq: values b
+
+input: |
+  {b?:none::string}
+  {b?:none::string}
+
+output: |
+  none::string
+  none::string
+
+---
+
+spq: values b
+
+input: |
+  {b?:"foo"}
+
+output: |
+  some("foo")
+
+---
+
+spq: values {x?:a.b,y:a.b}
+
+input: |
+  {a:{b?:1}}
+  {a:{b?:none::int64}}
+
+output: |
+  {x?:1,y?:1}
+  {x?:none::int64,y?:none::int64}
+
+---
+
+spq: values a.b ?? 2
+
+input: |
+  {a:{b?:1}}
+  {a:{b?:none::int64}}
+
+output: |
+  1
+  2
+
+---
+
+spq: values a.b.ok() ?? 2
+
+input: |
+  {a:{b?:1}}
+  {a:{b?:none::int64}}
+
+output: |
+  1
+  2
+
+---
+
+spq: values {v:a?.b}
+
+input: |
+  {a?:{b:1}}
+  {a?:none::{b:int64}}
+
+output: |
+  {v:1}
+  {}
+
+---
+
+spq: values this?.x
+
+flags: -dynamic
+
+input: |
+  missing
+  none::int64
+  {x:1}
+  {x?:1}
+
+output: |
+  missing
+  error("cannot access field 'x' of int64")
+  1
+  some(1)
+
+---
+
+spq: values this?.x?.y
+
+flags: -dynamic
+
+input: |
+  missing
+  none::int64
+  {x:1}
+  {x?:1}
+  {x:{y?:1}}
+  {x:{y?:none::int64}}
+
+output: |
+  missing
+  error("cannot access field 'x' of int64")
+  error("cannot access field 'y' of int64")
+  error("cannot access field 'y' of int64")
+  some(1)
+  none::int64
+
+---
+
+# A none from ?. is a plain none so it disappears from a record built
+# from it.
+spq: values {y:x?.z}, typeof(x?.z)
+
+input: |
+  {x:{z:1}}
+  {x:none::{z:int64}}
+  {x:{z?:2}}
+  {x:{z?:none::int64}}
+
+output: |
+  {y:1}
+  <int64>
+  {}
+  <none>
+  {y?:2}
+  <option(int64)>
+  {y?:none::int64}
+  <option(int64)>

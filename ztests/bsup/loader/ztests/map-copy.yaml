@@ -1,0 +1,19 @@
+# This test simply converts some SUP to BSUP then runs it through 
+# the vector cache to exercise the logic that builds values from 
+# cached vectors.
+script: |
+  super -o test.bsup -
+  super dev vector copy -s test.bsup
+
+inputs:
+  - name: stdin
+    data: &input |
+      {m:map{"foo":"bar","hello":"goodby"}}
+      {m:map{"foo":"bar2","hello2":"goodby"}}
+      {m:map{1:"goodbye","foo":null}}
+      {m:null}
+      {m:map{2:"goodbye","bar":null}}
+
+outputs:
+  - name: stdout
+    data: *input

@@ -1,0 +1,19 @@
+script: |
+  source service.sh
+  super db create -q test
+  echo '{ts:0}' | super db load -use test -q -
+  for accept in "text/plain, application/json" "application/xml, text/css"; do
+    echo // $accept
+    curl -H "Accept: $accept" -d '{"query":"from test@main"}' $DB_URL/query
+  done
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      // text/plain, application/json
+      [{"ts":0}]
+      // application/xml, text/css
+      {"type":"Error","kind":"invalid operation","error":"could not find supported MIME type in Accept header"}

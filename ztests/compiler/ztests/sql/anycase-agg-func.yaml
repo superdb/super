@@ -1,0 +1,15 @@
+script: |
+  super -s -c 'select COUNT(),Sum(c) FROM "a.sup"'
+
+inputs:
+  - name: a.sup
+    data: |
+      {c:1,a:11}
+      {c:2,a:12}
+      {c:3,a:13}
+      {c:4,a:14}
+
+outputs:
+  - name: stdout
+    data: |
+      {COUNT:4,Sum:10}

@@ -1,0 +1,52 @@
+# An LLM trace ingester: each call's input repeats the system prompt and
+# the conversation so far, so the ingester stores each distinct message once
+# in msgs, keyed by its hash, and loads the call with refs to its input
+# messages.  deref rebuilds the calls exactly, and ingesting the same calls
+# again stores no messages.  The table ID in ref types is replaced by <msgs>.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby trace raw
+  super db create -q -orderby h msgs
+  super db create -q -orderby trace calls
+  super db load -q -use raw calls.sup
+  cat > ingest.spq <<'EOF'
+  from raw
+  | values {...this, input:[unnest input | values put(msgs, {h:hash(this), msg:this})]}
+  | load calls
+  EOF
+  super db -I ingest.spq > /dev/null
+  echo === distinct messages
+  super db -s -c 'from msgs | count()'
+  echo === stored calls
+  super db -s -c 'from calls | sort trace, n | values {trace, n, input:typeof(input), len:len(input)}' | sed -E 's/ref\([0-9a-f-]{36},/ref(<msgs>,/'
+  echo === rebuilt calls
+  super db -s -c 'from raw | sort trace, n' > want.sup
+  super db -s -c 'from calls | values {...this, input:[unnest input | values deref(this)?.msg]} | sort trace, n' > got.sup
+  cmp want.sup got.sup && echo identical
+  echo === ingest again
+  super db -I ingest.spq > /dev/null
+  super db -s -c 'from msgs | count()'
+  super db log -use msgs | grep -c '^commit'
+
+inputs:
+  - name: calls.sup
+    data: |
+      {trace:"a",n:1,input:[{role:"system",content:"policy"},{role:"user",content:"hi"}],output:"hello"}
+      {trace:"a",n:3,input:[{role:"system",content:"policy"},{role:"user",content:"hi"},{role:"assistant",content:"hello"},{role:"user",content:"bye"}],output:"bye"}
+      {trace:"b",n:1,input:[{role:"system",content:"policy"},{role:"user",content:"hey"}],output:"hello"}
+
+outputs:
+  - name: stdout
+    data: |
+      === distinct messages
+      5
+      === stored calls
+      {trace:"a",n:1,input:<[ref(<msgs>,bytes)]>,len:2}
+      {trace:"a",n:3,input:<[ref(<msgs>,bytes)]>,len:4}
+      {trace:"b",n:1,input:<[ref(<msgs>,bytes)]>,len:2}
+      === rebuilt calls
+      identical
+      === ingest again
+      5
+      1

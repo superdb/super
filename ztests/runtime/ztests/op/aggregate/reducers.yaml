@@ -1,0 +1,25 @@
+spq: any(n), sum(n), avg(n), min(n), max(n) by key1 | sort key1
+
+input: |
+  {key1:"a",key2:"x",n:1::int32}
+  {key1:"a",key2:"y",n:2::int32}
+  {key1:"b",key2:"z",n:1::int32}
+  {key1:"c",key2:"0",n:error("missing")}
+
+output: |
+  {key1:"a",any:1::int32,sum:3,avg:1.5,min:1,max:2}
+  {key1:"b",any:1::int32,sum:1,avg:1.,min:1,max:1}
+  {key1:"c",any:error("missing"),sum:null,avg:null,min:null,max:null}
+
+---
+
+# Issue #6799
+spq: min(this), max(this), sum(this)
+
+input: |
+  1::(int64|null)
+  2::(int64|null)
+  3::(int64|null)
+
+output: |
+  {min:1,max:3,sum:6}

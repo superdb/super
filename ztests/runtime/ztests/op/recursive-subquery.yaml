@@ -1,0 +1,31 @@
+spq: |
+  fn walk(v):
+    case kind(v)
+    when "array" then 
+      [unnest v | walk(this)]
+    when "record" then 
+      unflatten([unnest flatten(v) | {path,value:walk(value)}])
+    else v+1
+    end
+  values walk([{x:[1,2]},{y:3}])
+
+output: |
+  [{x:[2,3]},{y:4}]
+
+---
+
+# Tests a recursive subquery in a fork does not cause a panic from concurrent
+# access to the builder UDF map.
+spq: |
+  fn buildList(n): (
+    values n <= 0 ? [] : [n, ...buildList(n - 1)]
+  )
+  fork
+    ( values buildList(10) | unnest this )
+    ( values buildList(10) | unnest this )
+    ( values buildList(10) | unnest this )
+    ( values buildList(10) | unnest this )
+  | count()
+
+output: |
+  40

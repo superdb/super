@@ -1,0 +1,20 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q logs
+  super db load -q -use logs in.sup
+  ! super db -c "from logs | cut notafield"
+
+inputs:
+  - name: in.sup
+    data: |
+      {x:1}
+      {x:2}
+      {x:3}
+
+outputs:
+  - name: stderr
+    data: |
+      no such field "notafield" at line 1, column 17:
+      from logs | cut notafield
+                      ~~~~~~~~~

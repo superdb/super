@@ -1,0 +1,8 @@
+spq: count() by s:=lower(s), ij:=i+j
+
+input: |
+  {s:"foo",i:2::uint64,j:2::uint64}
+  {s:"FOO",i:2::uint64,j:2::uint64}
+
+output: |
+  {s:"foo",ij:4::uint64,count:2}

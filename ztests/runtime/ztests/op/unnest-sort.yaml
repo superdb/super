@@ -1,0 +1,16 @@
+spq: unnest a into ( sort this )
+
+input: |
+  {a:[10,9,11]}
+  {a:[3,2,1]}
+  {a:set[6,9]}
+
+output: |
+  9
+  10
+  11
+  1
+  2
+  3
+  6
+  9

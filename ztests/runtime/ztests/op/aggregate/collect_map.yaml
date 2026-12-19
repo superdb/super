@@ -1,0 +1,73 @@
+spq: "collect_map(map{stock: price})"
+
+flags: -pretty 2
+
+input: |
+  {stock:"APPL",price:150.94}
+  {stock:"GOOG",price:91.22}
+  {stock:"APPL",price:160.94}
+  {stock:"SBUX",price:87.30}
+  {stock:"NKE",price:94.12}
+  {stock:"TMUS",price:152.22}
+
+output: |
+  map{
+    "NKE": 94.12,
+    "APPL": 160.94,
+    "GOOG": 91.22,
+    "SBUX": 87.3,
+    "TMUS": 152.22
+  }
+
+---
+
+# Test union values
+spq: "collect_map(map{k:v})"
+
+flags: -pretty 2
+
+input: |
+  // Named type and union type.
+  type my_string=string
+  {k:"foo"::my_string,v:"bar"::(int64|string)}
+  {k:"zoo"::my_string::(int64|my_string),v:"zar"::my_string::(int64|my_string)}
+  // Named union type.
+  type my_union=int32|int64
+  {k:1::my_union,v:1}
+  {k:127.0.0.1,v:127.0.0.1}
+  {k:2.,v:2.}
+  {k:["bar","baz"],v:["bar","baz"]}
+
+output: |
+  type my_string = string
+  map{
+    1: 1,
+    "foo"::my_string: "bar",
+    "zoo"::my_string: "zar"::my_string,
+    127.0.0.1: 127.0.0.1,
+    2.: 2.,
+    [
+      "bar",
+      "baz"
+    ]: [
+      "bar",
+      "baz"
+    ]
+  }
+
+---
+
+# Test partials
+script: |
+  super -s -c 'collect_map(map{key:val}) with -limit 1' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {key:"k1",val:"v1"}
+      {key:"k2",val:"v1"}
+
+outputs:
+  - name: stdout
+    data: |
+      map{"k1":"v1","k2":"v1"}

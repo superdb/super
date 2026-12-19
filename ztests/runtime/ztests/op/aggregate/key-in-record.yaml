@@ -1,0 +1,10 @@
+spq: count() by rec.i:=rec.i | sort rec.i
+
+input: |
+  {rec:{i:1::int32,s:"bleah"},val:1}
+  {rec:{i:1::int32,s:"bleah"},val:2}
+  {rec:{i:2::int32,s:"bleah"},val:3}
+
+output: |
+  {rec:{i:1::int32},count:2}
+  {rec:{i:2::int32},count:1}

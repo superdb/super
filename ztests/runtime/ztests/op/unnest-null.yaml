@@ -1,0 +1,11 @@
+spq: unnest this
+
+input: |
+  [null, 0]
+  [null, ""]
+
+output: |
+  null
+  0
+  null
+  ""

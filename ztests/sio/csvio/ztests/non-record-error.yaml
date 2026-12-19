@@ -1,0 +1,14 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {a:1}
+  [1,2]
+
+output: |
+  a
+  1
+
+error: |
+  CSV output encountered non-record value: [1,2]

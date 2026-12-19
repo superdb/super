@@ -1,0 +1,9 @@
+spq: cut m1:=is_error(a[-1]),m2:=is_error(a[4])
+
+flags: -dynamic
+
+input: |
+  {x:[1,2,3],i:1::uint16}
+
+output: |
+  {m1:true,m2:true}

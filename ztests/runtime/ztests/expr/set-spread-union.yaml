@@ -1,0 +1,9 @@
+spq: values set[a[0],...b]
+
+input: |
+  {a:[1],b:[1,2.,"foo"]}
+  {a:[2],b:[2,3.,"bar"]}
+
+output: |
+  set[1,"foo",2.]
+  set[2,"bar",3.]

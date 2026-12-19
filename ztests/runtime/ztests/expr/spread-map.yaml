@@ -1,0 +1,48 @@
+# A map with string keys is spread as a record of its keys, whose fields
+# are unknown statically.
+spq: |
+  values {...this, z:0}
+  | values this, a ?? -1
+
+flags: -dynamic
+
+input: |
+  map{"a":1,"b":2}
+  map{"c":"x"}
+  map{"a":"s"}
+  {a:3}
+  map{1:2}
+
+output: |
+  {a:1,b:2,z:0}
+  1
+  {c:"x",z:0}
+  error("no such field a")
+  {a:"s",z:0}
+  "s"
+  {a:3,z:0}
+  3
+  {z:0}
+  error("no such field a")
+
+---
+
+spq: |
+  values map{"a":1} | values {...this} | values a
+
+output: |
+  1
+
+---
+
+# A map under a union is spread too.
+spq: |
+  values {...s}
+
+input: |
+  {s:map{"a":1}::(map{string:int64}|{b:int64})}
+  {s:{b:2}::(map{string:int64}|{b:int64})}
+
+output: |
+  {a:1}
+  {b:2}

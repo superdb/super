@@ -1,0 +1,15 @@
+spq: superfuse | values x
+
+flags: -dynamic
+
+input: |
+  {x:"foo"}
+  {x:1}
+  {y:1}
+  {}
+
+output: |
+  "foo"
+  1
+  error("no such field x")
+  error("no such field x")

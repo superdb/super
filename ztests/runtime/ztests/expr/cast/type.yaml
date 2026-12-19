@@ -1,0 +1,29 @@
+spq: this::type
+
+input: |
+  "<int64>"
+  <ip>
+  "<{x:string}>"
+  super("<{x:string}>"::(string|null),<string>)
+  "{x:\"foo\"}"
+  "<int>"
+  1
+  "e2"::enum(e1,e2)
+  null
+  null::({}|null)
+  error("bad")
+  super(error(1)::(error(int64)|int64),<error(int64)>)
+
+output: |
+  <int64>
+  <ip>
+  <{x:string}>
+  <{x:string}>
+  error({message:"cannot cast to type",on:"{x:\"foo\"}"})
+  error({message:"cannot cast to type",on:"<int>"})
+  error({message:"cannot cast to type",on:1})
+  error({message:"cannot cast to type",on:"e2"::enum(e1,e2)})
+  null::(type|null)
+  null::(type|null)
+  error("bad")
+  error(1)

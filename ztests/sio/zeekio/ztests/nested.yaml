@@ -1,0 +1,17 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	smb_cmd
+  #open	2018-08-17-16-04-19
+  #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	referenced_file.ts	referenced_file.uid	referenced_file.id.orig_h	referenced_file.id.orig_p	referenced_file.id.resp_h	referenced_file.id.resp_p	referenced_file.fuid
+  #types	time	string	addr	port	addr	port	time	string	addr	port	addr	port	string
+  1258594907.859780	Chjxid42dvvzIzdeG8	192.168.1.102	1076	192.168.1.1	139	1258594907.859780	Chjxid42dvvzIzdeG8	192.168.1.102	1076	192.168.1.1	139	ZYjxid42dvvzIzdeG8
+  #close	2018-08-17-16-04-30
+
+output: |
+  type port=uint16
+  {_path:"smb_cmd",ts:2009-11-19T01:41:47.85978Z::(timestamp|null),uid:"Chjxid42dvvzIzdeG8"::(string|null),id:{orig_h:192.168.1.102::(ip|null),orig_p:1076::port::(port|null),resp_h:192.168.1.1::(ip|null),resp_p:139::port::(port|null)},referenced_file:{ts:2009-11-19T01:41:47.85978Z::(timestamp|null),uid:"Chjxid42dvvzIzdeG8"::(string|null),id:{orig_h:192.168.1.102::(ip|null),orig_p:1076::port::(port|null),resp_h:192.168.1.1::(ip|null),resp_p:139::port::(port|null)},fuid:"ZYjxid42dvvzIzdeG8"::(string|null)}}

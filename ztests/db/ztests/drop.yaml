@@ -1,0 +1,17 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q logs
+  super db drop -f -q logs
+  ! super db log -use logs
+
+inputs:
+  - name: babble.sup
+    source: ../../testdata/babble.sup
+
+outputs:
+  - name: stderr
+    data: |
+      logs: table not found at line 1, column 6:
+      from 'logs'@'main':log
+           ~~~~~~

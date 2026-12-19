@@ -1,0 +1,14 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {a:0}
+  {a:"foo"}
+  {a:127.0.0.1}
+
+output: |
+  a
+  0
+  foo
+  127.0.0.1

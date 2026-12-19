@@ -1,0 +1,46 @@
+spq: |
+  values
+    <bigint>,
+    <boolean>,
+    <bytea>,
+    <char>,
+    <character varying>,
+    <character>,
+    <cidr>,
+    <double precision>,
+    <float>,
+    <inet>,
+    <int>,
+    <integer>,
+    <interval>,
+    <real>,
+    <smallint>,
+    <text>,
+    <timestamp with time zone>,
+    <timestamp without time zone>,
+    <timestamptz>,
+    <TIMESTAMP>,
+    <varchar>
+
+output: |
+  <int64>
+  <bool>
+  <bytes>
+  <string>
+  <string>
+  <string>
+  <net>
+  <float64>
+  <float64>
+  <ip>
+  <int32>
+  <int32>
+  <interval>
+  <float32>
+  <int16>
+  <string>
+  <timestamp>
+  <timestamp_ntz>
+  <timestamp>
+  <timestamp>
+  <string>

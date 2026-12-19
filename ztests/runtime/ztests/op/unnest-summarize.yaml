@@ -1,0 +1,11 @@
+spq: unnest a into ( sum(this) )
+
+input: |
+  {a:null}
+  {a:[6,5,4]}
+  {a:[3,2,1]}
+
+output: |
+  null
+  15
+  6

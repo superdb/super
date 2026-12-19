@@ -1,0 +1,159 @@
+spq: values [a==b, a!=b, a<b, a<=b, a>=b, a>b]
+
+input: |
+  {a:false,b:false}
+  {a:false,b:true}
+  {a:true,b:false}
+  {a:true,b:true}
+
+output: |
+  [true,false,false,true,true,false]
+  [false,true,true,true,false,false]
+  [false,true,false,false,true,true]
+  [true,false,false,true,true,false]
+
+---
+
+spq: values [a==b, a!=b, a<b, a<=b, a>=b, a>b]
+
+flags: -dynamic
+
+input: |
+  {a:{aa:1},b:{aa:1}}
+  {a:{aa:1},b:{aa:2}}
+  {a:{aa:1},b:{aa:"1"}}
+  {a:{aa:1},b:{aa:null}}
+  {a:{aa:1},b:{aa:error(0)}}
+  {a:{aa:1},b:{bb:1}}
+  {a:{aa:1},b:1}
+  {a:{aa:1},b:null}
+  {a:{aa:1},b:error(0)}
+
+output: |
+  [true,false,false,true,true,false]
+  [false,true,true,true,false,false]
+  [error("type mismatch: {aa:int64} == {aa:string}"),error("type mismatch: {aa:int64} != {aa:string}"),error("type mismatch: {aa:int64} < {aa:string}"),error("type mismatch: {aa:int64} <= {aa:string}"),error("type mismatch: {aa:int64} >= {aa:string}"),error("type mismatch: {aa:int64} > {aa:string}")]
+  [false,true,true,true,false,false]
+  [error("type mismatch: {aa:int64} == {aa:error(int64)}"),error("type mismatch: {aa:int64} != {aa:error(int64)}"),error("type mismatch: {aa:int64} < {aa:error(int64)}"),error("type mismatch: {aa:int64} <= {aa:error(int64)}"),error("type mismatch: {aa:int64} >= {aa:error(int64)}"),error("type mismatch: {aa:int64} > {aa:error(int64)}")]
+  [error("type mismatch: {aa:int64} == {bb:int64}"),error("type mismatch: {aa:int64} != {bb:int64}"),error("type mismatch: {aa:int64} < {bb:int64}"),error("type mismatch: {aa:int64} <= {bb:int64}"),error("type mismatch: {aa:int64} >= {bb:int64}"),error("type mismatch: {aa:int64} > {bb:int64}")]
+  [error("type mismatch: {aa:int64} == int64"),error("type mismatch: {aa:int64} != int64"),error("type mismatch: {aa:int64} < int64"),error("type mismatch: {aa:int64} <= int64"),error("type mismatch: {aa:int64} >= int64"),error("type mismatch: {aa:int64} > int64")]
+  [null,null,null,null,null,null]
+  [error({message:"==: error value encountered",on:error(0)}),error({message:"!=: error value encountered",on:error(0)}),error({message:"<: error value encountered",on:error(0)}),error({message:"<=: error value encountered",on:error(0)}),error({message:">=: error value encountered",on:error(0)}),error({message:">: error value encountered",on:error(0)})]
+
+---
+
+spq: values [a==b, a!=b, a<b, a<=b, a>=b, a>b]
+
+flags: -dynamic
+
+input: |
+  {a:[1],b:[1]}
+  {a:[1],b:[2]}
+  {a:[1],b:["2"]}
+  {a:[1],b:[null]}
+  {a:[1],b:[error(0)]}
+  {a:[1],b:1}
+  {a:[1],b:null}
+  {a:[1],b:error(0)}
+
+output: |
+  [true,false,false,true,true,false]
+  [false,true,true,true,false,false]
+  [error("type mismatch: [int64] == [string]"),error("type mismatch: [int64] != [string]"),error("type mismatch: [int64] < [string]"),error("type mismatch: [int64] <= [string]"),error("type mismatch: [int64] >= [string]"),error("type mismatch: [int64] > [string]")]
+  [false,true,true,true,false,false]
+  [error("type mismatch: [int64] == [error(int64)]"),error("type mismatch: [int64] != [error(int64)]"),error("type mismatch: [int64] < [error(int64)]"),error("type mismatch: [int64] <= [error(int64)]"),error("type mismatch: [int64] >= [error(int64)]"),error("type mismatch: [int64] > [error(int64)]")]
+  [error("type mismatch: [int64] == int64"),error("type mismatch: [int64] != int64"),error("type mismatch: [int64] < int64"),error("type mismatch: [int64] <= int64"),error("type mismatch: [int64] >= int64"),error("type mismatch: [int64] > int64")]
+  [null,null,null,null,null,null]
+  [error({message:"==: error value encountered",on:error(0)}),error({message:"!=: error value encountered",on:error(0)}),error({message:"<: error value encountered",on:error(0)}),error({message:"<=: error value encountered",on:error(0)}),error({message:">=: error value encountered",on:error(0)}),error({message:">: error value encountered",on:error(0)})]
+
+---
+
+spq: values [a==b, a!=b, a<b, a<=b, a>=b, a>b]
+
+flags: -dynamic
+
+input: |
+  {a:set[1],b:set[1]}
+  {a:set[1],b:set[2]}
+  {a:set[1],b:set["2"]}
+  {a:set[1],b:set[null]}
+  {a:set[1],b:set[error(0)]}
+  {a:[1],b:1}
+  {a:set[1],b:null}
+  {a:set[1],b:error(0)}
+
+output: |
+  [true,false,false,true,true,false]
+  [false,true,true,true,false,false]
+  [error("type mismatch: set[int64] == set[string]"),error("type mismatch: set[int64] != set[string]"),error("type mismatch: set[int64] < set[string]"),error("type mismatch: set[int64] <= set[string]"),error("type mismatch: set[int64] >= set[string]"),error("type mismatch: set[int64] > set[string]")]
+  [false,true,true,true,false,false]
+  [error("type mismatch: set[int64] == set[error(int64)]"),error("type mismatch: set[int64] != set[error(int64)]"),error("type mismatch: set[int64] < set[error(int64)]"),error("type mismatch: set[int64] <= set[error(int64)]"),error("type mismatch: set[int64] >= set[error(int64)]"),error("type mismatch: set[int64] > set[error(int64)]")]
+  [error("type mismatch: [int64] == int64"),error("type mismatch: [int64] != int64"),error("type mismatch: [int64] < int64"),error("type mismatch: [int64] <= int64"),error("type mismatch: [int64] >= int64"),error("type mismatch: [int64] > int64")]
+  [null,null,null,null,null,null]
+  [error({message:"==: error value encountered",on:error(0)}),error({message:"!=: error value encountered",on:error(0)}),error({message:"<: error value encountered",on:error(0)}),error({message:"<=: error value encountered",on:error(0)}),error({message:">=: error value encountered",on:error(0)}),error({message:">: error value encountered",on:error(0)})]
+
+---
+
+spq: values [a==b, a!=b, a<b, a<=b, a>=b, a>b]
+
+flags: -dynamic
+
+input: |
+  {a:map{"aa":1},b:map{"aa":1}}
+  {a:map{"aa":1},b:map{"aa":2}}
+  {a:map{"aa":1},b:map{"aa":"2"}}
+  {a:map{"aa":1},b:map{"aa":null}}
+  {a:map{"aa":1},b:map{"aa":error(0)}}
+  {a:map{"aa":1},b:map{"bb":1}}
+  {a:map{"aa":1},b:1}
+  {a:map{"aa":1},b:null}
+  {a:map{"aa":1},b:error(0)}
+
+output: |
+  [true,false,false,true,true,false]
+  [false,true,true,true,false,false]
+  [error("type mismatch: map{string:int64} == map{string:string}"),error("type mismatch: map{string:int64} != map{string:string}"),error("type mismatch: map{string:int64} < map{string:string}"),error("type mismatch: map{string:int64} <= map{string:string}"),error("type mismatch: map{string:int64} >= map{string:string}"),error("type mismatch: map{string:int64} > map{string:string}")]
+  [false,true,true,true,false,false]
+  [error("type mismatch: map{string:int64} == map{string:error(int64)}"),error("type mismatch: map{string:int64} != map{string:error(int64)}"),error("type mismatch: map{string:int64} < map{string:error(int64)}"),error("type mismatch: map{string:int64} <= map{string:error(int64)}"),error("type mismatch: map{string:int64} >= map{string:error(int64)}"),error("type mismatch: map{string:int64} > map{string:error(int64)}")]
+  [false,true,true,true,false,false]
+  [error("type mismatch: map{string:int64} == int64"),error("type mismatch: map{string:int64} != int64"),error("type mismatch: map{string:int64} < int64"),error("type mismatch: map{string:int64} <= int64"),error("type mismatch: map{string:int64} >= int64"),error("type mismatch: map{string:int64} > int64")]
+  [null,null,null,null,null,null]
+  [error({message:"==: error value encountered",on:error(0)}),error({message:"!=: error value encountered",on:error(0)}),error({message:"<: error value encountered",on:error(0)}),error({message:"<=: error value encountered",on:error(0)}),error({message:">=: error value encountered",on:error(0)}),error({message:">: error value encountered",on:error(0)})]
+
+---
+
+spq: values [a==b, a!=b, a<b, a<=b, a>=b, a>b]
+
+flags: -dynamic
+
+input: |
+  {a:"aa"::enum(aa,bb),b:"aa"::enum(aa,bb)}
+  {a:"aa"::enum(aa,bb),b:"bb"::enum(aa,bb)}
+  {a:"aa"::enum(aa,bb),b:"aa"::enum(aa,zz)}
+  {a:"aa"::enum(aa,bb),b:"aa"}
+  {a:"aa"::enum(aa,bb),b:null}
+  {a:"aa"::enum(aa,bb),b:error(0)}
+
+output: |
+  [true,false,false,true,true,false]
+  [false,true,true,true,false,false]
+  [error("type mismatch: enum(aa,bb) == enum(aa,zz)"),error("type mismatch: enum(aa,bb) != enum(aa,zz)"),error("type mismatch: enum(aa,bb) < enum(aa,zz)"),error("type mismatch: enum(aa,bb) <= enum(aa,zz)"),error("type mismatch: enum(aa,bb) >= enum(aa,zz)"),error("type mismatch: enum(aa,bb) > enum(aa,zz)")]
+  [error("type mismatch: enum(aa,bb) == string"),error("type mismatch: enum(aa,bb) != string"),error("type mismatch: enum(aa,bb) < string"),error("type mismatch: enum(aa,bb) <= string"),error("type mismatch: enum(aa,bb) >= string"),error("type mismatch: enum(aa,bb) > string")]
+  [null,null,null,null,null,null]
+  [error({message:"==: error value encountered",on:error(0)}),error({message:"!=: error value encountered",on:error(0)}),error({message:"<: error value encountered",on:error(0)}),error({message:"<=: error value encountered",on:error(0)}),error({message:">=: error value encountered",on:error(0)}),error({message:">: error value encountered",on:error(0)})]
+
+---
+
+# Enums are ordered by the order in which their symbols are declared rather
+# than by their names, including when nested.
+spq: |
+  type e = enum(z,a)
+  values "z"::e < "a"::e, ["a"::e] > ["z"::e], {x:"z"::e,y:"a"::e} < {x:"z"::e,y:"z"::e},
+    set["a"::e] > set["z"::e], map{"a"::e:1} > map{"z"::e:1}
+
+output: |
+  true
+  true
+  false
+  true
+  true

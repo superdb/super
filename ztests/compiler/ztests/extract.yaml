@@ -1,0 +1,9 @@
+script: |
+  super compile -C -dag 'EXTRACT(MICROSECONDS FROM this)'
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | values date_part("microseconds", this)
+      | output main

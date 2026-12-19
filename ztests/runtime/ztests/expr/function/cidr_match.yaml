@@ -1,0 +1,46 @@
+spq: |
+  values cidr_match(this[0], this[1])
+
+input: |
+  [1.1.0.0/16, 1.1.1.1]
+  [1.1.0.0/16::(net|string), 1.1.1.1::(ip|string)]
+  [1.1.0.0/16, {a:1.1.1.1,b:2.2.2.2}]
+  [1.1.0.0/16, [2.2.2.2,1.1.1.1]]
+  [1.1.0.0/16, set[2.2.2.2,1.1.1.1]]
+  [1.1.0.0/16, 2.2.2.2]
+  [1.1.0.0/16, {a:2.2.2.2,b:3.3.3.3}]
+  [1.1.0.0/16, [2.2.2.2,3.3.3.3]]
+  [1.1.0.0/16, null]
+  [null, 1.1.1.1]
+  [null, null]
+  [1.1.0.0/16, "s"]
+  ["s", 1.1.1.1]
+
+output: |
+  true
+  true
+  true
+  true
+  true
+  false
+  false
+  false
+  null
+  null
+  null
+  false
+  error({message:"cidr_match: not a net",on:"s"})
+
+---
+
+# The payload of a nested option is searched.
+spq: |
+  values
+    cidr_match(1.1.0.0/16, {a?:1.1.1.1}),
+    cidr_match(1.1.0.0/16, [some(2.2.2.2),some(1.1.1.1)]),
+    cidr_match(1.1.0.0/16, {a?:2.2.2.2})
+
+output: |
+  true
+  true
+  false

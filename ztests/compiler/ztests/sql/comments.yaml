@@ -1,0 +1,16 @@
+script: |
+  echo null | super -s -I values.spq -
+
+inputs:
+  - name: values.spq
+    data: |
+      values 1
+      | values this, 2, 3 -- , 4
+      -- | values 5
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      2
+      3

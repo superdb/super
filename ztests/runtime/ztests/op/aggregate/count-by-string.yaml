@@ -1,0 +1,23 @@
+spq: count() by x | sort typeof(x), x
+
+input: |
+  type s=string
+  {x:"a"::s}
+  {x:"a"}
+  {x:"b"}
+  {x:"c"}
+  {x:"d"}
+  {x:"a"}
+  {x:"b"}
+  {x:"c"}
+  {x:"a"}
+  {x:"b"}
+  {x:"a"}
+
+output: |
+  type s=string
+  {x:"a"::s,count:1}
+  {x:"a",count:4}
+  {x:"b",count:3}
+  {x:"c",count:2}
+  {x:"d",count:1}

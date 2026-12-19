@@ -1,0 +1,19 @@
+script: |
+  DB_EXTRA_FLAGS='-log.path=service-log.json' source service.sh
+  super db create -use -q test
+  echo '{}' | super db load -q -
+  curl -o /dev/null -H 'Accept: application/x-parquet' -d '{"query":"from test"}' $DB_URL/query 
+  super -S -c 'cut level, msg, error' service-log.json
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {
+        level: "warn",
+        msg: "Error writing data to client",
+        error: "parquetio: unsupported type: empty record"
+      }

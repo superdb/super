@@ -1,0 +1,35 @@
+spq: superdefuse(this)
+
+flags: -i json -f json
+
+input: &input |
+  {"b":true,"a":[{"x":1}]}
+  {"a":[]}
+
+output: *input
+
+---
+
+spq: superdefuse(this)
+
+flags: -i json -f json
+
+input: &input |
+  {"a":[]}
+  {"b":true,"a":[{"x":1}]}
+
+output: *input
+
+---
+
+spq: superdefuse(this)
+
+flags: -i json -f json
+
+input: &input |
+  ["foo"]
+  []
+  []
+  ["bar"]
+
+output: *input

@@ -1,0 +1,11 @@
+spq: sort
+
+input: |
+  type named=int64
+  {a:"1",b:2::named}
+  {a:"2",b:1::named}
+
+output: |
+  type named=int64
+  {a:"2",b:1::named}
+  {a:"1",b:2::named}

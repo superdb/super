@@ -12,11 +12,11 @@
 //! The values (as the Debug text of `superdb::Value`s, defused) or the
 //! error must match.
 //!
-//! Detection: every ztest input in `$SUPER_SRC` and every input above is
+//! Detection: every ztest input in `ztests/` and every input above is
 //! read with format detection by both, which must agree.
 //!
-//! It runs `$SUPER` (the pinned Go `super`) with `$SUPER_SRC` (default
-//! `~/repo/super-pin`).  Without `SUPER` it reports that it skipped and
+//! It runs `$SUPER` (the pinned Go `super`) on the workspace's
+//! `ztests/`.  Without `SUPER` it reports that it skipped and
 //! passes.  A mismatch that's a known divergence (port/DIVERGENCES.md) is
 //! counted by category and doesn't fail the test; any other mismatch
 //! does.
@@ -48,12 +48,10 @@ fn env(test: &str) -> Option<Env> {
         report!("SKIPPED formats::{test}: SUPER is not set");
         return None;
     };
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
-        src.join("sio/zeekio").is_dir(),
-        "SUPER_SRC: {} is not a super source tree",
+        src.join("runtime/ztests").is_dir(),
+        "{} doesn't hold the ztests (see cargo xtask import-tests)",
         src.display()
     );
     Some(Env {
@@ -1366,9 +1364,7 @@ fn reads_dont_depend_on_read_sizes() {
             data: text.into_bytes(),
         });
     }
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     if src.join("sio/zeekio").is_dir() {
         cases.extend(ztest_inputs(&src));
     }

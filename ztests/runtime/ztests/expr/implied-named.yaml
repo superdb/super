@@ -1,0 +1,6 @@
+spq: type n1 = int64 type n2=n1 values cast(1,<n2>)
+
+output: |
+  type n1=int64
+  type n2=n1
+  1::n2

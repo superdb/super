@@ -1,0 +1,54 @@
+script: |
+  super compile -C -O 'select this from /dev/null limit 1'
+  echo // ===
+  super compile -C -O 'select this from /dev/null limit all'
+  echo // ===
+  super compile -C -O 'select this from /dev/null offset 1'
+  echo // ===
+  super compile -C -O 'select this from /dev/null limit 1 offset 1'
+  echo // ===
+  super compile -C -O 'select this from /dev/null offset 1 limit 1'
+  echo // ===
+  ! super compile -C -O 'select this from /dev/null offset -1 limit "foo"'
+
+outputs:
+  - name: stdout
+    data: |
+      file /dev/null
+      | values {out:{that:this}}
+      | head 1
+      | values out
+      | output main
+      // ===
+      file /dev/null
+      | values {that:this}
+      | output main
+      // ===
+      file /dev/null
+      | values {out:{that:this}}
+      | skip 1
+      | values out
+      | output main
+      // ===
+      file /dev/null
+      | values {out:{that:this}}
+      | skip 1
+      | head 1
+      | values out
+      | output main
+      // ===
+      file /dev/null
+      | values {out:{that:this}}
+      | skip 1
+      | head 1
+      | values out
+      | output main
+      // ===
+  - name: stderr
+    data: |
+      expected positive integer at line 1, column 35:
+      select this from /dev/null offset -1 limit "foo"
+                                        ~~
+      expected integer at line 1, column 44:
+      select this from /dev/null offset -1 limit "foo"
+                                                 ~~~~~

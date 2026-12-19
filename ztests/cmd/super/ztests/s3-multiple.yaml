@@ -1,0 +1,22 @@
+script: |
+  source s3.sh
+  aws s3api create-bucket --bucket bucket
+  aws s3 cp --quiet log1.sup s3://bucket
+  aws s3 cp --quiet log2.sup s3://bucket
+  super -s -c "sort ts" s3://bucket/log1.sup s3://bucket/log2.sup
+
+inputs:
+  - name: s3.sh
+    source: ../../../testdata/s3.sh
+  - name: log1.sup
+    data: |
+      {ts:2018-03-24T17:15:21.255387Z,uid:"C8Tful1TvM3Zf5x8fl"}
+  - name: log2.sup
+    data: |
+      {ts:2018-03-24T17:15:21.411148Z,uid:"CXWfTK3LRdiuQxBbM6"}
+
+outputs:
+  - name: stdout
+    data: |
+      {ts:2018-03-24T17:15:21.255387Z,uid:"C8Tful1TvM3Zf5x8fl"}
+      {ts:2018-03-24T17:15:21.411148Z,uid:"CXWfTK3LRdiuQxBbM6"}

@@ -1,0 +1,61 @@
+# NaN sorts after all other floats in a table, as in comparisons, so an object
+# holding NaN has its least number as its minimum and NaN as its maximum.
+# Filters and deletes on the sort key don't skip objects holding matches.
+
+script: |
+  super db init -q test
+  super db attach -q test
+  for o in asc desc; do
+    echo "// $o"
+    super db create -q -use -orderby k:$o $o
+    echo '{k:NaN} {k:1.} {k:2.}' | super db load -q -
+    echo '{k:10.} {k:NaN} {k:11.}' | super db load -q -
+    super db -s -c "from $o:objects | values {min,max}"
+    echo "// ==="
+    super db -s -c "from $o | values k"
+    echo "// ==="
+    super db -s -c "from $o | where k < 5. | values k"
+    echo "// ==="
+    super db delete -q -where 'k < 5.'
+    super db -s -c "from $o | values k"
+  done
+
+outputs:
+  - name: stdout
+    data: |
+      // asc
+      {min:1.,max:NaN}
+      {min:10.,max:NaN}
+      // ===
+      1.
+      2.
+      10.
+      11.
+      NaN
+      NaN
+      // ===
+      1.
+      2.
+      // ===
+      10.
+      11.
+      NaN
+      NaN
+      // desc
+      {min:10.,max:NaN}
+      {min:1.,max:NaN}
+      // ===
+      NaN
+      NaN
+      11.
+      10.
+      2.
+      1.
+      // ===
+      2.
+      1.
+      // ===
+      NaN
+      NaN
+      11.
+      10.

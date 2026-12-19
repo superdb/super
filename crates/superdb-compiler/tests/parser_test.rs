@@ -1,31 +1,24 @@
 //! Go: `compiler/parser/parser_test.go`.
 //!
-//! The queries come from the super source tree in `$SUPER_SRC` (default
-//! `~/repo/super-pin`); without one the tests report that they skipped and
-//! pass.  Go's `BenchmarkParse` isn't ported.
+//! The queries come from the workspace's copy of Go's tests, `ztests/`;
+//! without one the tests fail.  Go's `BenchmarkParse` isn't ported.
 
 #[allow(dead_code)] // `source` and `may_fail` aren't used here.
 mod corpus;
 
-use std::io::Write;
 use std::path::PathBuf;
 
 use superdb_compiler::{ast, parser};
 
-/// Returns the super source tree, or `None` if there isn't one.
-fn super_src(test: &str) -> Option<PathBuf> {
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
-    if !src.join("compiler/parser").is_dir() {
-        let _ = writeln!(
-            std::io::stderr(),
-            "SKIPPED parser_test::{test}: no super source tree at {}",
-            src.display()
-        );
-        return None;
-    }
-    Some(src)
+/// The workspace's copy of Go's tests (see `cargo xtask import-tests`).
+fn ztests_dir() -> PathBuf {
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
+    assert!(
+        src.join("compiler/parser").is_dir(),
+        "no ztests at {} (see cargo xtask import-tests)",
+        src.display()
+    );
+    src
 }
 
 fn lines(path: PathBuf) -> Vec<String> {
@@ -51,9 +44,7 @@ fn test_query(line: &str) {
 
 #[test]
 fn valid() {
-    let Some(src) = super_src("valid") else {
-        return;
-    };
+    let src = ztests_dir();
     for line in lines(src.join("compiler/parser/valid.spq")) {
         test_query(&line);
     }
@@ -63,9 +54,7 @@ fn valid() {
 /// directory) for the queries of its ztests.
 #[test]
 fn ztest_supersql() {
-    let Some(src) = super_src("ztest_supersql") else {
-        return;
-    };
+    let src = ztests_dir();
     let queries = corpus::ztest_queries(&src.join("compiler"));
     assert!(!queries.is_empty());
     for q in queries.iter().filter(|q| !q.text.is_empty()) {
@@ -75,9 +64,7 @@ fn ztest_supersql() {
 
 #[test]
 fn invalid() {
-    let Some(src) = super_src("invalid") else {
-        return;
-    };
+    let src = ztests_dir();
     for line in lines(src.join("compiler/parser/invalid.spq")) {
         assert!(parser::parse(&line).is_err(), "query: {line:?}");
     }

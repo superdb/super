@@ -9,12 +9,12 @@
 //! and its pretty printed output (`-f sup -pretty N`, for each N in
 //! [`PRETTY`]).
 //!
-//! The inputs are every input and output of the ztests in `$SUPER_SRC`
+//! The inputs are every input and output of the ztests in `ztests/`
 //! (whatever their format, so the errors get exercised too), the `.sup`
-//! files in `$SUPER_SRC`, and the cases in `tests/data/sup-cases.txt`.
+//! files in `ztests/`, and the cases in `tests/data/sup-cases.txt`.
 //!
-//! It runs `$SUPER` (the pinned Go `super`) with `$SUPER_SRC` (default
-//! `~/repo/super-pin`), the tree it was built from.  Without `SUPER` it
+//! It runs `$SUPER` (the pinned Go `super`) on the workspace's copy of
+//! Go's tests (`ztests/`).  Without `SUPER` it
 //! reports that it skipped and passes.  Known mismatches, each a Go bug
 //! recorded in port/DIVERGENCES.md, are listed in [`EXPECTED`] and are
 //! counted, not failed; any other mismatch fails the test.
@@ -192,12 +192,10 @@ fn env(test: &str) -> Option<Env> {
         report!("SKIPPED sup::{test}: SUPER is not set");
         return None;
     };
-    let src = std::env::var_os("SUPER_SRC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join("repo/super-pin"));
+    let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
-        src.join("sup").is_dir(),
-        "SUPER_SRC: {} is not a super source tree",
+        src.join("runtime/ztests").is_dir(),
+        "{} doesn't hold the ztests (see cargo xtask import-tests)",
         src.display()
     );
     Some(Env {

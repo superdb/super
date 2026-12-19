@@ -1,0 +1,15 @@
+script: |
+  super -o test.bsup -
+  super dev vector copy -s test.bsup
+
+inputs:
+  - name: stdin
+    data: &input |
+      error("error1")
+      error("error2")
+      error("error3")
+      null
+
+outputs:
+  - name: stdout
+    data: *input

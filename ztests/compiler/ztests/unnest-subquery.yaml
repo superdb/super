@@ -1,0 +1,5 @@
+spq: unnest y:=[values 1,2] with x:=1
+
+output: |
+  {y:1,x:1}
+  {y:2,x:1}

@@ -140,11 +140,19 @@ jobs:
             "text": "super-rs lint failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
 
-  # The port's tests read super's source tree (SUPER_SRC) as well as run its
-  # binary, so pull requests and merges test against the commit pinned in
-  # port/SUPER_PIN, and a change in super shows up only when the pin is
-  # bumped on purpose.  The nightly run, runs after a merge in super, and runs
-  # by hand test super's main (or the given ref) instead, to show drift early.
+  # The port's tests run super's binary (SUPER) on the ztests and book in
+  # this repo, copied from super's tree at the commit pinned in
+  # port/SUPER_PIN (cargo xtask import-tests), so pull requests and merges
+  # test against a super built at that commit, and a change in super shows
+  # up only when the pin is bumped and the tests imported on purpose.  The
+  # nightly run, runs after a merge in super, and runs by hand build super's
+  # main (or the given ref) instead, to show drift early: that pairs Go
+  # main's binary with the ztests and book as they were at the pin, so a
+  # failure there can be a Go change whose tests haven't been imported yet.
+  #
+  # At cutover, when superdb/super becomes the Rust tree, the super checked
+  # out here and in the ztest job must switch to super-go (or its go-final
+  # tag); see PORT.md's endgame.
   #
   # The tests run in three jobs at once, each building and testing some of
   # the crates, since most of their time is spent running super, once per
@@ -238,7 +246,6 @@ jobs:
       working-directory: super-rs
       run: |
         export SUPER="$GITHUB_WORKSPACE/super/dist/super"
-        export SUPER_SRC="$GITHUB_WORKSPACE/super"
         (while sleep 30; do echo "memory: $(free -m | awk '/^Mem:/ {print $3 " MB used, " $7 " MB available"}')"; done) &
         monitor=$!
         status=0
@@ -262,3 +269,86 @@ jobs:
             "username": "super-rs",
             "text": "super-rs tests (${{ matrix.group }}) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
+
+  # The ztests in ztests/, on the Rust runtime with the pinned super
+  # compiling their queries, checked against port/ztests.pass.  The S3
+  # tests need rustfs, which make fetches.  This job always builds super at
+  # port/SUPER_PIN and ignores super_ref, nightly runs and super merges: the
+  # pass list is checked against the Go binary the ztests were imported
+  # from, so a Go change can't fail it until the tests are reimported.
+  ztest:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        path: super-rs
+
+    - name: Check out super at the pin
+      run: echo "ref=$(cat super-rs/port/SUPER_PIN)" >> "$GITHUB_OUTPUT"
+      id: super
+
+    - uses: actions/checkout@v5
+      with:
+        repository: superdb/super
+        ref: ${{ steps.super.outputs.ref }}
+        path: super
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: super-rs
+        key: ztest
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Run the ztests
+      working-directory: super-rs
+      run: make ztest SUPER="$GITHUB_WORKSPACE/super/dist/super"
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs ztests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # The book builds with mdbook (its examples run in the mdtest job when
+  # cargo xtask mdtest lands).
+  book:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - name: Install mdbook
+      run: |
+        mkdir -p "$HOME/.local/bin"
+        curl -sSLf https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz |
+          tar -xz -C "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Build the book
+      run: make book

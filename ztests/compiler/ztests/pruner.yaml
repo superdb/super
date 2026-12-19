@@ -1,0 +1,36 @@
+# Test pruner flips comparator with literal/path
+script: |
+  super -o test.parquet -c 'values {v:1}'
+  echo === Test pruner flips comparator with literal/path
+  super compile -O -C -c 'from test.parquet | where 1 <= v and 1 >= v'
+  echo === Test pruner optimization works with in subquery expressions
+  super compile -O -C -c 'values {x:(from test.parquet | where 1 <= v and 1 >= v)}'
+
+outputs:
+  - name: stdout
+    data: |
+      === Test pruner flips comparator with literal/path
+      file test.parquet format parquet type {v:int64}
+        meta-filter project [max.v,min.v] (
+          compare(max.v, 1, true)>=0 and compare(min.v, 1, true)<=0
+        )
+        data-filter project [v] (
+          1<=v and 1>=v
+        )
+      | where 1<=v and 1>=v
+      | output main
+      === Test pruner optimization works with in subquery expressions
+      let 0/subquery = materialized (
+        file test.parquet format parquet type {v:int64}
+          meta-filter project [max.v,min.v] (
+            compare(max.v, 1, true)>=0 and compare(min.v, 1, true)<=0
+          )
+          data-filter project [v] (
+            1<=v and 1>=v
+          )
+        | where 1<=v and 1>=v
+      )
+      null
+      | values {x:materialized (
+        materialized 0)}
+      | output main

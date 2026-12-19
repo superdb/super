@@ -1,0 +1,16 @@
+script: |
+  source service.sh
+  super db create -use -q test
+  echo '{x: "foo"}' | super db load -q -
+  super db -s -c 'from test | debug f"debug: {x}"'
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {x:"foo"}
+  - name: stderr
+    data: |
+      "debug: foo"

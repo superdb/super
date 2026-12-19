@@ -1,0 +1,43 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby ts:asc -objectcap 2 -framecap 2 logs
+  super db load -q -use logs -inputcap 2 in.sup
+  super db -s -c "from logs" > 1.sup
+  super db -s -c "from logs" > 2.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {ts:1970-01-01T00:00:01Z,s:"Potamogalidae-precommissure",v:51}
+      {ts:1970-01-01T00:00:02Z,s:"Galchic-unwheeled",v:51}
+      {ts:1970-01-01T00:00:03Z,s:"protohydrogen-plesiomorphism",v:320}
+      {ts:1970-01-01T00:00:04Z,s:"unethicalness-vallis",v:148}
+      {ts:1970-01-01T00:00:05Z,s:"proceeding-noncausality",v:449}
+      {ts:1970-01-01T00:00:06Z,s:"investitor-dortiship",v:287}
+      {ts:1970-01-01T00:00:08Z,s:"gatelike-nucleolocentrosome",v:336}
+      {ts:1970-01-01T00:00:12Z,s:"subarea-preoffense",v:373}
+      {ts:1970-01-01T00:00:07Z,s:"lacklusterness-Magyarization",v:91}
+      {ts:1970-01-01T00:00:09Z,s:"unendeared-Petasites",v:331}
+      {ts:1970-01-01T00:00:11Z,s:"psalis-Guarnieri",v:456}
+      {ts:1970-01-01T00:00:10Z,s:"harefoot-raucous",v:137}
+      {ts:1970-01-01T00:00:13Z,s:"crosshaul-capersome",v:109}
+
+outputs:
+  - name: 1.sup
+    data: &1_sup |
+      {ts:1970-01-01T00:00:01Z,s:"Potamogalidae-precommissure",v:51}
+      {ts:1970-01-01T00:00:02Z,s:"Galchic-unwheeled",v:51}
+      {ts:1970-01-01T00:00:03Z,s:"protohydrogen-plesiomorphism",v:320}
+      {ts:1970-01-01T00:00:04Z,s:"unethicalness-vallis",v:148}
+      {ts:1970-01-01T00:00:05Z,s:"proceeding-noncausality",v:449}
+      {ts:1970-01-01T00:00:06Z,s:"investitor-dortiship",v:287}
+      {ts:1970-01-01T00:00:07Z,s:"lacklusterness-Magyarization",v:91}
+      {ts:1970-01-01T00:00:08Z,s:"gatelike-nucleolocentrosome",v:336}
+      {ts:1970-01-01T00:00:09Z,s:"unendeared-Petasites",v:331}
+      {ts:1970-01-01T00:00:10Z,s:"harefoot-raucous",v:137}
+      {ts:1970-01-01T00:00:11Z,s:"psalis-Guarnieri",v:456}
+      {ts:1970-01-01T00:00:12Z,s:"subarea-preoffense",v:373}
+      {ts:1970-01-01T00:00:13Z,s:"crosshaul-capersome",v:109}
+  - name: 2.sup
+    data: *1_sup

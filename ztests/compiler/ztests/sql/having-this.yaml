@@ -1,0 +1,4 @@
+spq: select count() from (values 1,2) having this={count:2}
+
+output: |
+  {count:2}

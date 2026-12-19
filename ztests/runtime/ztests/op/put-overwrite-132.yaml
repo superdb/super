@@ -1,0 +1,11 @@
+# Exercises the bug in issue #1152.
+# Note that the expression logic coerces int32 to int64.
+# When we revist the expression design this will probably change
+# and this test will need to be updated.
+spq: put c:=1,a:=3,b:=2
+
+input: |
+  {a:1::int32,b:2::int32,c:3::int32}
+
+output: |
+  {a:3,b:2,c:1}

@@ -1,0 +1,13 @@
+spq: |
+  unnest id:=tweet_ids with outer:=this into (
+    ids:=collect(id::string) by outer
+    | values {...outer,tweet_ids:join(ids,',')}
+  )
+
+input: |
+  {name:"bowzer", tweet_ids:[1,2,3]}
+  {name:"pinkie", tweet_ids:[4,5]}
+
+output: |
+  {name:"bowzer",tweet_ids:"1,2,3"}
+  {name:"pinkie",tweet_ids:"4,5"}

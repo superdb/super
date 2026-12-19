@@ -1,0 +1,64 @@
+spq: |
+  type JSON = float64 | string | bool | null | [ JSON ] | map{string:JSON}
+  values 1.5::JSON, [1.5,2.5,3.5]::[JSON],[map{"foo":"hello","bar":true}]::[map{string:JSON}]::[JSON]
+
+output: |
+  type JSON=float64|bool|string|null|[JSON]|map{string:JSON}
+  1.5::JSON
+  [1.5,2.5,3.5]::[JSON]
+  [map{"bar":true,"foo":"hello"}::map{string:JSON}]::[JSON]
+
+---
+
+spq: pass
+
+input: |
+  type Foo=string|[Bar]
+  type Bar={x:Foo}
+  "abc"::Foo
+  [{x:"hello"}::Bar]::Foo
+
+output: |
+  type Bar={x:Foo}
+  type Foo=string|[Bar]
+  "abc"::Foo
+  [{x:"hello"}::Bar]::Foo
+
+---
+
+spq: |
+  type Foo=string|[Bar]
+  type Bar={x:Foo}
+  values "abc"::Foo, [{x:"hello"}::Bar]::Foo
+
+output: |
+  type Bar={x:Foo}
+  type Foo=string|[Bar]
+  "abc"::Foo
+  [{x:"hello"}::Bar]::Foo
+
+---
+
+spq: |
+  type List={val:string,next?:List}
+  values {val:1}::List, {val:2,next?:{val:3}}::List
+
+output: |
+  type List={val:string,next?:List}
+  {val:"1"}::List
+  {val:"2",next?:{val:"3"}}::List
+
+---
+
+spq: |
+  values next
+
+input: |
+  type List={val:string,next?:List}
+  {val:"1",next?:none::List}::List
+  {val:"2",next?:{val:"3",next?:none::List}::List}::List
+
+output: |
+  type List={val:string,next?:List}
+  none::List
+  some({val:"3"}::List)

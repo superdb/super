@@ -1,0 +1,14 @@
+spq: superfuse
+
+flags: -f csv
+
+input: |
+  {x:1}
+  {y:"foo"}
+
+output: |
+  x
+  1
+
+error: |
+  CSV output requires uniform records but multiple types encountered (consider 'fuse')

@@ -1,0 +1,69 @@
+# This test checks that select * on a static schema enumerates all selected
+# columns in the generated values dag instead of using record spreads. This is
+# important for ensuring that optimizations like filter pushdowns still happen
+# when querying static data. Dynamic data will still use spreads that cannot
+# be optimized.
+
+script: |
+  super compile -dag -C "select a, * from (values (1,2,3)) x(a,b,c)"
+  echo // ===
+  super compile -dag -C "
+    select *
+    from (values (1,'dodgers')) teams(id,team)
+    inner join (values (1,1,'ted')) players(id,team_id,player) on teams.id=players.team_id
+  "
+  echo // ===
+  super compile -dag -C "
+    select *
+    from (
+      select *      
+      from (values (1,2,'a')) as x(aid,bid,a)
+      inner join (values (1,2,'b')) as y(aid,bid,b) using (aid,bid)
+    )
+  "
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | values {column1:1,column2:2,column3:3}
+      | values {a:this!.column1,b:this!.column2,c:this!.column3}
+      | values {in:this}
+      | values {in:in,out:{a:this!.in!.a,a_1:this!.in!.a,b:this!.in!.b,c:this!.in!.c}}
+      | values out
+      | output main
+      // ===
+      null
+      | fork
+        (
+          values {column1:1,column2:"dodgers"}
+          | values {id:this!.column1,team:this!.column2}
+        )
+        (
+          values {column1:1,column2:1,column3:"ted"}
+          | values {id:this!.column1,team_id:this!.column2,player:this!.column3}
+        )
+      | inner join as {left,right} on this!.left!.id==this!.right!.team_id
+      | values {in:this}
+      | values {in:in,out:{id:this!.in!.left!.id,team:this!.in!.left!.team,id_1:this!.in!.right!.id,team_id:this!.in!.right!.team_id,player:this!.in!.right!.player}}
+      | values out
+      | output main
+      // ===
+      null
+      | fork
+        (
+          values {column1:1,column2:2,column3:"a"}
+          | values {aid:this!.column1,bid:this!.column2,a:this!.column3}
+        )
+        (
+          values {column1:1,column2:2,column3:"b"}
+          | values {aid:this!.column1,bid:this!.column2,b:this!.column3}
+        )
+      | inner join as {left,right} on this!.left!.aid==this!.right!.aid and this!.left!.bid==this!.right!.bid
+      | values {in:this}
+      | values {in:in,out:{aid:this!.in!.left!.aid,bid:this!.in!.left!.bid,a:this!.in!.left!.a,b:this!.in!.right!.b}}
+      | values out
+      | values {in:this}
+      | values {in:in,out:{aid:this!.in!.aid,bid:this!.in!.bid,a:this!.in!.a,b:this!.in!.b}}
+      | values out
+      | output main

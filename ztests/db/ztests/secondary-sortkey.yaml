@@ -1,0 +1,53 @@
+# Check that a table with secondary sort keys keeps its order across
+# overlapping objects, through compaction, and when created with SQL.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby a,b:desc t
+  super db use -q t
+  echo '{a:1,b:1} {a:2,b:5} {a:1,b:3} {a:3,b:0}' | super db load -q -
+  echo '{a:1,b:2} {a:2,b:6} {a:3,b:9} {a:2,b:4}' | super db load -q -
+  super db -s -c 'from t'
+  echo ===
+  super db -s -c 'from t | a==2 | values b'
+  echo ===
+  super db compact -q $(super db -f line -c 'from t@main:objects | values id')
+  super db -s -c 'from t@main:objects | values count'
+  super db -s -c 'from t | values b'
+  echo ===
+  super db -s -c 'CREATE TABLE s (a int64, b int64) ORDER BY a DESC, b'
+  super db -s -c "INSERT INTO s VALUES (1,2),(2,1),(1,1)" > /dev/null
+  super db -s -c "INSERT INTO s VALUES (2,2),(1,3)" > /dev/null
+  super db -s -c 'from s'
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1,b:3}
+      {a:1,b:2}
+      {a:1,b:1}
+      {a:2,b:6}
+      {a:2,b:5}
+      {a:2,b:4}
+      {a:3,b:9}
+      {a:3,b:0}
+      ===
+      6
+      5
+      4
+      ===
+      8::uint64
+      3
+      2
+      1
+      6
+      5
+      4
+      9
+      0
+      ===
+      {a:2,b:1}
+      {a:2,b:2}
+      {a:1,b:1}
+      {a:1,b:2}
+      {a:1,b:3}

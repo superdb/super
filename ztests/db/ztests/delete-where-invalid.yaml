@@ -1,0 +1,14 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q test
+  ! super db delete -where 'me == "hi" | cut me'
+  ! super db delete -where 'cut that'
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      invalid delete where query: must be a single filter operation
+      invalid delete where query: must be a single filter operation

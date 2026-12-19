@@ -1,0 +1,18 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {string:""}
+  {string:"\""}
+  {string:","}
+  {string:"-"}
+  {string:"\\"}
+
+output: |
+  string
+
+  """"
+  ","
+  -
+  \

@@ -1,0 +1,21 @@
+spq: cast(this, <int64|string|null>)
+
+input: |
+  null
+  1
+  2::(int64|string|null)
+  3::(int64|bool)
+  "a"
+  "b"::(int64|string|null)
+  "c"::(bool|string)
+  true
+
+output: |
+  null::(int64|string|null)
+  1::(int64|string|null)
+  2::(int64|string|null)
+  3::(int64|string|null)
+  "a"::(int64|string|null)
+  "b"::(int64|string|null)
+  "c"::(int64|string|null)
+  error({message:"cannot cast to int64|string|null",on:true})

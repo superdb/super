@@ -1,0 +1,40 @@
+skip: true
+
+script: |
+  super -s -c 'from files.sup | from [f]'
+  echo ===
+  super -s -c 'from files.sup | select value this from [f]'
+
+inputs:
+  - name: files.sup
+    data: |
+      {f:"a.sup"}
+      {f:"b.sup"}
+  - name: a.sup
+    data: |
+      "hello"
+  - name: b.sup
+    data: |
+      "world"
+  - name: query.spq
+    data: |
+      FROM gharchive.sup
+      | SELECT union(repo.name) AS repo, actor.login AS user
+        GROUP BY user
+        ORDER BY len(repo) DESC
+        LIMIT 5
+      | FORK (
+        => FROM [f'{user}.sup']
+          | SELECT VALUE {user:login,created_at:time(created_at)}
+        => PASS
+        )
+      | JOIN USING (user)
+
+outputs:
+  - name: stdout
+    data: |
+      "hello"
+      "world"
+      ===
+      "hello"
+      "world"

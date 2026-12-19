@@ -1,0 +1,11 @@
+script: |
+  super compile -C 'x:=1'
+  super compile -C 'x:=1,y:=lower(s)'
+  super compile -C 'x:=count(),sum(x)'
+
+outputs:
+  - name: stdout
+    data: |
+      put x:=1
+      put x:=1,y:=lower(s)
+      aggregate x:=count(),sum(x)

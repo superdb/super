@@ -1,0 +1,16 @@
+spq: |
+  values this::duration,
+        (this+2h-this)::duration,
+        this::int64,
+        this::uint64,
+        this::float64
+
+input: |
+  2022-02-12T15:48:36.761595Z
+
+output: |
+  52y55d15h48m36.761595s
+  2h
+  1644680916761595000
+  1644680916761595000::uint64
+  1644680916761594880.

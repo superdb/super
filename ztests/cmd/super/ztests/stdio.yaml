@@ -1,0 +1,10 @@
+script: super -s -
+
+inputs:
+  - name: stdin
+    data: &stdin |
+      {a:"hello"}
+
+outputs:
+  - name: stdout
+    data: *stdin

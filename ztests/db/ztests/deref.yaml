@@ -1,0 +1,65 @@
+# deref(ref) evaluates to the row of the main branch of a table that a ref
+# (from put or loaded into a table) refers to, or none if the table has no
+# row with the ref's key.  A ref may refer to any table.  An option derefs its
+# value and a named type its underlying value, a null or an error passes
+# through, and a value that's not a ref is an error, at compile time if its
+# type is known.  A ref to a table that has been dropped is an error.  Table
+# IDs are replaced by <msgs> and <users>.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby k msgs
+  super db create -q -orderby id users
+  super db create -q -orderby id posts
+  M=$(super db -f line -c "from :tables | where name=='msgs' | values id")
+  U=$(super db -f line -c "from :tables | where name=='users' | values id")
+  ids() { sed -E "s/$M/<msgs>/g; s/$U/<users>/g"; }
+  echo === deref a put in the same query
+  super db -s -c 'values {k:"a",text:"hello"} | values deref(put(msgs, this))'
+  echo === refs to two tables in a loaded table
+  super db -c 'values {id:1,author:put(users, {id:7,name:"ann"}),body:put(msgs, {k:"b",text:"hi"})} | load posts' > /dev/null
+  super db -s -c 'from posts | values typeof(this)' | ids
+  super db -s -c 'from posts | values [deref(author)?.name, deref(body)?.text]'
+  super db -s -c 'from posts | values [author, body] | unnest this | values deref(this)' | ids
+  echo === absent keys, options, nulls, errors, and non-refs
+  super db -s -c "values 'zz'::ref($M,string) | values deref(this) ?? 'absent'"
+  super db -s -c "values {x?:'a'::ref($M,string)}, {x?:none::ref($M,string)} | values deref(x) ?? 'none'"
+  super db -s -c "values null::ref($M,string), error('e') | values deref(this)"
+  super db -s -c "type msgref=ref($M,string) values 'a'::msgref | values deref(this)?.text"
+  ! super db -s -c 'from posts | values deref(id)'
+  echo === deref needs a database
+  super -s -c "values 'a'::ref($M,string) | values deref(this)"
+  echo === get takes a ref as its key
+  super db -s -c 'from posts | values get(msgs, body)?.text'
+  echo === refs to a dropped table are errors
+  super db drop -q -f users
+  super db -s -c 'from posts | values [deref(author), deref(body)?.text]' | ids
+
+outputs:
+  - name: stdout
+    data: |
+      === deref a put in the same query
+      {k:"a",text:"hello"}
+      === refs to two tables in a loaded table
+      <{id:int64,author:ref(<users>,int64),body:ref(<msgs>,string)}>
+      ["ann","hi"]
+      {id:7,name:"ann"}
+      {k:"b",text:"hi"}
+      === absent keys, options, nulls, errors, and non-refs
+      "absent"
+      {k:"a",text:"hello"}
+      "none"
+      null
+      error("e")
+      "hello"
+      === deref needs a database
+      error("deref: no database attached")
+      === get takes a ref as its key
+      "hi"
+      === refs to a dropped table are errors
+      [error("deref: <users>: table not found"),"hi"]
+  - name: stderr
+    data: |
+      deref: argument of type int64 is not a ref at line 1, column 27:
+      from posts | values deref(id)
+                                ~~

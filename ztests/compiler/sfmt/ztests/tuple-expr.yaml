@@ -1,0 +1,7 @@
+script: |
+  super compile -C 'values (1, "foo")'
+
+outputs:
+  - name: stdout
+    data: |
+      values (1, "foo")

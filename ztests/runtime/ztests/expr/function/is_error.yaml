@@ -1,0 +1,19 @@
+spq: values is_error(this)
+
+input: |
+  error(0)
+  error(0)::(int64|error(int64))
+  1::(int64|error(int64))
+  [error(0)]
+  {error:error(0)}
+  <error(int64)>
+  null
+
+output: |
+  true
+  true
+  false
+  false
+  false
+  false
+  false

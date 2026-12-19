@@ -1,0 +1,11 @@
+spq: |
+  right join (values 2,4,6) on right=left*2 | sort 
+
+input: |
+  1
+  3
+
+output: |
+  {left:1,right:2}
+  {left:3,right:6}
+  {right:4}

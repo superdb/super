@@ -1,0 +1,13 @@
+script: |
+  super compile -C 'debug f"debug: {this}" | head 1'
+  super compile -dag -C 'debug f"debug: {this}" | head 1'
+
+outputs:
+  - name: stdout
+    data: |
+      debug f"debug: {this}"
+      | head 1
+      null
+      | debug concat("debug: ", cast(this, <string>))
+      | head 1
+      | output main

@@ -1,0 +1,32 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -use -q test
+  a=$(super db load a.sup | head -1 | awk '{print $1}')
+  b=$(super db load b.sup | head -1 | awk '{print $1}')
+  super db -s -c "from test | sort this"
+  r=$(super db revert $a | awk '{print $5}')
+  echo ===
+  super db -s -c "from test | sort this"
+  super db revert -q $r
+  echo ===
+  super db -s -c "from test | sort this"
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+  - name: b.sup
+    data: |
+      {b:1}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {b:1}
+      ===
+      {b:1}
+      ===
+      {a:1}
+      {b:1}

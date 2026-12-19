@@ -1,0 +1,11 @@
+spq: |
+  fn overflow(n): (
+    overflow(n+1)
+  )
+  values overflow(this)
+
+input: |
+  3
+
+output: |
+  error("stack overflow in function \"overflow\"")

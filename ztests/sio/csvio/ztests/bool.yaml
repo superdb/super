@@ -1,0 +1,12 @@
+spq: pass
+
+flags: -f csv
+
+input: |
+  {bool:false}
+  {bool:true}
+
+output: |
+  bool
+  false
+  true

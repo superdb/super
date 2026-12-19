@@ -1,0 +1,15 @@
+spq: count() by ts:=bucket(ts, 24h)
+
+# This log is path-less in order to make "ts" the first column and
+# that verify we handle this case correctly.
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #fields	ts
+  #types	time
+  1425565514.419939
+
+output: |
+  {ts:2015-03-05T00:00:00Z,count:1}

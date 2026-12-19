@@ -1,0 +1,60 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db load -q -use test -
+  for accept in text/csv application/{json,x-ndjson,x-sup,x-zeek} ""; do
+    echo === $accept ===
+    curl -H "Accept: $accept" -d '{"query":"from test"}' $DB_URL/query\?ctrl=true
+  done
+  echo === application/vnd.apache.arrow.stream ===
+  curl -H 'Accept: application/vnd.apache.arrow.stream' -d '{"query":"from test"}' $DB_URL/query |
+    super -s -i arrows -
+  for format in parquet bsup; do
+    echo === application/x-$format ===
+    curl -H "Accept: application/x-$format" -d '{"query":"from test"}' -o out.$format $DB_URL/query
+    super -s out.$format
+  done
+
+inputs:
+  - name: service.sh
+  - name: stdin
+    data: |
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}
+
+outputs:
+  - name: stdout
+    data: |
+      === text/csv ===
+      a,b.c,b.d
+      hello,world,goodbye
+      one,two,three
+      === application/json ===
+      [{"a":"hello","b":{"c":"world","d":"goodbye"}},{"a":"one","b":{"c":"two","d":"three"}}]
+      === application/x-ndjson ===
+      {"a":"hello","b":{"c":"world","d":"goodbye"}}
+      {"a":"one","b":{"c":"two","d":"three"}}
+      === application/x-sup ===
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}
+      === application/x-zeek ===
+      #separator \x09
+      #set_separator	,
+      #empty_field	(empty)
+      #unset_field	-
+      #fields	a	b.c	b.d
+      #types	string	string	string
+      hello	world	goodbye
+      one	two	three
+      === ===
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}
+      === application/vnd.apache.arrow.stream ===
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}
+      === application/x-parquet ===
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}
+      === application/x-bsup ===
+      {a:"hello",b:{c:"world",d:"goodbye"}}
+      {a:"one",b:{c:"two",d:"three"}}

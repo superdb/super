@@ -1,0 +1,34 @@
+spq: nest_dotted(this)
+
+input: |
+  {a:1,"b.a":2,"b.b":3,"b.c.a":4,c:5}
+  {a:1,b:{a:2,b:3,c:{a:4}},c:5}
+  {a:1,"b.a":2}
+  {a:1,b:null}
+  null
+  {"a.b":1::(int64|null)}
+  {"a.b":null::(int64|null)}
+  "foo"
+
+output: |
+  {a:1,b:{a:2,b:3,c:{a:4}},c:5}
+  {a:1,b:{a:2,b:3,c:{a:4}},c:5}
+  {a:1,b:{a:2}}
+  {a:1,b:null}
+  null
+  {a:{b:1::(int64|null)}}
+  {a:{b:null::(int64|null)}}
+  error({message:"nest_dotted: non-record value",on:"foo"})
+
+---
+
+# A record written as a literal in the query, for two input values
+spq: values nest_dotted({"a.b":1,c:2})
+
+input: |
+  1
+  2
+
+output: |
+  {a:{b:1},c:2}
+  {a:{b:1},c:2}

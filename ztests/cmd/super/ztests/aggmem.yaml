@@ -1,0 +1,18 @@
+skip: incorrect output
+
+script: |
+  super -aggmem 1B -s -c 'collect(this)' a.sup
+  ! super -aggmem 0 a.sup
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+
+outputs:
+  - name: stdout
+    data: |
+      null
+  - name: stderr
+    data: |
+      aggmem value must be greater than zero

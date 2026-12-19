@@ -75,11 +75,18 @@ can use current stable, which arrow and parquet need anyway.
 
 ## Testing
 
-**ztests from super, not copies.**  CI checks out superdb/super at a
-pinned SHA and runs its ztests and book examples.  Bump the pin on
-purpose, in its own PR, so new Go tests and changed expectations show up
-as a reviewable diff.  A nightly job also runs against super's `main` to
-show drift early.
+**ztests and book copied from super, at the pin.**  `ztests/` holds
+super's ztests and the data they read, at the same paths as in Go's
+tree (Go's `runtime/ztests/op/count.yaml` is
+`ztests/runtime/ztests/op/count.yaml`, so test ids are Go's), and
+`book/` holds super's book.  `cargo xtask import-tests --from <go tree>`
+(`make import-tests`) copies them from a Go checkout, sets
+`port/SUPER_PIN` to its commit, and reports the files added, removed
+and changed; see `ztests/README.md` for what it copies.  Bump the pin
+on purpose, in its own PR, with the import, so new Go tests and changed
+expectations show up as a reviewable diff.  The tests run Go's `super`
+(`SUPER`), built at the pin, but read nothing from Go's source tree.
+A nightly job also runs against super's `main` to show drift early.
 
 **Runner** (`cargo xtask ztest`):
 
@@ -110,8 +117,8 @@ Check once that the runner itself can fail, with a deliberately wrong
 expected output in its own test suite.
 
 **Differential tests** run queries and inputs through both the Rust code
-and Go's `super`, found by the `SUPER` environment variable (and its
-source tree by `SUPER_SRC`, default `~/repo/super-pin`).  Without
+and Go's `super`, found by the `SUPER` environment variable, on the
+corpus in `ztests/` and `book/`.  Without
 `SUPER` they pass without checking anything.  Many generate random
 queries or inputs from fixed seeds.
 
@@ -120,8 +127,8 @@ run a small number of random cases by default, which CI and everyday
 `cargo test` use.  `SUPER_TEST_SCALE=full` runs all of them (more seeds,
 inputs and random queries), several times as many Go runs:
 
-    SUPER=~/repo/super-pin/dist/super SUPER_SRC=~/repo/super-pin \
-        SUPER_TEST_SCALE=full cargo test --workspace
+    SUPER=~/repo/super-pin/dist/super SUPER_TEST_SCALE=full \
+        cargo test --workspace
 
 Deep reviews run at full scale.  Hand-written cases and corpus cases
 (ztests, book examples) always run in full.  A new randomized test
@@ -422,10 +429,16 @@ off until then, so the port can match Go exactly:
      `go.mod` module path to the new repo first.
   3. In superdb/super, on a cutover branch: delete the Go tree, then
      merge this repo's main with `--allow-unrelated-histories`, so the
-     Rust history and `git blame` survive.  Bring the ztests and the
-     book along (moved from the Go tree to where the Rust runner reads
-     them), so super keeps the tests and docs that define it.  Land it
-     as one merge, then move CI and the release process over.
+     Rust history and `git blame` survive.  The ztests and the book
+     already live in this repo (`ztests/`, `book/`, with the book's
+     markdown-lint workflow), so super keeps the tests and docs that
+     define it: before the merge, run `make import-tests
+     GO_TREE=<checkout at go-final>` once more, update the pass lists,
+     and land that here.  After cutover, edit them here; there is
+     nothing left to import.  Land the merge as one merge, then move CI
+     and the release process over.  CI builds the comparison `super`
+     from superdb/super at `port/SUPER_PIN`: once the Go tree is gone,
+     point it at super-go (or the `go-final` tag).
   4. Archive superdb/super-rs (don't delete it), so links to its PRs
      keep working.
   Open issues stay in superdb/super, where they already are.

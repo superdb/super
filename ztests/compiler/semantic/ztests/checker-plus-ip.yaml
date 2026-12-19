@@ -1,0 +1,6 @@
+spq: values 10.1.1.1 + 1
+
+error: |
+  type mismatch: ip + int64 at line 1, column 8:
+  values 10.1.1.1 + 1
+         ~~~~~~~~~~~~

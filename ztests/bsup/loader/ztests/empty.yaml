@@ -1,0 +1,15 @@
+script: |
+  super -o test.bsup in.sup
+  super dev vector copy -s test.bsup
+
+inputs:
+  - name: in.sup
+    data: &input |
+      {}
+      []
+      map{}
+      set[]
+
+outputs:
+  - name: stdout
+    data: *input

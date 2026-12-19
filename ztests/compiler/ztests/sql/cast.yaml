@@ -1,0 +1,27 @@
+script: |
+  super compile -C -dag 'values CAST(this AS int64)'
+  echo // ===
+  super compile -C -dag 'values CAST(this AS DATE)'
+  echo // ===
+  ! super compile -C -dag 'values CAST(this AS DOESNOTEXIST)'
+  echo // ===
+  super compile -C 'values CAST(this AS date)'
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | values cast(this, <int64>)
+      | output main
+      // ===
+      null
+      | values bucket(cast(this, <timestamp>), 1d)
+      | output main
+      // ===
+      // ===
+      values CAST(this AS date)
+  - name: stderr
+    data: |
+      no such type name: "DOESNOTEXIST" at line 1, column 21:
+      values CAST(this AS DOESNOTEXIST)
+                          ~~~~~~~~~~~~

@@ -1,0 +1,21 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db load -q -use test -
+  ! super db -f csv -c 'from test'
+
+inputs:
+  - name: service.sh
+  - name: stdin
+    data: |
+      {a:"hello"}
+      {b:123}
+
+outputs:
+  - name: stdout
+    data: |
+      a
+      hello
+  - name: stderr
+    data: |
+      CSV output requires uniform records but multiple types encountered (consider 'fuse')

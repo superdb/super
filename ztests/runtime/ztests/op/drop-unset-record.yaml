@@ -1,0 +1,7 @@
+spq: drop id
+
+input: |
+  {id:null::(null|{ip:ip}),id2:{ip:1.1.1.1}}
+
+output: |
+  {id2:{ip:1.1.1.1}}

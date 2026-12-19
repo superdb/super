@@ -1,0 +1,8 @@
+spq: |
+  values {x.y,upper(s),sqrt(2)/z}
+
+input: |
+  {x:{y:123},s:"Hello, world", z:0.5}
+
+output: |
+  {y:123,upper:"HELLO, WORLD","sqrt(2)/z":2.8284271247461903}

@@ -1,0 +1,9 @@
+spq: values {x:'a'+(1+'b')}
+
+input: |
+  {}
+
+error: |
+  type mismatch: int64 + string at line 1, column 16:
+  values {x:'a'+(1+'b')}
+                 ~~~~~

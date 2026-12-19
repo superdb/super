@@ -1,0 +1,6 @@
+spq: |
+  select case x when 1 then 'foo' end as x from (values (1),(2)) T(x)
+
+output: |
+  {x:"foo"}
+  {x:null}

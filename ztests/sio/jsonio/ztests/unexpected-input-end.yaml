@@ -1,0 +1,34 @@
+script: |
+  while IFS= read -r line; do
+    ! printf "$line" | super -i json -s -
+  done < errors.txt
+
+inputs:
+  - name: errors.txt
+    data: |
+      tru
+      fal
+      nu
+      "3
+      ["3",
+      ["3"
+      {"foo":
+      {"foo":"bar",
+      {"foo":"bar"
+      {"foo":"bar
+
+outputs:
+  - name: stderr
+    data: |
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+      stdio:stdin: line 1: invalid JSON value
+  - name: stdout
+    data: ""

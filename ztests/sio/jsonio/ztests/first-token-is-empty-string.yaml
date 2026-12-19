@@ -1,0 +1,9 @@
+spq: pass
+
+flags: -i json
+
+input: |
+  ""
+
+output: |
+  ""

@@ -1,0 +1,21 @@
+script: |
+  source service.sh
+  super db create -q test
+  super -f parquet in.sup |
+    curl -H Content-Type:application/x-parquet --data-binary @- \
+    --fail $DB_URL/table/test/branch/main | super -s -c commit:=0 -
+  echo //
+  super db -s -c 'from test'
+
+inputs:
+  - name: in.sup
+    data: |
+      {x:1}
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {commit:0,warnings:[]::[string]}
+      //
+      {x:1}

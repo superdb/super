@@ -1,0 +1,12 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db -c "from test"
+
+inputs:
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stderr
+    data: ""

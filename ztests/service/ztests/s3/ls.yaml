@@ -1,0 +1,24 @@
+skip: "issue #2651"
+
+script: |
+  source services.sh s3://bucket/db
+  super db -host $DB_HOST new p1
+  super db -host $DB_HOST new p2
+  super db -host $DB_HOST new p3
+  echo ===
+  super db -host $DB_HOST ls
+
+inputs:
+  - name: services.sh
+    source: ../services.sh
+
+outputs:
+  - name: stdout
+    data: |
+      p1: table created
+      p2: table created
+      p3: table created
+      ===
+      p1
+      p2
+      p3

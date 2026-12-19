@@ -1,0 +1,16 @@
+script: |
+  source service.sh
+  super db create -use -q test
+  ! super db delete -where 'me == "hi" | cut me'
+  ! super db delete -where 'cut that'
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      status code 400: invalid delete where query: must be a single filter operation
+      status code 400: invalid delete where query: must be a single filter operation

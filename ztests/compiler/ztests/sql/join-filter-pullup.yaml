@@ -1,0 +1,57 @@
+script: |
+  super compile -C -O "
+    select *
+    from (values (1,'badgers')) as teams(id,team)
+    inner join (values (1,1,'blake','P')) as players(id,team_id,player,position) on teams.id = players.team_id
+    where players.position = 'P' and 'badgers' = team
+  "
+  echo // ===
+  super compile -C -O "
+    select *
+    from (values (1)) as t1(a1), (values (1)) as t2(a2), (values (1)) as t3(a3)
+    where a1 in [1,5,9]
+      and a1 in set[1,5,9]
+      and a3 in (1,5,[9,11])
+      and (1 == a2 or a2 == 2)
+      and 1 == 1
+  "
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | fork
+        (
+          values {id:1,team:"badgers"}
+          | where "badgers"==this!.team
+        )
+        (
+          values {id:1,team_id:1,player:"blake",position:"P"}
+          | where this!.position=="P"
+        )
+      | inner hashjoin as {left,right} on this!.id==this!.team_id
+      | values {id:this!.left!.id,team:this!.left!.team,id_1:this!.right!.id,team_id:this!.right!.team_id,player:this!.right!.player,position:this!.right!.position}
+      | output main
+      // ===
+      null
+      | fork
+        (
+          fork
+            (
+              values {a1:1}
+              | where this!.a1 in [1,5,9] and this!.a1 in set[1,5,9]
+            )
+            (
+              values {a2:1}
+              | where 1==this!.a2 or this!.a2==2
+            )
+          | cross join as {left,right}
+        )
+        (
+          values {a3:1}
+          | where this!.a3 in {column1:1,column2:5,column3:[9,11]}
+        )
+      | cross join as {left,right}
+      | where 1==1
+      | values {a1:this!.left!.left!.a1,a2:this!.left!.right!.a2,a3:this!.right!.a3}
+      | output main

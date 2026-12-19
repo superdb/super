@@ -1,0 +1,4 @@
+spq: 'count(*) filter (true)'
+
+output: |
+  1

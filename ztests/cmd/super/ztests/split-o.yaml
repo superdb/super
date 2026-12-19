@@ -1,0 +1,20 @@
+script: |
+  super -s -split dir -o prefix -
+
+inputs:
+  - name: stdin
+    data: |
+      1
+      {a:1}
+      {a:2}
+      2
+
+outputs:
+  - name: dir/prefix-0.sup
+    data: |
+      1
+      2
+  - name: dir/prefix-1.sup
+    data: |
+      {a:1}
+      {a:2}

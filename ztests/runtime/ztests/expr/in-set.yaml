@@ -1,0 +1,9 @@
+spq: a in set[1,2,3]
+
+input: |
+  {a:2}
+  {a:4}
+  {a:6}
+
+output: |
+  {a:2}

@@ -1,0 +1,22 @@
+script: |
+  ! yes ' ' | head -c $((11 * 1024 * 1024)) > huge.sup
+  echo 0 >> huge.sup
+  super -s huge.sup
+  ! cat huge.sup | super -s -
+
+outputs:
+  - name: stdout
+    data: |
+      0
+  - name: stderr
+    data: |
+      stdio:stdin: format detection error
+      	arrows: schema message length exceeds 1 MiB
+      	bsup: unknown header magic: " \n \n"
+      	csv: line 1: delimiter ',' not found
+      	json: buffer exceeded max size trying to infer input format
+      	line: auto-detection not supported
+      	parquet: invalid header
+      	sup: buffer exceeded max size trying to infer input format
+      	tsv: line 1: delimiter '\t' not found
+      	zeek: line 1: bad types/fields definition in zeek header

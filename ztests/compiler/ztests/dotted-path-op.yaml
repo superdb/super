@@ -1,0 +1,6 @@
+spq: |
+  let test = ( values {that:1} )
+  values test.that
+
+output: |
+  1

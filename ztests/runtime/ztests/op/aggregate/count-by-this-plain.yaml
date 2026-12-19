@@ -1,0 +1,4 @@
+spq: count() by this
+
+output: |
+  {that:null,count:1}

@@ -1,0 +1,16 @@
+spq: pass
+
+input: |
+  #separator \x09
+  #set_separator	,
+  #empty_field	(empty)
+  #unset_field	-
+  #path	socks
+  #open	2018-11-13-16-15-26
+  #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	user	password	status	request.host	request.name	request_p	bound.host	bound.name	bound_p
+  #types	time	string	addr	port	addr	port	count	string	string	string	addr	string	port	addr	string	port
+  1521932484.182433	C8Yyb34kUAKDIM5ff1	10.199.194.15	39041	10.47.8.251	7777	5	-	-	connection not allowed by ruleset	-	-	-	-	google.com	0
+
+output: |
+  type port=uint16
+  {_path:"socks",ts:2018-03-24T23:01:24.182433Z::(timestamp|null),uid:"C8Yyb34kUAKDIM5ff1"::(string|null),id:{orig_h:10.199.194.15::(ip|null),orig_p:39041::port::(port|null),resp_h:10.47.8.251::(ip|null),resp_p:7777::port::(port|null)},version:5::uint64::(uint64|null),user:null::(string|null),password:null::(string|null),status:"connection not allowed by ruleset"::(string|null),request:{host:null::(ip|null),name:null::(string|null)},request_p:null::(port|null),bound:{host:null::(ip|null),name:"google.com"::(string|null)},bound_p:0::port::(port|null)}

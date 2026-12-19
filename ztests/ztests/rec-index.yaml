@@ -1,0 +1,7 @@
+spq: 'put x:=r[".bar@"]+3'
+
+input: |
+  {r:{".bar@":123::int32,x:"hello"}}
+
+output: |
+  {r:{".bar@":123::int32,x:"hello"},x:126}

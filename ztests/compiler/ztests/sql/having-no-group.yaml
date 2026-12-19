@@ -1,0 +1,15 @@
+script: |
+  super -s -c "select sum(b) from t.json having sum(a) >= 3"
+
+inputs:
+  - name: t.json
+    data: |
+      {"a":1,"b":1}
+      {"a":2,"b":1}
+      {"a":3,"b":2}
+      {"a":4,"b":2}
+
+outputs:
+  - name: stdout
+    data: |
+      {sum:6}

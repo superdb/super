@@ -1,0 +1,9 @@
+spq: y := x + 1
+
+input: |
+  {x:1::int32}
+  {x:2::int32}
+
+output: |
+  {x:1::int32,y:2}
+  {x:2::int32,y:3}

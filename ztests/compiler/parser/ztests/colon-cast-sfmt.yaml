@@ -1,0 +1,32 @@
+script: |
+  super compile -C -C "values 1::uint8, 2::int32, 3::float64, '2025-07-01T21:53:23.26504Z'::timestamp"
+  super compile -C "values [1,2,3]::[string]"
+  super compile -C "values {x:1,s:'foo'}::{x:string,s:string}"
+  super compile -C "values 3.3.3.0/24::net, ::1/128::net, 2::/16::net"
+  super compile -C "values 3.3.3.3::ip, ::::ip, 2::::ip, (::)::ip, (2::)::ip"
+  super compile -C "type port=uint16 values 80::port"
+  super compile -C "values 123::uint16::(uint16|float64)"
+  echo ===
+  # IP6 addresses can collide with type names that happen to be hex strings 
+  # but you can use the type literal syntax or put the value in parens
+  # to disambiguate.  IP6 literal has precedence over the cast syntax.
+  super compile -C "type ff=int64 values 1::ff, 1::(ff), (1)::ff"
+  echo ===
+  super compile -C "values cast(x, typeof(y))"
+
+outputs:
+  - name: stdout
+    data: |
+      values 1::<uint8>, 2::<int32>, 3::<float64>, "2025-07-01T21:53:23.26504Z"::<timestamp>
+      values [1,2,3]::<[string]>
+      values {x:1,s:"foo"}::<{x:string,s:string}>
+      values 3.3.3.0/24::<net>, ::1/128::<net>, 2::/16::<net>
+      values 3.3.3.3::<ip>, ::::<ip>, 2::::<ip>, ::::<ip>, 2::::<ip>
+      type port = uint16
+      values 80::<port>
+      values 123::<uint16>::<(uint16|float64)>
+      ===
+      type ff = int64
+      values 1::ff, 1::<ff>, 1::<ff>
+      ===
+      values cast(x, typeof(y))

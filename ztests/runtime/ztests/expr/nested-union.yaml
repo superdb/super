@@ -1,0 +1,9 @@
+spq: values <((int64|bool)|(int64|string))>
+
+input: |
+  {}
+
+error: |
+  anonymous union inside union at line 1, column 10:
+  values <((int64|bool)|(int64|string))>
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~

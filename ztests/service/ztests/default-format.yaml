@@ -1,0 +1,14 @@
+script: |
+  export DB_EXTRA_FLAGS='-defaultfmt=ndjson'
+  source service.sh
+  super db create -use -q test
+  echo '{x: 1::uint64}' | super db load -q -
+  curl -d '{"query": "from test"}' $DB_URL/query
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      {"x":1}

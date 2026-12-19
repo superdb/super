@@ -1,0 +1,11 @@
+spq: |
+  const a=1
+  (
+    const a=2
+    values a
+  )
+
+input: 'null'
+
+output: |
+  2

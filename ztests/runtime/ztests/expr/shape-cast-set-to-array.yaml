@@ -1,0 +1,16 @@
+spq: |
+  values cast(this, <{a:[ip],b:[{b:ip}]}>)
+
+input: |
+  {a:null,b:null}
+  {a:set[]::set[string],b:set[]::set[{b:string}]}
+  {a:set["1.1.1.1","2.2.2.2"],b:set[{b:"1.1.1.1"},{b:"2.2.2.2"}]}
+  {a:set["1.1.1.1"],b:set[{b:null},{b:"2.2.2.2"}]}
+  {a:set[null,"1.1.1.1","2"],b:set[{b:null},{b:"1.1.1.1"},{b:"2"}]}
+
+output: |
+  {a:null::(null|[ip]),b:null::(null|[{b:ip}])}
+  {a:[]::[ip],b:[]::[{b:ip}]}
+  {a:[1.1.1.1,2.2.2.2],b:[{b:1.1.1.1},{b:2.2.2.2}]}
+  {a:[1.1.1.1],b:[{b:null::(ip|null)},{b:2.2.2.2}]}
+  {a:[error({message:"cannot cast to ip",on:"2"}),null,1.1.1.1],b:[{b:error({message:"cannot cast to ip",on:"2"})},{b:null::(ip|null)},{b:1.1.1.1}]}

@@ -1,0 +1,10 @@
+spq: min(this), max(this), sum(this), avg(this)
+
+input: |
+  "foo"
+  "aardvark"
+  "bar"
+  "lobster"
+
+output: |
+  {min:"aardvark",max:"lobster",sum:null,avg:null}

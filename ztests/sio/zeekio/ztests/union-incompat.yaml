@@ -1,0 +1,11 @@
+script: |
+  ! super -f zeek -
+
+inputs:
+  - name: stdin
+    data: |
+      {u:"foo"::(string|int32)}
+
+outputs:
+  - name: stderr
+    regexp: type cannot be represented in zeek format

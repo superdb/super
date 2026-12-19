@@ -1,0 +1,16 @@
+script: |
+  source service.sh
+  super db create -q test
+  super db load -use test in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {x:1}
+  - name: service.sh
+    source: service.sh
+
+outputs:
+  - name: stdout
+    regexp: |
+      [0-9a-f-]{36} committed

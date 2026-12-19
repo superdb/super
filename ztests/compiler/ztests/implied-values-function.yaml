@@ -1,0 +1,12 @@
+script: |
+  super -s -c 'lower(this)' -
+
+inputs:
+  - name: stdin
+    data: |
+      "FOO"
+
+outputs:
+  - name: stdout
+    data: |
+      "foo"

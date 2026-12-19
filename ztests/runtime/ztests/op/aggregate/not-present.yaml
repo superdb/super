@@ -1,0 +1,9 @@
+spq: max(val) by key | sort
+
+flags: -dynamic
+
+input: |
+  {key:"key1"}
+
+output: |
+  {key:"key1",max:null}
