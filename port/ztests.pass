@@ -96,9 +96,14 @@ cmd/super/ztests/command-args.yaml/5  57f15eeb
 cmd/super/ztests/command-args.yaml/6  4b09d84f
 cmd/super/ztests/error-stdin-name-auto.yaml  bee514d7
 cmd/super/ztests/error-stdin-name.yaml  88e15967
+cmd/super/ztests/from-delim-http.yaml  0bef305c
 cmd/super/ztests/from-file-error.yaml  c174b6e7
 cmd/super/ztests/from-file.yaml  12037d15
 cmd/super/ztests/from-pool-error.yaml  d013e2c3
+cmd/super/ztests/http-fstring-options.yaml  8c3981ed
+cmd/super/ztests/http-multiple.yaml  0124c192
+cmd/super/ztests/http-notexist.yaml  24e0f691
+cmd/super/ztests/http-simple.yaml  2bf134da
 cmd/super/ztests/i-flag.yaml  861d26e4
 cmd/super/ztests/j-flag.yaml  83f04d49
 cmd/super/ztests/multi-query-text.yaml  7ada1bfb
@@ -431,6 +436,7 @@ compiler/ztests/fork-from-and-pass.yaml  9194dcdd
 compiler/ztests/fork-from.yaml  2b65bab2
 compiler/ztests/fork-top.yaml/1  43e1a42a
 compiler/ztests/fork-top.yaml/2  322fab64
+compiler/ztests/from-delim.yaml  75c86381
 compiler/ztests/from-error.yaml  9b406263
 compiler/ztests/from-file-format.yaml  96ebf282
 compiler/ztests/from-fork.yaml  75744dde
@@ -591,6 +597,7 @@ compiler/ztests/sql/pg-order-by-aliased.yaml  f28a608e
 compiler/ztests/sql/pipe-ambiguity.yaml  4b5ef9d1
 compiler/ztests/sql/postgresql-types.yaml  4d1f50fa
 compiler/ztests/sql/precedence.yaml  9b534561
+compiler/ztests/sql/readme-query.yaml  a0314c8a
 compiler/ztests/sql/schema-to-type.yaml  f75e0674
 compiler/ztests/sql/scope-errors.yaml  4fb0850c
 compiler/ztests/sql/search.yaml  6351753b
@@ -713,6 +720,7 @@ db/ztests/quiet-cut.yaml  f947dfde
 db/ztests/rename.yaml  769729ab
 db/ztests/revert-revert.yaml  6e91e0b1
 db/ztests/revert.yaml  842ba45e
+db/ztests/robot.yaml  070d3627
 db/ztests/s3/stat.yaml  4986a0a5
 db/ztests/s3/zq.yaml  167c9546
 db/ztests/secondary-sortkey.yaml  2a6ecc2a
@@ -1210,6 +1218,7 @@ runtime/ztests/expr/optional-fields.yaml/7  16970c1f
 runtime/ztests/expr/optional-fields.yaml/8  6213ca09
 runtime/ztests/expr/optional-fields.yaml/9  e2971c2e
 runtime/ztests/expr/port-math.yaml  3df3e504
+runtime/ztests/expr/queryexpr-from-eval.yaml  5c86ed81
 runtime/ztests/expr/queryexpr-multiple-err.yaml  c0858fda
 runtime/ztests/expr/queryexpr-unnest.yaml  560de94a
 runtime/ztests/expr/rec-expr-opt.yaml/1  596a3883
@@ -1471,6 +1480,8 @@ runtime/ztests/op/fork-merge.yaml  0656222a
 runtime/ztests/op/fork-multi-head.yaml  16e83f91
 runtime/ztests/op/fork-one-branch.yaml  0ab34ece
 runtime/ztests/op/fork.yaml  89bf29dc
+runtime/ztests/op/from-fstring-errors-mixed-types.yaml  7571cb30
+runtime/ztests/op/from-subquery-after-error.yaml  2d401f12
 runtime/ztests/op/from.yaml/1  5d576345
 runtime/ztests/op/from.yaml/2  75b830c4
 runtime/ztests/op/fuse.yaml/1  e0505af9
@@ -1567,6 +1578,9 @@ runtime/ztests/op/rename-nested.yaml/1  3d6f3086
 runtime/ztests/op/rename-nested.yaml/2  a2be8be4
 runtime/ztests/op/rename-non-record.yaml  72be07dd
 runtime/ztests/op/rename-share.yaml  dd9f34ac
+runtime/ztests/op/robot-array.yaml  7ae1c178
+runtime/ztests/op/robot-basic.yaml/1  a285de15
+runtime/ztests/op/robot-basic.yaml/2  8290f24f
 runtime/ztests/op/shapes-expr.yaml  bf17c0fa
 runtime/ztests/op/shapes.yaml  4aec8ee2
 runtime/ztests/op/skip.yaml  c0d72bc1

@@ -428,6 +428,31 @@ impl Builder {
                     pushdown,
                 ))
             }
+            Op::HTTPScan(o) => {
+                let headers = o.headers.as_ref();
+                let plain = (o.method.is_empty() || o.method.eq_ignore_ascii_case("GET"))
+                    && headers.is_none()
+                    && o.body.is_empty();
+                if plain {
+                    // Go reads a plain GET like any other input, so the
+                    // runtime reads what the compiler read to type it.
+                    self.env.open(&self.rctx, &o.url, &o.format, &o.delim)?
+                } else {
+                    // Go's request body is a reader of the (possibly
+                    // empty) string, which it sends as no body when empty.
+                    self.env.open_http(
+                        &self.rctx,
+                        &o.url,
+                        &o.format,
+                        &o.delim,
+                        &o.method,
+                        headers,
+                        Some(o.body.as_bytes()),
+                        &crate::bsupio::Pushdown::default(),
+                    )?
+                }
+            }
+            Op::RobotScan(o) => self.compile_robot(o, parent)?,
             Op::FilterOp(o) => {
                 let e = self.compile_expr_opt(&o.expr)?;
                 Box::new(Filter::new(need(parent)?, e))
@@ -511,6 +536,47 @@ impl Builder {
             o => return Err(unsupported_error(&format!("DAG operator {}", o.kind()))),
         };
         Ok(Some(p))
+    }
+
+    /// Go's `RobotScan` case of `compileVamLeaf`.
+    fn compile_robot(
+        &mut self,
+        o: &dag::RobotScan,
+        parent: Option<BoxPuller>,
+    ) -> Result<BoxPuller> {
+        let e = self.compile_expr_opt(&o.expr)?;
+        // Go's compiler never puts a filter in a robot scan (Go's rungen
+        // would make it the scan's data filter).
+        if o.filter.is_some() {
+            return Err(unsupported_error("RobotScan with a filter"));
+        }
+        let mut opt = |e: &Option<dag::Expr>| -> Result<Option<BoxEval>> {
+            e.as_ref().map(|e| self.compile_expr(e)).transpose()
+        };
+        let opts = crate::op::robot::HttpOpts {
+            method: opt(&o.method)?,
+            headers: opt(&o.headers)?,
+            body: opt(&o.body)?,
+        };
+        let db = match &self.env.db {
+            Some(_) => Some(self.db()?),
+            None => None,
+        };
+        let pushdown = crate::bsupio::Pushdown {
+            progress: self.progress().clone(),
+            ..Default::default()
+        };
+        Ok(Box::new(crate::op::robot::Robot::new(
+            &self.rctx,
+            self.env.clone(),
+            db,
+            need(parent)?,
+            e,
+            o.format.clone(),
+            o.delim.clone(),
+            opts,
+            pushdown,
+        )))
     }
 
     /// Compiles `e`, which may be absent (Go's "null expression not

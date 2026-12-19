@@ -61,8 +61,7 @@ const CASES: &[&str] = &[
     "from f\"{'a'}{'b'}.sup\"",
     "const TABLE = 3.14 from f\"{TABLE}\"",
     // F-strings that call functions: constant ones are evaluated, and
-    // ones on each value become a robot scan (running one stops at
-    // UNPORTED until robot scans land; compiling is compared).
+    // ones on each value become a robot scan.
     "from f'{lower(\"A\")}.sup'",
     "from f'{upper(\"a\")::string}.sup'",
     "values 'a' | from f'{lower(this)}.sup'",
@@ -117,11 +116,6 @@ enum Fixed {
     Differs,
 }
 
-/// The errors of runtime operators that other work is porting (a robot
-/// scan is what `from` makes of an f-string that isn't a string), which
-/// running a query may stop at.  Compiling it is still compared.
-const UNPORTED: &[&str] = &["not yet supported by the Rust runtime: DAG operator RobotScan"];
-
 #[test]
 fn const_eval_matches_go() {
     let Some(go) = std::env::var_os("SUPER") else {
@@ -142,7 +136,7 @@ fn const_eval_matches_go() {
     }
     let verbose = std::env::var_os("CONST_EVAL_VERBOSE").is_some();
     let mut mismatches = Vec::new();
-    let (mut same, mut go_panics, mut unported) = (0, 0, 0);
+    let (mut same, mut go_panics) = (0, 0);
     for q in &queries {
         if verbose {
             eprintln!("{q:?}");
@@ -179,10 +173,6 @@ fn const_eval_matches_go() {
                 }
                 continue;
             }
-            if UNPORTED.iter().any(|u| rs.2 == format!("{u}\n")) {
-                unported += 1;
-                continue;
-            }
             if gs == rs {
                 same += 1;
             } else {
@@ -192,7 +182,7 @@ fn const_eval_matches_go() {
     }
     eprintln!(
         "const_eval: {} queries: {same} same, {go_panics} Go panics, \
-         {unported} need unported runtime operators, {} mismatches",
+         {} mismatches",
         queries.len(),
         mismatches.len()
     );

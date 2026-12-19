@@ -28,7 +28,17 @@ pub struct Context {
     probing: bool,
     /// What [`Context::flush`] calls (Go's `flushers`).
     flushers: Mutex<Vec<Flusher>>,
+    /// What [`Context::cancel`] calls, until it has (see
+    /// [`Context::on_cancel`]); `None` once canceled.
+    cancelers: Mutex<Option<Vec<Canceler>>>,
+    /// The query's HTTP client, made when it first sends a request.
+    pub(crate) http: std::sync::OnceLock<Arc<crate::http::Client>>,
 }
+
+/// A function that stops work of a query blocked outside the runtime
+/// (e.g., an HTTP request) when the query is canceled (see
+/// [`Context::on_cancel`]).
+pub type Canceler = Box<dyn FnOnce() + Send>;
 
 /// A function that writes changes a query has made but not yet written to
 /// a database (see [`Context::on_flush`]).
@@ -47,6 +57,8 @@ impl Context {
             udf_bodies: AtomicUsize::new(0),
             probing: false,
             flushers: Mutex::default(),
+            cancelers: Mutex::new(Some(Vec::new())),
+            http: std::sync::OnceLock::new(),
         })
     }
 
@@ -66,6 +78,8 @@ impl Context {
             udf_bodies: AtomicUsize::new(0),
             probing: true,
             flushers: Mutex::default(),
+            cancelers: Mutex::new(Some(Vec::new())),
+            http: std::sync::OnceLock::new(),
         }
     }
 
@@ -114,9 +128,34 @@ impl Context {
         Ok(())
     }
 
-    /// Cancels the query (Go's `Cancel`).  Canceling again does nothing.
+    /// Cancels the query (Go's `Cancel`), then calls the functions
+    /// registered with [`Context::on_cancel`].  Canceling again does
+    /// nothing.
     pub fn cancel(&self) {
         self.cancel_tx.lock().unwrap().take();
+        let cancelers = self
+            .cancelers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        for f in cancelers.into_iter().flatten() {
+            f();
+        }
+    }
+
+    /// Registers `f` to be called when the query is canceled, or calls it
+    /// now if it has been (as Go's `context.AfterFunc`), so that work
+    /// blocked outside the runtime, such as a read of an HTTP response,
+    /// stops when the query does.
+    pub fn on_cancel(&self, f: Canceler) {
+        let mut cancelers = self.cancelers.lock().unwrap_or_else(|e| e.into_inner());
+        match cancelers.as_mut() {
+            Some(v) => v.push(f),
+            None => {
+                drop(cancelers);
+                f();
+            }
+        }
     }
 
     /// A channel that becomes disconnected when the query is canceled (Go's

@@ -153,7 +153,7 @@ impl Track {
 
     fn record(r: Box<dyn Read + Send>) -> Track {
         Track(TrackSrc::Record {
-            r,
+            r: Box::new(Sticky { r, err: None }),
             buf: Vec::new(),
             cap: INIT_BUFFER_SIZE,
             eof: false,
@@ -183,6 +183,30 @@ impl Track {
                 Input(Src::Stream(Box::new(Cursor::new(buf).chain(r))))
             }
         })
+    }
+}
+
+/// A reader that, once it has failed, fails again on every read, as Go's
+/// readers do.  Without it, a stream whose reader returns an error and
+/// then `Ok(0)` (as flate2's decoders and ureq's bodies do) would read as
+/// ending cleanly when replayed after format detection.
+struct Sticky {
+    r: Box<dyn Read + Send>,
+    err: Option<(io::ErrorKind, String)>,
+}
+
+impl Read for Sticky {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        if let Some((kind, msg)) = &self.err {
+            return Err(io::Error::new(*kind, msg.clone()));
+        }
+        match self.r.read(b) {
+            Err(e) if e.kind() != io::ErrorKind::Interrupted => {
+                self.err = Some((e.kind(), e.to_string()));
+                Err(e)
+            }
+            res => res,
+        }
     }
 }
 
@@ -314,6 +338,52 @@ mod tests {
                 .unwrap()
                 .len(),
             20 << 20
+        );
+    }
+
+    /// A stream's error is returned again on every read, in each attempt
+    /// and after, though its reader returns `Ok(0)` after the error.
+    #[test]
+    fn stream_errors_are_sticky() {
+        struct FailOnce(bool);
+        impl Read for FailOnce {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    Ok(0)
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "unexpected EOF",
+                    ))
+                }
+            }
+        }
+        let mut t = Track::new(Input::from_reader(
+            io::Cursor::new(b"ab").chain(FailOnce(false)),
+        ));
+        assert_eq!(
+            read_up_to(&mut t.attempt().unwrap(), 4)
+                .unwrap_err()
+                .to_string(),
+            "unexpected EOF"
+        );
+        assert_eq!(read_up_to(&mut t.attempt().unwrap(), 2).unwrap(), b"ab");
+        assert_eq!(
+            read_up_to(&mut t.attempt().unwrap(), 3)
+                .unwrap_err()
+                .to_string(),
+            "unexpected EOF"
+        );
+        let mut rest = Vec::new();
+        let err = t
+            .into_input()
+            .unwrap()
+            .into_read()
+            .read_to_end(&mut rest)
+            .unwrap_err();
+        assert_eq!(
+            (rest.as_slice(), err.to_string().as_str()),
+            (&b"ab"[..], "unexpected EOF")
         );
     }
 

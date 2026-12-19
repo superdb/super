@@ -89,15 +89,6 @@ fn under_value(v: &Value) -> &Value {
     }
 }
 
-/// Go's `present`: val without wrappers, or None if it's absent.
-fn present(v: &Value) -> Option<&Value> {
-    match under_value(v) {
-        Value::Option(_, None) | Value::Null | Value::Missing | Value::None => None,
-        Value::Option(_, Some(v)) => present(v),
-        v => Some(v),
-    }
-}
-
 /// Go's `has_error` function on a value.
 pub fn has_error(val: &Val) -> bool {
     fn has(v: &Value) -> bool {
@@ -116,60 +107,17 @@ pub fn has_error(val: &Val) -> bool {
 
 /// Go's `exec.HTTPMethod`.
 pub fn http_method(val: &Val) -> Result<String, String> {
-    match present(&val.val) {
-        None => Ok(String::new()),
-        Some(Value::String(s)) => Ok(s.clone()),
-        Some(_) => Err("method value must be a string".into()),
-    }
+    superdb_sio::httpopts::http_method(&val.val)
 }
 
 /// Go's `exec.HTTPBody`.
 pub fn http_body(val: &Val) -> Result<Option<Vec<u8>>, String> {
-    match present(&val.val) {
-        None => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.as_bytes().to_vec())),
-        Some(Value::Bytes(b)) => Ok(Some(b.clone())),
-        Some(_) => Err("body value must be a string or bytes".into()),
-    }
+    superdb_sio::httpopts::http_body(&val.val)
 }
 
 /// Go's `exec.HTTPHeaders`.
-pub fn http_headers(val: &Val) -> Result<Option<BTreeMap<String, Vec<String>>>, String> {
-    let Some(v) = present(&val.val) else {
-        return Ok(None);
-    };
-    let Value::Record(fields) = v else {
-        return Err("headers value must be a record".into());
-    };
-    let mut headers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (name, fv) in fields {
-        let Some(fv) = present(fv) else {
-            continue;
-        };
-        let strings = match fv {
-            Value::Array(_, elems) | Value::Set(_, elems) => {
-                let mut out = Vec::new();
-                for e in elems {
-                    match present(e) {
-                        None => continue,
-                        Some(Value::String(s)) => out.push(s.clone()),
-                        Some(_) => {
-                            return Err("array elements of header field must be strings".into());
-                        }
-                    }
-                }
-                out
-            }
-            Value::String(s) => vec![s.clone()],
-            _ => {
-                return Err(
-                    "header field value must be a string or an array or set of strings".into(),
-                );
-            }
-        };
-        headers.entry(name.clone()).or_default().extend(strings);
-    }
-    Ok(Some(headers))
+pub fn http_headers(val: &Val) -> Result<Option<superdb_sio::httpopts::Headers>, String> {
+    superdb_sio::httpopts::http_headers(&val.val)
 }
 
 /// Errors collected while evaluating (Go's `errlist`).

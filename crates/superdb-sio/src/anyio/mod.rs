@@ -20,7 +20,7 @@ mod path;
 mod reader;
 mod writer;
 
-pub use gzip::gunzip;
+pub use gzip::{gunzip, gzip_decoder};
 pub use input::{Input, ReadSeek, Source};
 pub use path::{format_from_extension, read_format_from_path};
 pub use reader::{

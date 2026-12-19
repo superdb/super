@@ -166,6 +166,11 @@ impl Sources {
                 Buffer::read_from(std::io::stdin().lock()).map_err(|e| e.to_string())
             }
             Uri::File(file) => Buffer::read_from(open_file(file)?).map_err(|e| e.to_string()),
+            // Go's HTTP engine, through the port's HTTP client.
+            Uri::Remote(r) if r.scheme == "http" || r.scheme == "https" => {
+                Buffer::read_from(superdb_runtime::http::get(None, path)?)
+                    .map_err(|e| e.to_string())
+            }
             // Go's Source.buffer returns the engine's errors as they are.
             Uri::Remote(_) => {
                 use superdb_db::storage::Engine;

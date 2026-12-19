@@ -31,7 +31,8 @@ const BATCH_VALUES: usize = 100;
 
 /// Where a query's inputs come from (Go's `exec.Environment`).  An input
 /// is either a source added with [`Environment::add_source`] (e.g.,
-/// "stdio:stdin") or a local file.
+/// "stdio:stdin"), a local file, or an HTTP or HTTPS URL (see
+/// [`crate::http`]).
 #[derive(Default)]
 pub struct Environment {
     sources: HashMap<String, Arc<[u8]>>,
@@ -264,6 +265,12 @@ impl Environment {
                 Uri::Stdio { .. } if self.remote_only => {
                     return Err(Error::new("scheme \"stdio\" not allowed"));
                 }
+                // HTTP inputs go through the query's HTTP client, which
+                // its cancellation stops; other remote inputs (S3) through
+                // the storage engines.
+                Uri::Remote(r) if r.scheme == "http" || r.scheme == "https" => {
+                    Input::from_reader(crate::http::get(Some(rctx), path).map_err(Error::new)?)
+                }
                 Uri::Remote(r) => match &self.remote {
                     Some(remote) => remote.open(&Uri::Remote(r))?,
                     None => return Err(unsupported_error(&format!("{} input", r.scheme))),
@@ -283,6 +290,19 @@ impl Environment {
                 }
             },
         };
+        self.open_input(rctx, input, format, delim, pushdown)
+    }
+
+    /// Opens the reader of `input` in `format` (the environment's if
+    /// empty), with `delim`, if it isn't empty, as the CSV delimiter.
+    fn open_input(
+        &self,
+        rctx: &Arc<Context>,
+        input: Input,
+        format: &str,
+        delim: &str,
+        pushdown: &Pushdown,
+    ) -> Result<BoxPuller> {
         let mut opts = self.reader_opts.clone();
         if !format.is_empty() {
             opts.format = format.to_string();
@@ -322,6 +342,44 @@ impl Environment {
                 &pushdown.projection,
             ))),
         }
+    }
+}
+
+impl Environment {
+    /// Go's `Environment.OpenHTTP`: sends a request for `url` with
+    /// `method`, `headers` and `body` and opens its response, which must
+    /// have a 2xx status, as a reader of `format` (the environment's if
+    /// empty) with `delim`, if it isn't empty, as the CSV delimiter.  As
+    /// in Go, the error of a request that got no response isn't prefixed
+    /// with the URL (it has it), and neither are errors reading the
+    /// response.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_http(
+        &self,
+        rctx: &Arc<Context>,
+        url: &str,
+        format: &str,
+        delim: &str,
+        method: &str,
+        headers: Option<&superdb_sio::httpopts::Headers>,
+        body: Option<&[u8]>,
+        pushdown: &Pushdown,
+    ) -> Result<BoxPuller> {
+        let resp = crate::http::send(
+            Some(rctx),
+            &crate::http::Request {
+                url,
+                method,
+                headers,
+                body,
+            },
+        )
+        .map_err(Error::new)?;
+        if !(200..=299).contains(&resp.status) {
+            return Err(Error::new(format!("{url}: {}", resp.status_text)));
+        }
+        self.open_input(rctx, Input::from_reader(resp.body), format, delim, pushdown)
+            .map_err(|e| e.prefixed(url))
     }
 }
 

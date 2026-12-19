@@ -26,9 +26,10 @@ superdb-runtime = { path = "../superdb-runtime" }
 superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
 # HTTP (P4-PLAN.md, decision 2): synchronous, no async runtime.
-# Without gzip (ureq's default): Go's client asks for no compression of
-# the service's responses either.  rustls for https (Auth0, a service
-# behind TLS).
+# Without gzip (ureq's default): Go's client sends Accept-Encoding: gzip
+# and its transport decodes the reply, where this client asks for no
+# compression and gets the reply as is, which reads the same.  rustls for
+# https (Auth0, a service behind TLS).
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]

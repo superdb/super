@@ -22,8 +22,20 @@ superdb-dag = { path = "../superdb-dag" }
 superdb-regexp = { path = "../superdb-regexp" }
 superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
+# HTTP and HTTPS inputs (P4-PLAN.md, decision 2: the client the repo
+# already uses; synchronous, no async runtime).  Without ureq's gzip, which
+# would decode every crate's responses (features unify), where Go's
+# transport decodes only the gzip it asked for (see src/http.rs), and the
+# S3 engine and superdb-client want bodies as they are.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 # The uuid function.
 uuid = { version = "1", features = ["v7"] }
+
+# On macOS and Windows, HTTPS trusts the system's store, through the
+# platform's verifier, as Go does (see src/http/tls.rs).  On macOS it links
+# Security.framework and CoreFoundation (see port/RUST-DEV-PLAN.md).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [dev-dependencies]
 # The scale of the randomized tests (SUPER_TEST_SCALE).
@@ -31,3 +43,4 @@ superdb-testutil = { path = "../superdb-testutil" }
 # Tests that compile queries with the Rust compiler, where Go's DAG has a
 # compiler bug.
 superdb-compiler = { path = "../superdb-compiler" }
+tempfile = "3"

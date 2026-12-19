@@ -176,6 +176,9 @@ port:
   `LoadBody`.
 * **rustfs in CI,** so the S3 tests run there (an 85 MB download, so
   it needs a cache).
+* **Revisit macOS TLS trust.**  The platform verifier links
+  CoreFoundation and Security, about 1.6 ms of startup on every run;
+  consider loading them only on first HTTPS use.
 
 ## 7. Decisions needed
 

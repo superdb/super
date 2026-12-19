@@ -1350,6 +1350,9 @@ differences.
   `stdio:stdin: EOF`.  The Rust runtime returns `{x:1}` and `{x:2}`,
   then the error.  (Without `-dynamic`, the static compile reads the
   input first and fails with the same error, so no values are read.)
+  So does a read error, as a body cut short (`{a:1}\n{a:2` with
+  `Content-Length: 100`) or a gzip stream with a bad checksum: Go prints
+  only the error, Rust `{a:1}` and then the error.
 - Why: as for jsonio above: the values before an error are good, and
   the other readers return them.
 - Where: `ValuesReader` in `crates/superdb-runtime/src/exec.rs`; Go's
@@ -2446,6 +2449,10 @@ differences.
   complete;
   Rust fails with `unexpected EOF`.  Rust's error for corrupt deflate
   data is `flate: corrupt input`, without the offset Go's has.
+  The same reader decodes an HTTP body with `Content-Encoding: gzip`
+  (`gzip_decoder`), with Go's errors (`gzip: invalid header`, `gzip:
+  invalid checksum`, `unexpected EOF`), so bytes after a member end such
+  a body too, where Go's transport fails (`unexpected EOF`).
 - Where: `crates/superdb-sio/src/anyio/gzip.rs`; Go's
   `sio/anyio/gzip.go` and `compress/gzip`.  Not yet fixed in Go.
 
@@ -4421,20 +4428,39 @@ differences.
 - Where: `crates/superdb-service/src/query.rs`; Go's
   `sio/jsonio/writer.go`.
 
-## service: load errors from a corrupt gzip body
+## anyio: format detection of an input that fails to read
 
-- What: Go's format detection gives a read error to each format's
-  detector in turn, and each words the error its own way.  So a
-  truncated or corrupt gzip body that is loaded gets "format detection
-  error" followed by a line per format.  A body with a gzip header and
-  bad deflate data gets "no records in request".  Rust's detection
-  stops at the first read error, so both get the gzip reader's
-  "unexpected EOF".  Matching these means changing
-  superdb-sio's shared format detection (its `Track` replays data but
-  not errors), which is left for the owners of that crate.
-- Where: `crates/superdb-sio/src/anyio/reader.rs` (`detect_named`) and
-  `anyio/input.rs` (`Track`); Go's `sio/anyio/reader.go` and
-  `track.go`.
+- What: as in Go, a read error during format detection fails each
+  format's detection in turn, each with the error in its own words
+  ("format detection error" and a line per format), and an input that
+  fails to read fails again on every later read.  (ureq's bodies and
+  flate2's decoders return the end of the input after an error, so a
+  failed download replayed after detection read as an empty, successful
+  input: Rust's `Track` returns the first error again, as Go's readers
+  do.)  These differences remain:
+  - Go's JSON and zeek detectors word some read errors as bad syntax
+    (`json: line 1: invalid JSON value`, `zeek: line 1: bad
+    types/fields definition in zeek header`) or as another error (`zeek:
+    line 1: unexpected EOF` for a gzip checksum error); Rust's give the
+    read error.
+  - Go bug, fixed in Rust: with the format detected, Go succeeds with no
+    output for an input that fails before it yields a byte, as an HTTP
+    body with `Content-Length: 100` and none sent, or with
+    `Content-Encoding: gzip` and five bytes of a gzip header (with `-i
+    sup`, Go fails with `unexpected EOF`).  Rust fails with format
+    detection error and each format's `unexpected EOF`.
+  - Rust's gzip decoder may yield more of a truncated or corrupt
+    stream's bytes before its error than Go's, so the BSUP detector,
+    which reads only a header, may say `unknown header magic` where Go's
+    says `short file`.
+- Why: an input's error is the error of each format that reads it; Go's
+  detectors that swallow it, and its empty success, are bugs.  How many
+  bytes a decoder yields before its error is its own.
+- Where: `crates/superdb-sio/src/anyio/reader.rs` (`detect_named`,
+  `read_bsup_header`), `anyio/input.rs` (`Sticky`, `Track`); Go's
+  `sio/anyio/reader.go`, `track.go` and `recorder.go`.
+  `bad_bodies_match_go` in `crates/super/tests/robot_http.rs` checks
+  bodies that fail to read against Go.  Not yet fixed in Go.
 
 ## service: a slow event subscriber is dropped
 
@@ -4569,27 +4595,20 @@ differences.
     differential test's `o-s3-*`, `split-s3` and `in-s3-rooted` cases).
   - `list` returns names sorted, as the engine trait asks; Go returns
     objects in key order and then the common prefixes.
-  - TLS trusts the certificates of `SSL_CERT_FILE` and `SSL_CERT_DIR`
-    (`:`-separated) if either is set; otherwise, off macOS, the system's
-    bundle at Go's paths (`/etc/ssl/certs/ca-certificates.crt` and the
-    rest of crypto/x509's list, then `/etc/ssl/certs` and
-    `/etc/pki/tls/certs`); otherwise (macOS, or no bundle, or the
-    variables name no certificate) Mozilla's roots, built in.  Go on
-    macOS asks the system (Keychain trust settings, so a root a company
-    adds to the Keychain is trusted) and ignores the variables; Rust
-    doesn't read the Keychain, and such a root has to be named with
-    `SSL_CERT_FILE`.  Why: the platform verifier (reqwest's, which
-    object_store uses) links Security.framework and CoreFoundation,
-    which macOS loads at every start of `super`, S3 or not (4.6 ms to
-    6.2 ms for `super -c 'values 1'`).  So the engine's HTTP client is
-    ureq (storage/s3_http.rs), as `superdb-client` uses, and chrono's
-    iana-time-zone, which links CoreFoundation for a local time zone
-    nothing in `super` asks for, is replaced by a stand-in
-    (port/patches/iana-time-zone, a `[patch]`) that reads the
-    `/etc/localtime` link.  ureq is built without gzip (every crate:
+  - TLS trusts Go 1.27's roots, read as the HTTP inputs read them
+    (`crates/superdb-runtime/src/http/tls.rs`): `SSL_CERT_FILE` and
+    `SSL_CERT_DIR` if either is set, else the system's bundle at Go's
+    paths, else (macOS and Windows) the system's store through the
+    platform's verifier, as Go.  The engine's HTTP client is ureq
+    (storage/s3_http.rs), as `superdb-client` uses, not object_store's
+    reqwest.  (chrono's iana-time-zone, which links CoreFoundation for a
+    local time zone nothing in `super` asks for, is replaced by a
+    stand-in, port/patches/iana-time-zone, a `[patch]`, that reads the
+    `/etc/localtime` link.)  ureq is built without gzip (every crate:
     features unify), so S3 objects stored with `Content-Encoding: gzip`
     read as stored, as Go's, and the client and service ask for no
-    compression.
+    compression.  (HTTP inputs ask for gzip and decode it themselves, as
+    Go's transport does: `crates/superdb-runtime/src/http.rs`.)
   - The proxy for a request is Go's (`http.ProxyFromEnvironment`):
     `HTTP_PROXY` for http and `HTTPS_PROXY` for https (uppercase, then
     lowercase), never for localhost or a loopback address, and not for
@@ -5350,3 +5369,117 @@ differences.
   Go's `bsup/seekable.go`.  Tests: `filtered_super_frames_in_file_order`
   in `crates/superdb-vector/tests/loader.rs`, and
   `crates/super/tests/bsup_pruning.rs`.  Not yet fixed in Go.
+
+## HTTP inputs: the reason phrase of an error status
+
+- What: Go's error for an HTTP input whose response has an error status
+  has the reason phrase the server sent (`404 File not found` from
+  Python's `http.server`); Rust's has the standard one for the code
+  (`404 Not Found`), or the code alone for a code without one.
+- Why: ureq doesn't keep the reason phrase.  The status code is the
+  same.
+- Where: `crates/superdb-runtime/src/http.rs` (`response`); Go's
+  `resp.Status` in `pkg/storage/http.go` and `runtime/exec/environment.go`
+  (`OpenHTTP`).  Repro: `python3 -m http.server` and
+  `super http://127.0.0.1:8000/nosuch`.
+
+## HTTP inputs: the request's User-Agent and connection errors
+
+- What: Rust's requests for HTTP inputs and `from` with HTTP options
+  send ureq's `User-Agent` (`ureq/3.x`) where Go sends
+  `Go-http-client/1.1`.  A request that gets no response fails with the
+  cause in ureq's words, or Go's errno text for a system error:
+  `Get "http://127.0.0.1:1/x": connection refused` where Go says
+  `Get "http://127.0.0.1:1/x": dial tcp 127.0.0.1:1: connect: connection refused`
+  (as in "client: the text of a connection error").
+- Why: the HTTP client.  Every other header Go sends is matched (no
+  `Accept`, `Accept-Encoding: gzip`, `Content-Length: 0` on a POST, PUT
+  or PATCH without a body, basic auth from a URL's user information,
+  `Referer` after a redirect), and redirects follow Go's rules (method,
+  body, sensitive and body headers, 10 requests at most); see the module
+  comment.  `crates/super/tests/robot_http.rs` checks them against Go.
+- Where: `crates/superdb-runtime/src/http.rs`.
+
+## HTTP options: header names in any case
+
+- What: Go sends the headers of `from ... (headers {...})` with their
+  field names as given, so a name that isn't in Go's canonical form
+  (`authorization`, `host`, `content-length`) escapes Go's checks of the
+  canonical one: Go sends `authorization` beside the basic auth of a
+  URL's user information, and sends `host` and `content-length` fields
+  as headers (a second Host header, a wrong length).  Rust compares
+  names without regard to case, so `host`, `content-length`,
+  `transfer-encoding` and `trailer` are dropped as Go drops `Host` and
+  the rest, and an `authorization` field stops basic auth.
+- Why: Go's behavior sends malformed requests; Rust's is what the
+  canonical names do in Go.  On the wire, Rust's header names are
+  lowercase (`x-a: 1` where Go sends `X-A: 1`), as the http crate keeps
+  them; HTTP header names are case-insensitive.
+- Where: `crates/superdb-runtime/src/http.rs` (`is_excluded`,
+  `header_value`); Go's `http.Header.Write` and `reqWriteExcludeHeader`.
+
+## HTTP inputs: proxies
+
+- What: the proxy is chosen as Go chooses it (`HTTP_PROXY`,
+  `HTTPS_PROXY`, `NO_PROXY`, never for loopback hosts; see
+  `http/proxy.rs`), but Rust reaches an http URL through an HTTP proxy
+  with a CONNECT tunnel, where Go sends the request to the proxy in
+  absolute form (`GET http://host/path HTTP/1.1`).  The errors of a proxy
+  that can't be reached read as ureq's (`connection refused` where Go
+  says `proxyconnect tcp: dial tcp ...`).
+- Why: ureq 3.6 always tunnels: its `ConnectProxyConnector` sends
+  CONNECT for every proxied request, and although ureq-proto can write a
+  request in absolute form, ureq never asks it to, so no connector or
+  configuration of ureq's can send Go's request.  ureq is the client the
+  repo uses (P4-PLAN.md decision 2).  A proxy that tunnels sees the same
+  request; one that refuses CONNECT to port 80 fails it.
+- Where: `crates/superdb-runtime/src/http.rs` (`Client::agent`) and
+  `crates/superdb-runtime/src/http/proxy.rs`.  `proxies_match_go` in
+  `crates/super/tests/robot_http.rs` checks the choice against Go.
+
+## HTTP inputs: query bytes a request target can't hold
+
+- What: Go sends the bytes of a URL's query as they are, even those not
+  allowed in a URL (a space, `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`,
+  `}`): `from 'http://h/x?q=a b'` sends `GET /x?q=a b HTTP/1.1`.  Rust
+  percent-encodes exactly the bytes the http crate rejects in a request
+  target (`GET /x?q=a%20b HTTP/1.1`) and sends the rest as Go does (the
+  path escaped as Go escapes it, non-ASCII query bytes raw).
+- Why: ureq takes requests as the http crate's `Request`, whose URI
+  can't hold those bytes, so they can't be sent raw.  A server that
+  decodes the query reads the same values; Go's raw space makes a
+  malformed request line that many servers reject.
+- Where: `crates/superdb-runtime/src/http.rs` (`encode_rejected`).
+  `request_bytes_match_go` in `crates/super/tests/robot_http.rs` checks
+  the bytes against Go's.
+
+## HTTP inputs: hosts Go dials and Rust doesn't
+
+- What: a host with non-ASCII characters (`http://exämple.com/`) fails
+  in Rust with `invalid authority`, where Go dials its punycode form
+  (`xn--exmple-cua.com`).  An IPv6 literal with a zone
+  (`http://[fe80::1%25eth0]:80/`) fails in Rust with a lookup error,
+  where Go dials the address on that interface.
+- Why: the http crate's URI takes neither.  Matching the first needs
+  IDNA mapping (the idna crate, with ICU normalization tables, isn't in
+  the build); the second needs a resolver and connector of our own for a
+  rare form.
+- Where: `crates/superdb-runtime/src/http.rs` (`send`).
+
+## HTTPS: a server certificate that is itself a root
+
+- What: Go accepts a server whose certificate is itself one of the
+  trusted roots.  Rust accepts one only if it's self-signed and not a CA
+  (no `CA:TRUE` basic constraint): a self-signed `CA:TRUE` server
+  certificate in `SSL_CERT_FILE` fails with `CaUsedAsEndEntity`, and a
+  server certificate in the roots without the CA that signed it fails
+  with `UnknownIssuer`.  (A CA in the roots and a server certificate it
+  signed is trusted by both.)  The roots are otherwise Go's:
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` as Go reads them on any system, else
+  the system's bundle at Go's paths on Linux and the BSDs, else the
+  platform's verifier on macOS and Windows (as Go verifies there).
+- Why: rustls's verifier (webpki) builds a path from the certificate's
+  issuer to a root, has no exact-match rule, and rejects a CA as a
+  server's certificate; ureq takes no verifier of our own.
+- Where: `crates/superdb-runtime/src/http/tls.rs`.  `tls_roots_match_go`
+  in `crates/super/tests/robot_http.rs` checks the roots against Go.
