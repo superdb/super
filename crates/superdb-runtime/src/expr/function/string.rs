@@ -1,9 +1,6 @@
 //! String functions (Go's `runtime/expr/function` `string.go`, `bytes.go`,
 //! `json.go` and `parse.go`).  The regular expression functions are in
 //! [`regexp`](super::regexp) and grok in [`grok`](super::grok).
-//!
-//! `parse_uri` (Go's `ParseURI`, which wraps `net/url.Parse`) isn't ported
-//! yet, so it's refused as not supported.
 
 use std::sync::Arc;
 
@@ -32,6 +29,7 @@ pub(super) fn lookup(rctx: &Arc<Context>, name: &str) -> Option<Spec> {
         "levenshtein" => Spec::new(Levenshtein { rctx }, 2, 2),
         "lower" => Spec::unary(ToLower { rctx }),
         "parse_sup" => Spec::unary(ParseSup { rctx }),
+        "parse_uri" => Spec::unary(ParseUri { rctx }),
         "position" => Spec::new(Position { rctx }, 2, 2),
         "replace" => Spec::new(Replace { rctx }, 3, 3),
         "split" => Spec::new(Split { rctx }, 2, 2),
@@ -613,6 +611,112 @@ impl Function for ParseSup {
     }
 }
 
+/// Go's `ParseURI`: the parts of a URI, parsed by Go's `net/url.Parse`
+/// (ported in [`superdb_sio::uri::Url`]), as a record whose optional
+/// fields are none when a part is absent or empty.
+///
+/// Decoded parts can hold bytes that aren't UTF-8 (e.g., `%ff`), which
+/// Go keeps in its strings; here each such byte is U+FFFD, as Go's SUP
+/// formatter prints it (port/DIVERGENCES.md).
+pub struct ParseUri {
+    rctx: Arc<Context>,
+}
+
+impl Function for ParseUri {
+    fn call(&mut self, args: &[Any]) -> Any {
+        if let Some(vec) = catch_first(&self.rctx.sctx, CATCH_ALL, args, "parse_uri") {
+            return vec;
+        }
+        let vec = under(&args[0]);
+        if vec.typ() != Type::STRING {
+            return wrapped_error(&self.rctx, "parse_uri: string arg required", &args[0]);
+        }
+        let sctx = &self.rctx.sctx;
+        let query_type = sctx.lookup_type_array(&Type::STRING);
+        let map_type = sctx.lookup_type_map(&Type::STRING, &query_type);
+        let mut errs = Vec::new();
+        let mut err_msgs = StringVec::new_empty(0);
+        let mut builder = DynamicValueBuilder::new();
+        for i in 0..vec.len() {
+            match parse_uri(&string_value(vec, i), &query_type, &map_type) {
+                Ok(val) => builder.write_value(sctx, &val),
+                Err(err) => {
+                    errs.push(i);
+                    err_msgs.append(&format!("parse_uri: {err}"));
+                }
+            }
+        }
+        let out = builder.build(sctx);
+        if errs.is_empty() {
+            return out;
+        }
+        let err = ErrorVec::new_vec_wrapped(sctx, err_msgs.into(), pick(vec, &errs));
+        combine(&out, &errs, err.into())
+    }
+}
+
+/// The record Go's `ParseURI` makes of `s`.  `query_type` is `[string]`
+/// and `map_type` is `map{string:[string]}`.
+fn parse_uri(s: &str, query_type: &Type, map_type: &Type) -> Result<superdb::Value, String> {
+    use superdb::Value;
+    let u = superdb_sio::uri::Url::parse(s)?;
+    let port = u.port();
+    let port = if port.is_empty() {
+        None
+    } else {
+        // Go's strconv.ParseUint(port, 10, 16); the port is digits.
+        let digits = std::str::from_utf8(port).unwrap_or_default();
+        let n = digits
+            .parse::<u16>()
+            .map_err(|_| format!("invalid port \"{digits}\""))?;
+        Some(Box::new(Value::Uint16(n)))
+    };
+    let opt_string = |b: &[u8]| {
+        let v = (!b.is_empty()).then(|| Box::new(Value::String(go_lossy(b))));
+        Value::Option(Type::STRING, v)
+    };
+    let query = superdb_sio::uri::parse_query(u.raw_query());
+    let query = (!query.is_empty()).then(|| {
+        let entries = query
+            .into_iter()
+            .map(|(k, vals)| {
+                let vals = vals.iter().map(|v| Value::String(go_lossy(v))).collect();
+                (
+                    Value::String(go_lossy(&k)),
+                    Value::Array(Type::STRING, vals),
+                )
+            })
+            .collect();
+        Box::new(Value::Map(Type::STRING, query_type.clone(), entries))
+    });
+    Ok(Value::Record(vec![
+        ("scheme".into(), Value::String(u.scheme().to_string())),
+        ("opaque".into(), opt_string(u.opaque().as_bytes())),
+        ("user".into(), opt_string(u.username())),
+        ("password".into(), opt_string(u.password())),
+        ("host".into(), opt_string(u.hostname())),
+        ("port".into(), Value::Option(Type::UINT16, port)),
+        ("path".into(), Value::String(go_lossy(u.path()))),
+        ("query".into(), Value::Option(map_type.clone(), query)),
+        ("fragment".into(), opt_string(u.fragment())),
+    ]))
+}
+
+/// `b` as a string with each byte that isn't part of valid UTF-8 replaced
+/// by U+FFFD, as Go's range over a string decodes it (one replacement
+/// per byte, where `String::from_utf8_lossy` gives one per invalid
+/// sequence).
+fn go_lossy(b: &[u8]) -> String {
+    let mut out = String::with_capacity(b.len());
+    for chunk in b.utf8_chunks() {
+        out.push_str(chunk.valid());
+        for _ in chunk.invalid() {
+            out.push('\u{FFFD}');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,6 +850,44 @@ mod tests {
             "\"ɷɼꭋꭌ\u{1DF41}\u{1DF7F}\u{A7CB}\""
         );
         assert_eq!(low("\u{A7DD}\u{A7CB}\u{A7CE}"), "\"\u{A7DD}ɤ\u{A7CF}\"");
+    }
+
+    /// Go's `ParseURI` (crates/superdb-runtime/tests/parse_uri.rs checks
+    /// many more URIs against Go).
+    #[test]
+    fn parse_uri() {
+        assert_eq!(
+            call(
+                "parse_uri",
+                &[strings(&["HTTP://u:p@[::1]:0080/a%2Fb?x=1+2&x=%zz&y#f"])]
+            ),
+            "{scheme:\"http\",opaque?:none::string,user?:\"u\",password?:\"p\",\
+             host?:\"::1\",port?:80::uint16,path:\"/a/b\",\
+             query?:map{\"x\":[\"1 2\"],\"y\":[\"\"]},fragment?:\"f\"}"
+        );
+        assert_eq!(
+            call(
+                "parse_uri",
+                &[strings(&["a:b", "/p?;", ":x", "h://h:70000"])]
+            ),
+            "{scheme:\"a\",opaque?:\"b\",user?:none::string,password?:none::string,\
+             host?:none::string,port?:none::uint16,path:\"\",\
+             query?:none::map{string:[string]},fragment?:none::string}, \
+             {scheme:\"\",opaque?:none::string,user?:none::string,password?:none::string,\
+             host?:none::string,port?:none::uint16,path:\"/p\",\
+             query?:none::map{string:[string]},fragment?:none::string}, \
+             error({message:\"parse_uri: parse \\\":x\\\": missing protocol scheme\",on:\":x\"}), \
+             error({message:\"parse_uri: invalid port \\\"70000\\\"\",on:\"h://h:70000\"})"
+        );
+        assert_eq!(
+            call("parse_uri", &[Int::new(Type::INT64, vec![1]).into()]),
+            r#"error({message:"parse_uri: string arg required",on:1})"#
+        );
+        // One U+FFFD per byte that isn't UTF-8, as Go decodes them.
+        assert_eq!(
+            go_lossy(b"a\xe2\x82b\xed\xa0\x80\xc3\xa9"),
+            "a\u{FFFD}\u{FFFD}b\u{FFFD}\u{FFFD}\u{FFFD}é"
+        );
     }
 
     /// Each string is parsed by a reader of its own (Go's reader keeps

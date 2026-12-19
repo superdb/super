@@ -1,5 +1,6 @@
-//! Go's `url.Parse`, `URL.String` and `URL.JoinPath` (Go 1.27's
-//! `net/url`), for the URIs Go's storage parses, with the IP literal
+//! Go's `url.Parse`, `URL.String`, `URL.JoinPath`, `URL.Hostname`,
+//! `URL.Port` and `ParseQuery` (Go 1.27's `net/url`), for the URIs Go's
+//! storage parses and for the `parse_uri` function, with the IP literal
 //! check from `net/netip` (`ParseAddr`) that host parsing uses.
 //!
 //! Parsing fails as Go's does, with Go's messages (e.g., `parse
@@ -19,6 +20,7 @@ enum Mode {
     Host,
     Zone,
     UserPassword,
+    QueryComponent,
     Fragment,
 }
 
@@ -56,6 +58,7 @@ fn should_escape(c: u8, mode: Mode) -> bool {
         b'$' | b'&' | b'+' | b',' | b'/' | b':' | b';' | b'=' | b'?' | b'@' => match mode {
             Mode::Path => return c == b'?',
             Mode::UserPassword => return matches!(c, b'@' | b'/' | b'?' | b':'),
+            Mode::QueryComponent => return true,
             Mode::Fragment => return false,
             Mode::Host | Mode::Zone => {}
         },
@@ -69,8 +72,9 @@ fn hex_value(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|d| d as u8)
 }
 
-/// Go's `unescape`: decodes `%XX` escapes, failing as Go does on a
-/// malformed escape or, in a host, on a byte a host can't hold.
+/// Go's `unescape`: decodes `%XX` escapes (and, in a query component,
+/// `+` as a space), failing as Go does on a malformed escape or, in a
+/// host, on a byte a host can't hold.
 fn unescape(s: &str, mode: Mode) -> Result<Vec<u8>, String> {
     let b = s.as_bytes();
     let mut i = 0;
@@ -116,6 +120,9 @@ fn unescape(s: &str, mode: Mode) -> Result<Vec<u8>, String> {
         if b[i] == b'%' {
             out.push(hex_value(b[i + 1]).unwrap() << 4 | hex_value(b[i + 2]).unwrap());
             i += 3;
+        } else if b[i] == b'+' && mode == Mode::QueryComponent {
+            out.push(b' ');
+            i += 1;
         } else {
             out.push(b[i]);
             i += 1;
@@ -189,9 +196,8 @@ pub struct Url {
 }
 
 impl Url {
-    /// Go's `url.Parse` of a URL whose scheme is `scheme` (as Go's storage
-    /// calls it only for its known, lower-case schemes): `raw` is the
-    /// whole URL, `scheme:` included.
+    /// Go's `url.Parse`: `raw` is an absolute URL or a relative
+    /// reference.
     pub fn parse(raw: &str) -> Result<Url, String> {
         let (u, frag) = match raw.split_once('#') {
             Some((u, f)) => (u, Some(f)),
@@ -205,9 +211,47 @@ impl Url {
         Ok(url)
     }
 
-    /// The scheme, e.g., "s3".
+    /// The scheme, e.g., "s3", in lower case.
     pub fn scheme(&self) -> &str {
         &self.scheme
+    }
+
+    /// The opaque part of a URL with a scheme and a path that doesn't
+    /// begin with a slash (Go's `Opaque`), e.g., `opaque` of
+    /// `scheme:opaque`.
+    pub fn opaque(&self) -> &str {
+        &self.opaque
+    }
+
+    /// The decoded user name (Go's `User.Username()`), empty if there's
+    /// no user information.
+    pub fn username(&self) -> &[u8] {
+        self.user.as_ref().map_or(&[], |u| &u.username)
+    }
+
+    /// The decoded password (Go's `User.Password()`), empty if there's
+    /// none.
+    pub fn password(&self) -> &[u8] {
+        self.user
+            .as_ref()
+            .and_then(|u| u.password.as_deref())
+            .unwrap_or(&[])
+    }
+
+    /// The host without its port or the brackets of an IP literal (Go's
+    /// `Hostname`).
+    pub fn hostname(&self) -> &[u8] {
+        split_host_port(&self.host).0
+    }
+
+    /// The port's digits, without the colon, or empty (Go's `Port`).
+    pub fn port(&self) -> &[u8] {
+        split_host_port(&self.host).1
+    }
+
+    /// The decoded fragment (Go's `Fragment`).
+    pub fn fragment(&self) -> &[u8] {
+        &self.fragment
     }
 
     /// The host and port, decoded (Go's `Host`), e.g., an S3 bucket.
@@ -359,6 +403,22 @@ impl Url {
     }
 }
 
+/// Go's `getScheme`: the scheme of `raw` and the rest, or no scheme and
+/// all of `raw` if it doesn't begin with one (a letter, then letters,
+/// digits, `+`, `-` and `.`, then a colon).
+fn get_scheme(raw: &str) -> Result<(&str, &str), String> {
+    for (i, c) in raw.bytes().enumerate() {
+        match c {
+            b'a'..=b'z' | b'A'..=b'Z' => {}
+            b'0'..=b'9' | b'+' | b'-' | b'.' if i > 0 => {}
+            b':' if i == 0 => return Err("missing protocol scheme".into()),
+            b':' => return Ok((&raw[..i], &raw[i + 1..])),
+            _ => return Ok(("", raw)),
+        }
+    }
+    Ok(("", raw))
+}
+
 /// Go's `parse` (with `viaRequest` false) of a URL without its fragment.
 fn parse(raw: &str) -> Result<Url, String> {
     if raw.bytes().any(|b| b < b' ' || b == 0x7f) {
@@ -377,10 +437,12 @@ fn parse(raw: &str) -> Result<Url, String> {
         raw_fragment: String::new(),
         omit_host: false,
     };
-    // Go's getScheme; storage parses only URLs with a known scheme.
-    let (scheme, rest) = raw.split_once(':').ok_or("missing protocol scheme")?;
+    if raw == "*" {
+        url.path = b"*".to_vec();
+        return Ok(url);
+    }
+    let (scheme, mut rest) = get_scheme(raw)?;
     url.scheme = scheme.to_ascii_lowercase();
-    let mut rest = rest;
     if rest.ends_with('?') && rest.matches('?').count() == 1 {
         url.force_query = true;
         rest = &rest[..rest.len() - 1];
@@ -389,21 +451,83 @@ fn parse(raw: &str) -> Result<Url, String> {
         url.raw_query = q.to_string();
     }
     if !rest.starts_with('/') {
-        url.opaque = rest.to_string();
-        return Ok(url);
+        if !url.scheme.is_empty() {
+            // A rootless path with a scheme is opaque (RFC 3986).
+            url.opaque = rest.to_string();
+            return Ok(url);
+        }
+        // A relative reference's first segment can't have a colon, so it
+        // isn't mistaken for a malformed scheme.
+        if rest.split('/').next().unwrap_or("").contains(':') {
+            return Err("first path segment in URL cannot contain colon".into());
+        }
     }
     let mut path = rest;
-    if let Some(after) = rest.strip_prefix("//") {
+    if (!url.scheme.is_empty() || !rest.starts_with("///")) && rest.starts_with("//") {
+        let after = &rest[2..];
         let i = after.find('/').unwrap_or(after.len());
         let (user, host) = parse_authority(&url.scheme, &after[..i])?;
         url.user = user;
         url.host = host;
         path = &after[i..];
-    } else {
+    } else if !url.scheme.is_empty() && rest.starts_with('/') {
         url.omit_host = true;
     }
     url.set_path(path)?;
     Ok(url)
+}
+
+/// Go's `splitHostPort`: the host (without an IP literal's brackets) and
+/// the port of `host_port`, or all of it and no port if it doesn't end
+/// in a valid one.
+fn split_host_port(host_port: &[u8]) -> (&[u8], &[u8]) {
+    let mut host = host_port;
+    let mut port: &[u8] = &[];
+    if let Some(colon) = host.iter().rposition(|&c| c == b':')
+        && host[colon + 1..].iter().all(u8::is_ascii_digit)
+    {
+        (host, port) = (&host[..colon], &host[colon + 1..]);
+    }
+    if host.len() >= 2 && host[0] == b'[' && host[host.len() - 1] == b']' {
+        host = &host[1..host.len() - 1];
+    }
+    (host, port)
+}
+
+/// Go's `defaultMaxParams`, the most query parameters `ParseQuery` takes.
+const MAX_QUERY_PARAMS: usize = 10000;
+
+/// Go's `URL.Query()`, which is `ParseQuery` with its error dropped: each
+/// key of the query's `key=value` settings (separated by `&`) with its
+/// values in order, keys in order of first appearance.  Settings with a
+/// semicolon or a bad escape are skipped, and a query of more than
+/// 10,000 settings has none.
+pub fn parse_query(query: &str) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
+    let mut out: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
+    if query.matches('&').count() + 1 > MAX_QUERY_PARAMS {
+        return out;
+    }
+    let mut index: std::collections::HashMap<Vec<u8>, usize> = std::collections::HashMap::new();
+    for setting in query.split('&') {
+        if setting.is_empty() || setting.contains(';') {
+            continue;
+        }
+        let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
+        let (Ok(key), Ok(value)) = (
+            unescape(key, Mode::QueryComponent),
+            unescape(value, Mode::QueryComponent),
+        ) else {
+            continue;
+        };
+        match index.get(&key) {
+            Some(&i) => out[i].1.push(value),
+            None => {
+                index.insert(key.clone(), out.len());
+                out.push((key, vec![value]));
+            }
+        }
+    }
+    out
 }
 
 /// Go's `parseAuthority`: the user information and host of `user@host`.

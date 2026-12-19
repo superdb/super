@@ -223,6 +223,9 @@ impl Reader {
     /// A reader of `input` for a scan with `pushdown`.
     pub fn new(rctx: &Arc<Context>, input: Input, pushdown: Pushdown) -> Result<Reader> {
         let frames: Box<dyn FrameIter> = match input.into_source() {
+            // A device has no size to read frames by (Go reads one at
+            // offsets until it ends), so it's read as a stream.
+            Source::Seek(r) if crate::exec::is_special_file(&*r) => Box::new(Stream::new(r)),
             Source::Seek(r) => {
                 let r = crate::exec::read_at(r).map_err(|e| Error::new(e.to_string()))?;
                 return Reader::from_seekable(rctx, Seekable::new(r), pushdown);

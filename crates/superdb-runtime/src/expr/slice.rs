@@ -6,16 +6,17 @@
 
 use std::sync::Arc;
 
-use superdb_vector::types::{Primitive, Type};
+use superdb_vector::types::{Primitive, Type, TypeView, super_inner, view};
 use superdb_vector::{
     APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Array, Bytes, BytesTable, Error as ErrorVec, Kind,
-    Set, StringVec, int_value, pick, under, unwrap_view_or_const,
+    Set, StringVec, apply_ripping, int_value, pick, push_view_or_const, rip_fused, under,
+    unwrap_view_or_const,
 };
 
 use super::coerce::is_signed;
 use super::compare::bytes_of;
 use super::index::array_or_set_contents;
-use super::{BoxEval, CATCH_ALL, Evaluator, apply_all, catch_first};
+use super::{BoxEval, CATCH_ALL, Evaluator, catch_first, superdefuse};
 use crate::context::Context;
 
 /// Go's `sliceExpr`.
@@ -165,11 +166,44 @@ impl Evaluator for Slice {
         if let Some(to) = &mut self.to {
             vecs.push(to.eval(this));
         }
-        apply_all(
+        apply_ripping(
             APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
-            |vecs| self.eval2(vecs),
+            &rip_super,
+            &mut |vecs: &[Any]| Some(self.eval2(vecs)),
             vecs,
         )
+        .expect("a slice always returns a vector")
+    }
+}
+
+/// Rips a super vector for slicing.  A super array or set (or a super
+/// union holding one, see [`holds_list`]) rips into its fused values, as Go's `Apply` does,
+/// so the elements of a slice keep their own super vectors and defuse to their own types: a slice's type
+/// then depends only on the elements it holds (`[none]` if it's empty),
+/// not on the other values fused with it.  ([`superdefuse::rip_super`]
+/// would downcast each list to its own type, whose element type is the
+/// union of all of its elements' types.)  Any other vector rips as
+/// [`super::apply_all`] rips it, so a fused record that can't be sliced
+/// shows in the error with its own fields.
+fn rip_super(vec: &Any) -> Any {
+    if vec.kind() == Kind::Super
+        && let Any::Super(sup) = push_view_or_const(vec)
+        && holds_list(super_inner(&sup.typ))
+    {
+        return rip_fused(vec);
+    }
+    superdefuse::rip_super(vec)
+}
+
+/// True if `t` is an array or set type, or a union or super type holding
+/// one (the JSON reader fuses a list with other values as
+/// `super(string|super([...]))`).
+fn holds_list(t: &Type) -> bool {
+    match view(t) {
+        TypeView::Array(_) | TypeView::Set(_) => true,
+        TypeView::Union(types) => types.iter().any(holds_list),
+        TypeView::Super(inner) => holds_list(inner),
+        _ => false,
     }
 }
 
