@@ -1070,3 +1070,94 @@ fn sigpipe_leaves_server_running() {
     assert_eq!(r.status, 200, "{r:?}");
     assert!(s.child.try_wait().unwrap().is_none());
 }
+
+/// What an [`http_source`] tells the test.
+#[derive(Debug, PartialEq)]
+enum SourceEvent {
+    /// A request arrived (and was answered as far as the source answers).
+    Request,
+    /// The client closed the connection.
+    Closed,
+}
+
+/// An HTTP server on 127.0.0.1 for a query to read from that never
+/// finishes a response: it reads a request, writes `reply` (a stalled
+/// server writes nothing; a trickling one, a response head and the start
+/// of a long body), and then waits for the client to close the
+/// connection, telling the test of each.
+fn http_source(reply: &'static [u8]) -> (u16, std::sync::mpsc::Receiver<SourceEvent>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut b = [0u8];
+                while !head.ends_with(b"\r\n\r\n") && conn.read(&mut b).is_ok_and(|n| n == 1) {
+                    head.push(b[0]);
+                }
+                let _ = conn.write_all(reply);
+                let _ = tx.send(SourceEvent::Request);
+                let mut buf = [0u8; 4096];
+                while conn.read(&mut buf).is_ok_and(|n| n > 0) {}
+                let _ = tx.send(SourceEvent::Closed);
+            });
+        }
+    });
+    (port, rx)
+}
+
+/// Waits for the next event of a source.  The limit only turns a hang
+/// (the bug this guards against) into a failure; no event is expected
+/// to take long.
+fn next_event(rx: &std::sync::mpsc::Receiver<SourceEvent>, what: &str) -> SourceEvent {
+    rx.recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("{what}"))
+}
+
+/// Canceling a query stops its HTTP request: its connection closes,
+/// whether it waits for a response or reads a body, when its client goes
+/// away or the server gets SIGTERM, after which the server exits (its
+/// query's threads have ended).  Go closes the connection of a request
+/// whose context is canceled.
+#[test]
+fn canceling_a_query_closes_its_http_connection() {
+    const TRICKLE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n{a:1}\n{a:";
+    for (name, reply) in [("stalled", &b""[..]), ("trickling", TRICKLE)] {
+        for sigterm in [false, true] {
+            let what = format!(
+                "{name} source, canceled by {}",
+                if sigterm { "SIGTERM" } else { "disconnect" }
+            );
+            let (port, events) = http_source(reply);
+            let mut s = Server::start(&rust_super(), &[]);
+            let q = format!(r#"{{"query":"from 'http://127.0.0.1:{port}/x'"}}"#);
+            let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+            write!(
+                c,
+                "POST /query HTTP/1.1\r\nHost: x\r\nAccept: application/x-sup\r\nContent-Length: {}\r\n\r\n{q}",
+                q.len()
+            )
+            .unwrap();
+            assert_eq!(next_event(&events, &what), SourceEvent::Request, "{what}");
+            if sigterm {
+                // SAFETY: kill(2) on the child this test started.
+                unsafe {
+                    libc::kill(s.child.id() as i32, libc::SIGTERM);
+                }
+            } else {
+                drop(c);
+            }
+            assert_eq!(
+                next_event(&events, &format!("{what}: the connection stayed open")),
+                SourceEvent::Closed,
+                "{what}"
+            );
+            let (status, stderr) = s.signal_and_wait(libc::SIGTERM);
+            assert!(status.success(), "{what}: {status:?} {stderr}");
+        }
+    }
+}

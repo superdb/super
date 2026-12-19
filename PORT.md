@@ -289,7 +289,9 @@ Ported to `superdb-runtime` so far (rungen rejects anything else with a
 * Search and pattern matching: `search` terms (strings, globs,
   regexps, numbers, IPs, nets and other values), grep, `~` and `like`
   (regexp and string matches), match expressions and type assertions.
-* Not yet: the robot and HTTP scans, the `parse_uri`, `get` and
+* The robot scan (`from` with a computed source) and HTTP inputs, with
+  `from`'s HTTP options.
+* Not yet: the `parse_uri`, `get` and
   `deref` functions, and the database's operators and scans (load,
   delete and table scans; see P4), among others; `cargo xtask ztest`
   lists each failing test's first unsupported part.

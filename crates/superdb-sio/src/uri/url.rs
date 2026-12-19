@@ -220,6 +220,67 @@ impl Url {
         &self.path
     }
 
+    /// The query as written, without its '?' (Go's `RawQuery`).
+    pub fn raw_query(&self) -> &str {
+        &self.raw_query
+    }
+
+    /// The decoded user name and password, if the URL has user
+    /// information (Go's `User`).
+    pub fn userinfo(&self) -> Option<(&[u8], Option<&[u8]>)> {
+        self.user
+            .as_ref()
+            .map(|u| (u.username.as_slice(), u.password.as_deref()))
+    }
+
+    /// Go's `RequestURI`: the escaped path (or opaque part) and query an
+    /// HTTP request line holds.
+    pub fn request_uri(&self) -> String {
+        let mut uri = self.opaque.clone();
+        if uri.is_empty() {
+            uri = self.escaped_path();
+            if uri.is_empty() {
+                uri = "/".into();
+            }
+        } else if uri.starts_with("//") {
+            uri = format!("{}:{uri}", self.scheme);
+        }
+        if self.force_query || !self.raw_query.is_empty() {
+            uri.push('?');
+            uri.push_str(&self.raw_query);
+        }
+        uri
+    }
+
+    /// The URL as Go's HTTP client shows it in an error (its
+    /// `stripPassword`): a password is "***".
+    pub fn strip_password(&self) -> String {
+        let s = self.to_string();
+        match &self.user {
+            Some(u) if u.password.is_some() => {
+                let mut userinfo = escape(&u.username, Mode::UserPassword);
+                userinfo.push(':');
+                userinfo.push_str(&escape(
+                    u.password.as_deref().unwrap_or(&[]),
+                    Mode::UserPassword,
+                ));
+                let stripped = format!("{}:***@", escape(&u.username, Mode::UserPassword));
+                s.replacen(&format!("{userinfo}@"), &stripped, 1)
+            }
+            _ => s,
+        }
+    }
+
+    /// The URL without its user information or fragment, as an HTTP
+    /// client sends it.
+    pub fn without_user_and_fragment(&self) -> Url {
+        let mut u = self.clone();
+        u.user = None;
+        u.fragment.clear();
+        u.raw_fragment.clear();
+        u
+    }
+
     /// Whether the URL names a local file: a `file:` URL with a path and
     /// no host or opaque part (Go's `URI.isLocalFile`).
     pub fn is_local_file(&self) -> bool {

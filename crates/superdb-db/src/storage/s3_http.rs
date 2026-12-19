@@ -1,15 +1,13 @@
 //! The S3 engine's HTTP client: object_store's requests made with ureq on
 //! tokio's blocking threads.
 //!
-//! object_store's own client is reqwest, whose TLS (rustls with
-//! rustls-platform-verifier) links Security.framework and CoreFoundation on
-//! macOS, which dyld then loads at every start of `super`, S3 or not
-//! (≈1.6 ms of a 4.6 ms start).  ureq, which the client crate uses
-//! already, verifies with roots it's given: see [`roots`] and
-//! port/DIVERGENCES.md.
+//! ureq, which the client crate and the HTTP inputs use already, rather
+//! than object_store's own client, reqwest.  It verifies with Go's roots,
+//! as the HTTP inputs' client reads them
+//! (`superdb_runtime::http::tls_roots`): on macOS and Windows without
+//! `SSL_CERT_FILE` or `SSL_CERT_DIR`, the platform's verifier.
 
 use std::io::Read;
-use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -18,7 +16,7 @@ use object_store::client::{
     ClientConfigKey, ClientOptions, HttpClient, HttpConnector, HttpError, HttpErrorKind,
     HttpRequest, HttpResponse, HttpResponseBody, HttpService,
 };
-use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig};
+use ureq::tls::TlsConfig;
 
 use super::s3_proxy::Proxies;
 
@@ -59,7 +57,7 @@ impl HttpConnector for Connector {
             None => Proxies::from_env(),
         };
         let tls = TlsConfig::builder()
-            .root_certs(roots())
+            .root_certs(superdb_runtime::http::tls_roots())
             .disable_verification(flag(ClientConfigKey::AllowInvalidCertificates))
             .build();
         let timeout = duration(ClientConfigKey::Timeout)?;
@@ -229,96 +227,9 @@ fn io_kind(e: &std::io::Error) -> HttpErrorKind {
     }
 }
 
-/// The roots TLS verifies with: the certificates of `SSL_CERT_FILE` and
-/// `SSL_CERT_DIR` if either is set, as Go and OpenSSL read them; else, off
-/// macOS, the system's bundle at Go's paths; else (on macOS, or with no
-/// bundle) Mozilla's, built in.  Go's on macOS are the system's trust
-/// settings, which this doesn't read: see port/DIVERGENCES.md.
-fn roots() -> RootCerts {
-    roots_from(
-        std::env::var_os("SSL_CERT_FILE"),
-        std::env::var_os("SSL_CERT_DIR"),
-        !cfg!(target_os = "macos"),
-    )
-}
-
-/// [`roots`] from the values of `SSL_CERT_FILE` and `SSL_CERT_DIR`, and
-/// whether to look for the system's bundle.
-fn roots_from(
-    file: Option<std::ffi::OsString>,
-    dirs: Option<std::ffi::OsString>,
-    system: bool,
-) -> RootCerts {
-    let mut certs = Vec::new();
-    if file.is_some() || dirs.is_some() {
-        if let Some(f) = file {
-            add_pem(&mut certs, &f.into());
-        }
-        if let Some(dirs) = dirs {
-            for d in std::env::split_paths(&dirs) {
-                add_dir(&mut certs, &d);
-            }
-        }
-    } else if system {
-        // Go's crypto/x509 root_linux.go and root_bsd.go.
-        const FILES: &[&str] = &[
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/ca-bundle.pem",
-            "/etc/pki/tls/cacert.pem",
-            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-            "/etc/ssl/cert.pem",
-            "/usr/local/etc/ssl/cert.pem",
-            "/usr/local/share/certs/ca-root-nss.crt",
-        ];
-        for f in FILES {
-            add_pem(&mut certs, &f.into());
-            if !certs.is_empty() {
-                break;
-            }
-        }
-        if certs.is_empty() {
-            for d in ["/etc/ssl/certs", "/etc/pki/tls/certs"] {
-                add_dir(&mut certs, &d.into());
-            }
-        }
-    }
-    if certs.is_empty() {
-        RootCerts::WebPki
-    } else {
-        RootCerts::Specific(Arc::new(certs))
-    }
-}
-
-/// Adds the certificates of the PEM files in `dir`.
-fn add_dir(certs: &mut Vec<Certificate<'static>>, dir: &std::path::PathBuf) {
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            add_pem(certs, &e.path());
-        }
-    }
-}
-
-/// Adds the certificates of the PEM file `path`, if it reads.
-fn add_pem(certs: &mut Vec<Certificate<'static>>, path: &std::path::PathBuf) {
-    if let Ok(b) = std::fs::read(path) {
-        certs.extend(ureq::tls::parse_pem(&b).filter_map(|item| match item {
-            Ok(PemItem::Certificate(c)) => Some(c),
-            _ => None,
-        }));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn count(r: &RootCerts) -> Option<usize> {
-        match r {
-            RootCerts::Specific(c) => Some(c.len()),
-            _ => None,
-        }
-    }
 
     #[test]
     fn lookup_errors() {
@@ -336,44 +247,5 @@ mod tests {
             error(ureq::Error::HostNotFound).kind(),
             HttpErrorKind::Connect
         );
-    }
-
-    #[test]
-    fn roots_from_env_and_system() {
-        let dir = tempfile::tempdir().unwrap();
-        let system = [
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-        ]
-        .into_iter()
-        .find(|f| std::path::Path::new(f).exists());
-        let Some(system) = system else {
-            eprintln!("skipping: no system bundle");
-            return;
-        };
-        let all = count(&roots_from(Some(system.into()), None, false)).unwrap();
-        assert!(all > 10, "{all}");
-        // The system's bundle, found without the variables.
-        assert_eq!(count(&roots_from(None, None, true)), Some(all));
-        // Not looked for (macOS): Mozilla's.
-        assert!(matches!(roots_from(None, None, false), RootCerts::WebPki));
-        // A directory of PEM files, one per certificate.
-        let pem = std::fs::read_to_string(system).unwrap();
-        let end = "-----END CERTIFICATE-----";
-        for (i, c) in pem.split_inclusive(end).take(3).enumerate() {
-            std::fs::write(dir.path().join(format!("{i}.pem")), c).unwrap();
-        }
-        std::fs::write(dir.path().join("junk"), "not a certificate").unwrap();
-        let dirs = std::env::join_paths([dir.path(), "/nonexistent".as_ref()]).unwrap();
-        assert_eq!(count(&roots_from(None, Some(dirs.clone()), true)), Some(3));
-        assert_eq!(
-            count(&roots_from(Some(system.into()), Some(dirs), true)),
-            Some(all + 3)
-        );
-        // Set but empty or unreadable: Mozilla's, not the system's.
-        assert!(matches!(
-            roots_from(Some("/nonexistent".into()), None, true),
-            RootCerts::WebPki
-        ));
     }
 }

@@ -28,6 +28,7 @@ pub mod arrowio;
 pub mod csvio;
 mod flatten;
 pub mod goerr;
+pub mod httpopts;
 pub mod jsonio;
 pub mod lineio;
 pub mod parquetio;

@@ -103,6 +103,20 @@ impl Shared {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Go's `Robot.openTable`: a scan of the main branch of table `id`,
+    /// with no pushdown.
+    fn open_table(&self, id: Uuid) -> RtResult<BoxPuller> {
+        let table = self.root.open_table(id)?;
+        let commit = self.root.commit_object(id, "main")?;
+        let lister = Lister::new(&self.rctx, &table, commit, None)?;
+        Ok(Box::new(TableScanner::new(
+            &self.rctx,
+            Box::new(lister),
+            table,
+            Pushdown::default(),
+        )))
+    }
+
     /// Go's `lookupTable`.
     fn lookup_table(&self, id: Uuid) -> Result<Table> {
         self.root.open_table(id)
@@ -351,6 +365,16 @@ impl DbBuilder for QueryOps {
                 )));
             }
         })
+    }
+
+    fn open_table(&self, name: &str) -> Option<RtResult<BoxPuller>> {
+        let root = &self.0.root;
+        // Go's Environment.TableID: an ID of a table, else a name.
+        let id = crate::dbid::parse_id(name)
+            .ok()
+            .filter(|id| root.open_table(*id).is_ok())
+            .or_else(|| root.table_id(name).ok())?;
+        Some(self.0.open_table(id))
     }
 
     fn compile_call(&self, b: &mut Builder, call: &dag::CallExpr) -> RtResult<BoxEval> {

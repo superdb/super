@@ -22,6 +22,7 @@
 //! | [`nestedloopjoin`] | `nestedloopjoin.go`       |
 //! | [`nones`]    | `nones.go`                      |
 //! | [`output`]   | `output.go`                     |
+//! | [`robot`]    | `robot.go`                      |
 //! | [`router`]   | `router.go`                     |
 //! | [`skip`]     | `skip.go`                       |
 //! | [`sort`]     | `sort.go`, `sam/op/sort`        |
@@ -56,6 +57,7 @@ pub mod mux;
 pub mod nestedloopjoin;
 pub mod nones;
 pub mod output;
+pub mod robot;
 pub mod router;
 pub mod skip;
 pub mod sort;

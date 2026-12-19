@@ -45,6 +45,14 @@ pub trait DbBuilder: Send + Sync {
 
     /// Builds a call of `get`, `put` or `deref`.
     fn compile_call(&self, b: &mut Builder, call: &dag::CallExpr) -> Result<BoxEval>;
+
+    /// For a robot scan (Go's `Robot.open` with `TableID` and
+    /// `openTable`): the scan of the main branch of the table `name`
+    /// names or identifies, or `None` if there's no such table.
+    fn open_table(&self, name: &str) -> Option<Result<BoxPuller>> {
+        let _ = name;
+        None
+    }
 }
 
 /// Whether rungen hands `op` to the database.

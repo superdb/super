@@ -34,6 +34,16 @@ pub fn gunzip(input: Input) -> Result<Input, Error> {
     }))
 }
 
+/// A reader of a gzip stream as Go's HTTP transport decodes a response
+/// with `Content-Encoding: gzip`: its header is read on the first read,
+/// so an empty stream is empty, and its errors are Go's.  Its members are
+/// read as [`gunzip`]'s are.
+pub fn gzip_decoder(r: impl Read + Send + 'static) -> impl Read + Send {
+    GzipReader {
+        state: State::Start(BufReader::new(Box::new(r))),
+    }
+}
+
 /// A reader of the members of a gzip stream, which, unlike Go's, ends
 /// after a member followed by bytes that don't begin another (as
 /// gzip(1) does).
@@ -44,6 +54,9 @@ struct GzipReader {
 type Source = BufReader<Box<dyn Read + Send>>;
 
 enum State {
+    /// Before the first header, which may be missing (Go's
+    /// `gzip.NewReader`, which [`gzip_decoder`] calls on its first read).
+    Start(Source),
     /// In a member, whose data so far has the checksum and length.
     Member(DeflateDecoder<Source>, Crc),
     /// Between members.
@@ -85,6 +98,24 @@ impl Read for GzipReader {
                     }
                     Err(e) => return self.fail(e.to_string()),
                 },
+                State::Start(mut r) => {
+                    // Go reads the ID, method, flags, time, XFL and OS at
+                    // once: none is the end, some an unexpected EOF.
+                    let b = match read_up_to(&mut r, 10) {
+                        Ok(b) => b,
+                        Err(e) => return self.fail(e.to_string()),
+                    };
+                    match b.len() {
+                        0 => return Ok(0),
+                        1..10 => return self.fail("unexpected EOF".into()),
+                        _ if b[..2] != GZIP_ID => return self.fail(INVALID_HEADER.into()),
+                        _ => {}
+                    }
+                    match read_header(&mut (&b[2..]).chain(&mut r)) {
+                        Ok(()) => self.state = State::Member(DeflateDecoder::new(r), Crc::new()),
+                        Err(e) => return self.fail(e),
+                    }
+                }
                 State::Between(mut r) => {
                     // Another member begins with the gzip ID; anything else
                     // ends the stream.
@@ -256,6 +287,44 @@ mod tests {
         let mut bad = g.clone();
         bad[12] ^= 0xff;
         assert!(read(bad).is_err());
+    }
+
+    fn decode(b: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let mut r = gzip_decoder(io::Cursor::new(b.to_vec()));
+        r.read_to_end(&mut out).map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    /// HTTP's decoder: as Go's transport, an empty body is empty and a
+    /// body that isn't gzipped is an error.
+    #[test]
+    fn decoder() {
+        let g = gzip(b"{a:1}\n");
+        assert_eq!(decode(&g).unwrap(), b"{a:1}\n");
+        assert_eq!(
+            decode(&[g.clone(), g.clone()].concat()).unwrap(),
+            b"{a:1}\n{a:1}\n"
+        );
+        assert_eq!(decode(b"").unwrap(), b"");
+        assert_eq!(decode(b"not gzip at all\n"), Err(INVALID_HEADER.into()));
+        assert_eq!(
+            decode(b"\x1f\x8b\x07\0\0\0\0\0\0\x03"),
+            Err(INVALID_HEADER.into())
+        );
+        for n in [1, 5, 9, 12, g.len() - 8, g.len() - 1] {
+            assert_eq!(decode(&g[..n]), Err("unexpected EOF".into()), "{n} bytes");
+        }
+        let mut bad = g.clone();
+        let n = bad.len();
+        bad[n - 8] ^= 1;
+        assert_eq!(decode(&bad), Err(INVALID_CHECKSUM.into()));
+        // The error is returned again on the next read.
+        let mut r = gzip_decoder(io::Cursor::new(b"not gzip at all\n".to_vec()));
+        let mut buf = [0u8; 16];
+        for _ in 0..2 {
+            assert_eq!(r.read(&mut buf).unwrap_err().to_string(), INVALID_HEADER);
+        }
     }
 
     /// An input that doesn't start with a header Go accepts isn't

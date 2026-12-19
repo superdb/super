@@ -204,8 +204,10 @@ pub fn open(sctx: &Context, input: Input, opts: &ReaderOpts) -> Result<Opened, E
         "json" => Ok(Opened::Json(input.skip_bom()?)),
         "auto" => {
             let mut track = Track::new(input);
-            let header = read_up_to(&mut track.attempt()?, MAX_BSUP_HEADER)?;
-            if probe_bsup(&header).is_ok() {
+            if read_bsup_header(&mut track.attempt()?)
+                .and_then(|h| probe_bsup(&h))
+                .is_ok()
+            {
                 return Ok(Opened::Bsup(track.into_input()?));
             }
             detect(sctx, track.into_input()?, opts)
@@ -264,8 +266,21 @@ fn json_reader(input: Input, opts: &ReaderOpts) -> impl Reader + Send + use<> {
     jsonio::Reader::new(input.into_read(), opts.input_cap, opts.json.clone())
 }
 
-/// The most bytes a BSUP header has.
-const MAX_BSUP_HEADER: usize = 42;
+/// Go's `bsup.ReadHeader`'s reads: the magic, then the rest of the
+/// header its magic names, any read error being a "short file".  Fewer
+/// bytes are returned only at the end of the input.
+fn read_bsup_header(r: &mut impl Read) -> Result<Vec<u8>, String> {
+    let short = |_| "short file".to_string();
+    let mut b = read_up_to(r, 4).map_err(short)?;
+    let size = match b.as_slice() {
+        b"SUPS" => 38,
+        b"SUPC" => 42,
+        b"SUPR" | b"SUPX" => 26,
+        _ => return Ok(b),
+    };
+    b.extend(read_up_to(r, size - 4).map_err(short)?);
+    Ok(b)
+}
 
 /// Go's format detection, which tries bsup, parquet, arrows, zeek, JSON,
 /// SUP, CSV and TSV, in that order, and fails with each format's error
@@ -283,7 +298,9 @@ fn detect_named(
 ) -> Result<(Opened, &'static str), Error> {
     let values = |r: BoxReader| Opened::Values(r);
     let mut track = Track::new(input);
-    let bsup_err = match probe_bsup(&read_up_to(&mut track.attempt()?, MAX_BSUP_HEADER)?) {
+    // As in Go, a read error fails each format's detection in turn (with
+    // the error in each format's wording) rather than the detection.
+    let bsup_err = match read_bsup_header(&mut track.attempt()?).and_then(|h| probe_bsup(&h)) {
         Ok(()) => {
             return Ok((
                 values(Box::new(bsup_reader(sctx, track.into_input()?))),
@@ -331,7 +348,22 @@ fn detect_named(
     };
     // The remaining formats are text, which may begin with a byte order
     // mark.
-    let mut track = Track::new(track.into_input()?.skip_bom()?);
+    // (Go's readBOM, which ignores a read error.)
+    let mut bom = Vec::new();
+    let mut r = track.attempt()?;
+    for &want in super::input::UTF8_BOM {
+        let mut c = [0u8];
+        if !matches!(r.read(&mut c), Ok(1)) {
+            break;
+        }
+        bom.push(c[0]);
+        if c[0] != want {
+            break;
+        }
+    }
+    if bom == super::input::UTF8_BOM {
+        track = Track::new(track.into_input()?.skip_bom()?);
+    }
     let zeek = |r| zeekio::Reader::new(&Context::new(), BufReader::new(r));
     let zeek_err = match matches(zeek(track.attempt()?)) {
         Ok(()) => {

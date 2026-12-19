@@ -1,0 +1,18 @@
+Certificates of the HTTPS test server of tests/robot_http.rs, made for
+tests only (the key is no secret), valid until 2126:
+
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+        -keyout ca.key -out ca.pem -days 36500 -subj "/CN=super test CA" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign"
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+        -keyout leaf.ec -out leaf.csr -subj "/CN=127.0.0.1"
+    printf "subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\n" > ext
+    openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -out leaf.pem \
+        -days 36500 -extfile ext
+    openssl pkcs8 -topk8 -nocrypt -in leaf.ec -out leaf.key
+
+other.pem is a CA that signed neither:
+
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+        -keyout other.key -out other.pem -days 36500 -subj /CN=testca
