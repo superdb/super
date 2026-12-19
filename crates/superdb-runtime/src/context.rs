@@ -159,7 +159,10 @@ pub fn canceled() -> Error {
     Error::new("context canceled")
 }
 
+/// The start of the message of [`unsupported_error`].
+pub const UNSUPPORTED_PREFIX: &str = "not yet supported by the Rust runtime: ";
+
 /// The error for a part of Go's runtime that isn't ported yet.
 pub fn unsupported_error(what: &str) -> Error {
-    Error::new(format!("not yet supported by the Rust runtime: {what}"))
+    Error::new(format!("{UNSUPPORTED_PREFIX}{what}"))
 }

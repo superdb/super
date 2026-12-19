@@ -90,10 +90,10 @@ fn to_expr(n: Node, val: &Value, defs: Option<&Context>) -> Expr {
             entries: entries
                 .iter()
                 .map(|(k, v)| Entry {
-                    // Go decodes the entries by the map's underlying key
-                    // and value types.
-                    key: to_expr(n, k.under(), defs),
-                    value: to_expr(n, v.under(), defs),
+                    // Go decodes the entries by the map's key and value
+                    // types under their names (a union stays a union).
+                    key: to_expr(n, under_named(k), defs),
+                    value: to_expr(n, under_named(v), defs),
                 })
                 .collect(),
         }),
@@ -122,9 +122,17 @@ fn to_expr(n: Node, val: &Value, defs: Option<&Context>) -> Expr {
         }),
         _ => Expr::Primitive(PrimitiveExpr {
             node: n,
-            value: superdb::sup::format_value(val),
+            value: superdb::sup::format_value_fused(val),
         }),
     })
+}
+
+/// `v` without its named and ref wrappers (Go's `TypeUnder` of its type).
+fn under_named(mut v: &Value) -> &Value {
+    while let Value::Named(_, x) | Value::Ref(_, x) = v {
+        v = x;
+    }
+    v
 }
 
 /// Runs `f` on a stack with room to recurse.

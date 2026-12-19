@@ -51,7 +51,9 @@ use crate::vio::{BoxPuller, VecPuller};
 pub struct Builder {
     rctx: Arc<Context>,
     env: Arc<Environment>,
-    outputs: Arc<Outputs>,
+    /// Where output and debug operators send values; `None` discards
+    /// them (Go's nil `outputs`, at compile time).
+    outputs: Option<Arc<Outputs>>,
     /// The DAG's type table, which `mapper` reads.
     typedefs: Option<Arc<superdb::TypeDefs>>,
     mapper: Option<superdb::TypeDefsMapper>,
@@ -80,7 +82,7 @@ impl Builder {
         Builder {
             rctx: rctx.clone(),
             env,
-            outputs,
+            outputs: Some(outputs),
             typedefs: None,
             mapper: None,
             defs: udf::Defs::default(),
@@ -133,8 +135,20 @@ impl Builder {
                 "internal error: DAG entry point is not a data source",
             ));
         }
-        // Go's init.
-        let types = &main.types.0;
+        self.init(&main.types, &main.funcs, &main.materialized_defs)?;
+        // A leaf is missing when an output operator has no parent.
+        self.compile_seq(&main.body, Vec::new())
+    }
+
+    /// Go's `init`: the DAG's type table, functions and materialized
+    /// queries.
+    fn init(
+        &mut self,
+        types: &dag::TypeDefs,
+        funcs: &[dag::FuncDef],
+        materialized_defs: &[dag::MaterializedDef],
+    ) -> Result<()> {
+        let types = &types.0;
         if !types.is_empty() {
             let Some(defs) = superdb::TypeDefs::from_bytes(types) else {
                 return Err(Error::new(format!("bad typedefs: {types:?}")));
@@ -143,11 +157,10 @@ impl Builder {
             self.mapper = Some(superdb::TypeDefsMapper::new(self.sctx(), defs.clone()));
             self.typedefs = Some(defs);
         }
-        let (defs, state) = udf::Defs::new(&main.funcs, &main.materialized_defs);
+        let (defs, state) = udf::Defs::new(funcs, materialized_defs);
         self.defs = defs;
         self.state = Some(state);
-        // A leaf is missing when an output operator has no parent.
-        self.compile_seq(&main.body, Vec::new())
+        Ok(())
     }
 
     /// Go's `compileVamSeq`.
@@ -429,7 +442,7 @@ impl Builder {
                 Some(parent) => Box::new(Output::new(
                     &self.rctx,
                     parent,
-                    Some(self.outputs.clone()),
+                    self.outputs.clone(),
                     &o.name,
                 )),
             },
@@ -464,7 +477,7 @@ impl Builder {
                     &self.rctx,
                     e,
                     filter,
-                    Some(self.outputs.clone()),
+                    self.outputs.clone(),
                     need(parent)?,
                 ))
             }
@@ -609,6 +622,12 @@ impl Builder {
                 let typ = self.compile_expr_opt(&e.r#type)?;
                 Ok(Box::new(TypeAssert::new(&self.rctx, expr, typ)))
             }
+            // Go's runtime has no bad expression either, so this is its
+            // error, not one for something unported (the semantic pass
+            // evaluates one at compile time where Go does).
+            dag::Expr::BadExpr(_) => Err(Error::new(
+                "vector expression type *dag.BadExpr: not supported",
+            )),
             e => Err(unsupported_error(&format!(
                 "vector expression type {}",
                 e.kind()
@@ -1060,6 +1079,30 @@ fn in_container_paths(e: &superdb_dag::Expr) -> Option<Vec<Vec<String>>> {
     let mut out = Vec::new();
     walk(&v, &mut out)?;
     Some(out)
+}
+
+/// Go's `EvalAtCompileTimeWithEnv`: the value of `main`'s expression,
+/// with its types in `sctx`, evaluated on an error value as `this`.  A
+/// subquery of the expression reads its data through `env` (Go's
+/// `EvalAtCompileTime` passes no environment, which a constant expression
+/// never reads).  The values of output and debug operators are discarded.
+/// An expression that needs a part of the runtime that isn't ported
+/// fails with that error rather than evaluating to a value that merely
+/// looks right.
+pub fn eval_at_compile_time(
+    sctx: &superdb::Context,
+    env: Arc<Environment>,
+    main: &dag::MainExpr,
+) -> Result<superdb::Value> {
+    let rctx = Context::new(sctx.clone());
+    let mut b = Builder::new(&rctx, env, Arc::new(Outputs::new()));
+    b.outputs = None;
+    b.init(&main.types, &main.funcs, &main.materialized_defs)?;
+    // The builder holds the query's state (its functions' bodies and
+    // materialized queries) while the expression is evaluated.
+    let val = b.eval_at_compile_time_expr(main.expr.as_ref());
+    rctx.check_unsupported()?;
+    val
 }
 
 #[cfg(test)]

@@ -1,14 +1,8 @@
 //! Evaluating constant expressions at compile time.
 //!
-//! Go: `compiler/semantic/evaluator.go`.  Go decides whether an expression
-//! is constant here, then compiles it to a DAG and runs it with the
-//! runtime (`rungen.EvalAtCompileTime`).  The runtime isn't ported yet (the
-//! P1 session is building it), so [`Translator::maybe_eval`] runs a
-//! minimal local interpreter over the sem tree instead: literals, record,
-//! array, and set expressions, unary and binary operators, and a few
-//! functions.  It evaluates only what it's sure gives the runtime's
-//! result, and anything else is reported as an error naming this
-//! limitation.  Replace [`Interp`] with the runtime once it lands.
+//! Go: `compiler/semantic/evaluator.go`.  The evaluator decides whether an
+//! expression is constant, then generates its DAG and runs it with the
+//! runtime (`rungen.EvalAtCompileTime`).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -84,7 +78,7 @@ impl Val {
     }
 
     pub fn format(&self) -> String {
-        superdb::sup::format_value(&self.val)
+        superdb::sup::format_value_fused(&self.val)
     }
 }
 
@@ -466,9 +460,9 @@ impl Translator {
     }
 
     /// maybeEval leaves no errors behind and simply returns a value if the
-    /// eval was successful.  But where the local interpreter can't evaluate
-    /// an expression that the runtime would, it reports that, since going
-    /// on would make a different DAG than Go's.
+    /// eval was successful.  But where the expression needs a part of the
+    /// runtime that isn't ported, it reports that, since going on would
+    /// make a different DAG than Go's.
     ///
     /// `per_value` says the expression is evaluated for each input value,
     /// so `this` is that value.  Go evaluates an expression that refers to
@@ -489,9 +483,10 @@ impl Translator {
         val
     }
 
-    /// Returns the value, the errors, whether the interpreter refused the
-    /// expression, and whether it's constant.  With `stop_if_dynamic`, an
-    /// expression that isn't constant isn't interpreted.
+    /// Returns the value, the errors, whether the runtime refused the
+    /// expression as needing a part of it that isn't ported, and whether
+    /// it's constant.  With `stop_if_dynamic`, an expression that isn't
+    /// constant isn't evaluated.
     fn eval(
         &mut self,
         e: &Expr,
@@ -520,15 +515,24 @@ impl Translator {
         if stop_if_dynamic && !is_const {
             return (None, Vec::new(), false, false);
         }
-        let mut cx = Interp {
-            sctx: &self.sctx,
-            defs: &self.defs,
+        let types = self.get_types();
+        let main = super::dagen::Dagen::new(&mut self.reporter).assemble_expr(
+            e,
+            types,
+            &self.resolver.funcs,
+            &self.materialized_defs,
+        );
+        // Go passes its environment only to an expression that may read
+        // data; any other is constant, which reads none.
+        let env = match (read_data, &self.env.runtime) {
+            (true, Some(env)) => env.0.clone(),
+            _ => Default::default(),
         };
-        match cx.expr(e) {
+        match superdb_runtime::rungen::eval_at_compile_time(&self.sctx, env, &main) {
             Ok(v) => (Some(Val::new(&self.sctx, v)), Vec::new(), false, is_const),
-            Err(Unsupported(what)) => {
+            Err(err) if is_unsupported(&err) => {
                 let n = e.node();
-                let msg = format!("compile-time evaluation of {what} {NEEDS_RUNTIME}");
+                let msg = err.message().to_string();
                 // An expression with an error already reported needs no
                 // word that its evaluation is refused.  One the checker
                 // holds may yet be dropped, so the refusal waits to see.
@@ -541,327 +545,16 @@ impl Translator {
                     (None, vec![(n, msg)], true, is_const)
                 }
             }
+            Err(err) => (None, vec![(e.node(), err.to_string())], false, is_const),
         }
     }
 }
 
-/// The tail of the error for an expression the local interpreter can't
-/// evaluate.
-const NEEDS_RUNTIME: &str = "requires the runtime (not yet ported)";
-
-/// An expression the local interpreter can't evaluate.
-struct Unsupported(String);
-
-/// The minimal local interpreter (see the module comment).
-struct Interp<'a> {
-    sctx: &'a Context,
-    defs: &'a Context,
-}
-
-fn errorf(msg: &str) -> Value {
-    Value::Error(Box::new(Value::String(msg.to_string())))
-}
-
-impl Interp<'_> {
-    fn expr(&mut self, e: &Expr) -> Result<Value, Unsupported> {
-        super::grow(|| self.expr_inner(e))
-    }
-
-    fn expr_inner(&mut self, e: &Expr) -> Result<Value, Unsupported> {
-        Ok(match e {
-            Expr::Primitive(p) => superdb::sup::parse_value(self.sctx, &p.value)
-                .map_err(|_| Unsupported(format!("literal {}", p.value)))?,
-            Expr::Type(t) => {
-                let typ = self
-                    .defs
-                    .lookup_type(t.id)
-                    .and_then(|t| self.sctx.translate_type(&t))
-                    .map_err(|_| Unsupported("type".into()))?;
-                Value::Type(typ)
-            }
-            // The runtime evaluates this on an error value and catches
-            // the panic of a field access.
-            Expr::This(_) => errorf("evalAtCompileTime"),
-            Expr::Record(r) => {
-                let mut fields: Vec<(String, Value)> = Vec::new();
-                for elem in &r.elems {
-                    match elem {
-                        sem::RecordElem::Field(f) => {
-                            let v = self.expr(&f.value)?;
-                            if matches!(v, Value::None) {
-                                continue;
-                            }
-                            if matches!(v, Value::Missing) {
-                                // The runtime makes this an error.
-                                return Err(Unsupported("a missing field".into()));
-                            }
-                            set_field(&mut fields, &f.name, v);
-                        }
-                        sem::RecordElem::Spread(s) => match &self.expr(&s.expr)? {
-                            Value::Record(fs) => {
-                                for (k, v) in fs {
-                                    set_field(&mut fields, k, v.clone());
-                                }
-                            }
-                            _ => return Err(Unsupported("spread of a non-record".into())),
-                        },
-                    }
-                }
-                Value::Record(fields)
-            }
-            Expr::Array(a) => {
-                let elems = self.array_elems(&a.elems)?;
-                let inner = self.elem_type(&elems)?;
-                Value::Array(inner, elems)
-            }
-            Expr::Set(a) => {
-                let elems = self.array_elems(&a.elems)?;
-                let inner = self.elem_type(&elems)?;
-                // The runtime sorts a set's elements by their encodings and
-                // removes duplicates, as the SUP parser does, so the set is
-                // normalized by a trip through SUP.
-                let set = Value::Set(inner, elems);
-                superdb::sup::parse_value(self.sctx, &superdb::sup::format_value(&set))
-                    .map_err(|_| Unsupported("this expression".into()))?
-            }
-            Expr::Unary(u) => {
-                let v = self.expr(&u.operand)?;
-                if u.op == "-" && matches!(v, Value::Error(_)) {
-                    return Ok(Value::Error(Box::new(Value::Record(vec![
-                        (
-                            "message".into(),
-                            Value::String("unary '-': error value encountered".into()),
-                        ),
-                        ("on".into(), v),
-                    ]))));
-                }
-                match (u.op.as_str(), v) {
-                    // The runtime reports an underflow negating the least
-                    // int64 or duration.
-                    ("-", Value::Int64(i)) if i != i64::MIN => Value::Int64(-i),
-                    ("-", Value::Float64(f)) => float(-f)?,
-                    ("-", Value::Duration(d)) if d != i64::MIN => Value::Duration(-d),
-                    ("!", Value::Bool(b)) => Value::Bool(!b),
-                    ("!", Value::Null) => Value::Null,
-                    (op, v) => {
-                        return Err(Unsupported(format!(
-                            "{op}{}",
-                            superdb::sup::format_value(&v)
-                        )));
-                    }
-                }
-            }
-            Expr::Binary(b) => {
-                let l = self.expr(&b.lhs)?;
-                let r = self.expr(&b.rhs)?;
-                binary(&b.op, l, r)?
-            }
-            Expr::Call(c) => self.call(c)?,
-            Expr::Cond(c) => {
-                let cond = self.expr(&c.cond)?;
-                match cond {
-                    Value::Bool(true) => self.expr(&c.then)?,
-                    Value::Bool(false) | Value::Null => match &c.else_ {
-                        Some(e) => self.expr(e)?,
-                        None => Value::Null,
-                    },
-                    _ => return Err(Unsupported("conditional on a non-boolean".into())),
-                }
-            }
-            _ => return Err(Unsupported("this expression".into())),
-        })
-    }
-
-    fn array_elems(&mut self, elems: &[sem::ArrayElem]) -> Result<Vec<Value>, Unsupported> {
-        let mut out = Vec::new();
-        for elem in elems {
-            match elem {
-                sem::ArrayElem::Expr(x) => {
-                    let v = self.expr(&x.expr)?;
-                    if matches!(v, Value::Missing) {
-                        return Err(Unsupported("a missing element".into()));
-                    }
-                    if !matches!(v, Value::None) {
-                        out.push(v);
-                    }
-                }
-                sem::ArrayElem::Spread(_) => return Err(Unsupported("spread".into())),
-            }
-        }
-        Ok(out)
-    }
-
-    /// The element type of an array or set of elems.  The runtime makes a
-    /// union of mixed types and wraps the elements, which isn't done here.
-    fn elem_type(&self, elems: &[Value]) -> Result<Type, Unsupported> {
-        let mut types: Vec<Type> = Vec::new();
-        for e in elems {
-            let t = e.try_typ(self.sctx).unwrap_or(Type::NULL);
-            if !types.contains(&t) {
-                types.push(t);
-            }
-        }
-        match types.len() {
-            0 => Ok(Type::NULL),
-            1 => Ok(types.pop().unwrap()),
-            _ => Err(Unsupported("this expression".into())),
-        }
-    }
-
-    fn call(&mut self, c: &sem::CallExpr) -> Result<Value, Unsupported> {
-        let mut args = Vec::new();
-        for a in &c.args {
-            args.push(self.expr(a)?);
-        }
-        Ok(match (c.tag.as_str(), args.as_slice()) {
-            ("concat", _) => {
-                let mut s = String::new();
-                for a in &args {
-                    match a {
-                        Value::String(x) => s.push_str(x),
-                        Value::Null => {}
-                        // The runtime returns the first error.
-                        Value::Error(_) => return Ok(a.clone()),
-                        _ => return Err(Unsupported("concat of a non-string".into())),
-                    }
-                }
-                Value::String(s)
-            }
-            // Only the casts whose result is certain: the runtime formats
-            // other values its own way, and keeps a cast of null.
-            ("cast", [v, Value::Type(t)]) if *t == Type::STRING => match v {
-                Value::String(s) => Value::String(s.clone()),
-                // The runtime returns an error unchanged.
-                Value::Error(_) => v.clone(),
-                Value::Int64(i) => Value::String(i.to_string()),
-                Value::Bool(b) => Value::String(b.to_string()),
-                _ => return Err(Unsupported("function cast".into())),
-            },
-            // Go's case mappings differ from Rust's outside ASCII (final
-            // sigma, ß, ligatures).
-            ("lower", [Value::String(s)]) if s.is_ascii() => Value::String(s.to_ascii_lowercase()),
-            ("upper", [Value::String(s)]) if s.is_ascii() => Value::String(s.to_ascii_uppercase()),
-            ("len", [Value::String(s)]) => Value::Int64(s.chars().count() as i64),
-            ("len", [Value::Array(_, e) | Value::Set(_, e)]) => Value::Int64(e.len() as i64),
-            ("error", [v]) => Value::Error(Box::new(v.clone())),
-            // No value of a named type gets here: a cast to one is refused,
-            // and a literal can't name a type.
-            ("is_error", [v]) => Value::Bool(matches!(v, Value::Error(_))),
-            (tag, _) => return Err(Unsupported(format!("function {tag}"))),
-        })
-    }
-}
-
-fn set_field(fields: &mut Vec<(String, Value)>, name: &str, v: Value) {
-    if let Some(f) = fields.iter_mut().find(|(k, _)| k == name) {
-        f.1 = v;
-    } else {
-        fields.push((name.to_string(), v));
-    }
-}
-
-fn binary(op: &str, l: Value, r: Value) -> Result<Value, Unsupported> {
-    use Value::*;
-    let unsupported = |l: &Value, r: &Value| {
-        Unsupported(format!(
-            "{} {op} {}",
-            superdb::sup::format_value(l),
-            superdb::sup::format_value(r)
-        ))
-    };
-    // The runtime's three-valued logic with null and error operands isn't
-    // modeled beyond what decides the result.
-    if op == "and" {
-        return match (&l, &r) {
-            (Bool(false), _) | (_, Bool(false)) => Ok(Bool(false)),
-            (Bool(true), Bool(true)) => Ok(Bool(true)),
-            _ => Err(unsupported(&l, &r)),
-        };
-    }
-    if op == "or" {
-        return match (&l, &r) {
-            (Bool(true), _) | (_, Bool(true)) => Ok(Bool(true)),
-            (Bool(false), Bool(false)) => Ok(Bool(false)),
-            _ => Err(unsupported(&l, &r)),
-        };
-    }
-    if op == "??" {
-        // Only null is coalesced: missing ?? 1 is missing.
-        return match &l {
-            Null => Ok(r),
-            None => Err(unsupported(&l, &r)),
-            _ => Ok(l),
-        };
-    }
-    // An error operand is wrapped as the runtime does.
-    if matches!(
-        op,
-        "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">="
-    ) {
-        for v in [&l, &r] {
-            if let Error(_) = v {
-                return Ok(Error(Box::new(Record(vec![
-                    (
-                        "message".into(),
-                        String(format!("{op}: error value encountered")),
-                    ),
-                    ("on".into(), v.clone()),
-                ]))));
-            }
-        }
-    }
-    if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=") {
-        if matches!(l, Null) || matches!(r, Null) {
-            return Ok(Null);
-        }
-        // The runtime compares numbers of different types by value, floats
-        // as IEEE does (NaN), and so on, so only values compared exactly
-        // here are.
-        if !exactly_comparable(&l) || !exactly_comparable(&r) {
-            return Err(unsupported(&l, &r));
-        }
-    }
-    Ok(match (op, &l, &r) {
-        ("+", Int64(a), Int64(b)) => Int64(a.wrapping_add(*b)),
-        ("-", Int64(a), Int64(b)) => Int64(a.wrapping_sub(*b)),
-        ("*", Int64(a), Int64(b)) => Int64(a.wrapping_mul(*b)),
-        ("/", Int64(_), Int64(0)) | ("%", Int64(_), Int64(0)) => errorf("divide by zero"),
-        ("/", Int64(a), Int64(b)) => Int64(a.wrapping_div(*b)),
-        ("%", Int64(a), Int64(b)) => Int64(a.wrapping_rem(*b)),
-        ("+", Float64(a), Float64(b)) => float(a + b)?,
-        ("-", Float64(a), Float64(b)) => float(a - b)?,
-        ("*", Float64(a), Float64(b)) => float(a * b)?,
-        ("/", Float64(a), Float64(b)) => float(a / b)?,
-        // Strings don't add: the checker reports a type mismatch, so the
-        // runtime's error value never reaches a DAG, but it isn't a
-        // string, so an index of it isn't constant.
-        ("+", String(_), String(_)) => errorf("type mismatch"),
-        ("==", a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => Bool(a == b),
-        ("!=", a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => Bool(a != b),
-        ("<", Int64(a), Int64(b)) => Bool(a < b),
-        ("<=", Int64(a), Int64(b)) => Bool(a <= b),
-        (">", Int64(a), Int64(b)) => Bool(a > b),
-        (">=", Int64(a), Int64(b)) => Bool(a >= b),
-        _ => return Err(unsupported(&l, &r)),
-    })
-}
-
-/// Whether the runtime compares `v` as `Value`'s `==` does: an int64,
-/// string, bool or type, or a record, array or set of them.
-fn exactly_comparable(v: &Value) -> bool {
-    super::grow(|| match v {
-        Value::Int64(_) | Value::String(_) | Value::Bool(_) | Value::Type(_) => true,
-        Value::Record(fs) => fs.iter().all(|(_, v)| exactly_comparable(v)),
-        Value::Array(_, es) | Value::Set(_, es) => es.iter().all(exactly_comparable),
-        _ => false,
-    })
-}
-
-/// A float result, unless it's one whose formatting may differ from the
-/// runtime's (NaN, negative zero).
-fn float(f: f64) -> Result<Value, Unsupported> {
-    if f.is_nan() || (f == 0.0 && f.is_sign_negative()) {
-        return Err(Unsupported(format!("float {f}")));
-    }
-    Ok(Value::Float64(f))
+/// Whether `err` says the runtime needs a part of Go's that isn't ported.
+/// Going on without the value would make a different DAG than Go's, so
+/// such an error is reported wherever the value matters, even where Go
+/// would only try to evaluate the expression.
+fn is_unsupported(err: &superdb_runtime::Error) -> bool {
+    err.message()
+        .starts_with(superdb_runtime::context::UNSUPPORTED_PREFIX)
 }

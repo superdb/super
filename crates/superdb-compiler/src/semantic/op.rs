@@ -2298,8 +2298,13 @@ impl Translator {
             return;
         };
         let name = &d.name.name;
+        // Go's Value.Under: without named, ref, union and super wrappers.
         let mut v = &val.val;
-        while let Value::Named(_, inner) | Value::Ref(_, inner) = v {
+        while let Value::Named(_, inner)
+        | Value::Ref(_, inner)
+        | Value::Union(_, inner)
+        | Value::Super(_, inner, _) = v
+        {
             v = inner;
         }
         if let Value::Error(_) = v {
@@ -2308,7 +2313,7 @@ impl Translator {
                 format!(
                     "type query for {}: {}",
                     quote(name),
-                    superdb::sup::format_value(v)
+                    superdb::sup::format_value_fused(v)
                 ),
             );
             return;
@@ -2329,7 +2334,7 @@ impl Translator {
                 format!(
                     "type query for {} must yield a single type value: {}",
                     quote(name),
-                    superdb::sup::format_value(v)
+                    superdb::sup::format_value_fused(v)
                 ),
             );
             return;

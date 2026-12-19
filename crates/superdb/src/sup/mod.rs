@@ -221,6 +221,15 @@ pub fn format_value(v: &Value) -> String {
     f.out
 }
 
+/// Returns the SUP text of `v` without type declarations, as Go's
+/// `sup.FormatValue`: a value of a super type keeps it (`{a:1}::any`).
+pub fn format_value_fused(v: &Value) -> String {
+    let mut f = formatter::Fmt::new(0);
+    f.defused = false;
+    f.value_and_decorate(v);
+    f.out
+}
+
 /// 2^63, the least float above the range of int64.
 const TWO_63: f64 = 9_223_372_036_854_775_808.0;
 

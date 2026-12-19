@@ -110,6 +110,20 @@ pub struct Environment {
     /// Go's `ReaderOpts.Format`.
     pub reader_format: String,
     pub static_: bool,
+    /// The runtime's environment, through which a type query declaration
+    /// reads data at compile time (Go's `exec.Environment`, which is one
+    /// environment for both).  Without one, it reads local files.
+    pub runtime: Option<RuntimeEnvRef>,
+}
+
+/// A shared runtime environment (see [`Environment::runtime`]).
+#[derive(Clone)]
+pub struct RuntimeEnvRef(pub Arc<superdb_runtime::exec::Environment>);
+
+impl std::fmt::Debug for RuntimeEnvRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RuntimeEnv")
+    }
 }
 
 impl Environment {
