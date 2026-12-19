@@ -18,12 +18,21 @@ name = "gentoken"
 path = "src/bin/gentoken.rs"
 test = false
 
+[features]
+# For measurement only (see src/alloc.rs and `cargo xtask bench`).
+heap-stats = []
+alloc-system = []
+alloc-no-thp = ["dep:libmimalloc-sys"]
+alloc-jemalloc = ["dep:tikv-jemallocator"]
+
 [dependencies]
 crossbeam-channel = "0.5"
 libc = "0.2"
-# The global allocator (see main.rs).
+# The global allocator and its settings (see alloc.rs).
+libmimalloc-sys = { version = "0.1.49", optional = true, default-features = false, features = ["extended"] }
 mimalloc = { version = "0.1", default-features = false }
 serde_json = "1"
+tikv-jemallocator = { version = "0.6", optional = true, features = ["background_threads"] }
 superdb = { path = "../superdb" }
 superdb-client = { path = "../superdb-client" }
 superdb-compiler = { path = "../superdb-compiler" }

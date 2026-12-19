@@ -4,6 +4,7 @@
 //! tree on the Rust runtime (with Go compiling the queries) or against a
 //! `super` binary.  See PORT.md, "Testing".
 
+pub mod bench;
 pub mod cleanup;
 pub mod cli;
 pub mod runner;

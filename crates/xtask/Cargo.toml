@@ -8,7 +8,11 @@ license-file.workspace = true
 repository.workspace = true
 
 [dependencies]
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
 base64 = "0.22"
+libc = "0.2"
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }
 clap = { version = "4", features = ["derive"] }
 crossbeam-channel = "0.5"
 nix = { version = "0.30", features = ["signal"] }

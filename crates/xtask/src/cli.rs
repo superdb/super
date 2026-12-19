@@ -24,6 +24,9 @@ enum Cmd {
     /// Run the ztests of a super tree on the Rust runtime or a super
     /// binary.
     Ztest(ZtestArgs),
+    /// Measure time and memory of super binaries (and Go's) on a fixed
+    /// set of workloads.  See port/notes/memory.md.
+    Bench(crate::bench::BenchArgs),
 }
 
 #[derive(Args)]
@@ -118,6 +121,7 @@ pub fn main() -> ExitCode {
     }
     let res = match cli.cmd {
         Cmd::Ztest(args) => ztest(args),
+        Cmd::Bench(args) => crate::bench::bench(args).map(|()| ExitCode::SUCCESS),
     };
     // If a signal interrupted the run, the tests it killed failed, and
     // this thread may get here before the handler's thread exits.  Exit
