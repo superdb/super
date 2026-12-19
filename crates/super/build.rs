@@ -32,6 +32,13 @@ fn main() {
         },
     };
     println!("cargo:rustc-env=SUPER_BUILD_VERSION={version}");
+    // On macOS, link only the libraries the binary calls (it drops
+    // libiconv), so dyld loads no more at each start than it needs
+    // (P4-11; frameworks such as CoreFoundation it keeps, so they're kept
+    // out of the build: see port/patches/iana-time-zone).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
+    }
     // Rebuild when the commit or the index changes.  (An edit to a
     // tracked file that isn't staged doesn't trigger a rebuild, so
     // "-dirty" can lag until the next commit or `git add`.)  Cargo

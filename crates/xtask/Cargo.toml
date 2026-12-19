@@ -22,4 +22,6 @@ superdb-dag = { path = "../superdb-dag" }
 superdb-runtime = { path = "../superdb-runtime" }
 superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
+# rustfs, for the S3 tests (see src/s3.rs).
+superdb-testutil = { path = "../superdb-testutil" }
 tempfile = "3"

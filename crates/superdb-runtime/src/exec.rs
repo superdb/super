@@ -53,6 +53,19 @@ pub struct Environment {
     /// The attached database, which builds the operators and functions of
     /// a DAG that read or write it (see [`crate::rungen::Database`]).
     pub db: Option<Arc<dyn crate::rungen::Database>>,
+    /// Opens inputs with remote URIs, such as `s3://bucket/key` (Go's
+    /// storage engine for those schemes).  Without it they aren't
+    /// supported.
+    pub remote: Option<Arc<dyn RemoteInputs>>,
+}
+
+/// Opens remote inputs for an [`Environment`].  The storage engines that
+/// reach them (S3) live in superdb-db, above the runtime.
+pub trait RemoteInputs: Send + Sync {
+    /// Opens the object `uri` names.  A missing object is the error "file
+    /// does not exist", as Go's engines report it; the environment puts
+    /// the path in front.
+    fn open(&self, uri: &Uri) -> Result<Input>;
 }
 
 impl Environment {
@@ -129,9 +142,10 @@ impl Environment {
                 Uri::Stdio { .. } if self.remote_only => {
                     return Err(Error::new("scheme \"stdio\" not allowed"));
                 }
-                Uri::Remote(r) => {
-                    return Err(unsupported_error(&format!("{} input", r.scheme)));
-                }
+                Uri::Remote(r) => match &self.remote {
+                    Some(remote) => remote.open(&Uri::Remote(r))?,
+                    None => return Err(unsupported_error(&format!("{} input", r.scheme))),
+                },
                 Uri::Stdio { path, uri } if self.stream_stdin => {
                     Uri::stdio_input(&path, &uri).map_err(Error::new)?;
                     stdin_input()

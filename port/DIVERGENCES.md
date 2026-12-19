@@ -3324,11 +3324,23 @@ differences.
   write rolls back.  It is also what S3 does (an object appears when its
   upload completes), so engines agree.  Go reads the Rust engine's files
   as its own (`crates/superdb-db/tests/go_storage.rs`).
-- Not changed: `put_if_not_exists` writes the target with `O_EXCL` as
-  Go's does, so a crash mid-write can still leave a partial journal
-  entry.  Writing a temporary file and linking it into place would close
-  that too, at the cost of needing hard links (or `renameat2` /
-  `renamex_np`) from the file system.
+  `put_if_not_exists` (a journal entry, the lake's magic file, the tail
+  lock) writes a temporary file in the same directory and renames it
+  into place with a rename that fails if the target exists
+  (`renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on
+  macOS; where the file system lacks it, a hard link), EEXIST meaning
+  taken, where Go creates the target with `O_EXCL` and then writes it.  In Go, a reader sees the entry empty or
+  partial until the write finishes, and a crash mid-write leaves it so;
+  Rust journal readers took such an entry as committed and wrote after
+  it, losing commits (74 of 1500 runs of `concurrent_commits_all_land`).
+  Neither fsyncs, as Go doesn't.  On a file system with neither (exFAT,
+  FAT, some network file systems: EINVAL, ENOTSUP, EPERM, EXDEV or
+  ENOSYS) it falls back to Go's `O_EXCL` write, with Go's window; the
+  journal's probe skips an entry that's empty or doesn't parse (a
+  linked or renamed one had made `db init` fail on exFAT with
+  "operation not supported").  Tests `put_if_not_exists_appears_whole`,
+  `put_if_not_exists_fallbacks` (and `journal::tests::partial_entry`
+  for Go's partial entries).
 - Where: `crates/superdb-db/src/storage/{mod,file,replace}.rs`; Go's
   `pkg/storage/file.go` and `db/journal/queue.go` (`writeID`).
 
@@ -3342,8 +3354,9 @@ differences.
   - The standard I/O engine's writer flushes on close; Go returns
     `os.Stdout` itself, whose `Close` closes descriptor 1.
   - Go's read-only HTTP engine and `InternalEngine` aren't ported (the
-    db doesn't use them); the router gives the HTTP and S3 schemes an
-    engine that fails as "not yet supported" until P4-11 (S3).
+    db doesn't use them); the router gives the HTTP schemes an engine
+    that fails as "not yet supported".  (S3: see "storage: the S3
+    engine".)
   - The mock engine is an in-memory engine that records calls and fails
     chosen ones, not a gomock expectation mock (Go's only use of its mock
     is a skipped test).
@@ -4468,6 +4481,443 @@ differences.
   curl and Go's client do, don't see the difference.
 - Where: `crates/superdb-service/src/server.rs` (`Unread`); Go's
   `net/http/transfer.go` (`body.Close`) and `server.go`.
+
+## db on S3: concurrent commits lose each other (Go bug #2686, fixed in Rust)
+
+- What: Go's S3 engine doesn't support `PutIfNotExists`, so its journal
+  falls back to a plain put of entry N+1, and two writers that commit at
+  once both write the same entry: the second overwrites the first, and
+  both report success.  Commits to one branch (and table and branch
+  changes) are lost silently.  Go issues #2686 and #2546.  With rustfs
+  (Go's `testdata/s3.sh` environment) and an S3 lake with table `t`:
+
+      for i in $(seq 1 8); do echo "{x:$i}" > $i.sup; done
+      for i in $(seq 1 8); do super db -attach s3://bucket/lake load -q -use t $i.sup & done; wait
+      super db -attach s3://bucket/lake -c "from t:log | where nameof(this)=='Commit' | count()"
+
+  All eight loads succeed, but Go's lake has one or two commits and as
+  many values; Rust's has eight of each.
+- Why: P4-PLAN.md decision 4.  The Rust S3 engine writes journal entries
+  with S3's conditional write (`If-None-Match: *`, object_store's
+  `PutMode::Create`), so the loser of a race gets "exists" and retries
+  at the next entry, as on files.  S3 has supported conditional writes
+  since August 2024, as do rustfs and MinIO; a server that ignores the
+  header would bring the race back.
+- Where: `crates/superdb-db/src/storage/s3.rs` (`put_if_not_exists`);
+  test `s3_tests::concurrent_commits_to_one_branch_all_land` (fails with
+  a plain put); Go's `pkg/storage/s3.go`, `db/journal/queue.go`.
+
+## storage: the S3 engine
+
+- What:
+  - A writer dropped without being closed (an error, a cancellation)
+    aborts its multipart upload and publishes nothing.  Go's
+    `s3io.Writer` publishes whatever it was given when closed and never
+    aborts an upload it doesn't finish, so S3 keeps its parts (and bills
+    for them) until a lifecycle rule removes them.
+  - Configuration comes from the variables Go's SDK reads and no others
+    (`AWS_ACCESS_KEY_ID` or `AWS_ACCESS_KEY`, `AWS_SECRET_ACCESS_KEY` or
+    `AWS_SECRET_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` or
+    `AWS_DEFAULT_REGION`, s3io's `AWS_ENDPOINT_URL_S3`, the container and
+    web identity variables), the access key of `AWS_PROFILE` (or
+    `default`) in `~/.aws/credentials` and its region in
+    `~/.aws/config`, and then the instance's credentials, which
+    object_store gets.  Go's SDK also reads SSO, `credential_process`
+    and assumed-role settings from those files and honors
+    `AWS_EC2_METADATA_DISABLED`; Rust doesn't.  Without a region Go fails
+    ("MissingRegion"); Rust uses us-east-1.  Without credentials both
+    fail with Go's "NoCredentialProviders: no valid providers in
+    chain..." (the test `settings_and_errors`), but where no instance
+    metadata service answers, object_store retries it for some seconds
+    first.
+  - Errors other than a missing object ("file does not exist", as Go),
+    a missing bucket on a write ("NoSuchBucket: The specified bucket
+    does not exist", as Go), an empty key (Go's SDK's "InvalidParameter:
+    1 validation error(s) found..."), and missing credentials are
+    object_store's, not the AWS SDK's, e.g., "Generic S3 error: ..." for
+    a request S3 refuses.
+  - object_store can't address every key, and Go passes any key
+    through: a key with an empty, `.` or `..` segment (`s3://b/x//y`,
+    `s3://b/x/./y`), a trailing `/` (`s3://b/dir/` as an object), or a
+    control character is refused with "S3 key not supported: ...".
+    (Before, such keys were rewritten, `x//y` to `x/y` and `x/./y` to
+    `x/%2E/y`.)  As prefixes (listing, deleting a table), a trailing `/`
+    is ignored.
+  - A streaming read whose connection fails resumes from where it got
+    to, as Go's does after a connection reset (object_store's own retry
+    of a broken response gives up after 10 tries or 3 minutes from the
+    request's start, so long reads need this), but only from the version
+    of the object it started on (`If-Match` its ETag): an object
+    replaced meanwhile fails the read with "object changed while it was
+    read", where Go's resumes on the new object's bytes.  The version is
+    the one the reader's first response names (not `get`'s HEAD request,
+    since small objects such as a journal's `HEAD` are rewritten all the
+    time); ranged reads (`read_at`) after that ask for it too.  Test
+    `s3_tests::reads_resume_after_broken_connections`.
+  - SIGINT or SIGTERM while `super -o s3://...` (or `-split`) writes
+    abandons the upload: the object at the key, if any, is left as it
+    was, as Go's upload fails with the canceled context.  (Rust ends
+    quietly where Go prints "context canceled"; see "super: SIGINT and
+    SIGTERM end super quietly".)
+    A local file is truncated and keeps what was written, as Go's.  Test
+    `output_interrupted`.  An S3 URI with no
+    bucket (`s3:///x`, `s3:/b/x`, `s3:b`) is "missing bucket name"; Go
+    reports the SDK's error, "MissingRegion: could not find region
+    configuration" without a region and a validation error ("minimum
+    field size of 1, HeadObjectInput.Bucket") with one (the
+    differential test's `o-s3-*`, `split-s3` and `in-s3-rooted` cases).
+  - `list` returns names sorted, as the engine trait asks; Go returns
+    objects in key order and then the common prefixes.
+  - TLS trusts the certificates of `SSL_CERT_FILE` and `SSL_CERT_DIR`
+    (`:`-separated) if either is set; otherwise, off macOS, the system's
+    bundle at Go's paths (`/etc/ssl/certs/ca-certificates.crt` and the
+    rest of crypto/x509's list, then `/etc/ssl/certs` and
+    `/etc/pki/tls/certs`); otherwise (macOS, or no bundle, or the
+    variables name no certificate) Mozilla's roots, built in.  Go on
+    macOS asks the system (Keychain trust settings, so a root a company
+    adds to the Keychain is trusted) and ignores the variables; Rust
+    doesn't read the Keychain, and such a root has to be named with
+    `SSL_CERT_FILE`.  Why: the platform verifier (reqwest's, which
+    object_store uses) links Security.framework and CoreFoundation,
+    which macOS loads at every start of `super`, S3 or not (4.6 ms to
+    6.2 ms for `super -c 'values 1'`).  So the engine's HTTP client is
+    ureq (storage/s3_http.rs), as `superdb-client` uses, and chrono's
+    iana-time-zone, which links CoreFoundation for a local time zone
+    nothing in `super` asks for, is replaced by a stand-in
+    (port/patches/iana-time-zone, a `[patch]`) that reads the
+    `/etc/localtime` link.  ureq is built without gzip (every crate:
+    features unify), so S3 objects stored with `Content-Encoding: gzip`
+    read as stored, as Go's, and the client and service ask for no
+    compression.
+  - The proxy for a request is Go's (`http.ProxyFromEnvironment`):
+    `HTTP_PROXY` for http and `HTTPS_PROXY` for https (uppercase, then
+    lowercase), never for localhost or a loopback address, and not for
+    a host or address in `NO_PROXY` (domains with subdomains, `.domain`,
+    `*.domain`, IPs, CIDRs, `:port`, `*`); `ALL_PROXY` isn't read.
+    Differences: plain http goes through the proxy as a CONNECT tunnel,
+    where Go sends an absolute-form request (ureq 3.6 has no other way;
+    a proxy that refuses CONNECT to a port other than 443 refuses
+    those requests); in a CGI program (`REQUEST_METHOD` set) http
+    requests go direct, where Go fails them; host names aren't
+    IDNA-encoded before matching.  object_store's `proxy_url`, if set,
+    is used for both schemes with `proxy_excludes` as `NO_PROXY`; its
+    `proxy_ca_certificate`, HTTP/2 and pool settings are ignored.  A
+    name lookup that fails for now (EAI_AGAIN) is retried, as reqwest
+    did; a name that doesn't exist isn't.  Tests
+    `storage::s3_http::tests::roots_from_env_and_system`,
+    `storage::s3_proxy::tests::proxies_as_go`,
+    `storage::s3_http::tests::lookup_errors`, `super` tests/s3.rs
+    `proxies` (Go and Rust), `s3_tests::gzip_encoded_objects_read_as_stored`.
+- Where: `crates/superdb-db/src/storage/s3.rs`,
+  `crates/superdb-db/src/storage/s3_http.rs`; Go's
+  `pkg/storage/s3.go` and `pkg/s3io`.
+
+## db: a branch commit is tried 100 times, where Go tries 10
+
+- What: a load, delete, compact, revert or merge whose branch another
+  writer moved first is tried again from the new tip, up to 100 times
+  (Go's `maxCommitRetries` is 10); past that it fails with Go's error,
+  "exceeded max update attempts (100) to branch tip: commit failed".
+  Each try checks for a cancel, so Ctrl-C stops a retrying load, and so
+  does the journal store's own retry loop for the branch's entry (Go
+  checks neither).  The journal store keeps Go's 10 tries ("config
+  journal unavailable after 10 attempts"): a try that finds an entry it
+  can't commit after, such as one a dead writer left empty, costs about
+  five requests, and 100 would take about 8 to 15 s on S3 to fail
+  (0.8 s against a local rustfs, 0.14 s on files).
+- Why: optimistic concurrency can starve a writer; under contention Go
+  fails loads that would land on a later try.  100 is a stopgap, not a
+  fix: a writer that keeps losing still waits and then fails.  A
+  longer-term fix is still to come.
+- Where: `crates/superdb-db/src/branch.rs` (`MAX_COMMIT_RETRIES`,
+  `commit_loop`), `journal/store.rs` (`update_canceling`),
+  `commits/object.rs` (the commit's `retries` saturates at 255); tests
+  `write_tests::{many_writers_on_one_branch,
+  starved_commit_hits_the_limit, cancel_stops_a_retrying_load,
+  cancel_stops_journal_retries}`; Go's `db/branch.go`.
+
+## db: a commit can land below the tail and be lost (Go bug fixed in Rust)
+
+- What: a writer commits at the position after the entry its state is
+  as of.  If, meanwhile, other writers commit past that position and a
+  move of the tail (`vacate`, Go's `TruncateHistory`) folds it into the
+  base and deletes it, the position is free again: the writer's
+  put-if-not-exists succeeds, and its entry sits below the tail, where
+  no reader looks.  Go's `CommitAt` reports success and the change is
+  lost.  Stress (`store_inserts_while_tail_moves`: 6 stores inserting
+  40 each while another moves the tail to the head in a loop, two runs
+  at once): lost inserts in 5 of 100 runs on Go's design (origin/main,
+  macOS), 51 (macOS) and 87 (Linux) of 100 with 788ac87's probe cache,
+  none after.
+- Why: Rust's moves keep the entries within `LAG` (64) of the new tail
+  and delete only those further below; `TAIL` is written before any
+  delete, never goes back (a move reads the journal's bounds again once
+  it holds the tail lock and writes `TAIL` only if unchanged since: Go's
+  `MoveTail` reads them only before taking the lock, so a move from
+  stale bounds can take it back), and every delete of an entry goes through one function
+  (`Queue::delete_entries`) that reads `TAIL` and deletes only below
+  `TAIL - LAG`.  So a writer whose put-if-not-exists at `p` succeeded,
+  and that reads `TAIL` at most `p + LAG` after it, knows no entry was
+  ever at `p` before its own: a move that passed `p` read its entry (a
+  move fails on a missing entry, Rust's and Go's) and folded it in, so
+  the change committed, whether the table still shows it or not.  A
+  stale put finds the position taken (the entry is kept) and retries.
+  `TAIL` more than `LAG` past `p` takes `LAG` + 1 other commits during
+  the put (a move never takes the tail past the head); then the entry
+  either landed where a move had deleted the entries (lost, as above)
+  or committed and was folded in.  The journal can't tell which, and
+  can't record which without a format Go reads (entries and the base
+  are a BSUP stream of Go's types), so the store tells by its table: if
+  each key set holds this commit's entry (which is unique), it
+  committed.  A delete can't be shown (another writer's delete or
+  rename of the key leaves it gone too), and a failed reload shows
+  nothing: the commit fails as uncertain, "commit outcome unknown: the
+  journal's history was moved while it was written, so the change may
+  or may not have been made; check the table before trying again", and
+  isn't retried, since a retry could undo another writer's change or
+  apply this one twice.  The same goes for an entry that was taken (by
+  another writer, or by this one's put whose response was lost) and is
+  gone, or holds another entry, with the tail more than `LAG` past it
+  (this one's may have landed, been folded in and deleted, and a stale
+  writer's put there since); within `LAG`, another entry there is the
+  first ever written there, so this one didn't land and it retries.  Such an entry is
+  deleted: it's more than `LAG` below the tail, where nothing reads.
+  Rust reads `TAIL` before the put too: a position the tail has passed
+  is taken for good, and the writer tries again without writing.  A
+  snapshot older than the base isn't used: a stale write can leave a
+  file below the tail that isn't the journal's.
+  A branch move that's uncertain is checked by the branch's history
+  (`Branch::landed`): in it, it committed; otherwise the load fails as
+  uncertain and keeps its objects.  Storage is removed after a journal
+  outcome only when it's definite: a table's after its drop committed
+  and the journal definitely hasn't its ID (a rename keeps it), a new
+  table's after its add definitely failed and the journal definitely
+  hasn't it, a commit's objects when the branch's history definitely
+  hasn't the commit (a history that can't be read makes the commit
+  uncertain).
+  On S3 no Go move can run (Go's `vacate` fails there: its tail lock
+  is a `PutIfNotExists`, which Go's S3 engine doesn't support), so the
+  rule holds in any S3 lake.  In a file lake, a Go `vacate` while Rust
+  writes breaks it: Go deletes the entries at once, so a stale Rust put
+  can land where Go deleted them and, with `TAIL` within `LAG`, be
+  reported committed and lost.  That's what every Go commit does under
+  a Go move, so a mixed file lake is no worse than Go alone.  Go moves
+  also leave the entries Rust kept within `LAG` of the old tail in
+  place for good (they delete from their own tail up): garbage, never
+  read, at most `LAG` files per Go move after a Rust one.
+  Two reads more per commit (`TAIL` before and after the put).  Stress
+  (`store_inserts_while_tail_moves`, 800 runs two at a time, Linux):
+  see the hand-over note for the counts.
+- Where: `crates/superdb-db/src/journal/queue.rs` (`commit_after`,
+  `put_entry`), `crates/superdb-db/src/journal/store.rs`
+  (`commit_canceling`, `applied`, `move_tail`, `try_load`),
+  `crates/superdb-db/src/root.rs` (`create_table`, `remove_table`),
+  `crates/superdb-db/src/branch.rs` (`commit_loop`); tests
+  `journal::tests::{committed_while_tail_within_lag,
+  entries_deleted_only_lag_below_tail, moves_never_take_the_tail_back,
+  snapshot_below_base_unused, folded_reload_failure_is_uncertain,
+  commit_below_tail_within_lag, taken_position_moved_within_lag,
+  lost_response_then_position_reused,
+  lost_response_then_position_reused_update,
+  commit_below_tail, taken_position_moved_away,
+  position_below_tail_isnt_written, insert_folded_after_landing,
+  delete_folded_after_landing, retried_put_below_tail_applies_once,
+  folded_delete_then_insert_keeps_the_insert,
+  folded_insert_then_delete_keeps_the_delete,
+  store_inserts_while_tail_moves}`, `write_tests::{
+  drop_that_never_happened_keeps_renamed_table,
+  folded_create_with_failed_reads_keeps_storage,
+  unknown_history_keeps_load_objects}`; Go's `db/journal/queue.go`.
+
+## db: a journal's TAIL is written only if unchanged since the move read it
+
+- What: Go's move of a journal's tail (`vacate`, `TruncateHistory`)
+  writes `TAIL` with a plain overwrite.  Go reads the journal's bounds
+  before it takes the tail lock (`MoveTail`, store.go), so a move whose
+  bounds went stale while another moved the tail runs from them.  It
+  writes its own new base before `TAIL`, from its old base and entries:
+  if the other deleted that old base, it fails at `loadBase`.  It gets
+  through only when its old base is Nil (the journal's first move) and
+  the entries it reads are still there, and then sets `TAIL` back to an
+  older tail, on the consistent base it just wrote: changes the other
+  move folded in stay, but entries it deleted come back into the
+  history only if still present.  On S3 Go can't move a tail at all
+  (its lock is a `PutIfNotExists`, which Go's S3 engine doesn't
+  support), and its file writes aren't retried, so a late write is a
+  Rust exposure: the S3 client retries a plain put that timed out, and
+  if the first request is only delayed, the retry lands, later moves
+  take the tail further and delete the base the first names, and then
+  the first lands: `TAIL` is back on a deleted base, and every load
+  fails (`"main": branch not found`; Go panics on such a lake).  It
+  takes one slow request, no crash.
+- Why: Rust reads `TAIL` with its version under the tail lock, reads
+  the bounds again after it, and writes `TAIL` with a conditional
+  replace on that version (`Engine::replace_if`).  A late or stale
+  write finds the version changed and fails; a move whose write fails
+  that way deletes nothing.  On S3 that's a `PUT` with `If-Match` on
+  the ETag: object_store doesn't retry it on a timeout, but does on a
+  5xx, a 409 or a connection lost before the response, and a retry of a
+  request that landed gets 412.  So any write that finds `TAIL` changed
+  reads it back: holding this move's value (the mover holds the lock,
+  and `TAIL` only goes forward), the move landed; a failed read back is
+  uncertain, and nothing is deleted.  A write whose outcome is unknown
+  is tried again on the same version (only one can land).  Since `TAIL`
+  changes only by such writes, two Rust movers at once (a lock released
+  by a late delete of `TAIL.lock`, or one removed by hand) are safe: one
+  write wins, the other deletes nothing.  The lock is still released
+  with an unconditional delete (object_store 0.14 has no conditional
+  delete); it now only spares wasted work.
+  Support: AWS S3 has `If-Match` on `PutObject` (since 2024), rustfs
+  honors it (`s3_tests::replace_if_on_etag`), as do MinIO and R2.  The
+  file engine is atomic between local processes too: it takes an
+  exclusive `flock` on `TAIL` (opened for writing: on Linux NFS, flock
+  is an fcntl lock, which needs that), checks that the locked file is
+  still the one at the path, compares, and renames a new file over it
+  (a crash leaves the old or the new content).  On Windows the file ID
+  isn't on stable Rust's metadata, so that check is skipped, and as an
+  open file can be renamed over there, a waiter can compare a replaced
+  file: the file engine's replace isn't atomic on Windows, which relies
+  on the tail lock to keep movers apart.  Go's file writes of `TAIL` don't
+  take the `flock`, but a Go move holds the tail lock, which a Rust move
+  respects.
+  A mover that loses the race can leave its new base file behind (its
+  put came before the failed `TAIL` write); each move deletes the base
+  files below the new base (`delete_old_bases`, after deleting the old
+  base by name, which doesn't depend on the listing), which nothing
+  reads again, so such a file goes with the next move past it.  Go
+  deletes only the old base.  The file engine's listing skips an entry
+  removed between reading the directory and its `lstat` (Go's `List`
+  fails on it).
+- Where: `crates/superdb-db/src/storage/{mod,s3,file,mock}.rs`
+  (`get_versioned`, `replace_if`), `crates/superdb-db/src/journal/
+  queue.rs` (`read_tail_versioned`, `move_tail`), `journal/store.rs`
+  (`move_tail`); tests `journal::tests::{
+  delayed_tail_write_cant_move_tail_back, move_fails_if_tail_changed,
+  move_whose_tail_write_landed_succeeds,
+  move_with_unreadable_tail_after_412_is_uncertain,
+  file_movers_without_the_lock_keep_tail, move_deletes_orphaned_bases,
+  move_deletes_old_base_without_a_listing,
+  file_moves_with_directory_churn}`,
+  `s3_tests::replace_if_on_etag`; Go's `db/journal/store.go`
+  (`MoveTail`), `queue.go` (`MoveTail`), `pkg/storage/s3.go`
+  (`PutIfNotExists`).
+
+## db: a create that fails partway leaves the table's storage
+
+- What: Go's `CreateTable` makes the table's branches journal and main
+  branch before adding it to the tables journal, and leaves what it
+  made if a step fails (a `branches/HEAD` with no table, for good).
+- Why: nothing refers to the new table's ID until its tables entry
+  lands, so Rust removes its storage on any failure before then.
+- Where: `crates/superdb-db/src/root.rs` (`create_table`); test
+  `write_tests::failed_create_leaves_no_storage`.
+
+## db: a journal entry whose write outcome was lost, or whose HEAD wasn't written
+
+- What: a journal writes entry N with a put-if-not-exists and then
+  `HEAD`.  Two failures between those leave Go's journal wedged, its
+  table unchangeable until someone edits `HEAD` by hand:
+  - The writer stops (a crash, `kill -9`) after the entry and before
+    `HEAD`, on any engine.  `HEAD` says N-1, so every later writer tries
+    entry N, finds it taken, reloads, reads N-1 from `HEAD` again, and
+    gives up after 10 tries ("config journal unavailable after 10
+    attempts"); readers never see entry N.  Go's `ReadHead` has an
+    `XXX` comment asking for the fix made here.
+  - On S3 (Rust only: Go's S3 journal uses plain puts, see #2686 above):
+    object_store retries a put whose connection dropped before the
+    response, and the retry of the conditional write gets 412 because
+    the first try landed.  The writer took that for losing the race, so
+    its commit was reported failed, `HEAD` was never written, and the
+    journal wedged as above, with the commit invisible.  The same hit
+    `db init` (the lake's magic file: "file exists", exit 1, with the
+    lake made) and the tail lock (`TAIL.lock` left held forever).
+- Why: Rust reads the entry back when its put reports "exists": if it
+  holds exactly what this writer wrote, the write was this writer's,
+  and the commit proceeds.  Nearly every entry is unique (an added or
+  updated config has a new timestamp, table ID or commit ID).  The ones
+  that can repeat byte for byte are a delete of a key, a rename to the
+  same name and a branch reset to the same commit: two writers racing
+  to make one of those make the same change from the same table, so
+  both succeed, where Go's loser retries and fails ("no such key").
+  Adding a nonce to make them unique isn't possible: Go reads a
+  journal's entries as one BSUP stream, in which a `journal.Add` with
+  an extra field is a second definition of the type, and Go fails on
+  the lake ("type ID 48 not in typedefs table"; the db_cross test
+  `shared_lakes` caught this).
+  - A read back that fails, or finds the entry gone while the tail
+    hasn't passed it, leaves the outcome unknown: the error says
+    "write outcome unknown", and nothing is undone.  (Gone with the
+    tail more than `LAG` past it, a move deleted it, whoever's it was:
+    the outcome is checked by the table, as below.)  A load, delete or
+    compact then checks whether its commit is in its branch's history
+    since its parent (another writer may already have committed past
+    it; the walk reads only the commits made since): if so, it
+    succeeded; else it fails and keeps its data and commit objects
+    (Go's `commit` removes them on any error).  The same check runs
+    before a retry removes the commit object, for the rare entry that
+    was its own after all (a lost response, then a move of the tail).
+    A table create that fails looks for its table in the tables
+    journal: found, it was created; else, if uncertain, it fails and
+    keeps the table's storage.  Only a put that may have landed
+    (on S3, a lost connection, a timeout or a 5xx after object_store's
+    retries) is uncertain; a refusal (403, a bad request, on files any
+    error) fails as it does in Go.
+  - The tail lock file holds a nonce (Go's is empty; Go only checks
+    that it exists).  If its read back fails, the lock is read once
+    more: holding the nonce, it's this mover's, which goes on and
+    releases it.  Only if that fails too can the lock stay held, as
+    Go's does when a mover dies holding it.
+  - Readers probe past `HEAD` for entries N+1, N+2, ... in memory and
+    commit after them; they never write `HEAD`.  A committer whose
+    position is past `HEAD` first moves `HEAD` up to it, then writes
+    its entry, then moves `HEAD` to its entry; once its entry is
+    written, a commit no longer fails on writing `HEAD`.  The probe
+    reads each entry whole: an entry that is empty or doesn't parse (a
+    Go writer on files writes an entry in place, and a reader can see it
+    half written) isn't there yet, so the probe stops before it and a
+    writer retries until it's whole or gives up after 10 tries, as in
+    Go (`: > branches/3.bsup` then `db load` fails; with 2813a1d it
+    committed at 4).  Every read reads `HEAD` and `TAIL`; the probe
+    past `HEAD` is done again only when either changes or a commit
+    here fails (keying it on `HEAD` alone let a late write of an old
+    `HEAD` hide entries and the floor).  A small read on S3 is one
+    GET (Rust's reads stat first, as Go's do), so a command makes
+    fewer requests than before the probe (`db load` 30 against 36,
+    `count()` after it 74 against 83).
+  - What Go writers see: a stale `HEAD` stays stale until a Rust
+    process commits to that journal (readers no longer repair it).
+    Until then Go writers behave as Go does with a stale `HEAD`: on
+    files they fail after 10 tries, and on S3, where Go's conditional
+    put is a plain put (#2686 above), a Go writer overwrites the entry
+    after `HEAD` and loses the change in it (seen with a proxy that
+    fails the write of `HEAD`: Rust load, Go load exit 0, count 1).
+  - Concurrent `db init`s of one lake all succeed (Go's, on files, all
+    but one fail with "file exists").
+  - The probe starts no lower than the entry before the tail (from
+    `TAIL`): `HEAD` can also go back, when a slow write of an old
+    position lands after newer ones, and below the tail the entries
+    are gone.  In Go, a `HEAD` that went back below the tail makes the
+    next writer write an entry the move deleted, below the tail, and
+    the table loses the entries in between (the test
+    `load_during_move_tail` caught it while Rust's readers wrote
+    `HEAD`).  Test `head_behind_tail`.
+- Where: `crates/superdb-db/src/storage/mod.rs` (`put_once`),
+  `storage/s3.rs` (`put_if_not_exists`, `get_all`), `journal/queue.rs`
+  (`commit_at`, `read_head`, `lock_tail`), `journal/store.rs`,
+  `branch.rs` (`commit_loop`), `root.rs` (`create_table`), `magic.rs`;
+  tests `journal::tests::{lost_responses, stale_head,
+  head_behind_tail, same_change_from_another_writer,
+  lost_tail_lock_response, uncertain_commit, partial_entry,
+  head_writes_and_reads, definite_put_error, read_back_finds_nothing,
+  uncertain_tail_lock, taken_position_moved_away,
+  head_back_after_tail_moved, head_write_fails_after_commit}`,
+  `write_tests::{lost_put_responses, uncertain_branch_move,
+  uncertain_branch_move_keeps_data, uncertain_branch_move_past,
+  uncertain_table_create, lost_response_then_tail_move,
+  uncertain_branch_move_reads_new_commits_only}`,
+  `s3_tests::{lost_journal_responses, stale_journal_head,
+  journal_head_behind_tail, put_if_not_exists_errors}`; Go's
+  `db/journal/queue.go`, `db/root.go`, `db/branch.go`.
 
 ## Arrow day-time intervals: Go writes and reads the milliseconds wrong (Go bug, fixed in Rust)
 

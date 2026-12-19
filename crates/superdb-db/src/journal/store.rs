@@ -8,17 +8,21 @@ use std::time::{Duration, Instant};
 use superdb::{Marshal, Marshaler, Type, Value};
 
 use super::codec::{self, Fields};
-use super::queue::{EXT, Id, NIL, Queue};
+use super::queue::{Committed, EXT, Id, LAG, NIL, Queue};
 use crate::error::{Error, ErrorKind, Result};
-use crate::storage::{self, Engine, Uri};
+use crate::storage::{self, Engine, Uri, Version};
 
 /// How many times a commit that loses a race is tried (Go's `maxRetries`).
+/// The branch commit loop allows more (see `branch.rs`), but here each try
+/// that finds an entry it can't commit after (one a dead writer left
+/// empty) costs about five requests, so 100 would take seconds on S3
+/// before failing.
 pub const MAX_RETRIES: usize = 10;
 
 /// An entry a [`Store`] keeps (Go's `journal.Entry`): a table config or a
 /// branch config.  It marshals as Go's type does (named, e.g.,
 /// `tables.Config`) and unmarshals with [`Entry::decode`].
-pub trait Entry: Marshal + Clone + Send + Sync + 'static {
+pub trait Entry: Marshal + Clone + PartialEq + Send + Sync + 'static {
     /// The entry's key in its store (Go's `Key`).
     fn key(&self) -> &str;
 
@@ -110,6 +114,17 @@ impl<E: Entry> Action<E> {
 
     /// The BSUP of a journal entry of `actions` (Go writes these with
     /// `bsupbytes` in `commit`).
+    ///
+    /// [`super::Queue::commit_at`] takes an entry it finds at its position
+    /// holding exactly these bytes for its own.  Nearly every entry is
+    /// unique: an added or updated config carries a new timestamp, table
+    /// ID or commit ID.  The ones that can repeat (a delete of a key, a
+    /// rename to the same name, a branch reset to the same commit) are the
+    /// same change from the same table, so two writers racing to make one
+    /// both succeed, where in Go the loser retries and fails ("no such
+    /// key").  No nonce is added to make them unique: Go reads a journal's
+    /// entries as one stream, in which `journal.Add` can't take two shapes
+    /// (port/DIVERGENCES.md).
     pub fn encode_entry(actions: &[Action<E>]) -> Result<Vec<u8>> {
         let m = codec::marshaler();
         let vals = actions
@@ -161,7 +176,9 @@ struct State<E> {
 const MAX_LOAD_RETRIES: usize = 100;
 
 /// The table loaded and the position it's as of.
-type Loaded<E> = (Arc<BTreeMap<String, E>>, Id);
+/// A loaded table, the position it's as of, and the position that was in
+/// `HEAD` (see [`super::Queue::commit_after`]).
+type Loaded<E> = (Arc<BTreeMap<String, E>>, Id, Id);
 
 /// A key-to-entry table kept as a journal (Go's `journal.Store`): each
 /// change is an entry of [`Action`]s, and the table is the result of
@@ -270,11 +287,12 @@ impl<E: Entry> Store<E> {
 
     /// One try of [`Store::load`]: `None` if the tail moved while it read.
     fn try_load(&self) -> Result<Option<Loaded<E>>> {
-        let head = self.journal.read_head()?;
+        let probe = self.journal.probe()?;
+        let head = probe.head;
         {
             let s = self.state.read().unwrap();
             if head == s.at {
-                return Ok(Some((s.table.clone(), s.at)));
+                return Ok(Some((s.table.clone(), s.at, probe.file)));
             }
         }
         let replay = |table: &mut BTreeMap<String, E>, next: Id| {
@@ -284,32 +302,41 @@ impl<E: Entry> Store<E> {
             self.journal
                 .read_values(head, next, |_, v| apply(table, Action::decode(&v)?))
         };
+        let bounds = match probe.tail {
+            Some(b) => b,
+            None => self.journal.read_tail()?,
+        };
+        let (tail, base) = bounds;
         let from_snapshot = match self.get_snapshot() {
-            // A snapshot at the largest position is corrupt.
-            Ok(Some((at, mut table))) if at < Id::MAX => match replay(&mut table, at + 1) {
-                Ok(()) => Some((table, at)),
-                // The snapshot is older than the tail: a reader wrote it
-                // while a move of the tail removed the entries after it.
-                Err(_) => None,
-            },
+            // A snapshot at the largest position is corrupt.  One older
+            // than the base (a reader wrote it while a move of the tail
+            // ran) isn't used: the entries below the tail that a move
+            // keeps (`LAG`) are the journal's, but a stale write can
+            // leave a file further below that isn't.
+            Ok(Some((at, mut table))) if at < Id::MAX && at >= base => {
+                match replay(&mut table, at + 1) {
+                    Ok(()) => Some((table, at)),
+                    Err(_) => None,
+                }
+            }
             _ => None,
         };
-        let (table, at) = match from_snapshot {
-            Some(t) => t,
-            None => {
-                let bounds = self.journal.read_tail()?;
-                let (tail, base) = bounds;
-                let loaded = self.load_base(base).and_then(|mut table| {
+        let (loaded, at) = match from_snapshot {
+            Some((table, at)) => (Ok(table), at),
+            None => (
+                self.load_base(base).and_then(|mut table| {
                     replay(&mut table, tail)?;
                     Ok(table)
-                });
-                // A mover may have deleted the base or entries meanwhile.
-                if self.journal.read_tail()? != bounds {
-                    return Ok(None);
-                }
-                (loaded?, tail)
-            }
+                }),
+                tail,
+            ),
         };
+        // A mover may have moved the tail meanwhile, deleting the base or
+        // entries read.
+        if self.journal.read_tail()? != bounds {
+            return Ok(None);
+        }
+        let table = loaded?;
         let table = Arc::new(table);
         {
             let mut s = self.state.write().unwrap();
@@ -326,7 +353,7 @@ impl<E: Entry> Store<E> {
         if head.saturating_sub(at) > 10 {
             let _ = self.put_snapshot(head, &table);
         }
-        Ok(Some((table, head)))
+        Ok(Some((table, head, probe.file)))
     }
 
     /// Reads `snap.bsup`: its position, then the table's entries (Go's
@@ -445,8 +472,29 @@ impl<E: Entry> Store<E> {
     /// the old one (Go's `Update`), failing with [`ErrorKind::NoSuchKey`]
     /// or [`ErrorKind::Constraint`].
     pub fn update(&self, e: E, c: Option<Constraint<E>>) -> Result<()> {
+        self.update_canceling(e, c, &|| Ok(()))
+    }
+
+    /// [`Store::update`], stopping its retries with `canceled`'s error
+    /// once it gives one (a context's cancellation, on Ctrl-C).
+    pub fn update_canceling(
+        &self,
+        e: E,
+        c: Option<Constraint<E>>,
+        canceled: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
         let key = e.key().to_string();
-        self.commit_with_constraint(&key, c, Action::Update(e))
+        self.commit_canceling(
+            |t| match t.get(&key) {
+                None => Err(no_such_key()),
+                Some(old) if c.is_some_and(|c| !c(old)) => {
+                    Err(Error::new(ErrorKind::Constraint, "constraint failed"))
+                }
+                Some(_) => Ok(()),
+            },
+            &[Action::Update(e)],
+            canceled,
+        )
     }
 
     fn commit_with_constraint(
@@ -475,20 +523,46 @@ impl<E: Entry> Store<E> {
         check: impl Fn(&BTreeMap<String, E>) -> Result<()>,
         actions: &[Action<E>],
     ) -> Result<()> {
+        self.commit_canceling(check, actions, &|| Ok(()))
+    }
+
+    /// [`Store::commit`], checking `canceled` before each try.
+    fn commit_canceling(
+        &self,
+        check: impl Fn(&BTreeMap<String, E>) -> Result<()>,
+        actions: &[Action<E>],
+        canceled: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
         let b = Action::encode_entry(actions)?;
         for _ in 0..MAX_RETRIES {
+            canceled()?;
             // Commit after the table checked, which is the one this load
             // returned: another thread can load or commit meanwhile.  (Go
             // reads the position back from the store's state, where
             // another thread's commit can have reset it to 0; see
             // port/DIVERGENCES.md.)
-            let (table, at) = self.load()?;
+            let (table, at, file) = self.load()?;
             check(&table)?;
-            match self.journal.commit_at(at, &b) {
-                Ok(()) => {
+            match self.journal.commit_after(at, file, &b) {
+                Ok(Committed::Landed) => {
                     // Lookups load again after a change.
                     self.state.write().unwrap().loaded = None;
                     return Ok(());
+                }
+                // The entry may have committed and been folded into the
+                // base, or not (see `Queue::commit_after`).  If the table
+                // shows the change, it did: the entries a change sets are
+                // unique.  Otherwise it may have, and been changed since
+                // by another writer, or not: a retry could undo the other
+                // writer's change or apply this one twice, so it's
+                // uncertain.
+                Ok(Committed::Folded(uncertain)) => {
+                    self.state.write().unwrap().loaded = None;
+                    // A failed reload tells nothing: still uncertain.
+                    return match self.load() {
+                        Ok((table, _, _)) if applied(&table, actions) => Ok(()),
+                        _ => Err(uncertain),
+                    };
                 }
                 Err(e) if e.is_exists() => {
                     std::thread::sleep(Duration::from_millis(1));
@@ -506,9 +580,35 @@ impl<E: Entry> Store<E> {
     /// current tail does nothing.  It takes the journal's tail lock, so it
     /// fails with [`ErrorKind::Exists`] while another move holds it.
     pub fn move_tail(&self, new_tail: Id) -> Result<()> {
+        // The bounds are checked before the lock (to fail early, as Go)
+        // and read again under it: another move may have moved the tail
+        // meanwhile, and one from the old bounds would take it back (Go's
+        // `MoveTail` reads them only before taking the lock, and has that
+        // race).
+        self.check_move(new_tail)?;
+        self.journal.lock_tail()?;
+        let result = self
+            .journal
+            .read_tail_versioned()
+            .and_then(|(_, version)| {
+                // `TAIL` changes only by a conditional write on this
+                // version, so the bounds read after it hold for the move.
+                Ok((self.check_move(new_tail)?, version))
+            })
+            .and_then(|(bounds, version)| match bounds {
+                Some((tail, base)) => self.move_tail_locked(new_tail, tail, base, &version),
+                None => Ok(()),
+            });
+        let _ = self.journal.unlock_tail();
+        result
+    }
+
+    /// The tail and base to move from to `new_tail`, or `None` if the tail
+    /// is there already.
+    fn check_move(&self, new_tail: Id) -> Result<Option<(Id, Id)>> {
         let (head, tail, base) = self.journal.boundaries()?;
         if new_tail == tail {
-            return Ok(());
+            return Ok(None);
         }
         if new_tail > head {
             return Err(Error::other(format!(
@@ -520,13 +620,10 @@ impl<E: Entry> Store<E> {
                 "new tail {new_tail} must be greater than current tail {tail}"
             )));
         }
-        self.journal.lock_tail()?;
-        let result = self.move_tail_locked(new_tail, tail, base);
-        let _ = self.journal.unlock_tail();
-        result
+        Ok(Some((tail, base)))
     }
 
-    fn move_tail_locked(&self, new_tail: Id, tail: Id, base: Id) -> Result<()> {
+    fn move_tail_locked(&self, new_tail: Id, tail: Id, base: Id, version: &Version) -> Result<()> {
         let new_base = new_tail - 1;
         // The new base's entry must exist.
         self.journal.load(new_base)?;
@@ -537,13 +634,42 @@ impl<E: Entry> Store<E> {
             _ => {}
         }
         self.put_base(new_base, tail, base)?;
-        self.journal.move_tail(new_tail, new_base)?;
-        // Delete the old base and the entries now in the new one.  Errors
-        // leave garbage behind but no inconsistency, so they're ignored,
-        // as in Go.
+        // `TAIL` is written before anything is deleted (an error returns
+        // first), and the entries go only once more than `LAG` below it
+        // (`Queue::delete_entries` enforces both, reading `TAIL` itself):
+        // the rule by which a writer knows its entry committed (see
+        // `Queue::commit_after`).
+        self.journal.move_tail(new_tail, new_base, version)?;
+        // Delete the old bases and the entries that are now more than
+        // `LAG` below the tail (those within `LAG` of the old tail were
+        // kept by the last move).  Errors leave garbage behind but no
+        // inconsistency, so they're ignored, as in Go.
+        // The old base by name, then any others below the new base by a
+        // listing (which can fail).
         let _ = self.engine().delete(&self.base_uri(base));
-        for at in (tail..=new_base).rev() {
-            let _ = self.journal.delete_commit(at);
+        let _ = self.delete_old_bases();
+        let _ = self
+            .journal
+            .delete_entries((tail.saturating_sub(LAG).max(1)..new_tail).rev());
+        Ok(())
+    }
+
+    /// Deletes the base files below the base in `TAIL`: the old base, and
+    /// any a move that lost (its `TAIL` write failed) left behind.  None
+    /// is ever read again: `TAIL` only goes forward, and a move in
+    /// progress writes a base above it (or, from stale bounds, fails its
+    /// `TAIL` write).  Bases at or above it may be a move's in progress.
+    fn delete_old_bases(&self) -> Result<()> {
+        let (_, base) = self.journal.read_tail()?;
+        for info in self.engine().list(self.journal.path())? {
+            let old = info
+                .name
+                .strip_suffix(&format!(".base.{EXT}"))
+                .and_then(|n| n.parse::<Id>().ok())
+                .is_some_and(|b| b < base);
+            if old {
+                let _ = self.engine().delete(&self.journal.path().join(&info.name));
+            }
         }
         Ok(())
     }
@@ -600,6 +726,23 @@ fn read_table<E: Entry>(vals: &[Value]) -> Result<BTreeMap<String, E>> {
 fn table_values<E: Entry>(table: &BTreeMap<String, E>) -> Result<Vec<Value>> {
     let m = codec::marshaler();
     table.values().map(|e| codec::marshal(&m, e)).collect()
+}
+
+/// Whether `table` proves `actions`, an entry's changes, were made: each
+/// key holds the entry the last action on it set.  Entries are unique (a
+/// new timestamp or ID), so a key that holds one got it from this change.
+/// A delete proves nothing: another writer's delete or rename of the key
+/// (a drop that never happened, then a rename) leaves the key gone too.
+fn applied<E: Entry>(table: &BTreeMap<String, E>, actions: &[Action<E>]) -> bool {
+    let mut want: BTreeMap<&str, Option<&E>> = BTreeMap::new();
+    for a in actions {
+        match a {
+            Action::Add(e) | Action::Update(e) => want.insert(e.key(), Some(e)),
+            Action::Delete(k) => want.insert(k, None),
+        };
+    }
+    want.into_iter()
+        .all(|(k, e)| e.is_some_and(|e| table.get(k) == Some(e)))
 }
 
 fn no_such_key() -> Error {

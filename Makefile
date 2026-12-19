@@ -32,16 +32,23 @@ install-superust: build
 
 fmt:
 	cargo fmt --all
+	cargo fmt $(PATCH_IANA)
+
+# The iana-time-zone stand-in (a [patch], outside the workspace).
+PATCH_IANA = --manifest-path port/patches/iana-time-zone/Cargo.toml
 
 fmt-check:
 	cargo fmt --all --check
+	cargo fmt $(PATCH_IANA) --check
 
 lint:
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy $(PATCH_IANA) --all-targets --target-dir target -- -D warnings
 
 # Randomized tests run at a small, random scale.
 test:
 	$(GO_ENV) cargo test --workspace
+	cargo test $(PATCH_IANA) --target-dir target
 
 # Randomized tests run at full scale, as deep reviews do.
 test-full:

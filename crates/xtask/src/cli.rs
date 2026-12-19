@@ -244,9 +244,16 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
             })
         }
     };
+    // Go's S3 tests start rustfs themselves (testdata/s3.sh); they need it
+    // and a few stand-ins on PATH.
+    let s3_tools = match superdb_testutil::rustfs::find() {
+        Some(rustfs) => Some(crate::s3::Tools::new(&rustfs)?),
+        None => None,
+    };
     let cfg = Config {
         spq: spq.as_ref(),
         no_scripts: None,
+        s3_path: s3_tools.as_ref().map(|t| t.path()),
         script_path,
         jobs: args
             .jobs
@@ -270,11 +277,17 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
     let elapsed = start.elapsed();
 
     let (mut passed, mut failed, mut skipped, mut listed) = (0, 0, 0, 0);
+    let mut unavailable: BTreeSet<&str> = BTreeSet::new();
+    let mut unavailable_count = 0;
     for (case, outcome) in selected.iter().zip(&outcomes) {
         match outcome {
             Outcome::Pass => passed += 1,
             Outcome::Skip(_) => skipped += 1,
             Outcome::SkipListed(_) => listed += 1,
+            Outcome::Unavailable(why) => {
+                unavailable_count += 1;
+                unavailable.insert(why);
+            }
             Outcome::Fail(msg) => {
                 failed += 1;
                 // With --check, details matter only for pass-listed tests.
@@ -299,6 +312,10 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
          {listed} skipped by the skip list, of {total} tests in {:.1}s",
         elapsed.as_secs_f64()
     );
+    if unavailable_count > 0 {
+        let why: Vec<&str> = unavailable.into_iter().collect();
+        println!("{unavailable_count} tests not run: {}", why.join("; "));
+    }
 
     let mut code = if failed > 0 && !args.check && !args.update && !args.report {
         ExitCode::FAILURE
@@ -308,15 +325,17 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
 
     if args.check {
         let mut bad = Vec::new();
-        let mut checked = 0;
+        let (mut checked, mut not_run) = (0, 0);
         for (case, outcome) in selected.iter().zip(&outcomes) {
             let Some(listed_hash) = pass.hash(&case.id) else {
                 continue;
             };
-            checked += 1;
             let mut why = Vec::new();
             match outcome {
-                Outcome::Pass => {}
+                Outcome::Pass => checked += 1,
+                // A test that needs a tool this machine lacks (rustfs)
+                // isn't a failure, but it didn't pass either.
+                Outcome::Unavailable(_) => not_run += 1,
                 Outcome::Fail(_) => why.push("failed".to_string()),
                 Outcome::Skip(reason) => why.push(format!(
                     "skipped by the test ({reason}), so it no longer runs"
@@ -337,8 +356,10 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
                 bad.push(format!("{id}: not a test in the super tree"));
             }
         }
-        if bad.is_empty() {
+        if bad.is_empty() && not_run == 0 {
             println!("check: all {checked} pass-listed tests passed");
+        } else if bad.is_empty() {
+            println!("check: {checked} pass-listed tests passed; {not_run} not run (see above)");
         } else {
             println!("check: {} pass-listed tests are not passing:", bad.len());
             for b in &bad {

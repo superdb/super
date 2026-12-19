@@ -32,8 +32,9 @@ impl Object {
             actions: vec![Action::Commit(Commit {
                 id: commit,
                 parent,
-                // Go's uint8(retries).
-                retries: retries as u8,
+                // Go's uint8(retries), which never passes 10; Rust's
+                // retry limit is 100, and a larger count saturates.
+                retries: u8::try_from(retries).unwrap_or(u8::MAX),
                 date: now(),
                 author: author.to_string(),
                 message: message.to_string(),

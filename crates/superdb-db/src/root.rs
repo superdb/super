@@ -246,17 +246,40 @@ impl Root {
                 superdb::encode_type_value(typ).map_err(|e| Error::other(e.to_string()))?;
             config.sql = sql;
         }
-        table::create_table(&self.engine, &self.path, &config)?;
         let undo = |e: Error| {
             let _ = table::remove_table(&self.engine, &self.path, &config);
             e
         };
+        // Nothing refers to the new table's ID until its tables entry
+        // lands, so storage it made before a failure here is removed,
+        // whatever the failure (Go leaves it).
+        table::create_table(&self.engine, &self.path, &config).map_err(undo)?;
         let t = self.open_table_config(config.clone()).map_err(undo)?;
-        self.tables.add(config.clone()).map_err(|e| {
-            self.forget_table(config.id);
-            undo(e)
-        })?;
-        Ok(t)
+        match self.tables.add(config.clone()) {
+            Ok(()) => Ok(t),
+            // The entry may have landed though the add failed: if it's
+            // uncertain, or rarely when it's taken (see `Queue::commit_at`
+            // on a lost response, then a move of the tail).  If the
+            // tables journal has this table (its ID is new), it was
+            // created; else, if uncertain, its storage stays.
+            Err(e) => {
+                self.forget_table(config.id);
+                match self.tables.find_by_id(config.id) {
+                    Ok(Some(_)) => Ok(t),
+                    // Its storage is removed only if the add definitely
+                    // failed and the journal definitely hasn't the table.
+                    Ok(None) if e.kind() != ErrorKind::Uncertain => Err(undo(e)),
+                    Ok(None) => Err(e),
+                    Err(_) if e.kind() == ErrorKind::Uncertain => Err(e),
+                    Err(l) => Err(Error::new(
+                        ErrorKind::Uncertain,
+                        format!(
+                            "{e}; and whether the table was created can't be told ({l}): check before trying again"
+                        ),
+                    )),
+                }
+            }
+        }
     }
 
     /// Go's `RemoveTable`: removes table `id` from the tables journal and
@@ -267,7 +290,25 @@ impl Root {
         // Other processes may have the table cached; with no entry in the
         // tables journal it's unreachable for them.
         self.forget_table(config.id);
-        table::remove_table(&self.engine, &self.path, &config)
+        // Its storage goes only if the journal definitely hasn't the table
+        // (by ID: a rename keeps it) once the drop has committed.
+        match self.tables.find_by_id(config.id) {
+            Ok(None) => table::remove_table(&self.engine, &self.path, &config),
+            Ok(Some(_)) => Err(Error::new(
+                ErrorKind::Uncertain,
+                format!(
+                    "{}: table still exists after its drop: its storage is kept",
+                    config.name
+                ),
+            )),
+            Err(e) => Err(Error::new(
+                ErrorKind::Uncertain,
+                format!(
+                    "{}: dropped, but whether it's gone can't be told ({e}): its storage is kept",
+                    config.name
+                ),
+            )),
+        }
     }
 
     /// Go's `RenameTable`.

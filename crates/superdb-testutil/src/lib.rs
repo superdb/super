@@ -31,3 +31,4 @@ pub fn full_scale() -> bool {
 pub fn scaled<T>(small: T, full: T) -> T {
     if full_scale() { full } else { small }
 }
+pub mod rustfs;

@@ -10,10 +10,10 @@ mod queue;
 mod store;
 
 pub(crate) use codec::{Fields, go_type, marshal, marshaler, now, unnamed};
-pub use queue::{Id, MAX_READ_RETRY, NIL, Queue, Reader};
+pub use queue::{Id, LAG, MAX_READ_RETRY, NIL, Queue, Reader};
 pub use store::{Action, Constraint, Entry, MAX_RETRIES, Store};
 
 pub(crate) use codec::{from_bsup, to_bsup};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

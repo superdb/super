@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Engine, FileSystem, Info, Reader, Scheme, StdioEngine, Uri, Writer};
+use super::{Engine, FileSystem, Info, Reader, S3Engine, Scheme, StdioEngine, Uri, Writer};
 use crate::error::{Error, Result};
 
 /// An [`Engine`] that sends each call to the engine enabled for the URI's
@@ -39,13 +39,14 @@ impl Router {
     }
 
     /// Enables `scheme` with its standard engine (Go's `Enable`).  The
-    /// HTTP and S3 engines aren't ported yet: their schemes get an engine
-    /// that fails every call as not yet supported.
+    /// HTTP engine isn't ported yet: its schemes get an engine that fails
+    /// every call as not yet supported.
     pub fn enable(&mut self, scheme: Scheme) {
         let engine: Arc<dyn Engine> = match scheme {
             Scheme::File => Arc::new(FileSystem::new()),
             Scheme::Stdio => Arc::new(StdioEngine::new()),
-            Scheme::Http | Scheme::Https | Scheme::S3 => Arc::new(Unported(scheme)),
+            Scheme::S3 => Arc::new(S3Engine::new()),
+            Scheme::Http | Scheme::Https => Arc::new(Unported(scheme)),
         };
         self.set(scheme, engine);
     }
@@ -74,12 +75,24 @@ impl Engine for Router {
         self.lookup(uri)?.get(uri)
     }
 
+    fn get_all(&self, uri: &Uri) -> Result<Vec<u8>> {
+        self.lookup(uri)?.get_all(uri)
+    }
+
     fn put(&self, uri: &Uri) -> Result<Box<dyn Writer>> {
         self.lookup(uri)?.put(uri)
     }
 
     fn put_if_not_exists(&self, uri: &Uri, data: &[u8]) -> Result<()> {
         self.lookup(uri)?.put_if_not_exists(uri, data)
+    }
+
+    fn get_versioned(&self, uri: &Uri) -> Result<(Vec<u8>, super::Version)> {
+        self.lookup(uri)?.get_versioned(uri)
+    }
+
+    fn replace_if(&self, uri: &Uri, data: &[u8], version: &super::Version) -> Result<()> {
+        self.lookup(uri)?.replace_if(uri, data, version)
     }
 
     fn delete(&self, uri: &Uri) -> Result<()> {

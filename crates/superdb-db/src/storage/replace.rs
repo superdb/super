@@ -223,7 +223,7 @@ fn abs(path: &Path) -> Result<PathBuf> {
 
 /// The temporary files' prefix for the target `path`: `.tmp-<name>` in the
 /// same directory.
-fn temp_prefix(path: &Path) -> PathBuf {
+pub(super) fn temp_prefix(path: &Path) -> PathBuf {
     let mut name = std::ffi::OsString::from(".tmp-");
     if let Some(n) = path.file_name() {
         name.push(n);
@@ -235,7 +235,7 @@ fn temp_prefix(path: &Path) -> PathBuf {
 /// permissions `mode` less the umask, as Go's `os.CreateTemp` does
 /// (which uses 0600), trying other numbers while the name is taken.  The
 /// error comes with the name last tried.
-fn create_temp(
+pub(super) fn create_temp(
     prefix: &Path,
     mode: u32,
 ) -> std::result::Result<(File, PathBuf), (io::Error, PathBuf)> {

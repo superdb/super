@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = ["port/patches/iana-time-zone"]
 
 [workspace.package]
 license-file = "LICENSE.md"
@@ -8,3 +9,8 @@ repository = "https://github.com/superdb/super-rs"
 
 [profile.test]
 opt-level = 1
+
+# chrono's local time zone without CoreFoundation on macOS (P4-11): see
+# port/patches/iana-time-zone/Cargo.toml.
+[patch.crates-io]
+iana-time-zone = { path = "port/patches/iana-time-zone" }

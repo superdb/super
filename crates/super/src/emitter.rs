@@ -73,10 +73,72 @@ impl Write for Shared {
     }
 }
 
-/// A writer that flushes the stream under it when closed.
+/// A writer that flushes the stream under it when closed, and then
+/// finishes it, if it must be finished (an S3 upload).
 struct FlushingOutput {
     inner: WriterOutput,
     stream: Shared,
+    finish: Option<Finish>,
+}
+
+/// Publishes a stream's output, once it's flushed (Go's `Close` of an
+/// S3 writer, which completes the upload), or given false abandons it.
+type Finish = Box<dyn FnOnce(bool) -> Result<(), String> + Send>;
+
+/// An output stream opened by [`open_uri`].
+struct Opened {
+    stream: Box<dyn Write + Send>,
+    /// Whether it's standard output on a terminal.
+    is_tty: bool,
+    /// How to publish what was written, for a stream that must be
+    /// finished.  Dropped unfinished, such a stream publishes nothing.
+    finish: Option<Finish>,
+}
+
+impl Opened {
+    fn plain(stream: Box<dyn Write + Send>, is_tty: bool) -> Opened {
+        Opened {
+            stream,
+            is_tty,
+            finish: None,
+        }
+    }
+}
+
+/// An object being written by a storage engine (S3), as a stream.  The
+/// object is published by the [`Finish`] that [`RemoteStream::new`]
+/// returns; dropping both without finishing abandons the write.
+struct RemoteStream {
+    writer: Arc<Mutex<Option<Box<dyn superdb_db::storage::Writer>>>>,
+}
+
+impl RemoteStream {
+    fn new(w: Box<dyn superdb_db::storage::Writer>) -> (RemoteStream, Finish) {
+        let writer = Arc::new(Mutex::new(Some(w)));
+        let shared = writer.clone();
+        let finish: Finish = Box::new(move |publish| {
+            let w = shared.lock().unwrap().take();
+            match w {
+                // Go's error from closing an S3 writer has no path.
+                Some(w) if publish => w.close().map_err(|e| e.to_string()),
+                // Dropping the writer abandons its upload.
+                _ => Ok(()),
+            }
+        });
+        (RemoteStream { writer }, finish)
+    }
+}
+
+impl Write for RemoteStream {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        match self.writer.lock().unwrap().as_mut() {
+            Some(w) => w.write(b),
+            None => Err(io::Error::other("write after close")),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Output for FlushingOutput {
@@ -93,26 +155,59 @@ impl Output for FlushingOutput {
     }
 
     fn close(&mut self) -> Result<(), String> {
-        self.inner.close()?;
-        self.stream
-            .flush()
-            .map_err(|e| format!("write: {}", goerr::errno_text(&e)))
+        let res = self.inner.close().and_then(|()| {
+            self.stream
+                .flush()
+                .map_err(|e| format!("write: {}", goerr::errno_text(&e)))
+        });
+        let Some(f) = self.finish.take() else {
+            return res;
+        };
+        if let Err(e) = res {
+            f(false)?;
+            return Err(e);
+        }
+        if crate::signals::signaled() {
+            // A signal canceled the query: abandon the upload, leaving any
+            // object already at the key as it was.  (Go's S3 upload runs
+            // under the canceled context and fails.)  A local file, as
+            // Go's, keeps what was written.
+            f(false)?;
+            return Err("context canceled".to_string());
+        }
+        f(true)
     }
 }
 
 /// Opens the output `path` names (standard output if it's empty) for
-/// writing, as Go's storage engines do, with their errors.  Also returns
-/// whether it's a terminal.
-fn open_stream(path: &str) -> Result<(Box<dyn Write + Send>, bool), String> {
+/// writing, as Go's storage engines do, with their errors.
+fn open_stream(path: &str) -> Result<Opened, String> {
     if path.is_empty() {
         return open_stdio(false);
     }
     open_uri(&Uri::parse(path)?)
 }
 
-/// Opens an output by its URI (see `superdb_runtime::uri`).
-fn open_uri(uri: &Uri) -> Result<(Box<dyn Write + Send>, bool), String> {
+/// Opens an output by its URI (see `superdb_runtime::uri`): a local file,
+/// standard output or error, or an object in S3.
+fn open_uri(uri: &Uri) -> Result<Opened, String> {
     let path = match uri {
+        Uri::Remote(r) if r.scheme == "s3" => {
+            use superdb_db::storage::{Engine, S3Engine};
+            // One engine (and so one client per bucket) for every output,
+            // as -split opens many.
+            static S3: std::sync::OnceLock<S3Engine> = std::sync::OnceLock::new();
+            let w = S3
+                .get_or_init(S3Engine::new)
+                .put(uri)
+                .map_err(|e| e.to_string())?;
+            let (stream, finish) = RemoteStream::new(w);
+            return Ok(Opened {
+                stream: Box::new(stream),
+                is_tty: false,
+                finish: Some(finish),
+            });
+        }
         Uri::Remote(r) => return Err(crate::unsupported(&format!("{} output", r.scheme))),
         Uri::Stdio { path, .. } => return open_stdio(Uri::stdio_output(path)?),
         Uri::File(p) => p,
@@ -129,12 +224,12 @@ fn open_uri(uri: &Uri) -> Result<(Box<dyn Write + Send>, bool), String> {
         .truncate(true)
         .open(path)
         .map_err(|e| goerr::file_error("open", path, &e))?;
-    Ok((Box::new(f), false))
+    Ok(Opened::plain(Box::new(f), false))
 }
 
 /// Opens standard error (if `stderr`) or standard output, and says
 /// whether it's standard output on a terminal.
-fn open_stdio(stderr: bool) -> Result<(Box<dyn Write + Send>, bool), String> {
+fn open_stdio(stderr: bool) -> Result<Opened, String> {
     let fd = if stderr {
         io::stderr().as_fd().try_clone_to_owned()
     } else {
@@ -142,7 +237,7 @@ fn open_stdio(stderr: bool) -> Result<(Box<dyn Write + Send>, bool), String> {
     }
     .map_err(|e| e.to_string())?;
     let is_tty = !stderr && crate::terminal::stdout_is_terminal();
-    Ok((Box::new(std::fs::File::from(fd)), is_tty))
+    Ok(Opened::plain(Box::new(std::fs::File::from(fd)), is_tty))
 }
 
 /// Go's `NewFileFromPath`: a writer to standard output (`path` empty) or
@@ -161,21 +256,27 @@ pub fn open_file(
 /// terminal.
 fn buffered_writer(
     sctx: &Context,
-    (stream, is_tty): (Box<dyn Write + Send>, bool),
+    opened: Opened,
     unbuffered: bool,
     opts: &WriterOpts,
 ) -> Result<Box<dyn Output>, String> {
+    let Opened {
+        stream,
+        is_tty,
+        finish,
+    } = opened;
     let stream: Box<dyn Write + Send> = if !unbuffered && !is_tty {
         Box::new(BufWriter::with_capacity(64 * 1024, stream))
     } else {
         stream
     };
-    open_writer(sctx, stream, opts)
+    open_writer(sctx, stream, finish, opts)
 }
 
 fn open_writer(
     sctx: &Context,
     stream: Box<dyn Write + Send>,
+    finish: Option<Finish>,
     opts: &WriterOpts,
 ) -> Result<Box<dyn Output>, String> {
     let shared = Shared(Arc::new(Mutex::new(stream)));
@@ -183,6 +284,7 @@ fn open_writer(
     Ok(Box::new(FlushingOutput {
         inner: WriterOutput { writer },
         stream: shared,
+        finish,
     }))
 }
 
@@ -195,7 +297,11 @@ pub fn open_db_file(
     unbuffered: bool,
     opts: superdb_client::dbio::WriterOpts,
 ) -> Result<Box<dyn Output>, String> {
-    let (stream, is_tty) = open_stream(path)?;
+    let Opened {
+        stream,
+        is_tty,
+        finish,
+    } = open_stream(path)?;
     let stream: Box<dyn Write + Send> = if !unbuffered && !is_tty {
         Box::new(BufWriter::with_capacity(64 * 1024, stream))
     } else {
@@ -209,6 +315,7 @@ pub fn open_db_file(
     Ok(Box::new(FlushingOutput {
         inner: WriterOutput { writer },
         stream: shared,
+        finish,
     }))
 }
 
@@ -438,13 +545,13 @@ impl SizeSplitter {
     fn next_file(&mut self) -> Result<(), String> {
         let name = format!("{}{}{}", self.prefix, self.seq, self.ext);
         self.seq += 1;
-        let (stream, _) = open_uri(&self.dir.join(&name))?;
+        let opened = open_uri(&self.dir.join(&name))?;
         let n = Arc::new(Mutex::new(0));
         let counting = Counting {
-            inner: stream,
+            inner: opened.stream,
             n: n.clone(),
         };
-        let w = open_writer(&self.sctx, Box::new(counting), &self.opts)?;
+        let w = open_writer(&self.sctx, Box::new(counting), opened.finish, &self.opts)?;
         self.current = Some((w, n));
         Ok(())
     }

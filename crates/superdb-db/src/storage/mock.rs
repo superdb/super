@@ -133,6 +133,19 @@ impl Engine for MockEngine {
         Ok(())
     }
 
+    fn replace_if(&self, uri: &Uri, data: &[u8], version: &super::Version) -> Result<()> {
+        self.call(Op::Put, uri)?;
+        let key = uri.to_string();
+        let mut objects = self.inner.objects.lock().unwrap();
+        match objects.get(&key) {
+            Some(b) if super::Version::of(b) == *version => {
+                objects.insert(key, data.to_vec());
+                Ok(())
+            }
+            _ => Err(super::changed(uri)),
+        }
+    }
+
     fn delete(&self, uri: &Uri) -> Result<()> {
         self.call(Op::Delete, uri)?;
         match self.inner.objects.lock().unwrap().remove(&uri.to_string()) {

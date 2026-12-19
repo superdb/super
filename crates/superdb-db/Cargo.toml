@@ -25,7 +25,27 @@ superdb-vector = { path = "../superdb-vector" }
 superdb-sio = { path = "../superdb-sio" }
 # UUIDv7s for new table, commit and data object IDs (Go's uuid.NewV7).
 uuid = { version = "1", features = ["v7"] }
+# The S3 storage engine (P4-PLAN decision 3), run on an internal tokio
+# runtime so the engine stays synchronous.
+# Without reqwest (its "aws" feature): its TLS links macOS's
+# Security.framework, which slows every start of super.  The engine's
+# HTTP client is ureq (storage/s3_http.rs).
+object_store = { version = "0.14", default-features = false, features = ["aws-base", "aws-lc-rs"] }
+# Without gzip (ureq's default), which would ask S3 for compression and
+# decode objects stored with Content-Encoding: gzip, which Go reads as
+# they are.  (Features unify: every crate's ureq turns gzip off.)
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+async-trait = "0.1"
+humantime = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+futures = "0.3"
+bytes = "1"
 
 [dev-dependencies]
+# rustfs for the S3 engine's tests.
+superdb-testutil = { path = "../superdb-testutil" }
 tempfile = "3"
 mimalloc = { version = "0.1", default-features = false }

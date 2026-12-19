@@ -127,6 +127,17 @@ impl Store {
         self.store.update(config, c)
     }
 
+    /// [`Store::update`], whose retries stop once `canceled` gives an
+    /// error.
+    pub fn update_canceling(
+        &self,
+        config: Config,
+        c: Option<Constraint<Config>>,
+        canceled: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        self.store.update_canceling(config, c, canceled)
+    }
+
     /// Removes the branch `config` names, if it's still at `config`'s
     /// commit (Go's `Remove`); otherwise someone moved the branch
     /// meanwhile, and the removal fails.
