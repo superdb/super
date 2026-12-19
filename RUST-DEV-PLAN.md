@@ -177,6 +177,17 @@ port:
   `LoadBody`.
 * **rustfs in CI,** so the S3 tests run there (an 85 MB download, so
   it needs a cache).
+* **S3 reads from a read plan.**  The S3 reader rounds every read to
+  8 KiB cached blocks, so it fetches more bytes than Go: one Parquet
+  column 54 MB against Go's 35 MB (the same number of GETs), and a
+  one-field projection of a 24-object BSUP table 513 MB against
+  88 MB.  Keep that simple cache for now.  The right fix is to
+  precompute every read a query will make and build range requests
+  from that plan, merging nearby ranges and splitting big ones.
+  That's easy for Parquet, whose column-chunk ranges come from the
+  footer and the projection, and harder for BSUP, which needs the
+  frame index, zone maps and projection.  Don't tune the block size
+  or add exact-range special cases to the cache in the meantime.
 * **Revisit macOS TLS trust.**  The platform verifier links
   CoreFoundation and Security, about 1.6 ms of startup on every run;
   consider loading them only on first HTTPS use.
