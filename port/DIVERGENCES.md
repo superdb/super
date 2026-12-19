@@ -4603,8 +4603,10 @@ differences.
 - Why: the HTTP client's error text and the system resolver; the
   request and the cause are the same.
 - Where: `crates/superdb-client/src/client.rs` (`request_error`,
-  `dial_error`, `is_domain_name`, `dial_addr`, `redacted`); tests
-  `dial_errors` and `redacts_passwords` there.
+  `dial_error`, `dial_addr`, `redacted`; tests `dial_errors` and
+  `redacts_passwords`) and `crates/superdb-runtime/src/dial.rs`
+  (`dial_error`, `is_domain_name`, `is_inet_aton`), which HTTP inputs
+  share.
 
 ## super db manage: YAML errors
 
@@ -5815,7 +5817,14 @@ merging duplicate members.
   cause in ureq's words, or Go's errno text for a system error:
   `Get "http://127.0.0.1:1/x": connection refused` where Go says
   `Get "http://127.0.0.1:1/x": dial tcp 127.0.0.1:1: connect: connection refused`
-  (as in "client: the text of a connection error").
+  (as in "client: the address in a connection error").  As in Go, a port
+  over 65535 or a host that is neither an IP address nor a domain name
+  (`http://0:1/x`, `http://127.1:1/x`) fails with Go's `dial tcp:
+  address 65536: invalid port` or `dial tcp: lookup 0: no such host`
+  and isn't dialed (`crates/superdb-runtime/src/dial.rs`, test
+  `refuses_hosts_go_refuses` in http.rs); a hexadecimal host
+  (`0x7f.1`) is refused too, where Go asks DNS, as for the service
+  client ("client: the address in a connection error").
 - Why: the HTTP client.  Every other header Go sends is matched (no
   `Accept`, `Accept-Encoding: gzip`, `Content-Length: 0` on a POST, PUT
   or PATCH without a body, basic auth from a URL's user information,

@@ -257,9 +257,14 @@ pub fn send(rctx: Option<&Arc<Context>>, req: &Request) -> Result<Response, Stri
         let hp = host_port(&url);
         let (host, port) = split_host(&hp);
         let proxy = proxy::proxy_for(url.scheme(), host, port).map_err(uerr)?;
-        if proxy.is_none() && port.parse::<u32>().is_ok_and(|p| p > 65535) {
-            // Go's dialer's error (ureq would take the port modulo 2^16).
-            return Err(uerr(format!("dial tcp: address {port}: invalid port")));
+        // Go's dialer refuses a port out of range (which ureq would take
+        // modulo 2^16) and a host that's neither an IP address nor a
+        // domain name (which the system resolver might read as an IPv4
+        // address, as `0` or `127.1`) without connecting.
+        if proxy.is_none()
+            && let Some(e) = crate::dial::dial_error(host, port)
+        {
+            return Err(uerr(e));
         }
         let agent = client.agent(proxy).map_err(uerr)?;
         let result = match body_bytes {
@@ -719,6 +724,39 @@ mod tests {
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    /// A host Go's dialer refuses (`127.1`, which the system resolver
+    /// reads as 127.0.0.1) fails without a connection, as in Go, rather
+    /// than reaching a server listening on 127.0.0.1.
+    #[test]
+    fn refuses_hosts_go_refuses() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // The first connection's request line, answered so that a request
+        // that wrongly reaches here completes rather than hangs.
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&conn).read_line(&mut line).unwrap();
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi");
+            line
+        });
+        for host in ["127.1", "2130706433", "127.0.0.1."] {
+            let url = format!("http://{host}:{port}/x");
+            let err = get(None, &url).err();
+            assert_eq!(
+                err.as_deref(),
+                Some(&*format!(
+                    "Get \"{url}\": dial tcp: lookup {host}: no such host"
+                )),
+                "{url}"
+            );
+        }
+        let mut probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        probe.write_all(b"PROBE\r\n").unwrap();
+        assert_eq!(server.join().unwrap(), "PROBE\r\n");
     }
 
     #[test]

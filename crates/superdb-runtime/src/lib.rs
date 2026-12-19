@@ -40,6 +40,7 @@
 
 pub mod bsupio;
 pub mod context;
+pub mod dial;
 pub mod error;
 pub mod exec;
 pub mod expr;
