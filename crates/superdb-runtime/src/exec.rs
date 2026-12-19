@@ -449,6 +449,16 @@ impl std::io::Seek for GoFile {
     }
 }
 
+/// Whether `r` is a local file that isn't a regular file, such as a
+/// device (e.g., /dev/zero), whose size reads as 0 however much it holds.
+pub(crate) fn is_special_file(r: &dyn ReadSeek) -> bool {
+    use std::any::Any;
+    let any: &dyn Any = r;
+    any.downcast_ref::<GoFile>()
+        .and_then(|f| f.file.metadata().ok())
+        .is_some_and(|m| !m.is_file())
+}
+
 /// A seekable input, from its current position, as bytes the BSUP reader
 /// reads at offsets.  A local file is read with positional reads (as Go
 /// reads it with `ReadAt`), so the reader's threads don't take turns, and

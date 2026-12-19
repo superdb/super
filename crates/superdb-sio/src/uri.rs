@@ -32,7 +32,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::util::go_quote;
-pub use url::Url;
+pub use url::{Url, parse_query};
 
 /// A path, resolved.
 #[derive(Clone, Debug, PartialEq, Eq)]

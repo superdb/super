@@ -202,6 +202,46 @@ const QUERIES: &[&str] = &[
 /// test.
 const EXPECTED_ERRORS: &[&str] = &[];
 
+/// Queries whose results may differ in type but not in value.  A slice
+/// of a list of JSON input has the type of the elements it holds, as in
+/// Go (`runtime/ztests/expr/defuse-empty-list.yaml`), while the same list
+/// read as SUP has the union type of all of its elements, which its
+/// slices keep: `[{y:1,x:2}]` from JSON, `[{y:1,x:2}]::[{x:int64}|...]`
+/// from SUP.  These are compared with their type decorators removed, so
+/// their values, errors and field orders still must match.
+const SAME_VALUES: &[&str] = &[
+    r##"values this[0:1]"##,
+    r##"values c[0:1]"##,
+    r##"values a[0:1]"##,
+];
+
+/// `sup` with each `::<type>` decorator removed: `::` and what follows
+/// it up to the `,`, `}`, `]` or `)` that closes the value (or the end
+/// of the line), skipping brackets inside the type.
+fn strip_decorators(sup: &str) -> String {
+    let mut out = String::with_capacity(sup.len());
+    let mut rest = sup;
+    while let Some(i) = rest.find("::") {
+        out.push_str(&rest[..i]);
+        let mut depth = 0i32;
+        let mut end = rest.len();
+        for (k, c) in rest[i + 2..].char_indices() {
+            match c {
+                '[' | '{' | '(' | '<' => depth += 1,
+                ']' | '}' | ')' | '>' if depth > 0 => depth -= 1,
+                ',' | ']' | '}' | ')' | '\n' if depth == 0 => {
+                    end = i + 2 + k;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Runs `query` and returns its output (with its errors and exit status)
 /// and whether it succeeded.
 fn run(query: &str, format: &str, cap: &str, input: &str) -> (String, bool) {
@@ -233,6 +273,19 @@ fn run(query: &str, format: &str, cap: &str, input: &str) -> (String, bool) {
 }
 
 #[test]
+fn strips_decorators() {
+    assert_eq!(
+        strip_decorators("[{y:1,x:2}]::[{x:int64}|{y:int64,x:int64}]\n[1]::[int64|string]\n"),
+        "[{y:1,x:2}]\n[1]\n"
+    );
+    assert_eq!(
+        strip_decorators("{a:[]::[int64],b:1::(int64|string)}"),
+        "{a:[],b:1}"
+    );
+    assert_eq!(strip_decorators("error({on:[1]::[x]})"), "error({on:[1]})");
+}
+
+#[test]
 fn json_input_same_as_sup() {
     let mut failures = Vec::new();
     // Small batches (-inputcap) put a run of values, or the rows with a
@@ -246,6 +299,12 @@ fn json_input_same_as_sup() {
                     failures.push(format!(
                         "-inputcap {cap}, input {i}, query {query:?} fails on both sides:\n{sup}"
                     ));
+                } else if SAME_VALUES.contains(query) {
+                    if strip_decorators(&sup) != strip_decorators(&json) {
+                        failures.push(format!(
+                            "-inputcap {cap}, input {i}, query {query:?} (types ignored)\n-i sup:\n{sup}\n-i json:\n{json}"
+                        ));
+                    }
                 } else if sup != json {
                     failures.push(format!(
                         "-inputcap {cap}, input {i}, query {query:?}\n-i sup:\n{sup}\n-i json:\n{json}"

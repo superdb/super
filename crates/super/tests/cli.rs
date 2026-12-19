@@ -249,3 +249,24 @@ fn parquet_on_stdin_from_a_file() {
         "stdio:stdin: Parquet format requires seekable input\n"
     );
 }
+
+/// A device holds no frames by its size (0), so `-i bsup` reads it as a
+/// stream: /dev/zero fails, as in Go (which says `unknown header magic`),
+/// rather than reading as empty, and /dev/null is empty.
+#[cfg(unix)]
+#[test]
+fn bsup_device_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = super_cmd(dir.path())
+        .args(["-s", "-i", "bsup", "/dev/zero"])
+        .output()
+        .expect("run super");
+    assert!(!out.status.success());
+    assert_eq!(stderr(&out), "/dev/zero: malformed BSUP: bad frame size\n");
+    let out = super_cmd(dir.path())
+        .args(["-s", "-i", "bsup", "/dev/null"])
+        .output()
+        .expect("run super");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+}

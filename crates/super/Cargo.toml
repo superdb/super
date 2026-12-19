@@ -18,6 +18,13 @@ name = "gentoken"
 path = "src/bin/gentoken.rs"
 test = false
 
+# Go's cmd/mockzui, which starts the service as Zui does, for
+# service/ztests/orphaned-by-zui.yaml.
+[[bin]]
+name = "mockzui"
+path = "src/bin/mockzui.rs"
+test = false
+
 [features]
 # For measurement only (see src/alloc.rs and `cargo xtask bench`).
 heap-stats = []
