@@ -14,17 +14,21 @@ use arrow_array::types::*;
 use arrow_array::{
     Array, ArrayRef, BooleanArray, FixedSizeBinaryArray, FixedSizeListArray, GenericBinaryArray,
     GenericListArray, GenericStringArray, MapArray, NullArray, PrimitiveArray, StructArray,
-    UInt32Array, UnionArray, new_null_array,
+    UnionArray, new_null_array,
 };
-use arrow_buffer::{IntervalDayTime, IntervalMonthDayNano, OffsetBuffer, ScalarBuffer, i256};
+use arrow_buffer::{
+    IntervalDayTime, IntervalMonthDayNano, NullBuffer, OffsetBuffer, ScalarBuffer, i256,
+};
 use arrow_schema::{DataType, Field, FieldRef, Fields, IntervalUnit, TimeUnit, UnionFields};
 use superdb::Type;
 use superdb_vector::types::{OPTION_SOME_TAG, TypeView, view};
 use superdb_vector::{self as vector, Any};
 
+use super::gather::{Pick, gather, offset};
 use super::types::{
     day_time_interval_fields, decimal128_fields, month_day_nano_interval_fields, multiplier,
 };
+use crate::Error;
 
 /// An error making an Arrow type: the detail after Go's "unsupported type: ".
 pub(crate) struct Unsupported(pub String);
@@ -50,7 +54,43 @@ pub(crate) fn nullable_union(typ: &Type) -> Option<usize> {
     if which.is_none() && !u.iter().any(|t| t.is_option_type()) {
         which = Some(0);
     }
+    // Go writes a value of an option member as one of the member it
+    // picked, which is garbage or a panic (port/DIVERGENCES.md).  Here an
+    // option of a type with the member's Arrow type holds values of it; a
+    // union with an option of another Arrow type is no nullable union.
+    if let Some(k) = which
+        && u.iter()
+            .any(|t| option_inner(t).is_some_and(|inner| !same_arrow_type(inner, &u[k])))
+    {
+        return None;
+    }
     which
+}
+
+/// Whether a value of `t` can be written as a null: a null type, an
+/// option, or a union with such a member.
+fn can_be_null(t: &Type) -> bool {
+    let t = t.under();
+    is_nullish(t)
+        || t.is_option_type()
+        || matches!(view(t), TypeView::Union(ms) if ms.iter().any(can_be_null))
+}
+
+/// Whether values of `a` and `b` make the same Arrow field.
+fn same_arrow_type(a: &Type, b: &Type) -> bool {
+    a == b
+        || matches!(
+            (arrow_field("", a), arrow_field("", b)),
+            (Ok(fa), Ok(fb)) if fa == fb
+        )
+}
+
+/// The type of the values of an option type.
+fn option_inner(t: &Type) -> Option<&Type> {
+    match view(t.under()) {
+        TypeView::Option(inner) => Some(inner),
+        _ => None,
+    }
 }
 
 fn is_nullish(t: &Type) -> bool {
@@ -74,7 +114,20 @@ pub(crate) fn arrow_field(name: &str, typ: &Type) -> Result<Field, Unsupported> 
         // pqarrow requires that a null field be nullable.
         nullable = is_nullish(typ) || opt;
     }
-    let dt = arrow_data_type(typ)?;
+    let mut dt = arrow_data_type(typ)?;
+    if (opt || nullable)
+        && let DataType::Union(fs, mode) = &dt
+    {
+        // An option's none, and a nullable union's null, missing or none
+        // when its other member is a union, is a null, which a dense
+        // union holds only as a value of a Null child (Go writes a zero
+        // of its first child).
+        let mut fields: Vec<Field> = fs.iter().map(|(_, f)| f.as_ref().clone()).collect();
+        if !fields.iter().any(|f| *f.data_type() == DataType::Null) {
+            fields.push(Field::new("", DataType::Null, true));
+            dt = DataType::Union(union_fields(fields)?, *mode);
+        }
+    }
     let mut f = Field::new(name, dt, nullable);
     if *typ.under() == Type::UUID {
         f = f.with_extension_type(arrow_schema::extension::Uuid);
@@ -190,7 +243,9 @@ pub(crate) fn arrow_data_type(typ: &Type) -> Result<DataType, Unsupported> {
             }
         }
         TypeView::Map(k, v) => {
-            // Arrow map keys can't be nullable.
+            // Arrow map keys can't be nullable: a key of a nullable union
+            // is a dense union here (whose Parquet error is Go's), and
+            // build_field rejects it.
             let key = Field::new("key", arrow_data_type(k)?, false);
             let key = if *k.under() == Type::UUID {
                 key.with_extension_type(arrow_schema::extension::Uuid)
@@ -210,11 +265,7 @@ pub(crate) fn arrow_data_type(typ: &Type) -> Result<DataType, Unsupported> {
                 return Err(Unsupported(format!("union with more than {} fields", 255)));
             }
             let (fields, _) = union_layout(types)?;
-            let ids: Vec<i8> = (0..fields.len() as i8).collect();
-            DataType::Union(
-                UnionFields::try_new(ids, fields).expect("union fields"),
-                arrow_schema::UnionMode::Dense,
-            )
+            DataType::Union(union_fields(fields)?, arrow_schema::UnionMode::Dense)
         }
         TypeView::Enum(_) | TypeView::Error(_) => DataType::Utf8,
         _ => return Err(Unsupported(superdb::sup::format_type(typ))),
@@ -235,7 +286,29 @@ fn union_layout(types: &[Type]) -> Result<(Vec<Field>, Vec<usize>), Unsupported>
         mapping.push(fields.len());
         fields.push(f);
     }
+    // A nullable child (an option's, whose nones and some(null)s are
+    // nulls) needs a Null child to put its nulls in: readers read a null
+    // in another child as the zero beneath it.  Go has none and writes
+    // zeros (port/DIVERGENCES.md).
+    if fields.iter().any(|f| f.is_nullable())
+        && !fields.iter().any(|f| *f.data_type() == DataType::Null)
+    {
+        fields.push(Field::new("", DataType::Null, true));
+    }
     Ok((fields, mapping))
+}
+
+/// The fields of a union of children `fields`, whose type IDs are their
+/// indexes: an error past 128, the most type IDs an Arrow union has.
+fn union_fields(fields: Vec<Field>) -> Result<UnionFields, Unsupported> {
+    if fields.len() > 128 {
+        return Err(Unsupported(format!(
+            "union with more than {} Arrow types",
+            128
+        )));
+    }
+    let ids = (0..fields.len()).map(|i| i as i8);
+    UnionFields::try_new(ids, fields).map_err(|e| Unsupported(e.to_string()))
 }
 
 /// Go's `isRecursive`: whether a named type refers to itself.
@@ -262,35 +335,33 @@ pub(crate) fn is_recursive(typ: &Type, seen: &mut Vec<String>) -> bool {
     }
 }
 
-/// The indices of `take` for values with a null where `slot` is `None`.
-/// A null's index is out of range, so `take` puts a zero beneath it, as
-/// arrow-go's builders do.
-fn take_nullable(arr: &ArrayRef, index: Vec<Option<u32>>) -> ArrayRef {
-    let values: Vec<u32> = index.iter().map(|i| i.unwrap_or(u32::MAX)).collect();
-    let nulls: Vec<bool> = index.iter().map(|i| i.is_some()).collect();
-    let index = UInt32Array::new(values.into(), Some(nulls.into()));
-    arrow_select::take::take(arr, &index, None).expect("take")
+/// The values of `arr` at `index`, with a null where a slot is `None`.
+fn take_nullable(arr: &ArrayRef, index: Vec<Option<u32>>) -> Result<ArrayRef, Error> {
+    let picks: Vec<Pick> = index.iter().map(|i| i.map(|i| (0, i as usize))).collect();
+    gather(arr.data_type(), &[arr.as_ref()], &picks)
 }
 
-fn take(arr: &ArrayRef, index: Vec<u32>) -> ArrayRef {
-    arrow_select::take::take(arr, &UInt32Array::from(index), None).expect("take")
+fn take(arr: &ArrayRef, index: Vec<u32>) -> Result<ArrayRef, Error> {
+    let picks: Vec<Pick> = index.iter().map(|&i| Some((0, i as usize))).collect();
+    gather(arr.data_type(), &[arr.as_ref()], &picks)
 }
 
 /// The array of the values of `vec`, of type `typ`, for field `f` (Go's
-/// `buildArrowValue` for each value).
-pub(crate) fn build_field(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
+/// `buildArrowValue` for each value).  It fails if the offsets of a list,
+/// map, string or union would overflow.
+pub(crate) fn build_field(f: &Field, typ: &Type, vec: &Any) -> Result<ArrayRef, Error> {
     let vec = vector::under(vec);
     if vec.is_empty() {
-        return arrow_array::new_empty_array(f.data_type());
+        return Ok(arrow_array::new_empty_array(f.data_type()));
     }
     match vec {
-        Any::View(v) => return take(&build_field(f, typ, &v.any), v.index.clone()),
+        Any::View(v) => return take(&build_field(f, typ, &v.any)?, v.index.clone()),
         Any::Dict(d) => {
             let index = d.index.iter().map(|&i| u32::from(i)).collect();
-            return take(&build_field(f, typ, &d.any), index);
+            return take(&build_field(f, typ, &d.any)?, index);
         }
         Any::Const(c) => {
-            let arr = build_field(f, typ, &c.any);
+            let arr = build_field(f, typ, &c.any)?;
             return take(&arr, vec![0; vec.len() as usize]);
         }
         Any::NoRip(n) => return build_field(f, typ, &n.any),
@@ -298,7 +369,7 @@ pub(crate) fn build_field(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
     }
     let len = vec.len() as usize;
     if *typ == Type::MISSING || *typ == Type::NONE {
-        return new_null_array(f.data_type(), len);
+        return null_array(f.data_type(), len);
     }
     if let TypeView::Option(inner) = view(typ.under()) {
         let o = match vector::under(vec) {
@@ -306,10 +377,10 @@ pub(crate) fn build_field(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
             v => panic!("option vector: {}", vector::format(v)),
         };
         return o.apply(|tags, some, _none| match some {
-            None => new_null_array(f.data_type(), len),
+            None => null_array(f.data_type(), len),
             Some(some) if tags.is_empty() => build_field(f, inner, some),
             Some(some) => {
-                let arr = build_field(f, inner, some);
+                let arr = build_field(f, inner, some)?;
                 let mut k = 0;
                 let index = tags
                     .iter()
@@ -332,30 +403,51 @@ pub(crate) fn build_field(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
             Any::Union(u) => u.clone(),
             v => panic!("union vector: {}", vector::format(v)),
         };
-        let k = u.type_tags().iter().position(|&t| t == which);
-        let Some(k) = k else {
-            return new_null_array(f.data_type(), len);
-        };
-        let arr = build_field(f, &members[which], &u.values()[k]);
+        // The union vector's vectors that hold values: that of the member
+        // picked and those of options of it.
+        let ks: Vec<usize> = u
+            .type_tags()
+            .iter()
+            .enumerate()
+            .filter(|&(_, &t)| t == which || option_inner(&members[t]).is_some())
+            .map(|(k, _)| k)
+            .collect();
+        if ks.is_empty() {
+            return null_array(f.data_type(), len);
+        }
+        let arrays = ks
+            .iter()
+            .map(|&k| build_field(f, &members[u.type_tags()[k]], &u.values()[k]))
+            .collect::<Result<Vec<_>, _>>()?;
+        let refs: Vec<&dyn Array> = arrays.iter().map(|a| a.as_ref()).collect();
         let dynamic = u.dynamic();
         let forward = dynamic.forward_tag_map();
-        let index = dynamic
+        let picks: Vec<Pick> = dynamic
             .tags
             .iter()
             .enumerate()
-            .map(|(i, &t)| (t as usize == k).then_some(forward[i]))
+            .map(|(i, &t)| {
+                let src = ks.iter().position(|&k| k == t as usize)?;
+                Some((src, forward[i] as usize))
+            })
             .collect();
-        return take_nullable(&arr, index);
+        return gather(f.data_type(), &refs, &picks);
     }
     build_value(f, typ, vector::under(vec))
 }
 
+/// `len` nulls of type `dt`, made as [`gather`] makes them (a union's in
+/// its Null child).
+fn null_array(dt: &DataType, len: usize) -> Result<ArrayRef, Error> {
+    gather(dt, &[], &vec![None; len])
+}
+
 /// [`build_field`] for a value that isn't null.
-fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
+fn build_value(f: &Field, typ: &Type, vec: &Any) -> Result<ArrayRef, Error> {
     let typ = typ.under();
     let len = vec.len() as usize;
     use DataType as D;
-    match f.data_type() {
+    Ok(match f.data_type() {
         D::Null => Arc::new(NullArray::new(len)),
         D::Boolean => {
             let Any::Bool(b) = vec else {
@@ -408,12 +500,10 @@ fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
         )),
         D::Utf8 => match vec {
             Any::String(s) => {
-                let (offsets, bytes) = offsets_and_bytes(s.table());
+                let (offsets, bytes) = offsets_and_bytes(s.table())?;
                 Arc::new(GenericStringArray::<i32>::new(offsets, bytes.into(), None))
             }
-            _ => Arc::new(GenericStringArray::<i32>::from_iter_values(
-                (0..len as u32).map(|i| format_as_string(typ, vec, i)),
-            )),
+            _ => utf8_array(len, |i, buf| format_as_string(typ, vec, i as u32, buf))?,
         },
         D::LargeUtf8 => {
             let Any::String(s) = vec else {
@@ -425,7 +515,7 @@ fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
         }
         D::Binary => {
             let t = bytes_table(vec);
-            let (offsets, bytes) = offsets_and_bytes(t);
+            let (offsets, bytes) = offsets_and_bytes(t)?;
             Arc::new(GenericBinaryArray::<i32>::new(offsets, bytes.into(), None))
         }
         D::LargeBinary => {
@@ -577,7 +667,11 @@ fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
             let inner = superdb_vector::types::inner_type(typ).expect("array type");
             let (offsets, values) = list_parts(vec);
             let (start, end) = (offsets[0] as usize, offsets[len] as usize);
-            let child = build_field(ef, inner, &values).slice(start, end - start);
+            let child = build_field(ef, inner, &values)?.slice(start, end - start);
+            // Checked before they're cast below.
+            if !matches!(f.data_type(), D::LargeList(_)) {
+                offset(end - start)?;
+            }
             match f.data_type() {
                 // SAFETY (here and below): the offsets index the child,
                 // which has the element field's type.  Only the check that
@@ -618,7 +712,7 @@ fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
                 .zip(tfields)
                 .zip(&r.fields)
                 .map(|((af, tf), v)| build_field(af, &tf.ty, v))
-                .collect();
+                .collect::<Result<Vec<_>, _>>()?;
             // SAFETY: as for lists above.
             Arc::new(unsafe { StructArray::new_unchecked(fields.clone(), cols, None) })
         }
@@ -632,9 +726,20 @@ fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
             let D::Struct(ef) = entries.data_type() else {
                 panic!("map entries")
             };
+            // A key that can be null (`map{null:2}`, `map{1:1,null:2}`,
+            // `map{2:1,null:2,"a":3}`) is an error: an Arrow map's keys
+            // can't be null, and arrow-rs's reader rejects the file.  (Go
+            // panics or writes it: port/DIVERGENCES.md.)
+            if can_be_null(kt) {
+                return Err(Error::new(format!(
+                    "unsupported type: map key {} (an Arrow map key can't be null)",
+                    superdb::sup::format_type(kt)
+                )));
+            }
             let (start, end) = (m.offsets[0] as usize, m.offsets[len] as usize);
-            let keys = build_field(&ef[0], kt, &m.keys).slice(start, end - start);
-            let vals = build_field(&ef[1], vt, &m.values).slice(start, end - start);
+            let keys = build_field(&ef[0], kt, &m.keys)?.slice(start, end - start);
+            let vals = build_field(&ef[1], vt, &m.values)?.slice(start, end - start);
+            offset(end - start)?;
             let offsets = OffsetBuffer::new(ScalarBuffer::from_iter(
                 m.offsets.iter().map(|&o| (o as usize - start) as i32),
             ));
@@ -645,14 +750,14 @@ fn build_value(f: &Field, typ: &Type, vec: &Any) -> ArrayRef {
                 MapArray::new_unchecked(entries.clone(), offsets, entries_arr, None, *sorted)
             })
         }
-        D::Union(ufields, _) => build_union(ufields, typ, vec),
+        D::Union(ufields, _) => build_union(ufields, typ, vec)?,
         dt => panic!("unexpected Arrow type {dt}"),
-    }
+    })
 }
 
 /// A dense union's array: each value's type ID is its type's code, and
 /// each child holds the values of its types in order.
-fn build_union(ufields: &UnionFields, typ: &Type, vec: &Any) -> ArrayRef {
+fn build_union(ufields: &UnionFields, typ: &Type, vec: &Any) -> Result<ArrayRef, Error> {
     let TypeView::Union(types) = view(typ) else {
         panic!("union type")
     };
@@ -667,70 +772,124 @@ fn build_union(ufields: &UnionFields, typ: &Type, vec: &Any) -> ArrayRef {
     let member_of: Vec<usize> = u.type_tags().to_vec();
     let fields: Vec<FieldRef> = ufields.iter().map(|(_, f)| f.clone()).collect();
     // The arrays of each vector.
-    let arrays: Vec<ArrayRef> = u
+    let arrays = u
         .values()
         .iter()
         .enumerate()
         .map(|(k, v)| build_field(&fields[mapping[member_of[k]]], &types[member_of[k]], v))
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
+    // The code of the union's Null child, if it has one: an option's none
+    // is a null there, which every reader sees.  (A null in another
+    // child's array is read as the zero beneath it, by Go's reader and
+    // Rust's; Go writes a zero: port/DIVERGENCES.md.)
+    let null_code = fields.iter().position(|f| *f.data_type() == DataType::Null);
     let mut type_ids = Vec::with_capacity(d.tags.len());
     let mut offsets = Vec::with_capacity(d.tags.len());
     // For each child, the (array, slot) of each of its values in order.
     let mut picks: Vec<Vec<(usize, usize)>> = vec![Vec::new(); fields.len()];
-    for (i, &k) in d.tags.iter().enumerate() {
-        let code = mapping[member_of[k as usize]];
-        type_ids.push(code as i8);
-        offsets.push(picks[code].len() as i32);
-        picks[code].push((k as usize, forward[i] as usize));
-    }
-    let children: Vec<ArrayRef> = fields
-        .iter()
-        .enumerate()
-        .map(|(code, f)| {
-            let ks: Vec<usize> = (0..arrays.len())
-                .filter(|&k| mapping[member_of[k]] == code)
-                .collect();
-            match ks.as_slice() {
-                [] => new_null_array(f.data_type(), 0),
-                [k] => arrays[*k].clone(),
-                _ => {
-                    let refs: Vec<&dyn Array> = arrays.iter().map(|a| a.as_ref()).collect();
-                    arrow_select::interleave::interleave(&refs, &picks[code]).expect("interleave")
-                }
-            }
+    // The nones of each option member's array: its logical nulls, as an
+    // option of a union is a union array, whose nulls are its children's
+    // (`is_null` of a union is always false).
+    let nones: Vec<Option<NullBuffer>> = (0..arrays.len())
+        .map(|k| {
+            (null_code.is_some() && fields[mapping[member_of[k]]].is_nullable())
+                .then(|| arrays[k].logical_nulls())
+                .flatten()
         })
         .collect();
-    Arc::new(
-        UnionArray::try_new(
+    for (i, &k) in d.tags.iter().enumerate() {
+        let (k, slot) = (k as usize, forward[i] as usize);
+        let mut code = mapping[member_of[k]];
+        if let (Some(nc), Some(n)) = (null_code, &nones[k])
+            && n.is_null(slot)
+        {
+            code = nc;
+        }
+        type_ids.push(code as i8);
+        offsets.push(offset(picks[code].len())?);
+        picks[code].push((k, slot));
+    }
+    let mut children = Vec::with_capacity(fields.len());
+    for (code, f) in fields.iter().enumerate() {
+        let picks = &picks[code];
+        if Some(code) == null_code {
+            children.push(new_null_array(&DataType::Null, picks.len()));
+            continue;
+        }
+        // The vectors of the types with this code.
+        let ks: Vec<usize> = (0..arrays.len())
+            .filter(|&k| mapping[member_of[k]] == code)
+            .collect();
+        let child = match ks.as_slice() {
+            [] => new_null_array(f.data_type(), 0),
+            [k] if picks.len() == arrays[*k].len() => arrays[*k].clone(),
+            _ => {
+                let refs: Vec<&dyn Array> = ks.iter().map(|&k| arrays[k].as_ref()).collect();
+                let picks: Vec<Pick> = picks
+                    .iter()
+                    .map(|&(k, slot)| Some((ks.iter().position(|&j| j == k).unwrap(), slot)))
+                    .collect();
+                gather(f.data_type(), &refs, &picks)?
+            }
+        };
+        children.push(child);
+    }
+    // SAFETY: each type ID is a code of `ufields`, and each offset indexes
+    // that code's child.  Only the check of nulls in a field that isn't
+    // nullable is skipped (see gather.rs).
+    Ok(Arc::new(unsafe {
+        UnionArray::new_unchecked(
             ufields.clone(),
             type_ids.into(),
             Some(offsets.into()),
             children,
         )
-        .expect("union array"),
-    )
+    }))
 }
 
-/// The string Go writes for a value of an IP, net, type, enum or error
-/// type.
-fn format_as_string(typ: &Type, vec: &Any, slot: u32) -> String {
+/// Appends to `buf` the string Go writes for a value of an IP, net, type,
+/// enum or error type.
+fn format_as_string(typ: &Type, vec: &Any, slot: u32, buf: &mut String) {
     let v = superdb_vector::to_value(vec, slot).expect("value");
     match (&v, view(typ)) {
         (superdb::Value::Enum(_, k), TypeView::Enum(symbols)) => {
-            symbols.get(*k as usize).cloned().unwrap_or_default()
+            if let Some(s) = symbols.get(*k as usize) {
+                buf.push_str(s);
+            }
         }
-        _ => superdb::sup::format_value(&v),
+        _ => buf.push_str(&superdb::sup::format_value(&v)),
     }
 }
 
-fn offsets_and_bytes(t: &vector::BytesTable) -> (OffsetBuffer<i32>, Vec<u8>) {
+/// A string array of `len` strings, each appended to a buffer by
+/// `write`: an error if their bytes overflow its offsets (where arrow-rs's
+/// `from_iter_values` panics).
+fn utf8_array(len: usize, mut write: impl FnMut(usize, &mut String)) -> Result<ArrayRef, Error> {
+    let mut buf = String::new();
+    let mut offsets = Vec::with_capacity(len + 1);
+    offsets.push(0i32);
+    for i in 0..len {
+        write(i, &mut buf);
+        offsets.push(offset(buf.len())?);
+    }
+    // The offsets start at 0, never decrease, and are at the ends of
+    // strings, so `new` can't fail its checks.
+    Ok(Arc::new(GenericStringArray::<i32>::new(
+        OffsetBuffer::new(offsets.into()),
+        buf.into_bytes().into(),
+        None,
+    )))
+}
+
+fn offsets_and_bytes(t: &vector::BytesTable) -> Result<(OffsetBuffer<i32>, Vec<u8>), Error> {
     let offs = t.raw_offsets();
     let base = offs[0];
     let end = offs[offs.len() - 1];
+    offset((end - base) as usize)?;
     let offsets = OffsetBuffer::new(ScalarBuffer::from_iter(
         offs.iter().map(|&o| (o - base) as i32),
     ));
-    (offsets, t.raw_bytes()[base as usize..end as usize].to_vec())
+    Ok((offsets, t.raw_bytes()[base as usize..end as usize].to_vec()))
 }
 
 fn bytes_table(vec: &Any) -> &vector::BytesTable {

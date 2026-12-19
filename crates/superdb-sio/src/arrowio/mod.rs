@@ -9,6 +9,7 @@
 //! ([`fromvec`]) and writes the same batches.  Arrays come from arrow-rs.
 
 mod fromvec;
+mod gather;
 pub(crate) mod reader;
 pub(crate) mod tovec;
 pub(crate) mod types;

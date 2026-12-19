@@ -253,6 +253,7 @@ fn check_field(f: &Field) -> Result<(), String> {
             }
             fields.iter().try_for_each(|f| check_field(f))
         }
+        D::Null if !f.is_nullable() => Err("nulltype arrow field must be nullable".into()),
         D::List(e) | D::LargeList(e) | D::FixedSizeList(e, _) => check_field(e),
         D::Map(entries, _) => match entries.data_type() {
             D::Struct(kv) => kv.iter().try_for_each(|f| check_field(f)),

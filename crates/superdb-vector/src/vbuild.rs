@@ -1264,7 +1264,13 @@ impl DynamicBuilder {
 /// merged into one, or the one vector if they all have the same type.
 /// (Go orders the merged vectors by iterating over a map; here they're in
 /// the order of the first vector of each type.)
+///
+/// A Dynamic of one vector is that vector, where Go returns the Dynamic
+/// (a Go bug: fuse then hands it to a union builder, which panics).
 pub fn merge_same_types_in_dynamic(d: &std::sync::Arc<Dynamic>) -> Any {
+    if let [v] = d.values.as_slice() {
+        return v.clone();
+    }
     let mut order: Vec<Type> = Vec::new();
     let mut by_type: HashMap<Type, Vec<u32>> = HashMap::new();
     for (i, v) in d.values.iter().enumerate() {
