@@ -702,7 +702,7 @@ fn settings_and_errors() {
         // Go's SDK's other names for the keys.
         let keys = [
             ("AWS_ACCESS_KEY", superdb_testutil::rustfs::ACCESS_KEY),
-            ("AWS_SECRET_KEY", superdb_testutil::rustfs::SECRET_KEY),
+            ("AWS_SECRET_KEY", s3.fs.secret_key()),
         ];
         let remove = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"];
         assert_eq!(
@@ -882,4 +882,110 @@ fn proxies() {
             "{bin}"
         );
     }
+}
+
+/// Whole-object reads from S3 stream in a few large requests, and reads
+/// that need little (a query a zone map prunes, a Parquet projection)
+/// fetch little, through `super` itself: an object larger than a
+/// reader's cache (64 MiB) read by BSUP's decoding threads finishes, each
+/// byte fetched once.
+#[test]
+fn reads_fetch_what_they_need() {
+    let Some(s3) = S3::start() else { return };
+    // Records of hard-to-compress strings, in order of i: about 85 MiB
+    // of BSUP.
+    let n = 1_000_000;
+    let mut json = String::with_capacity(n * 120);
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    for i in 0..n {
+        let mut s = String::with_capacity(96);
+        for _ in 0..12 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.push_str(&format!("{x:016x}")[..8]);
+        }
+        json.push_str(&format!(
+            "{{\"i\":{i},\"s\":\"{s}\",\"t\":\"{}\"}}\n",
+            &s[..24]
+        ));
+    }
+    s3.write("big.json", &json);
+    drop(json);
+    s3.ok(RUST, &["-f", "bsup", "-o", "big.bsup", "big.json"]);
+    s3.ok(
+        RUST,
+        &[
+            "-f",
+            "parquet",
+            "-o",
+            "big.parquet",
+            "-c",
+            "values {i,s,t}",
+            "big.json",
+        ],
+    );
+    let bsup = std::fs::read(s3.dir().join("big.bsup")).unwrap();
+    assert!(bsup.len() > 64 << 20, "{} bytes of BSUP", bsup.len());
+    s3.fs.put_object(BUCKET, "big.bsup", &bsup);
+    let parquet = std::fs::read(s3.dir().join("big.parquet")).unwrap();
+    s3.fs.put_object(BUCKET, "big.parquet", &parquet);
+
+    let (port, counts) = superdb_testutil::rustfs::counting_proxy(s3.fs.port());
+    let run = |args: &[&str]| -> (String, usize, usize) {
+        let start = Instant::now();
+        let out = s3
+            .cmd(RUST, args)
+            .env("AWS_ENDPOINT_URL_S3", format!("http://127.0.0.1:{port}"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "{args:?} took {:?}",
+            start.elapsed()
+        );
+        let (gets, bytes) = counts.take();
+        (String::from_utf8(out.stdout).unwrap(), gets, bytes)
+    };
+
+    let (out, gets, bytes) = run(&["-s", "-c", "values this | count()", "s3://bucket/big.bsup"]);
+    assert_eq!(out, "1000000\n");
+    assert!(gets <= 64, "{gets} GETs to read {} bytes", bsup.len());
+    assert!(
+        bytes <= bsup.len() + (1 << 20),
+        "{bytes} bytes fetched of {}",
+        bsup.len()
+    );
+
+    // The zone maps prune every frame.
+    let (out, gets, bytes) = run(&["-s", "-c", "where i < 0 | count()", "s3://bucket/big.bsup"]);
+    assert_eq!(out, "0\n");
+    assert!(gets <= 16, "{gets} GETs for a pruned query");
+    assert!(bytes <= 2 << 20, "{bytes} bytes for a pruned query");
+
+    // One column of three: its chunks, a GET each (S3 reads a range a
+    // request, and they're a row group apart; `super` writes row groups
+    // of 1024 rows).  All three columns of a row group are adjacent, and
+    // read in order, so they're read ahead in a few GETs.
+    let (out, gets, _) = run(&[
+        "-s",
+        "-c",
+        "values this | count()",
+        "s3://bucket/big.parquet",
+    ]);
+    assert_eq!(out, "1000000\n");
+    assert!(gets <= 64, "{gets} GETs for all of a Parquet file");
+    let (out, gets, bytes) = run(&["-s", "-c", "values t | count()", "s3://bucket/big.parquet"]);
+    assert_eq!(out, "1000000\n");
+    assert!(gets <= n / 1024 + 8, "{gets} GETs for a Parquet column");
+    assert!(
+        bytes <= parquet.len() / 3,
+        "{bytes} bytes for a Parquet column of {}",
+        parquet.len()
+    );
 }

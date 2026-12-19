@@ -20,9 +20,9 @@ mod zonemap;
 
 pub use frame::{
     is_complex_id, new_zone_map_frame, typedef, ColFrame, ColumnHeader, Frame, FrameIter, Header,
-    LocatorReader, OffsetsSeekable, ReadAt, RowFrame, RowHeader, Section, SeekReadAt, Seekable,
-    Segment, Stream, SuperFooter, TypeDefReader, COMPRESSION_LZ4, COMPRESSION_NONE, KIND_CONST,
-    KIND_DICT, KIND_NONE, KIND_PLAIN, MAX_LOCATOR_DEPTH,
+    LocatorReader, OffsetsSeekable, ReadAt, ReadAtReader, RowFrame, RowHeader, Section, SeekReadAt,
+    Seekable, Segment, Stream, SuperFooter, TypeDefReader, COMPRESSION_LZ4, COMPRESSION_NONE,
+    KIND_CONST, KIND_DICT, KIND_NONE, KIND_PLAIN, MAX_LOCATOR_DEPTH,
 };
 pub use raw::{RawFrame, RawReader};
 pub use reader::{Item, Reader};

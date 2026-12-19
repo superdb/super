@@ -148,6 +148,64 @@ impl<R: Read + Seek + Send> ReadAt for SeekReadAt<R> {
     }
 }
 
+/// A [`ReadAt`] as a reader that can seek: for an input whose bytes are
+/// read at offsets (an object in remote storage), so that a reader of a
+/// seekable format can take the [`ReadAt`] back
+/// ([`ReadAtReader::into_parts`]) and read it from several threads
+/// without the lock a [`SeekReadAt`] takes.
+pub struct ReadAtReader {
+    r: Arc<dyn ReadAt>,
+    pos: u64,
+}
+
+impl ReadAtReader {
+    /// Returns a reader of `r` from its start.
+    pub fn new(r: Arc<dyn ReadAt>) -> ReadAtReader {
+        ReadAtReader { r, pos: 0 }
+    }
+
+    /// Returns the [`ReadAt`] and the read position.
+    pub fn into_parts(self) -> (Arc<dyn ReadAt>, u64) {
+        (self.r, self.pos)
+    }
+
+    /// Returns the [`ReadAt`] and the read position, keeping the reader.
+    pub fn parts(&self) -> (Arc<dyn ReadAt>, u64) {
+        (self.r.clone(), self.pos)
+    }
+}
+
+impl Read for ReadAtReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.r.size()?.saturating_sub(self.pos);
+        let n = (buf.len() as u64).min(left) as usize;
+        if n == 0 {
+            return Ok(0);
+        }
+        self.r.read_exact_at(&mut buf[..n], self.pos)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for ReadAtReader {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let pos = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+            SeekFrom::End(d) => self.r.size()?.checked_add_signed(d),
+        };
+        let Some(pos) = pos else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek to a negative position",
+            ));
+        };
+        self.pos = pos;
+        Ok(pos)
+    }
+}
+
 /// The bytes of a [`ReadAt`] from `off` for `size` bytes (Go's
 /// `io.SectionReader`).
 #[derive(Clone)]

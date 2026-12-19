@@ -234,12 +234,16 @@ pub(crate) fn object_reader(
 /// `io.ReaderAt`, to the BSUP reader).
 pub(crate) struct StorageReadAt {
     r: Mutex<Box<dyn storage::Reader>>,
+    /// The object read without the lock, if its engine's readers can be
+    /// ([`storage::Reader::shared`]).
+    shared: Option<Arc<dyn ReadAt>>,
     size: u64,
 }
 
 impl StorageReadAt {
     pub(crate) fn new(r: Box<dyn storage::Reader>, size: u64) -> StorageReadAt {
         StorageReadAt {
+            shared: r.shared(),
             r: Mutex::new(r),
             size,
         }
@@ -248,6 +252,9 @@ impl StorageReadAt {
 
 impl ReadAt for StorageReadAt {
     fn read_exact_at(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        if let Some(r) = &self.shared {
+            return r.read_exact_at(buf, off);
+        }
         let r = self.r.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
         while n < buf.len() {

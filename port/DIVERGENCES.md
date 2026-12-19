@@ -4807,6 +4807,63 @@ differences.
   test `s3_tests::concurrent_commits_to_one_branch_all_land` (fails with
   a plain put); Go's `pkg/storage/s3.go`, `db/journal/queue.go`.
 
+## S3 reads: a request per read (Go bug, fixed in Rust)
+
+- What: Go's `s3io.Reader.ReadAt` makes a ranged GET for every call,
+  and the BSUP seekable reader reads an object in many small pieces
+  (each frame header, typedef section, locator and vector), so a full
+  read of a BSUP object on S3 is tens of thousands of GETs of a few
+  bytes to a few KB each.  With rustfs on 127.0.0.1 and the 91 MB
+  `e100k.bsup` (100,000 values) in a bucket:
+
+      super -s -c 'values this | count()' s3://bucket/e100k.bsup
+
+  takes 411 s in Go (1.0 s from the local file); its first 6.7 MB took
+  about 9,800 GETs.  Rust's takes 0.77 s (0.66 s locally, both the best
+  of three on a loaded machine) with 36 GETs and 91,038,840 bytes, each
+  byte fetched once; the same file four times over (364 MB) takes 2.1 s
+  (1.7 s locally) with 91 GETs.  Reads that need little fetch little:
+  a zone-map range query on the 364 MB file fetches 12.9 MB in 1,271
+  GETs (Go: 3.4 MB in 2,486 GETs, 1.18 s; Rust 1.14 s), and one column
+  of a 388 MB Parquet file of 2,400 row groups 54 MB in 2,346 GETs, a
+  GET a column chunk (Go: 34.8 MB in 2,347 GETs, 4.6 s; Rust 1.2 s).
+  Where Rust uses more than Go: bytes fetched by sparse reads (8 KiB
+  blocks round up reads of a few bytes to a few KB; the numbers above,
+  and a projection of one field of a 24-object table, 513 MB in 43,872
+  GETs, 6-21 s, against Go's 88 MB in 85,132 GETs, 28 s) and memory
+  (that projection peaks at 664 MB, Go's at 477 MB: blocks cached,
+  128 MiB shared by the open objects, but at least 2 MiB each, so more
+  than 64 open objects cache 2 MiB times their number).  Matching Go's bytes
+  would mean a GET per read, the bug above; Rust's time and request
+  count are below Go's in every case measured.
+- Why: Rust's S3 reader (`S3Reader`) reads through a cache of 8 KiB
+  blocks filled by ranged GETs.  A read that misses fetches the blocks it
+  needs, and reads ahead only if at least 64 KiB just before it is
+  cached (as the kernel's page cache tells sequential reads), in windows
+  that double up to 16 MiB as readers reach a marked block in each; a
+  read that skips ahead (a footer, a column chunk, the vectors a filter
+  or projection picks) fetches only its own blocks.  The cache is shared
+  by the open objects: each gets 128 MiB divided by the number open,
+  but at least 2 MiB and at most 64 MiB, so past 64 open objects the
+  total grows by 2 MiB an object.  A block a
+  reader waits for isn't dropped before it takes it, and read-ahead no
+  reader came for ages out.  S3 inputs, lake scans and Parquet's row
+  groups read it at offsets from their threads at once
+  (`Reader::shared`), without a lock, and the Parquet reader reads a row
+  group's column chunks whole before decoding it.  Before this fix the
+  Rust reader streamed from the read position with an open-ended GET that
+  every seek abandoned (8,136 GETs and 9.5 GB in 180 s for the 91 MB
+  file, unfinished), and a first version of the cache (256 KiB blocks
+  that filled any gap within 16 MiB) livelocked on objects over 64 MiB
+  and fetched whole files for projections.
+- Where: `crates/superdb-db/src/storage/s3.rs` (`Blocks`),
+  `crates/superdb-sio/src/parquetio/reader.rs` (`Prefetched`); tests
+  `s3_tests::sequential_reads_make_few_requests`,
+  `s3_tests::large_objects_read_by_many_cursors_and_sparsely`,
+  `s3_tests::reads_that_skip_fetch_only_their_blocks` and
+  `super/tests/s3.rs::reads_fetch_what_they_need`; Go's
+  `pkg/s3io/reader.go`.
+
 ## storage: the S3 engine
 
 - What:
