@@ -64,16 +64,41 @@ impl Flags {
         );
     }
 
-    /// Checks the flags (Go's `Init`).  Go sets the limits in globals of
-    /// the aggregate and sort operators; the Rust runtime doesn't take
-    /// them yet (see port/DIVERGENCES.md).
+    /// Checks the flags and sets the sort's limit (Go's `Init`, which
+    /// sets the limits in globals of the aggregate and sort operators;
+    /// the Rust runtime doesn't take `-aggmem` yet, see
+    /// port/DIVERGENCES.md).
     pub fn init(&self) -> Result<(), String> {
         if self.agg_mem_max.get() <= 0 {
             return Err("aggmem value must be greater than zero".into());
         }
-        if self.sort_mem_max.get() <= 0 {
+        let sort_mem_max = self.sort_mem_max.get();
+        if sort_mem_max <= 0 {
             return Err("sortmem value must be greater than zero".into());
         }
+        superdb_runtime::op::sort::MEM_MAX_BYTES.store(
+            usize::try_from(sort_mem_max).unwrap_or(usize::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `-sortmem` sets the most memory a sort holds before it spills.
+    #[test]
+    fn sortmem_sets_the_sort_limit() {
+        use std::sync::atomic::Ordering;
+        let mut flags = Flags::default();
+        let mut fs = FlagSet::new();
+        flags.set_flags(&mut fs);
+        fs.parse(&["-sortmem".to_string(), "3MiB".to_string()])
+            .unwrap();
+        flags.init().unwrap();
+        let mem_max = superdb_runtime::op::sort::MEM_MAX_BYTES.load(Ordering::Relaxed);
+        assert_eq!(mem_max, 3 << 20);
     }
 }

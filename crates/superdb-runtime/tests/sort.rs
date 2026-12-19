@@ -201,19 +201,31 @@ fn check(sup: &Path, c: &Case, go_args: &[&str]) -> Result<bool, String> {
         }
         let got = got.map_err(|e| format!("{what}: Rust fails: {e}\n{ctx}"))?;
         // Go's SUP formats -0. as 0. (see port/DIVERGENCES.md).
-        let got: Vec<String> = got
-            .iter()
-            .map(|l| {
-                l.replace("-0.}", "0.}")
-                    .replace("-0.,", "0.,")
-                    .replace("-0.]", "0.]")
-            })
-            .collect();
+        let got: Vec<String> = got.iter().map(|l| go_zero(l)).collect();
         if got != want {
             return Err(first_diff(&what, &ctx, &want, &got));
         }
     }
     Ok(ran_split)
+}
+
+/// `line` with each -0. as Go's SUP formats it, 0. (see
+/// port/DIVERGENCES.md).
+fn go_zero(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(i) = rest.find("-0.") {
+        let after = &rest[i + 3..];
+        let digit = after.starts_with(|c: char| c.is_ascii_digit() || c == 'e');
+        let before = rest[..i].chars().last();
+        // Not part of a number, such as 1e-0.5 (which SUP doesn't write).
+        let number = before.is_some_and(|c| c.is_ascii_alphanumeric());
+        out.push_str(&rest[..i]);
+        out.push_str(if digit || number { "-0." } else { "0." });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Describes the first difference of `got` from `want`.
@@ -1056,4 +1068,189 @@ fn super_values_merge() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A random value for [`fuzz_input`], at most `depth` containers deep:
+/// numbers of several types that tie (1, 1.), -0. and NaN, strings,
+/// nulls (typed and not), unions, named types (declared by
+/// [`FUZZ_TYPES`]), records, arrays, sets, maps, errors, and absent
+/// fields (missing).
+fn fuzz_value(r: &mut Rng, depth: u32) -> String {
+    let leaf = |r: &mut Rng| -> String {
+        match r.below(17) {
+            0 | 1 => format!("{}", r.below(5) as i64 - 2),
+            2 => format!("{}.", r.below(3) as i64 - 1),
+            3 => ["-0.", "0.", "NaN", "1.5", "+Inf"][r.below(5) as usize].to_string(),
+            4 => format!("{}::uint8", r.below(3)),
+            5 | 6 => format!("\"{}\"", ["a", "b", "", "ab", "B"][r.below(5) as usize]),
+            7 => "null".to_string(),
+            8 => ["null::(int64|null)", "null::(string|null)"][r.below(2) as usize].to_string(),
+            9 => format!("{}::(int64|string)", r.below(3)),
+            10 => format!("\"{}\"::(int64|string)", ["a", "b"][r.below(2) as usize]),
+            11 => format!("{}::n1", r.below(3)),
+            12 => ["true", "false"][r.below(2) as usize].to_string(),
+            13 => ["1.2.3.4", "10.0.0.1", "1s", "2020-01-01T00:00:00Z"][r.below(4) as usize]
+                .to_string(),
+            14 => format!("error(\"{}\")", ["x", "missing", "a"][r.below(3) as usize]),
+            15 => format!("{}::int32", r.below(3)),
+            _ => format!("0x{:02x}", r.below(3)),
+        }
+    };
+    if depth == 0 || r.below(3) != 0 {
+        return leaf(r);
+    }
+    match r.below(7) {
+        0 | 1 => {
+            // A record, sometimes without a field.
+            let mut fields = Vec::new();
+            for f in ["x", "y"] {
+                if r.below(5) != 0 {
+                    fields.push(format!("{f}:{}", fuzz_value(r, depth - 1)));
+                }
+            }
+            format!("{{{}}}", fields.join(","))
+        }
+        2 => format!(
+            "{{x:{},y:\"{}\"}}::nr",
+            r.below(3),
+            ["a", "b"][r.below(2) as usize]
+        ),
+        // (Not empty: Go's SUP writes some empty arrays without their
+        // types; see port/DIVERGENCES.md.)
+        3 => {
+            let n = 1 + r.below(2);
+            let elems: Vec<String> = (0..n).map(|_| fuzz_value(r, depth - 1)).collect();
+            format!("[{}]", elems.join(","))
+        }
+        4 => format!("set[{},{}]", r.below(3), r.below(3)),
+        // (SUP can't parse a map value with a type decorator.)
+        5 => format!(
+            "map{{{}:{}}}",
+            r.below(2),
+            ["1", "\"a\"", "null", "[1,2]", "{x:1}", "-0."][r.below(6) as usize]
+        ),
+        _ => format!("error({})", fuzz_value(r, depth - 1)),
+    }
+}
+
+/// The type declarations of [`fuzz_value`]'s named types.
+const FUZZ_TYPES: &[&str] = &["type n1=int64", "type nr={x:int64,y:string}"];
+
+/// `n` records `{seq,a,b,c}` of [`fuzz_value`]s (each field sometimes
+/// absent), with runs of repeated values, after [`FUZZ_TYPES`].
+fn fuzz_input(r: &mut Rng, n: usize) -> Vec<String> {
+    let mut out: Vec<String> = FUZZ_TYPES.iter().map(|s| s.to_string()).collect();
+    let mut seq = 0;
+    while seq < n {
+        let mut fields = vec![String::new(); 3];
+        for f in &mut fields {
+            if r.below(8) != 0 {
+                *f = fuzz_value(r, 2);
+            }
+        }
+        // A run of the record, or of its fields' values with new seqs.
+        for _ in 0..1 + r.below(3) {
+            let mut rec = format!("{{seq:{seq}");
+            for (name, v) in ["a", "b", "c"].iter().zip(&fields) {
+                if !v.is_empty() {
+                    rec += &format!(",{name}:{v}");
+                }
+            }
+            out.push(rec + "}");
+            seq += 1;
+        }
+    }
+    out
+}
+
+/// Random lists of sort keys (of fields, nested fields and whole values,
+/// ascending and descending, nulls first and last).
+fn fuzz_keys(r: &mut Rng) -> String {
+    let exprs = ["a", "b", "c", "a.x", "b.y", "this"];
+    let n = 1 + r.below(3);
+    (0..n)
+        .map(|_| {
+            let mut k = exprs[r.below(exprs.len() as u64) as usize].to_string();
+            match r.below(3) {
+                0 => k += " desc",
+                1 => k += " asc",
+                _ => {}
+            }
+            match r.below(3) {
+                0 => k += " nulls first",
+                1 => k += " nulls last",
+                _ => {}
+            }
+            k
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Sort, top and uniq of random values against Go: random inputs, keys,
+/// orders and limits, each held in memory and spilled.  The inputs
+/// declare named types on lines of their own, so they aren't split as
+/// Go parallelizes them (which [`mixed_types`] and others check).
+fn fuzz_cases(seed: u64, ninputs: usize) -> Vec<Case> {
+    let mut r = Rng(seed);
+    let mut cases = Vec::new();
+    for _ in 0..ninputs {
+        let n = 20 + r.below(400) as usize;
+        let input = fuzz_input(&mut r, n);
+        let mut add = |q: String, reference: String| {
+            cases.push(Case {
+                split: false,
+                ..case(q, reference, &input)
+            });
+        };
+        for _ in 0..3 {
+            let keys = fuzz_keys(&mut r);
+            add(format!("sort {keys}"), format!("sort {keys}, seq"));
+            let limit = 1 + r.below(n as u64 + 5);
+            add(
+                format!("top {limit} {keys}"),
+                format!("sort {keys}, seq | head {limit}"),
+            );
+            // uniq over the keys' values, sorted with ties in input order
+            // (so values that compare equal but differ, like 1 and 1.,
+            // stay apart in runs).
+            let q = format!(
+                "sort {keys}, seq | values {{{}}} | uniq -c",
+                key_values(&keys)
+            );
+            add(q.clone(), q);
+        }
+        for f in ["a", "b", "c", "this"] {
+            for q in [
+                format!("values {f} | uniq"),
+                format!("values {f} | uniq -c"),
+                format!("sort {f}, seq | values {f} | uniq -c"),
+            ] {
+                add(q.clone(), q);
+            }
+        }
+    }
+    cases
+}
+
+/// A record's fields of the expressions of a list of sort keys, without
+/// their orders.
+fn key_values(keys: &str) -> String {
+    keys.split(", ")
+        .enumerate()
+        .map(|(i, k)| format!("k{i}:{}", k.split(' ').next().unwrap()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+#[test]
+fn fuzz_sort_top_uniq() {
+    check_all(fuzz_cases(17, 12), &[]);
+}
+
+/// The reference is Go's sort in memory: Go's spilled sort orders keys
+/// of different types differently (see port/DIVERGENCES.md).
+#[test]
+fn fuzz_sort_top_uniq_spilled() {
+    with_mem_max(1, || check_all(fuzz_cases(29, 12), &[]));
 }

@@ -4,13 +4,13 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use superdb_vector::scode::Builder;
-use superdb_vector::{Any, Dynamic, DynamicValueBuilder, pick, stitch_vec, value_at};
+use superdb_vector::Any;
+use superdb_vector::vbuild::DynamicBuilder;
 
 use crate::context::Context;
 use crate::error::Result;
 use crate::expr::sortcmp::{Comparator, SortExpr, SortKeys};
-use crate::op::sort::{new_comparator, stable_sort};
+use crate::op::sort::{gather, new_comparator, sort_stably, unwrap_dynamic};
 use crate::vio::{BoxPuller, Puller};
 
 /// Returns the first `limit` values of each stream in the order of its
@@ -76,6 +76,7 @@ impl Top {
     }
 
     fn consume(&mut self, vec: Any) {
+        let vec = unwrap_dynamic(vec);
         if self.cmp.is_none() {
             let exprs = self.exprs.take().unwrap_or_default();
             self.cmp = Some(new_comparator(&self.rctx, exprs, &vec, self.guess_reverse));
@@ -124,7 +125,12 @@ impl Top {
         }
         let cmp = self.cmp.as_ref().unwrap();
         let mut candidates = std::mem::take(&mut self.candidates);
-        stable_sort(&mut candidates, |a, b| compare(cmp, a, b).is_lt());
+        let mut last: *const TopBatch = std::ptr::null();
+        let total = SortKeys::total_order(candidates.iter().filter_map(|r| {
+            let p = Arc::as_ptr(&r.batch);
+            (p != std::mem::replace(&mut last, p)).then_some(&r.batch.keys)
+        }));
+        sort_stably(&mut candidates, total, |a, b| compare(cmp, a, b));
         let rows = std::mem::take(&mut self.rows);
         let n = self.limit.min(rows.len() + candidates.len());
         let mut merged = Vec::with_capacity(n);
@@ -146,19 +152,16 @@ impl Top {
         self.rows = merged;
     }
 
-    /// Copies the rows into a vector of their own (Go's `compact`).
+    /// Copies the rows into a vector of their own (Go's `compact`), a
+    /// vector at a time.
     fn compact(&mut self) {
-        let mut scratch = Builder::new();
-        let mut b = DynamicValueBuilder::new();
-        for row in &self.rows {
-            let (typ, body) = value_at(&mut scratch, &row.batch.vec, row.slot);
-            b.write(&typ, body);
-        }
         if self.rows.is_empty() {
             self.pinned = 0;
             return;
         }
-        let vec = b.build(&self.rctx.sctx);
+        let mut b = DynamicBuilder::new();
+        b.write(&self.gather());
+        let vec = b.build();
         let keys = self.cmp.as_mut().unwrap().eval(&vec);
         let batch = Arc::new(TopBatch { vec, keys });
         for (i, row) in self.rows.iter_mut().enumerate() {
@@ -170,31 +173,29 @@ impl Top {
         self.pinned = self.rows.len();
     }
 
+    /// The values of the rows, in order, as one vector.
+    fn gather(&self) -> Any {
+        let mut tag_of: HashMap<*const TopBatch, u32> = HashMap::new();
+        let mut vecs: Vec<&Any> = Vec::new();
+        let rows: Vec<(u32, u32)> = self
+            .rows
+            .iter()
+            .map(|row| {
+                let tag = *tag_of.entry(Arc::as_ptr(&row.batch)).or_insert_with(|| {
+                    vecs.push(&row.batch.vec);
+                    (vecs.len() - 1) as u32
+                });
+                (tag, row.slot)
+            })
+            .collect();
+        gather(&vecs, &rows)
+    }
+
     /// Returns a vector of the rows and resets them (Go's `result`).
     fn result(&mut self) -> Any {
-        let rows = std::mem::take(&mut self.rows);
-        let mut tag_of: HashMap<*const TopBatch, u32> = HashMap::new();
-        let mut batches: Vec<&Arc<TopBatch>> = Vec::new();
-        let mut indexes: Vec<Vec<u32>> = Vec::new();
-        let mut tags = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let tag = *tag_of.entry(Arc::as_ptr(&row.batch)).or_insert_with(|| {
-                batches.push(&row.batch);
-                indexes.push(Vec::new());
-                (batches.len() - 1) as u32
-            });
-            tags.push(tag);
-            indexes[tag as usize].push(row.slot);
-        }
-        let mut views: Vec<Any> = batches
-            .iter()
-            .zip(&indexes)
-            .map(|(b, index)| pick(&b.vec, index))
-            .collect();
-        if views.len() == 1 {
-            return views.pop().unwrap();
-        }
-        stitch_vec(&Dynamic::new(tags, views).into())
+        let out = self.gather();
+        self.rows.clear();
+        out
     }
 }
 
@@ -361,5 +362,29 @@ mod tests {
         let mut want: Vec<i64> = (0..50).flat_map(|i| [100 - i, i]).collect();
         want.sort();
         assert_eq!(drain(&mut t).unwrap(), want);
+    }
+
+    /// Top takes a vector that wraps a Dynamic, which expressions can't
+    /// evaluate (it panicked).
+    #[test]
+    fn wrapped_dynamic() {
+        let rctx = rctx();
+        let mut b = superdb_vector::DynamicValueBuilder::new();
+        for v in [
+            superdb::Value::Int64(3),
+            superdb::Value::String("a".into()),
+            superdb::Value::Int64(1),
+        ] {
+            b.write_value(&rctx.sctx, &v);
+        }
+        let d = b.build(&rctx.sctx);
+        let view: Any = superdb_vector::View::new(d, vec![2, 1, 0]).into();
+        let exprs = vec![SortExpr::new(Box::new(This), Which::Asc, Nulls::Last)];
+        let mut t = Top::new(&rctx, Streams::boxed(vec![vec![view]]), 2, exprs, false);
+        let out = t.pull(false).unwrap().unwrap();
+        assert_eq!(
+            superdb_vector::to_values(&out).unwrap(),
+            [superdb::Value::Int64(1), superdb::Value::Int64(3)]
+        );
     }
 }
