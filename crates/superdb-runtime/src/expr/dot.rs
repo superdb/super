@@ -161,6 +161,12 @@ impl DotExpr {
                 vals
             }
             Any::View(v) => pick(&self.eval1(&v.any), &v.index),
+            // Go's DotExpr has no case for a dict, so it errors on a
+            // dict-encoded column read from BSUP (DIVERGENCES.md).
+            Any::Dict(d) => {
+                let index: Vec<u32> = d.index.iter().map(|&i| u32::from(i)).collect();
+                pick(&self.eval1(&d.any), &index)
+            }
             Any::Error(_) => u.clone(),
             _ => ErrorVec::new_string(
                 self.sctx(),

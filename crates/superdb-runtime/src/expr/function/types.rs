@@ -534,9 +534,16 @@ impl Under {
         if catch(&self.sctx, CATCH_NONE, arg, "under").is_some() {
             return arg.clone();
         }
+        let dict_index;
         let (vec, index) = match arg {
             Any::Const(c) => return Const::new(self.call1(&c.any), arg.len()).into(),
             Any::View(v) => (&v.any, Some(&v.index)),
+            // Go's Under has no case for a dict, so it passes a
+            // dict-encoded column of type values through (DIVERGENCES.md).
+            Any::Dict(d) => {
+                dict_index = d.index.iter().map(|&i| u32::from(i)).collect::<Vec<u32>>();
+                (&d.any, Some(&dict_index))
+            }
             vec => (vec, None),
         };
         let out = match vec {
