@@ -23,6 +23,11 @@ impl RemoteInputs for EngineInputs {
     fn open(&self, uri: &Uri) -> superdb_runtime::Result<Input> {
         let err = |e: crate::Error| superdb_runtime::Error::new(e.message().to_string());
         let r = self.0.get(uri).map_err(err)?;
+        // An object read at offsets by many threads at once (S3's): BSUP's
+        // decoding threads read it without taking turns.
+        if let Some(r) = r.shared() {
+            return Ok(Input::from_seekable(superdb::bsup::ReadAtReader::new(r)));
+        }
         // A reader that can seek reads seekable formats in place (BSUP's
         // frames, Parquet); else the input is a stream.
         let mut r = SeekableReader::new(r).map_err(err)?;

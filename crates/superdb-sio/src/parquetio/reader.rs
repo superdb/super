@@ -5,8 +5,11 @@
 //! that needs no data (e.g., `count()`) gets null vectors of each row
 //! group's length without reading any.  Row groups are decoded on up to
 //! `concurrent_readers` threads and delivered in order (see
-//! [`Pipeline`]).  Go's reader also skips row groups by their statistics
-//! with the scan's meta filter, which isn't ported.
+//! [`Pipeline`]).  A row group's column chunks that are read are read
+//! whole before it's decoded ([`Prefetched`]), as Go's reader reads a
+//! chunk, so an object in remote storage is read a chunk (or a run of
+//! adjacent chunks) a request.  Go's reader also skips row groups by their
+//! statistics with the scan's meta filter, which isn't ported.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -42,6 +45,9 @@ const NOT_SEEKABLE: &str = "Parquet format requires seekable input";
 /// The bytes of a seekable input, shared by the threads that read it.
 pub(crate) struct SeekSource {
     r: Mutex<Box<dyn ReadSeek>>,
+    /// The input's bytes read at offsets, if it can be (an object in
+    /// remote storage), so that the threads don't take turns.
+    at: Option<Arc<dyn superdb::bsup::ReadAt>>,
     start: u64,
     len: u64,
 }
@@ -50,14 +56,24 @@ impl SeekSource {
     pub(crate) fn new(mut r: Box<dyn ReadSeek>) -> io::Result<SeekSource> {
         let start = r.stream_position()?;
         let end = r.seek(SeekFrom::End(0))?;
+        let any: &dyn std::any::Any = &*r;
+        let at = any
+            .downcast_ref::<superdb::bsup::ReadAtReader>()
+            .map(|r| r.parts().0);
         Ok(SeekSource {
             r: Mutex::new(r),
+            at,
             start,
             len: end - start,
         })
     }
 
     fn read_at(&self, off: u64, b: &mut [u8]) -> io::Result<usize> {
+        if let Some(at) = &self.at {
+            let n = (b.len() as u64).min(self.len.saturating_sub(off)) as usize;
+            at.read_exact_at(&mut b[..n], self.start + off)?;
+            return Ok(n);
+        }
         let mut r = self.r.lock().unwrap_or_else(|e| e.into_inner());
         r.seek(SeekFrom::Start(self.start + off))?;
         let mut n = 0;
@@ -126,6 +142,117 @@ impl ChunkReader for Shared {
     }
 }
 
+/// The most bytes of adjacent column chunks [`Prefetched`] reads at once:
+/// larger ones are read a page at a time, as they're decoded.
+const PREFETCH_MAX: u64 = 64 << 20;
+
+/// A row group's column chunks that the reader reads, read before it's
+/// decoded, each run of adjacent chunks in one read (as arrow-rs's async
+/// reader reads them, and as Go's reader reads a chunk), rather than a
+/// page header and then a page at a time: on S3, a request each.  Reads
+/// elsewhere go to the file.
+#[derive(Clone)]
+struct Prefetched {
+    file: Shared,
+    chunks: Arc<Vec<(u64, Bytes)>>,
+}
+
+impl Prefetched {
+    /// Reads the chunks of `ranges` (offsets and lengths) of `file`.
+    fn read(file: &Shared, mut ranges: Vec<(u64, u64)>) -> parquet::errors::Result<Prefetched> {
+        ranges.retain(|&(start, len)| {
+            len > 0 && start.checked_add(len).is_some_and(|e| e <= file.len())
+        });
+        ranges.sort_unstable();
+        let mut runs: Vec<(u64, u64)> = Vec::new();
+        for (start, len) in ranges {
+            match runs.last_mut() {
+                Some((s, l))
+                    if start <= *s + *l && (start + len).max(*s + *l) - *s <= PREFETCH_MAX =>
+                {
+                    *l = (start + len).max(*s + *l) - *s;
+                }
+                _ => runs.push((start, len)),
+            }
+        }
+        let chunks = runs
+            .into_iter()
+            .filter(|&(_, len)| len <= PREFETCH_MAX)
+            .map(|(start, len)| Ok((start, file.get_bytes(start, len as usize)?)))
+            .collect::<parquet::errors::Result<_>>()?;
+        Ok(Prefetched {
+            file: file.clone(),
+            chunks: Arc::new(chunks),
+        })
+    }
+
+    /// The chunk `start` is in, and where in it.
+    fn chunk(&self, start: u64) -> Option<(&u64, &Bytes, usize)> {
+        self.chunks.iter().find_map(|(s, b)| {
+            (start >= *s && start - s < b.len() as u64).then(|| (s, b, (start - s) as usize))
+        })
+    }
+}
+
+impl Length for Prefetched {
+    fn len(&self) -> u64 {
+        self.file.len()
+    }
+}
+
+impl ChunkReader for Prefetched {
+    type T = PageReader;
+
+    fn get_read(&self, start: u64) -> parquet::errors::Result<PageReader> {
+        Ok(match self.chunk(start) {
+            Some((s, b, at)) => PageReader {
+                mem: io::Cursor::new(b.slice(at..)),
+                rest: None,
+                file: self.file.clone(),
+                end: s + b.len() as u64,
+            },
+            None => PageReader {
+                mem: io::Cursor::new(Bytes::new()),
+                rest: Some(self.file.get_read(start)?),
+                file: self.file.clone(),
+                end: start,
+            },
+        })
+    }
+
+    fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<Bytes> {
+        match self.chunk(start) {
+            Some((_, b, at)) if at + length <= b.len() => Ok(b.slice(at..at + length)),
+            _ => self.file.get_bytes(start, length),
+        }
+    }
+}
+
+/// A reader from an offset of a [`Prefetched`]: its chunk's bytes, and
+/// then (only for a page that runs past its chunk, which a file that's
+/// whole has none of) the file's.
+struct PageReader {
+    mem: io::Cursor<Bytes>,
+    rest: Option<BufReader<OffsetReader>>,
+    file: Shared,
+    /// Where the file's bytes start.
+    end: u64,
+}
+
+impl Read for PageReader {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        let n = self.mem.read(b)?;
+        if n > 0 || b.is_empty() {
+            return Ok(n);
+        }
+        if self.rest.is_none() {
+            let r = self.file.get_read(self.end).map_err(io::Error::other)?;
+            self.rest = Some(r);
+        }
+        self.rest.as_mut().expect("just set").read(b)
+    }
+}
+
 fn parquet_error(e: parquet::errors::ParquetError) -> Error {
     Error::new(e.to_string())
 }
@@ -168,15 +295,17 @@ struct Plan {
 }
 
 impl Plan {
+    /// Whether the reader reads leaf column `c`.
+    fn reads(&self, c: usize) -> bool {
+        self.mask.as_ref().is_some_and(|m| m.leaf_included(c))
+            || self.intervals.iter().any(|i| i.leaf == c)
+    }
+
     /// The uncompressed bytes of the columns read of row group `rg`.
     fn row_group_bytes(&self, rg: usize) -> usize {
         let md = self.meta.metadata().row_group(rg);
-        let read = |c: usize| {
-            self.mask.as_ref().is_some_and(|m| m.leaf_included(c))
-                || self.intervals.iter().any(|i| i.leaf == c)
-        };
         (0..md.num_columns())
-            .filter(|&c| read(c))
+            .filter(|&c| self.reads(c))
             .map(|c| md.column(c).uncompressed_size().max(0) as usize)
             .sum()
     }
@@ -204,10 +333,18 @@ impl Plan {
             return Ok(Batches::Nulls(Some(rows as u32)));
         }
         guarded(|| {
+            let ranges = (0..md.num_columns())
+                .filter(|&c| self.reads(c))
+                .map(|c| {
+                    let (start, len) = md.column(c).byte_range();
+                    (start, len)
+                })
+                .collect();
+            let source = Prefetched::read(&self.source, ranges).map_err(parquet_error)?;
             let arrow = match &self.mask {
                 Some(mask) => Some(
                     ParquetRecordBatchReaderBuilder::new_with_metadata(
-                        self.source.clone(),
+                        source.clone(),
                         self.meta.clone(),
                     )
                     .with_row_groups(vec![rg])
@@ -222,7 +359,7 @@ impl Plan {
             let mut intervals = Vec::new();
             for c in &self.intervals {
                 let pages = SerializedPageReader::new(
-                    Arc::new(self.source.clone()),
+                    Arc::new(source.clone()),
                     md.column(c.leaf),
                     rows,
                     None,
