@@ -26,8 +26,12 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::table::Table;
 use crate::writer::Writer;
 
-/// Go's `maxCommitRetries`.
-const MAX_COMMIT_RETRIES: usize = 10;
+/// How many times a commit that loses the branch to another writer is
+/// tried: Go's `maxCommitRetries` is 10, and under contention Go fails
+/// loads that would land on a later try.  100 is a stopgap against that
+/// starvation (port/DIVERGENCES.md); a writer that keeps losing still
+/// fails, with "exceeded max update attempts (100)".
+const MAX_COMMIT_RETRIES: usize = 100;
 
 /// Go's `maxMessageObjects`: the most objects a commit message lists.
 const MAX_MESSAGE_OBJECTS: usize = 10;
@@ -100,7 +104,7 @@ impl Branch {
         // refers to them (port/DIVERGENCES.md); here they're removed.
         let r =
             r.and_then(|()| self.commit_load(rctx, &objects, author, message, meta, pre_commit));
-        if r.is_err() {
+        if r.as_ref().is_err_and(not_uncertain) {
             self.table.remove_uncommitted(&objects);
         }
         r
@@ -254,7 +258,7 @@ impl Branch {
             };
             Ok(patch.new_commit_object(parent.commit, retries, author, &message, meta.clone()))
         });
-        if r.is_err() {
+        if r.as_ref().is_err_and(not_uncertain) {
             self.table.remove_uncommitted(&written);
         }
         r
@@ -346,7 +350,7 @@ impl Branch {
         // removed.
         let r =
             r.and_then(|()| self.commit_compact(rctx, &original, &rollup, author, message, &meta));
-        if r.is_err() {
+        if r.as_ref().is_err_and(not_uncertain) {
             self.table.remove_uncommitted(&rollup);
         }
         r
@@ -464,7 +468,7 @@ impl Branch {
     /// branch's tip, writes it, and moves the branch to it if the branch
     /// is still at that tip.  If another writer moved the branch
     /// meanwhile, it removes the commit object and tries again from the
-    /// new tip, up to 10 times.
+    /// new tip, up to [`MAX_COMMIT_RETRIES`] (100) times.
     fn commit_loop(
         &self,
         rctx: &Arc<Context>,
@@ -488,16 +492,41 @@ impl Branch {
             let parent = config.commit;
             config.commit = object.commit;
             let check = |e: &branches::Config| e.commit == parent;
-            match branches.update(config, Some(&check)) {
+            match branches.update_canceling(config, Some(&check), &|| Ok(rctx.err()?)) {
                 Ok(()) => return Ok(object.commit),
                 Err(e) => {
-                    // The branch didn't move, so remove the commit.
-                    let rm = commits.remove(&object);
-                    if e.kind() != ErrorKind::Constraint {
-                        return Err(e);
+                    // The branch's entry may have landed whatever the
+                    // error (a lost response, then a move of the journal's
+                    // tail that took the entry; or a cancel or failure
+                    // after that), and then the commit object and its data
+                    // must stay.  If the commit is in the branch's history
+                    // (another writer may have moved the branch past it),
+                    // it did.  It's removed only when it definitely didn't
+                    // land: not in the history, after an error that isn't
+                    // uncertain.  Otherwise the caller keeps everything.
+                    match self.landed(object.commit, parent) {
+                        Ok(true) => return Ok(object.commit),
+                        Ok(false) if e.kind() != ErrorKind::Uncertain => {
+                            let rm = commits.remove(&object);
+                            if e.kind() != ErrorKind::Constraint {
+                                return Err(e);
+                            }
+                            // Another writer moved the branch: try again.
+                            rm?;
+                        }
+                        Ok(false) => return Err(e),
+                        // The history can't be read, so whether the commit
+                        // landed can't be told: uncertain, whatever `e`
+                        // was, so the caller keeps its objects.
+                        Err(l) => {
+                            return Err(Error::new(
+                                ErrorKind::Uncertain,
+                                format!(
+                                    "{e}; and whether the commit landed can't be told ({l}): check the branch before trying again"
+                                ),
+                            ));
+                        }
                     }
-                    // Another writer moved the branch: try again.
-                    rm?;
                 }
             }
         }
@@ -505,6 +534,42 @@ impl Branch {
             "branch {}: exceeded max update attempts ({MAX_COMMIT_RETRIES}) to branch tip: commit failed",
             superdb_sio::go_quote(self.name().as_bytes())
         )))
+    }
+
+    /// Whether `commit`, made on `parent`, is in the branch's history: on
+    /// the path from its tip back to `parent`, which holds only the
+    /// commits made since (or, if the branch was reset off `parent`, back
+    /// to the first).
+    fn landed(&self, commit: Uuid, parent: Uuid) -> Result<bool> {
+        // Not `lookup_by_name`, which takes a failed read for a missing
+        // branch: the caller reports this error.
+        let tip = self
+            .table
+            .branches()
+            .all()?
+            .into_iter()
+            .find(|c| c.name == self.name())
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::BranchNotFound,
+                    format!(
+                        "{}: branch not found",
+                        superdb_sio::go_quote(self.name().as_bytes())
+                    ),
+                )
+            })?
+            .commit;
+        if tip == commit {
+            return Ok(true);
+        }
+        if tip == parent {
+            return Ok(false);
+        }
+        Ok(self
+            .table
+            .commits()
+            .path_range(tip, parent)?
+            .contains(&commit))
     }
 
     /// Go's `LookupTags`: the IDs of the data objects `tags` names, where
@@ -523,6 +588,13 @@ impl Branch {
         }
         Ok(ids)
     }
+}
+
+/// Whether `e` says the commit didn't happen, so that what it wrote can be
+/// removed: anything but [`ErrorKind::Uncertain`], whose commit may have
+/// landed.
+fn not_uncertain(e: &Error) -> bool {
+    e.kind() != ErrorKind::Uncertain
 }
 
 /// Go's `commonAncestor`: the first commit of `b` that's in `a`.

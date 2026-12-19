@@ -271,6 +271,13 @@ impl Store {
             .ok_or_else(|| not_found(id))
     }
 
+    /// The table with ID `id`, if the journal has it, or the error of
+    /// reading the journal: unlike [`Store::lookup_by_id`], a failed read
+    /// isn't taken for its absence.
+    pub fn find_by_id(&self, id: Uuid) -> Result<Option<Config>> {
+        Ok(self.all()?.into_iter().find(|c| c.id == id))
+    }
+
     /// The table named `name`, if any (Go's `LookupByName`, which gives
     /// nil also when the store can't be read).
     pub fn lookup_by_name(&self, name: &str) -> Option<Config> {

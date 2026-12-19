@@ -46,6 +46,22 @@ fn path_of(uri: &Uri) -> Result<&Path> {
     }
 }
 
+/// Whether two stats are of one file.
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+/// Elsewhere (Windows) the file ID isn't on stable Rust's metadata, and
+/// an open file can be renamed over, so a waiter may compare a replaced
+/// file: there the file engine's conditional replace relies on the tail
+/// lock (port/DIVERGENCES.md).
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
+}
+
 /// Go's `fileErr` over the path error of `op` on `path`.
 fn file_error(op: &str, path: &Path, e: &io::Error) -> Error {
     if e.kind() == io::ErrorKind::NotFound {
@@ -70,6 +86,43 @@ fn check_path(path: &Path) -> Result<()> {
 }
 
 impl Engine for FileSystem {
+    /// Atomic with respect to other callers, in any local process: it
+    /// takes an exclusive lock (`flock`) on the file, checks that the
+    /// locked file is still the one at the path (a caller that waited
+    /// while another replaced it locked the old one, and starts over),
+    /// compares the content's version and then puts (a temporary file
+    /// renamed over it, so a crash leaves the old or the new content).
+    /// The lock goes with the old file.  Go's writes don't take it.
+    fn replace_if(&self, uri: &Uri, data: &[u8], version: &super::Version) -> Result<()> {
+        let path = path_of(uri)?;
+        loop {
+            // Writable, though it's only read: on Linux NFS, flock is an
+            // fcntl lock, which takes a descriptor open for writing.
+            let mut file = match OpenOptions::new().read(true).write(true).open(path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(super::changed(uri)),
+                Err(e) => return Err(file_error("open", path, &e)),
+            };
+            file.lock().map_err(|e| file_error("flock", path, &e))?;
+            let locked = file.metadata().map_err(|e| file_error("stat", path, &e))?;
+            match std::fs::metadata(path) {
+                Ok(m) if same_file(&m, &locked) => {}
+                Ok(_) => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Err(super::changed(uri));
+                }
+                Err(e) => return Err(file_error("stat", path, &e)),
+            }
+            let mut b = Vec::new();
+            file.read_to_end(&mut b)
+                .map_err(|e| file_error("read", path, &e))?;
+            if super::Version::of(&b) != *version {
+                return Err(super::changed(uri));
+            }
+            return super::put(self, uri, data);
+        }
+    }
+
     fn get(&self, uri: &Uri) -> Result<Box<dyn Reader>> {
         let path = path_of(uri)?;
         let file = File::open(path).map_err(|e| file_error("open", path, &e))?;
@@ -135,27 +188,9 @@ impl Engine for FileSystem {
     fn put_if_not_exists(&self, uri: &Uri, data: &[u8]) -> Result<()> {
         let path = path_of(uri)?;
         check_path(path)?;
-        // O_EXCL: the open fails if the file exists, so one caller wins.
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(FILE_MODE);
-        }
-        let mut file = opts.open(path).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                Error::new(ErrorKind::Exists, goerr::path_error("open", path, &e))
-            } else {
-                file_error("open", path, &e)
-            }
-        })?;
-        if let Err(e) = file.write_all(data) {
-            drop(file);
-            let _ = std::fs::remove_file(path);
-            return Err(Error::other(goerr::path_error("write", path, &e)));
-        }
-        Ok(())
+        put_exclusive(path, data, rename_noreplace, |from, to| {
+            std::fs::hard_link(from, to)
+        })
     }
 
     fn delete(&self, uri: &Uri) -> Result<()> {
@@ -189,9 +224,12 @@ impl Engine for FileSystem {
         for entry in entries {
             let entry = entry.map_err(|e| file_error("readdirent", path, &e))?;
             // Like Go's DirEntry.Info, this doesn't follow symbolic links.
-            let m = entry
-                .metadata()
-                .map_err(|e| Error::other(goerr::path_error("lstat", entry.path(), &e)))?;
+            // An entry removed since it was read is skipped (Go fails).
+            let m = match entry.metadata() {
+                Ok(m) => m,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(Error::other(goerr::path_error("lstat", entry.path(), &e))),
+            };
             infos.push((entry.file_name(), m.len()));
         }
         // Go's os.ReadDir sorts by name, byte by byte.
@@ -473,6 +511,134 @@ impl Writer for FileWriter {
     }
 }
 
+/// Writes `data` as the file `path` if it doesn't exist.
+///
+/// It's written whole to a temporary file in the same directory and then
+/// moved into place by `rename`, a rename that fails if the name is taken
+/// (or, where the file system has no such rename, linked into place by
+/// `link`, which fails likewise), so one caller wins, and no reader sees a
+/// partial file: Go's `O_EXCL` open and write shows one, which a journal
+/// reader probing past `HEAD` would take for a commit
+/// (port/DIVERGENCES.md).  On a file system with neither (exFAT, FAT,
+/// some network file systems) it falls back to Go's way, whose partial
+/// files the journal's probe skips.
+fn put_exclusive(
+    path: &Path,
+    data: &[u8],
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    let (mut file, tmp) =
+        super::replace::create_temp(&super::replace::temp_prefix(path), FILE_MODE)
+            .map_err(|(e, p)| file_error("open", &p, &e))?;
+    let written = file
+        .write_all(data)
+        .map_err(|e| Error::other(goerr::path_error("write", path, &e)));
+    drop(file);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let placed = match rename(&tmp, path) {
+        Ok(()) => return Ok(()),
+        Err(e) if unsupported(&e) => {
+            let linked = link(&tmp, path);
+            let _ = std::fs::remove_file(&tmp);
+            linked
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    };
+    match placed {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(Error::new(
+            ErrorKind::Exists,
+            goerr::path_error("open", path, &e),
+        )),
+        Err(e) if unsupported(&e) => put_exclusive_in_place(path, data),
+        Err(e) => Err(file_error("open", path, &e)),
+    }
+}
+
+/// Whether a rename or link failed because the file system (or system)
+/// doesn't have it.
+fn unsupported(e: &io::Error) -> bool {
+    // ENOTSUP and EOPNOTSUPP are one value on Linux, two on macOS; a file
+    // system without hard links can also say EPERM.
+    let none = [
+        libc::ENOTSUP,
+        libc::EOPNOTSUPP,
+        libc::EINVAL,
+        libc::EPERM,
+        libc::EXDEV,
+        libc::ENOSYS,
+    ];
+    e.raw_os_error().is_some_and(|n| none.contains(&n))
+}
+
+/// Renames `from` to `to`, failing with EEXIST if `to` exists.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let cstr = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+    };
+    let (from, to) = (cstr(from)?, cstr(to)?);
+    // SAFETY: both are NUL-terminated paths that outlive the call.
+    #[cfg(target_os = "linux")]
+    let r = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    // SAFETY: as above.
+    #[cfg(target_os = "macos")]
+    let r = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_noreplace(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(libc::ENOSYS))
+}
+
+/// Go's `PutIfNotExists`: an `O_EXCL` open, which fails if the file
+/// exists, then the write.
+fn put_exclusive_in_place(path: &Path, data: &[u8]) -> Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(FILE_MODE);
+    }
+    let mut file = opts.open(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            Error::new(ErrorKind::Exists, goerr::path_error("open", path, &e))
+        } else {
+            file_error("open", path, &e)
+        }
+    })?;
+    if let Err(e) = file.write_all(data) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(Error::other(goerr::path_error("write", path, &e)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +729,93 @@ mod tests {
         assert!(e.is_exists());
         assert_eq!(e.to_string(), format!("open {}: file exists", p.display()));
         assert_eq!(get(&fs, &u).unwrap(), b"first");
+    }
+
+    /// A file a put-if-not-exists makes appears whole: a reader that sees
+    /// it exist reads all of it (a journal reader probing past HEAD takes
+    /// an entry it sees for a commit), and no temporary file is left.
+    #[test]
+    fn put_if_not_exists_appears_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let data: Vec<u8> = (0..4 << 20).map(|i| i as u8).collect();
+        let len = data.len();
+        let writer = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let fs = FileSystem::new();
+                for n in 0..20 {
+                    fs.put_if_not_exists(&uri(&dir.join(format!("{n}.bsup"))), &data)
+                        .unwrap();
+                }
+            })
+        };
+        let fs = FileSystem::new();
+        let mut partial = Vec::new();
+        for n in 0..20 {
+            let u = uri(&dir.join(format!("{n}.bsup")));
+            while !fs.exists(&u).unwrap() {
+                std::hint::spin_loop();
+            }
+            let got = get(&fs, &u).unwrap().len();
+            if got != len {
+                partial.push((n, got));
+            }
+        }
+        writer.join().unwrap();
+        assert!(partial.is_empty(), "partial reads: {partial:?}");
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 20, "{names:?}");
+    }
+
+    /// Where the exclusive rename isn't there, a put-if-not-exists links
+    /// the file into place; where neither is (a file system without hard
+    /// links), it falls back to Go's `O_EXCL` write.  Each fails if the
+    /// file exists, and other errors are errors.
+    #[test]
+    fn put_if_not_exists_fallbacks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("1.bsup");
+        let p = path.as_path();
+        let refuse = |errno| move |_: &Path, _: &Path| Err(io::Error::from_raw_os_error(errno));
+        let link = |from: &Path, to: &Path| std::fs::hard_link(from, to);
+        type Put<'a> = Box<dyn Fn(&[u8]) -> Result<()> + 'a>;
+        let mut cases: Vec<(&str, Put)> = vec![
+            (
+                "rename",
+                Box::new(|d: &[u8]| super::put_exclusive(p, d, super::rename_noreplace, link)),
+            ),
+            (
+                "link",
+                Box::new(|d: &[u8]| super::put_exclusive(p, d, refuse(libc::EINVAL), link)),
+            ),
+        ];
+        for errno in [libc::ENOTSUP, libc::EPERM, libc::EXDEV] {
+            cases.push((
+                "in place",
+                Box::new(move |d: &[u8]| {
+                    super::put_exclusive(p, d, refuse(libc::ENOSYS), refuse(errno))
+                }),
+            ));
+        }
+        for (what, put) in &cases {
+            let _ = std::fs::remove_file(p);
+            put(b"first").unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(std::fs::read(p).unwrap(), b"first", "{what}");
+            let e = put(b"second").unwrap_err();
+            assert!(e.is_exists(), "{what}: {e}");
+            assert_eq!(std::fs::read(p).unwrap(), b"first", "{what}");
+        }
+        let _ = std::fs::remove_file(p);
+        let e = super::put_exclusive(p, b"x", refuse(libc::EIO), link).unwrap_err();
+        assert!(!e.is_exists(), "{e}");
+        assert!(!p.exists());
+        let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
+        assert!(names.is_empty(), "{names:?}");
     }
 
     /// Of many writers racing for one entry, exactly one wins, and the

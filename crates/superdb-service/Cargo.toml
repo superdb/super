@@ -44,4 +44,5 @@ tempfile = "3"
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
-ureq = "3"
+# Plain http to the service under test; no gzip, as superdb-client.
+ureq = { version = "3", default-features = false }

@@ -85,6 +85,7 @@ pub fn run(
     env.reader_opts = inputs.reader_opts.clone();
     env.ignore_open_errors = inputs.ignore_open_errors;
     env.stream_stdin = true;
+    env.remote = Some(superdb_db::storage::EngineInputs::remote());
     let mut progress = None;
     let mut err = match Query::new(&rctx, Arc::new(env), main) {
         Err(e) => Some(e.to_string()),

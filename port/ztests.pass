@@ -104,6 +104,9 @@ cmd/super/ztests/multi-query-text.yaml  7ada1bfb
 cmd/super/ztests/no-files.yaml  824941a0
 cmd/super/ztests/o-flag.yaml  4ffd7192
 cmd/super/ztests/query-with-C.yaml  294518d1
+cmd/super/ztests/s3-multiple.yaml  ffa008bb
+cmd/super/ztests/s3-notexist.yaml  2805bab7
+cmd/super/ztests/s3-simple.yaml  89e95d94
 cmd/super/ztests/single-arg-error.yaml  5dbbb117
 cmd/super/ztests/sortmem-0.yaml  c3e96b53
 cmd/super/ztests/sortmem-1.yaml  2761dbd1
@@ -704,6 +707,8 @@ db/ztests/quiet-cut.yaml  f947dfde
 db/ztests/rename.yaml  769729ab
 db/ztests/revert-revert.yaml  6e91e0b1
 db/ztests/revert.yaml  842ba45e
+db/ztests/s3/stat.yaml  4986a0a5
+db/ztests/s3/zq.yaml  167c9546
 db/ztests/secondary-sortkey.yaml  2a6ecc2a
 db/ztests/seek-index-overlap.yaml  531767d8
 db/ztests/sorted-named-record.yaml  66144199

@@ -208,6 +208,7 @@ impl QueryCompiler {
         env.ignore_open_errors = self.env.ignore_open_errors;
         env.stream_stdin = self.env.stream_stdin;
         env.remote_only = self.env.engine == Engine::Remote;
+        env.remote = Some(crate::storage::EngineInputs::remote());
         env.db = self.env.db.as_ref().map(|r| {
             Arc::new(crate::ops::RootDatabase(r.clone()))
                 as Arc<dyn superdb_runtime::rungen::Database>

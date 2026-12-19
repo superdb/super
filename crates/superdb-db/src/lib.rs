@@ -70,4 +70,6 @@ pub use root::{BranchMeta, Root};
 pub use table::{BranchTip, Table};
 
 #[cfg(test)]
+mod s3_tests;
+#[cfg(test)]
 mod write_tests;

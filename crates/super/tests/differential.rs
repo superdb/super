@@ -40,9 +40,10 @@ struct Case {
     /// by Go's `super -s`) rather than byte for byte (see "BSUP of
     /// constant vectors" in port/DIVERGENCES.md).
     bsup_stdout: bool,
-    /// The case uses something the Rust port doesn't support yet (remote
-    /// storage), so Rust's standard error must say so in place of Go's.
-    unsupported: bool,
+    /// Standard error differs from Go's, and Rust's must contain this:
+    /// "not yet supported" for what the port doesn't support yet (HTTP
+    /// storage), or an error port/DIVERGENCES.md lists.
+    rust_stderr: Option<&'static str>,
 }
 
 /// The DIVERGENCES.md section of the scans Rust reads in order and Go
@@ -58,7 +59,7 @@ const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
         expected_stdout_diff: None,
         rust_drops_unordered: false,
         bsup_stdout: false,
-        unsupported: false,
+        rust_stderr: None,
     }
 }
 
@@ -71,7 +72,7 @@ const fn stdin(name: &'static str, args: &'static [&'static str], input: &'stati
         expected_stdout_diff: None,
         rust_drops_unordered: false,
         bsup_stdout: false,
-        unsupported: false,
+        rust_stderr: None,
     }
 }
 
@@ -88,17 +89,30 @@ const fn writes(
         expected_stdout_diff: None,
         rust_drops_unordered: false,
         bsup_stdout: false,
-        unsupported: false,
+        rust_stderr: None,
     }
 }
 
 /// A case that uses remote storage, which Rust says it doesn't support.
 const fn unsupported(name: &'static str, args: &'static [&'static str]) -> Case {
+    stderr_differs(name, args, "not yet supported")
+}
+
+/// A case whose standard error differs from Go's: Rust's must contain
+/// `rust`.
+const fn stderr_differs(
+    name: &'static str,
+    args: &'static [&'static str],
+    rust: &'static str,
+) -> Case {
     Case {
-        unsupported: true,
+        rust_stderr: Some(rust),
         ..case(name, args)
     }
 }
+
+/// Rust's error for an S3 URI with no bucket.
+const NO_BUCKET: &str = "missing bucket name";
 
 /// The input files every case can read, by name.
 const FILES: &[(&str, &str)] = &[
@@ -168,7 +182,7 @@ const CASES: &[Case] = &[
         expected_stdout_diff: None,
         rust_drops_unordered: false,
         bsup_stdout: true,
-        unsupported: false,
+        rust_stderr: None,
     },
     case("values-s", &["-s", "-c", "values 1,\"a\",{x:[1,2]}"]),
     case("values-S", &["-S", "-c", "values {x:{y:1}}"]),
@@ -376,12 +390,15 @@ const CASES: &[Case] = &[
     case("split-onto-file", &["-s", "-split", "a.sup", "b.sup"]),
     case("file-under-file", &["-s", "a.sup/x"]),
     case("from-under-file", &["-s", "-c", "from a.sup/x"]),
-    // Go treats a path as a URI only for a known, lowercase scheme.
-    unsupported("o-s3-rooted", &["-s", "-o", "s3:/b/o", "a.sup"]),
-    unsupported("o-s3-opaque", &["-s", "-o", "s3:b", "a.sup"]),
+    // Go treats a path as a URI only for a known, lowercase scheme.  An
+    // S3 URI with no bucket fails in Go with the SDK's error (no region
+    // configured, or the empty bucket name), and in Rust with "missing
+    // bucket name" ("storage: the S3 engine" in port/DIVERGENCES.md).
+    stderr_differs("o-s3-rooted", &["-s", "-o", "s3:/b/o", "a.sup"], NO_BUCKET),
+    stderr_differs("o-s3-opaque", &["-s", "-o", "s3:b", "a.sup"], NO_BUCKET),
     unsupported("o-http-opaque", &["-s", "-o", "http:x", "a.sup"]),
-    unsupported("split-s3", &["-s", "-split", "s3:/b/d", "a.sup"]),
-    unsupported("in-s3-rooted", &["-s", "s3:/b/x"]),
+    stderr_differs("split-s3", &["-s", "-split", "s3:/b/d", "a.sup"], NO_BUCKET),
+    stderr_differs("in-s3-rooted", &["-s", "s3:/b/x"], NO_BUCKET),
     unsupported("in-http-opaque", &["-s", "http:x"]),
     case(
         "o-stdio-stderr-opaque",
@@ -476,7 +493,7 @@ const CASES: &[Case] = &[
         expected_stdout_diff: Some("each build's own version"),
         rust_drops_unordered: false,
         bsup_stdout: false,
-        unsupported: false,
+        rust_stderr: None,
     },
 ];
 
@@ -517,12 +534,9 @@ fn super_matches_go() {
                 g.stdout, r.stdout
             ));
         }
-        if c.unsupported {
-            if !r.stderr.contains("not yet supported") {
-                diffs.push(format!(
-                    "stderr: rust doesn't say unsupported: {:?}",
-                    r.stderr
-                ));
+        if let Some(want) = c.rust_stderr {
+            if !r.stderr.contains(want) {
+                diffs.push(format!("stderr: rust doesn't say {want:?}: {:?}", r.stderr));
             }
         } else if g.stderr != r.stderr {
             diffs.push(format!(

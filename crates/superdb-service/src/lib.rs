@@ -50,7 +50,7 @@ use superdb_client::api;
 use superdb_db::Root;
 use superdb_db::compiler::Compiler;
 use superdb_db::exec::QueryCompiler;
-use superdb_db::storage::{Uri, new_local_engine};
+use superdb_db::storage::{Uri, new_local_engine, new_remote_engine};
 use superdb_runtime::context::Context;
 
 pub use auth::AuthConfig;
@@ -185,13 +185,7 @@ impl Core {
         let uri = Uri::parse(&conf.root).map_err(|e| e.to_string())?;
         let engine = match &uri {
             Uri::File(_) => Arc::new(new_local_engine()),
-            // S3 comes with P4-11.
-            Uri::Remote(r) if r.scheme == "s3" => {
-                return Err(format!(
-                    "not yet supported by the Rust port: {} root",
-                    r.scheme
-                ));
-            }
+            Uri::Remote(r) if r.scheme == "s3" => Arc::new(new_remote_engine()),
             Uri::Remote(r) => return Err(format!("root path cannot have scheme {:?}", r.scheme)),
             Uri::Stdio { .. } => return Err("root path cannot have scheme \"stdio\"".into()),
         };

@@ -92,6 +92,7 @@ impl Load {
         let mut env = Environment::new();
         env.reader_opts = self.input.reader_opts();
         env.stream_stdin = true;
+        env.remote = Some(superdb_db::storage::EngineInputs::remote());
         env
     }
 }

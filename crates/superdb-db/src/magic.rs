@@ -50,7 +50,8 @@ fn corrupt(msg: impl std::fmt::Display) -> Error {
 }
 
 /// Writes the magic file of the lake at `root`, failing if there is one
-/// (Go's `writeMagic`).
+/// (Go's `writeMagic`).  Of concurrent inits of one lake, Go's lose with
+/// "file exists"; here they all succeed.
 pub fn write_magic(engine: &dyn Engine, root: &Uri) -> Result<()> {
     if read_magic(engine, root).is_ok() {
         return Err(Error::other("database already exists"));
@@ -60,7 +61,11 @@ pub fn write_magic(engine: &dyn Engine, root: &Uri) -> Result<()> {
         version: VERSION,
     };
     let v = journal::marshal(&journal::marshaler(), &magic)?;
-    engine.put_if_not_exists(&root.join(MAGIC_FILE), &journal::to_bsup(&[v])?)
+    // A retried write that finds its own magic file is a success (see
+    // storage::put_once).  The file is the same for every lake, so a
+    // concurrent init's file passes too; either way the lake exists as
+    // asked.
+    storage::put_once(engine, &root.join(MAGIC_FILE), &journal::to_bsup(&[v])?)
 }
 
 /// Reads and checks the magic file of the lake at `root` (Go's
