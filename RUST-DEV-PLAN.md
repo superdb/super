@@ -83,9 +83,19 @@ performance projects start:
   beyond a threshold (for example, 10% slower, or 20% more memory).
 * **Known performance work to seed the backlog:**
   - Allocator: mimalloc keeps memory freed by decode threads, so
-    Parquet on DuckDB-style files peaks at about 2× Go's RSS.  A
-    process-wide purge setting fixes memory but costs speed elsewhere.
-    Needs a decision.
+    Parquet on DuckDB-style files peaks at about 2× Go's RSS (about
+    20 MB per decode thread, not growing with the data).  Measured in
+    port/notes/memory.md with `make bench` (`cargo xtask bench`), which
+    is the start of the fixed benchmark set above: no allocator setting
+    saves the memory within 3% of speed everywhere.  Turning off
+    transparent huge pages (`--features alloc-no-thp`) saves 2-4× on
+    most queries but costs up to 40% on short queries that build big
+    hash tables.  Decided: mimalloc with its default settings, no THP
+    or purge tuning, as no setting met the 3% budget everywhere.  The
+    measurement features and the bench stay.
+  - Live heap above Go's: e100k BSUP to JSON (the BSUP reader's 256 MiB
+    read-ahead) and JSON to BSUP (the BSUP writer); a sort's peak
+    doesn't follow `-sortmem`.  See port/notes/memory.md.
   - Per-vector runtime cost: `pass` with `-inputcap 1` is about 4×
     slower than with large batches, from SUP input as well as JSON.
   - var.json to BSUP: 1.3× Go's wall time with a third of its CPU.

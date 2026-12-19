@@ -7,6 +7,7 @@
 //! commands are dispatched with a port of Go's `pkg/charm` ([`charm`]).
 //! `super db` is a stub until the database is ported (P4).
 
+mod alloc;
 mod charm;
 mod cli;
 mod compile;
@@ -25,13 +26,6 @@ mod signals;
 mod terminal;
 mod typer;
 
-/// mimalloc rather than the system allocator: query output is made of
-/// many small values (records of strings, say), and glibc's malloc and
-/// free took half the time to make and write them (as
-/// crates/super/tests/output_bench.rs measures).
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 /// The error for something Go's `super` does that the port can't yet.
 pub fn unsupported(what: &str) -> String {
     format!("not yet supported by the Rust port: {what}")
@@ -44,6 +38,7 @@ pub fn unsupported(what: &str) -> String {
 const STACK_SIZE: usize = 512 << 20;
 
 fn main() {
+    alloc::init();
     // Rust starts with SIGPIPE ignored, so a write to a closed pipe fails
     // with an error, which super would report.  Go catches SIGPIPE
     // instead and reports that error ("write /dev/stdout: broken pipe")

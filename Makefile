@@ -14,7 +14,7 @@ BINDIR ?= $(HOME)/.cargo/bin
 GO_ENV = SUPER=$(SUPER) SUPER_SRC=$(SUPER_SRC)
 
 .PHONY: build install install-superust fmt fmt-check lint test test-full \
-	ztest test-ci clean
+	ztest test-ci bench clean
 
 # Release build of super at target/release/super.
 build:
@@ -60,6 +60,15 @@ ztest:
 
 # What CI runs.
 test-ci: fmt-check lint test ztest
+
+# Time and memory of target/release/super against Go's on the benchmark
+# set (port/notes/memory.md), with the peak live heap from a build with
+# the heap-stats feature.  Its data goes in ~/.cache/super-bench.
+bench: build
+	cargo build --release -p super --features heap-stats --target-dir target/heap-stats
+	cargo build --release -p xtask
+	target/release/xtask bench --go $(SUPER) --max-load 2 \
+		--heap heap=target/heap-stats/release/super
 
 clean:
 	cargo clean
