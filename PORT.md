@@ -311,8 +311,9 @@ ztests pass and superlens and super-ts work against the Rust service.
 
 ### Cutover
 
-See the end-state criteria.  Rename the Go repo to super-go and this
-repo to super (see the end of this file).
+See the end-state criteria.  The Rust code moves into superdb/super,
+keeping both histories, and the Go code is mirrored to super-go (see
+the end of this file).
 
 ### After parity
 
@@ -406,10 +407,23 @@ off until then, so the port can match Go exactly:
   isn't frozen at P3.  Every Go change already lands with ztests, so
   moving port/SUPER_PIN picks it up as new or changed tests, and the
   port ports the new features after each pin bump.
-* **Cutover: hard freeze.**  Tag the last Go release, then rename the
-  repos: superdb/super becomes superdb/super-go (archived), and this
-  repo, superdb/super-rs, becomes superdb/super.  The Go repo has to be
-  renamed first, to free the name.  Before the rename, move the ztests
-  and the book into this repo, so the new superdb/super has the tests
-  and docs that define it.  Open issues stay with super-go unless they
-  are transferred, so transfer the ones still open.
+* **Cutover: hard freeze, and Rust moves into superdb/super.**  No
+  repo renames: superdb/super keeps its history, stars, issues, PR
+  links and release tags.  In order:
+  1. Tag the last Go commit in superdb/super (`go-final`) and cut the
+     last Go release from it.  Go history stays reachable in super.
+  2. Mirror superdb/super to superdb/super-go (`git clone --mirror`,
+     then push), so every branch and tag comes along.  super-go is the
+     pinned oracle (see RUST-DEV-PLAN.md) and is archived, or takes
+     fixes only.  Released Go module versions stay fetchable through
+     the tags in super; if super-go ever ships Go fixes, change its
+     `go.mod` module path to the new repo first.
+  3. In superdb/super, on a cutover branch: delete the Go tree, then
+     merge this repo's main with `--allow-unrelated-histories`, so the
+     Rust history and `git blame` survive.  Bring the ztests and the
+     book along (moved from the Go tree to where the Rust runner reads
+     them), so super keeps the tests and docs that define it.  Land it
+     as one merge, then move CI and the release process over.
+  4. Archive superdb/super-rs (don't delete it), so links to its PRs
+     keep working.
+  Open issues stay in superdb/super, where they already are.

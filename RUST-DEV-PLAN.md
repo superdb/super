@@ -13,7 +13,7 @@ recover later.
 ## 1. Go stays the oracle
 
 The port's best bug finder has been running Go and Rust on the same
-input and comparing the results.  Keep that working after the rename.
+input and comparing the results.  Keep that working after cutover.
 
 * **Pin super-go.**  At cutover, tag the last Go release and keep a
   built binary of it at a fixed commit.  The `SUPER=` and `SUPER_SRC=`
@@ -27,8 +27,7 @@ input and comparing the results.  Keep that working after the rename.
   - *Go bug, fixed in Rust.*  Rust is right; Go is never the answer
     here.
   - *Deliberate difference.*  A design choice (for example, Arrow IPC
-    metadata layout, TLS not trusting keychain roots on macOS, lagged
-    journal deletes).  Steve and Noah confirm each.
+    metadata layout, lagged journal deletes).  Steve and Noah confirm each.
   - *Shared bug, not yet fixed.*  Go and Rust are both wrong (for
     example, the fork-join hangs).  These go on the backlog (section 6).
   Then reorganize the file by area, with the status in each heading,
