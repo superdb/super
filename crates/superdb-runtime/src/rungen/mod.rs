@@ -758,12 +758,15 @@ impl Builder {
                 type_projection: a.type_projection.clone(),
             });
         }
-        let projection = Projection::maybe(
+        let mut projection = Projection::maybe(
             p.has_projection,
             &p.projection,
             &p.type_projection,
             Projection::unflatten_asserts(&asserts),
         );
+        for g in &p.guard_projection {
+            projection = projection.insert_guard(&g.path, g.non_record, g.has.clone());
+        }
         let filter_projection = |f: &superdb_dag::op::ScanFilter| {
             Projection::maybe(
                 f.has_projection,

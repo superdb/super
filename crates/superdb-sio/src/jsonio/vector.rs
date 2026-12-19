@@ -31,6 +31,12 @@
 //! of any other key isn't, and the parser skips its objects and arrays by
 //! counting brackets (sonic's `skipFast`).  For `count()`, which projects
 //! nothing, every value is an empty record.
+//!
+//! A projection may have guards (see [`Projection::guard`]), which put and
+//! rename need: all of a value that isn't a record, or that has a field a
+//! rename would overwrite.  Before a value is built, a quick pass over the
+//! paths the guards check (see [`Guards`]) decides whether one fires, and
+//! if one does, the whole value is built, as without a projection.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -41,7 +47,7 @@ use superdb::{
     TYPEDEF_SUPER, TYPEDEF_UNION, Type, TypeDefs, TypeDefsBuilder, TypeIdMap,
 };
 use superdb_vector::bitvec::Bits;
-use superdb_vector::projection::Projection;
+use superdb_vector::projection::{Projection, ProjectionNode};
 use superdb_vector::{
     Any, Array, Bool, BytesTable, Empty, Float, Int, Map, NoneVec, Null, Record, Rle, StringVec,
     Super, TypesLoader, Union,
@@ -52,6 +58,7 @@ use super::mappaths::{MapPaths, PathNode, Stats};
 use super::reader::preorder_err;
 use super::stream::{Batch, BytesTable as BytesTable2};
 use super::{Error, go_quote};
+use crate::sonic::ParsingError;
 use crate::sonic::visitor::{Visitor, preorder};
 
 /// The FxHash function (rustc's), which is much faster than SipHash on
@@ -766,6 +773,255 @@ impl Trie {
         }
         root
     }
+}
+
+/// The guards of a projection as a trie of the paths they check: all of a
+/// value is built if the value at a `non_record` node isn't an object, or
+/// if there's a value at an `exists` node (the end of a guard's has-path).
+/// Arrays are passed through, as the projection passes through them, so a
+/// check may fire for a value it needn't, which builds more than needed
+/// but is correct.
+#[derive(Default)]
+struct Guards {
+    children: HashMap<Box<[u8]>, Guards>,
+    non_record: bool,
+    exists: bool,
+    /// At the root, when the only `non_record` is the root's: the quoted
+    /// last names of the `exists` paths.  A value in which none of them
+    /// appears, and no backslash (an escape could spell one), has none of
+    /// the paths, so it's not walked (rename's paths are rarely there).
+    needles: Option<Vec<memchr::memmem::Finder<'static>>>,
+}
+
+impl Guards {
+    /// The guards of `p`, if it has any.
+    fn of(p: &Projection) -> Option<Guards> {
+        let mut g = Guards::default();
+        g.add(p);
+        if !g.prune() {
+            return None;
+        }
+        let mut names = Vec::new();
+        if !g.exists && g.children.iter().all(|(k, c)| c.names(k, &mut names)) {
+            g.needles = Some(
+                names
+                    .into_iter()
+                    .map(|n| memchr::memmem::Finder::new(&n).into_owned())
+                    .collect(),
+            );
+        }
+        Some(g)
+    }
+
+    /// Adds the quoted names of the `exists` nodes at or below this one
+    /// (named `name`) to `out`; false if one below the root is
+    /// `non_record`, or a name could be written another way than as its
+    /// bytes (with a quote, backslash or control character, or U+FFFD,
+    /// which a key with invalid UTF-8 becomes).
+    fn names(&self, name: &[u8], out: &mut Vec<Vec<u8>>) -> bool {
+        if self.non_record {
+            return false;
+        }
+        if self.exists {
+            let plain = std::str::from_utf8(name).is_ok_and(|n| {
+                !n.contains('\u{fffd}') && !n.chars().any(|c| c == '"' || c == '\\' || c < ' ')
+            });
+            if !plain {
+                return false;
+            }
+            out.push([b"\"", name, b"\""].concat());
+        }
+        self.children.iter().all(|(k, c)| c.names(k, out))
+    }
+
+    fn add(&mut self, p: &Projection) {
+        if let Some(guard) = p.guard() {
+            self.non_record |= guard.non_record;
+            for path in &guard.has {
+                self.at(path).exists = true;
+            }
+            self.add(&guard.inner);
+            return;
+        }
+        for n in p.nodes() {
+            if !n.types && !n.assert {
+                self.at(std::slice::from_ref(&n.name)).add(&n.proj);
+            }
+        }
+    }
+
+    fn at(&mut self, path: &[String]) -> &mut Guards {
+        path.iter().fold(self, |n, name| {
+            n.children.entry(name.as_bytes().into()).or_default()
+        })
+    }
+
+    /// Drops the nodes that check nothing; true if this one checks
+    /// anything.
+    fn prune(&mut self) -> bool {
+        self.children.retain(|_, c| c.prune());
+        self.non_record || self.exists || !self.children.is_empty()
+    }
+
+    /// True if a guard fires for the JSON value `v` (or if `v` isn't
+    /// valid, so that building all of it finds the error).
+    fn fire(&self, v: &[u8]) -> bool {
+        if self.children.is_empty() && !self.exists {
+            // Only whether the value is an object (put's usual guard).
+            return self.non_record && !is_object(v);
+        }
+        if let Some(needles) = &self.needles {
+            if self.non_record && !is_object(v) {
+                return true;
+            }
+            // A key with an escape may spell a name another way.
+            if memchr::memchr(b'\\', v).is_none() && !needles.iter().any(|f| f.find(v).is_some()) {
+                return false;
+            }
+        }
+        let mut c = Check {
+            next: Some(self),
+            frames: Vec::new(),
+            skipping: false,
+        };
+        preorder(v, &mut c).is_err()
+    }
+}
+
+/// True if the JSON value `v` is an object (if it begins with `{`).
+fn is_object(v: &[u8]) -> bool {
+    v.iter()
+        .find(|c| !matches!(c, b' ' | b'\t' | b'\r' | b'\n'))
+        == Some(&b'{')
+}
+
+/// Why a [`Check`] stops: a guard fired, or the value isn't valid.
+struct Fired;
+
+impl From<ParsingError> for Fired {
+    fn from(_: ParsingError) -> Fired {
+        Fired
+    }
+}
+
+/// The parser's callbacks for [`Guards::fire`], which skip what no guard
+/// checks and stop with [`Fired`] when one fires.
+struct Check<'a> {
+    /// The node of the value about to begin.
+    next: Option<&'a Guards>,
+    /// Each open object's or array's node and whether it's an array.
+    frames: Vec<(Option<&'a Guards>, bool)>,
+    skipping: bool,
+}
+
+impl<'a> Check<'a> {
+    /// Begins a value, which is an object if `object`, and returns its
+    /// node.
+    fn begin(&mut self, object: bool) -> Result<Option<&'a Guards>, Fired> {
+        let n = match self.frames.last() {
+            Some(&(n, true)) => n,
+            _ => self.next,
+        };
+        if let Some(g) = n
+            && (g.exists || (g.non_record && !object))
+        {
+            return Err(Fired);
+        }
+        Ok(n)
+    }
+
+    fn scalar(&mut self) -> Result<(), Fired> {
+        self.begin(false).map(|_| ())
+    }
+
+    fn open(&mut self, object: bool) -> Result<(), Fired> {
+        let n = self.begin(object)?;
+        self.skipping = n.is_none_or(|g| g.children.is_empty());
+        self.frames.push((n, !object));
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<(), Fired> {
+        self.frames.pop();
+        self.skipping = false;
+        Ok(())
+    }
+}
+
+impl Visitor for Check<'_> {
+    type Error = Fired;
+
+    fn on_null(&mut self) -> Result<(), Fired> {
+        self.scalar()
+    }
+
+    fn on_bool(&mut self, _: bool) -> Result<(), Fired> {
+        self.scalar()
+    }
+
+    fn on_string(&mut self, _: &[u8]) -> Result<(), Fired> {
+        self.scalar()
+    }
+
+    fn on_int64(&mut self, _: i64) -> Result<(), Fired> {
+        self.scalar()
+    }
+
+    fn on_float64(&mut self, _: f64) -> Result<(), Fired> {
+        self.scalar()
+    }
+
+    fn on_object_begin(&mut self) -> Result<(), Fired> {
+        self.open(true)
+    }
+
+    fn on_object_key(&mut self, raw: &[u8]) -> Result<(), Fired> {
+        let parent = self.frames.last().and_then(|f| f.0);
+        // Looked up as the builder's trie looks up keys.
+        self.next = parent.and_then(|g| {
+            if std::str::from_utf8(raw).is_ok() {
+                g.children.get(raw)
+            } else {
+                g.children.get(to_string(raw).as_bytes())
+            }
+        });
+        Ok(())
+    }
+
+    fn on_object_end(&mut self) -> Result<(), Fired> {
+        self.close()
+    }
+
+    fn on_array_begin(&mut self) -> Result<(), Fired> {
+        self.open(false)
+    }
+
+    fn on_array_end(&mut self) -> Result<(), Fired> {
+        self.close()
+    }
+
+    fn skip(&self) -> bool {
+        self.skipping
+    }
+}
+
+/// `p` without its guards: each guarded projection as its inner one.
+fn without_guards(p: &Projection) -> Projection {
+    if let Some(g) = p.guard() {
+        return without_guards(&g.inner);
+    }
+    if p.is_all() {
+        return Projection::all();
+    }
+    Projection::of(
+        p.nodes()
+            .iter()
+            .map(|n| ProjectionNode {
+                proj: without_guards(&n.proj),
+                ..n.clone()
+            })
+            .collect(),
+    )
 }
 
 /// An open object or array, for map paths and map detection.
@@ -1514,6 +1770,9 @@ pub struct VectorBuilder {
     sctx: Context,
     /// The paths of the data to build, if not all of it.
     proj: Option<Trie>,
+    /// The projection's guards, if it has any: a value for which one fires
+    /// is built whole.
+    guards: Option<Guards>,
     names: Names,
     tree: Tree,
     stack: Vec<u32>,
@@ -1535,10 +1794,13 @@ impl VectorBuilder {
     /// splitting the input into values has checked their syntax, but not
     /// their strings' escapes, numbers' range, or keys' uniqueness.
     pub fn with_projection(sctx: &Context, projection: &Projection) -> VectorBuilder {
-        let projection = projection.no_types();
+        let proj = without_guards(projection).no_types();
+        let proj = (!proj.is_all()).then(|| Trie::new(&proj.paths()));
+        let guards = proj.as_ref().and_then(|_| Guards::of(projection));
         VectorBuilder {
             sctx: sctx.clone(),
-            proj: (!projection.is_all()).then(|| Trie::new(&projection.paths())),
+            proj,
+            guards,
             names: Names::default(),
             tree: Tree::default(),
             stack: Vec::new(),
@@ -1626,11 +1888,13 @@ impl VectorBuilder {
             nop: false,
             skipping: false,
         };
+        let (proj, guards) = (self.proj.as_ref(), self.guards.as_ref());
         for i in 0..n {
             p.stack.clear();
             p.stack.push(0);
             p.frames.clear();
             p.tries.clear();
+            p.proj = proj.filter(|_| !guards.is_some_and(|g| g.fire(table.get(i))));
             if let Some(root) = p.proj {
                 p.tries.push(Some(root));
             }
@@ -2207,6 +2471,85 @@ mod tests {
         let want = by_values(&sctx, b"{\"a\xff\":1}", 0, &ReaderOpts::default());
         assert_eq!(got, want);
         assert_eq!(want[0].as_ref().map(Vec::len), Ok(1));
+    }
+
+    // A value for which a guard fires is built whole (put and rename need
+    // all of it); others only as projected.
+    #[test]
+    fn guards() {
+        let p = |s: &str| s.split('.').map(str::to_string).collect::<Vec<_>>();
+        let g = Guards::of(
+            &Projection::new(&[p("x")])
+                .insert_guard(&[], true, vec![p("b")])
+                .insert_guard(&p("a"), true, vec![p("c.d")]),
+        )
+        .unwrap();
+        for (v, want) in [
+            (r#"{"x":1}"#, false),
+            (r#" {"x":1,"y":{"b":1}}"#, false),
+            (r#"{"b":null}"#, true),
+            (r#"[{"x":1}]"#, true),
+            ("1", true),
+            (r#"{"a":{"c":1}}"#, false),
+            (r#"{"a":{"c":{"d":1}}}"#, true),
+            (r#"{"a":5}"#, true),
+            // Arrays are passed through, so this fires though rename
+            // wouldn't need it to.
+            (r#"{"a":{"c":[{"d":1}]}}"#, true),
+            (r#"{"a":{"c":[1,{"e":1}]}}"#, false),
+            // Not valid: built whole, which finds the error.
+            (r#"{"b""#, true),
+        ] {
+            assert_eq!(g.fire(v.as_bytes()), want, "{v}");
+        }
+        assert!(g.needles.is_none(), "a non_record below the root");
+        // Rename's guard (with put's): the needle prefilter, which falls
+        // back to the walk where a key may be spelled with an escape.
+        let g = Guards::of(&Projection::new(&[p("x")]).insert_guard(
+            &[],
+            true,
+            vec![p("b"), p("a/c.d")],
+        ))
+        .unwrap();
+        assert_eq!(g.needles.as_ref().map(Vec::len), Some(2));
+        for (v, want) in [
+            (r#"{"x":1}"#, false),
+            (r#"[{"b":1}]"#, true),
+            // The needle is there, but not as a key.
+            (r#"{"x":"b","y":{"b":1}}"#, false),
+            (r#"{"b":1}"#, true),
+            (r#"{"\u0062":1}"#, true),
+            (r#"{"a\/c":{"d":1}}"#, true),
+            (r#"{"a\/c":{"e":1}}"#, false),
+        ] {
+            assert_eq!(g.fire(v.as_bytes()), want, "{v}");
+        }
+        // A name a key with invalid UTF-8 may become: no prefilter.
+        let g =
+            Guards::of(&Projection::new(&[p("x")]).insert_guard(&[], false, vec![p("b\u{fffd}")]))
+                .unwrap();
+        assert!(g.needles.is_none());
+        assert!(g.fire(b"{\"b\xff\":1}"));
+        // Only put's guard: whether the value is an object.
+        let g = Guards::of(&Projection::new(&[p("x")]).insert_guard(&[], true, vec![])).unwrap();
+        for (v, want) in [(" \n{\"y\":1}", false), ("[1]", true), ("null", true)] {
+            assert_eq!(g.fire(v.as_bytes()), want, "{v}");
+        }
+        let sctx = Context::new();
+        let got = by_vectors_of(
+            &sctx,
+            br#"{"x":1,"y":2} {"x":1,"b":2} [{"x":1,"y":2}]"#,
+            0,
+            &ReaderOpts::default(),
+            &Projection::new(&[p("x")]).insert_guard(&[], true, vec![p("b")]),
+        );
+        let vals: Vec<_> = got[0]
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|v| v.0.as_str())
+            .collect();
+        assert_eq!(vals, ["{x:1}", "{x:1,b:2}", "[{x:1,y:2}]"]);
     }
 
     // The vector builder's vectors, defused, are the values of the value

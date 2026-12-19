@@ -303,6 +303,7 @@ compiler/semantic/ztests/func-arg-missing.yaml/8  b1f81132
 compiler/semantic/ztests/func-arg-to-op.yaml  45c916de
 compiler/semantic/ztests/func-param-scope.yaml  1309abb9
 compiler/semantic/ztests/imdb.yaml  fd0412a3
+compiler/semantic/ztests/issue-7261.yaml  640a3311
 compiler/semantic/ztests/issue-7479.yaml  a5830f4d
 compiler/semantic/ztests/lval-not-func.yaml  e7ef585f
 compiler/semantic/ztests/lval-not-user-op.yaml  a8391a82

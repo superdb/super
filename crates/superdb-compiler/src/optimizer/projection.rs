@@ -60,4 +60,12 @@ fn set_pushdown_projections(p: &mut Pushdown, downstream: &Demand) {
     p.projection = dm::fields(downstream);
     p.type_projection = dm::type_fields(downstream);
     p.assert_projection = flatten_asserts(dm::assert_projection(downstream).as_deref());
+    p.guard_projection = dm::guard_paths(downstream)
+        .into_iter()
+        .map(|(path, g)| superdb_dag::GuardPath {
+            path,
+            non_record: g.non_record,
+            has: g.has.into_iter().collect(),
+        })
+        .collect();
 }

@@ -9,7 +9,7 @@
 //! that recurse through one run with stack to spare, and so do `Clone`,
 //! `PartialEq` and `Drop`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::semantic::{grow, stack_low};
 
@@ -36,9 +36,38 @@ pub enum Demand {
     /// the assertions) but its data is needed only where it has one of the
     /// types.
     Asserts(BTreeMap<i64, Demand>),
+    /// The demand for a value of which the inner demand (always keys or
+    /// types) is needed unless the guard calls for all of it: when the
+    /// value isn't a record (for an operator such as put that gives an
+    /// error wrapping a value that isn't a record), or when it's a record
+    /// that may have one of the guard's paths (for rename, which gives an
+    /// error wrapping a record whose renamed field would collide).  Go has
+    /// no such demand, and its put and rename report errors about values
+    /// a scan didn't load (port/DIVERGENCES.md).
+    Guarded(Box<Demand>, Guard),
 }
 
-use Demand::{All, Asserts, Keys, Types};
+/// When a [`Demand::Guarded`] needs all of the value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Guard {
+    /// All of a value that isn't a record.
+    pub non_record: bool,
+    /// All of a record that may have any of these paths.
+    pub has: BTreeSet<Path>,
+}
+
+impl Guard {
+    fn is_empty(&self) -> bool {
+        !self.non_record && self.has.is_empty()
+    }
+
+    fn merge(&mut self, g: Guard) {
+        self.non_record |= g.non_record;
+        self.has.extend(g.has);
+    }
+}
+
+use Demand::{All, Asserts, Guarded, Keys, Types};
 
 /// A demand taken apart.  ([`Demand`] has a `Drop`, so its maps can't be
 /// moved out of it by a match.)
@@ -47,6 +76,7 @@ enum Parts {
     Keys(BTreeMap<String, Demand>),
     Types(BTreeMap<String, Demand>),
     Asserts(BTreeMap<i64, Demand>),
+    Guarded(Demand, Guard),
 }
 
 fn parts(mut d: Demand) -> Parts {
@@ -55,7 +85,56 @@ fn parts(mut d: Demand) -> Parts {
         Keys(m) => Parts::Keys(std::mem::take(m)),
         Types(m) => Parts::Types(std::mem::take(m)),
         Asserts(m) => Parts::Asserts(std::mem::take(m)),
+        Guarded(inner, g) => {
+            Parts::Guarded(std::mem::replace(&mut **inner, All), std::mem::take(g))
+        }
     }
+}
+
+/// Returns `inner` guarded by `g` (see [`Demand::Guarded`]): all if
+/// `inner` is all, and `inner` itself if `g` is empty.
+pub fn guarded(inner: Demand, mut g: Guard) -> Demand {
+    if g.is_empty() {
+        return inner;
+    }
+    let inner = match parts(inner) {
+        Parts::All => return All,
+        Parts::Keys(m) => Keys(m),
+        Parts::Types(m) => Types(m),
+        // A value used through assertions that is also guarded is used
+        // otherwise (see union).
+        Parts::Asserts(a) => flatten(a),
+        Parts::Guarded(inner, g2) => {
+            g.merge(g2);
+            inner
+        }
+    };
+    Guarded(Box::new(inner), g)
+}
+
+/// Returns the demand of put on its input, where `d` is the demand for
+/// its output: all of a value that isn't a record.
+pub fn non_record(d: Demand) -> Demand {
+    guarded(
+        d,
+        Guard {
+            non_record: true,
+            ..Guard::default()
+        },
+    )
+}
+
+/// Returns the demand of rename on its input, where `d` is the demand for
+/// its output and `paths` are the paths it renames to: all of a record
+/// that may have one of them.
+pub fn has_any(d: Demand, paths: impl IntoIterator<Item = Path>) -> Demand {
+    guarded(
+        d,
+        Guard {
+            has: paths.into_iter().collect(),
+            ..Guard::default()
+        },
+    )
 }
 
 impl Clone for Demand {
@@ -65,6 +144,7 @@ impl Clone for Demand {
             Keys(m) => Keys(m.clone()),
             Types(m) => Types(m.clone()),
             Asserts(m) => Asserts(m.clone()),
+            Guarded(d, g) => Guarded(d.clone(), g.clone()),
         })
     }
 }
@@ -75,6 +155,7 @@ impl PartialEq for Demand {
             (All, All) => true,
             (Keys(a), Keys(b)) | (Types(a), Types(b)) => a == b,
             (Asserts(a), Asserts(b)) => a == b,
+            (Guarded(a, g), Guarded(b, h)) => g == h && a == b,
             _ => false,
         })
     }
@@ -87,6 +168,7 @@ impl std::fmt::Debug for Demand {
             Keys(m) => f.debug_tuple("Keys").field(m).finish(),
             Types(m) => f.debug_tuple("Types").field(m).finish(),
             Asserts(m) => f.debug_tuple("Asserts").field(m).finish(),
+            Guarded(d, g) => f.debug_tuple("Guarded").field(d).field(g).finish(),
         })
     }
 }
@@ -104,7 +186,8 @@ impl Drop for Demand {
 /// the type with ID `type_id`, where `d` is the demand for the asserted
 /// value.
 pub fn assert(type_id: i64, d: Demand) -> Demand {
-    Asserts(BTreeMap::from([(type_id, d)]))
+    // The projection of an assertion has no guards.
+    Asserts(BTreeMap::from([(type_id, without_guards(d))]))
 }
 
 pub fn none() -> Demand {
@@ -128,6 +211,12 @@ pub fn types(d: Demand) -> Demand {
                 unreachable!()
             };
             Types(to_types(m))
+        }
+        Guarded(..) => {
+            let Parts::Guarded(inner, g) = parts(d) else {
+                unreachable!()
+            };
+            guarded(types(inner), g)
         }
         // An assertion needs the type of the value.
         d => d,
@@ -176,6 +265,12 @@ pub fn delete(a: Demand, b: &Demand) -> Demand {
         let Keys(bb) = b else {
             return a;
         };
+        if let Guarded(..) = a {
+            let Parts::Guarded(inner, g) = parts(a) else {
+                unreachable!()
+            };
+            return guarded(delete(inner, b), g);
+        }
         if !matches!(a, Keys(_) | Types(_)) {
             return a;
         }
@@ -192,7 +287,12 @@ pub fn delete(a: Demand, b: &Demand) -> Demand {
                 continue;
             }
             let av = delete(av, bv);
-            if !is_none(&av) && !is_types_only(&av) {
+            // The type of a field of a value whose type is needed is
+            // implied, but in keys, the type of the field is needed only if
+            // it stays.  (Go drops it from keys too, so the type of the
+            // rest of a value whose field put sets, e.g., typeof(a) after
+            // put a.b:=1, isn't loaded; see port/DIVERGENCES.md.)
+            if !is_none(&av) && !(typed && is_types_only(&av)) {
                 out.insert(k.clone(), av);
             }
         }
@@ -203,6 +303,24 @@ pub fn delete(a: Demand, b: &Demand) -> Demand {
 /// Returns the union of `demands`.
 pub fn union(demands: Vec<Demand>) -> Demand {
     grow(|| {
+        if demands.iter().any(|d| matches!(d, Guarded(..))) {
+            // The union of the inner demands guarded by all of the guards.
+            let mut g = Guard::default();
+            let mut inners = Vec::with_capacity(demands.len());
+            for d in demands {
+                match parts(d) {
+                    Parts::Guarded(inner, g2) => {
+                        g.merge(g2);
+                        inners.push(inner);
+                    }
+                    Parts::All => return All,
+                    Parts::Keys(m) => inners.push(Keys(m)),
+                    Parts::Types(m) => inners.push(Types(m)),
+                    Parts::Asserts(a) => inners.push(Asserts(a)),
+                }
+            }
+            return guarded(union(inners), g);
+        }
         let demands = match union_asserts(demands) {
             Ok(d) => return d,
             Err(demands) => demands,
@@ -217,6 +335,7 @@ pub fn union(demands: Vec<Demand>) -> Demand {
                     typed = true;
                     m
                 }
+                Parts::Guarded(..) => unreachable!("handled above"),
                 Parts::Asserts(a) => {
                     // The value is used other than through assertions.
                     let Parts::Types(f) = parts(flatten(a)) else {
@@ -289,6 +408,29 @@ fn flatten(a: BTreeMap<i64, Demand>) -> Demand {
 
 pub fn get_key(d: &Demand, key: &str) -> Demand {
     match d {
+        // The value at key exists only if the value is a record, so a
+        // guard for a value that isn't one doesn't apply to it.  A path
+        // through key guards the value at key by the rest of the path, and
+        // the path of key itself needs all of it.  A path through another
+        // key (e.g., the other side of a join) needs all of the value at
+        // key too, since the error wraps the whole record: whether the
+        // path is there isn't known from the value at key.
+        Guarded(inner, g) => {
+            let mut has = BTreeSet::new();
+            for path in &g.has {
+                if path.first().map(String::as_str) != Some(key) || path.len() == 1 {
+                    return All;
+                }
+                has.insert(path[1..].to_vec());
+            }
+            guarded(
+                get_key(inner, key),
+                Guard {
+                    has,
+                    ..Guard::default()
+                },
+            )
+        }
         Asserts(a) => get_key(&flatten(a.clone()), key),
         All => All,
         Keys(m) => m.get(key).cloned().unwrap_or_else(none),
@@ -301,6 +443,7 @@ pub fn get_key(d: &Demand, key: &str) -> Demand {
 pub fn without_types(d: Demand) -> Demand {
     grow(|| match parts(d) {
         Parts::Keys(m) => Keys(m.into_iter().map(|(k, v)| (k, without_types(v))).collect()),
+        Parts::Guarded(inner, g) => guarded(without_types(inner), g),
         _ => All,
     })
 }
@@ -311,6 +454,7 @@ pub fn without_asserts(d: Demand) -> Demand {
     grow(|| match parts(d) {
         Parts::All => All,
         Parts::Asserts(a) => without_asserts(flatten(a)),
+        Parts::Guarded(inner, g) => guarded(without_asserts(inner), g),
         Parts::Keys(m) => Keys(
             m.into_iter()
                 .map(|(k, v)| (k, without_asserts(v)))
@@ -339,6 +483,7 @@ pub fn without_asserts_on(d: Demand, paths: &[&[String]]) -> Demand {
         let (m, typed) = match parts(d) {
             Parts::All => return All,
             Parts::Asserts(a) => return without_asserts(Asserts(a)),
+            Parts::Guarded(inner, g) => return guarded(without_asserts_on(inner, paths), g),
             Parts::Keys(m) => (m, false),
             Parts::Types(m) => (m, true),
         };
@@ -395,6 +540,7 @@ pub fn assert_projection(d: &Demand) -> Option<Projection> {
                 }
             }
             Keys(m) | Types(m) => p = key_asserts(m),
+            Guarded(inner, _) => p = assert_projection(inner),
             All => {}
         }
         p
@@ -458,6 +604,11 @@ fn walk(
             }
             // See assert_projection.
             Asserts(_) => return,
+            // See guard_paths.
+            Guarded(inner, _) => {
+                walk(inner, path, data, typ);
+                return;
+            }
         };
         for (k, v) in m {
             path.push(k.clone());
@@ -465,4 +616,168 @@ fn walk(
             path.pop();
         }
     })
+}
+
+/// Returns `d` with the paths of its guard (see [`Demand::Guarded`])
+/// rewritten by `f` for the input of an operator that changes the fields
+/// of its values (put or rename): `f` gives the paths in its input that a
+/// record has where its output has the path given, or `None` if that
+/// can't be known (e.g., the operator creates the path), in which case all
+/// of the value is needed.  Guards below the top are for values in fields
+/// (from a join's values, see get_key), which such an operator doesn't
+/// reach, so they're left as they are.
+pub fn map_has(d: Demand, f: impl Fn(&[String]) -> Option<Vec<Path>>) -> Demand {
+    let Parts::Guarded(inner, g) = parts(d.clone()) else {
+        return d;
+    };
+    let mut has = BTreeSet::new();
+    for path in &g.has {
+        match f(path) {
+            Some(paths) => has.extend(paths),
+            None => return All,
+        }
+    }
+    guarded(
+        inner,
+        Guard {
+            non_record: g.non_record,
+            has,
+        },
+    )
+}
+
+/// Returns `d` with each guarded demand replaced with all.
+fn without_guards(d: Demand) -> Demand {
+    grow(|| match parts(d) {
+        Parts::All => All,
+        Parts::Guarded(..) => All,
+        Parts::Keys(m) => Keys(m.into_iter().map(|(k, v)| (k, without_guards(v))).collect()),
+        Parts::Types(m) => Types(to_types(
+            m.into_iter().map(|(k, v)| (k, without_guards(v))).collect(),
+        )),
+        Parts::Asserts(a) => Asserts(a.into_iter().map(|(k, v)| (k, without_guards(v))).collect()),
+    })
+}
+
+/// Returns the guards of `d` (see [`Demand::Guarded`]) with the paths of
+/// the values they guard, outer guards first.  (The data and types needed
+/// otherwise are given by [`fields`] and [`type_fields`].)
+pub fn guard_paths(d: &Demand) -> Vec<(Path, Guard)> {
+    let mut out = Vec::new();
+    walk_guards(d, &mut Vec::new(), &mut out);
+    out
+}
+
+fn walk_guards(d: &Demand, path: &mut Path, out: &mut Vec<(Path, Guard)>) {
+    grow(|| match d {
+        All | Asserts(_) => {}
+        Keys(m) | Types(m) => {
+            for (k, v) in m {
+                path.push(k.clone());
+                walk_guards(v, path, out);
+                path.pop();
+            }
+        }
+        Guarded(inner, g) => {
+            out.push((path.clone(), g.clone()));
+            walk_guards(inner, path, out);
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(s: &str) -> Path {
+        s.split('.').map(str::to_string).collect()
+    }
+
+    fn keys(paths: &[&str]) -> Demand {
+        union(
+            paths
+                .iter()
+                .map(|p| path(p).iter().rev().fold(all(), |d, name| key(name, d)))
+                .collect(),
+        )
+    }
+
+    fn has(paths: &[&str]) -> Guard {
+        Guard {
+            non_record: false,
+            has: paths.iter().map(|p| path(p)).collect(),
+        }
+    }
+
+    #[test]
+    fn guards_survive_the_demand_operations() {
+        let g = non_record(none());
+        assert!(!is_none(&g), "a guard needs the value's kind");
+        // Union keeps the guard and unions the inner demands.
+        let u = union2(g.clone(), keys(&["a"]));
+        assert_eq!(u, guarded(keys(&["a"]), non_record_guard()));
+        assert_eq!(union2(u.clone(), all()), All);
+        // Delete, types and without_types keep it.
+        assert_eq!(delete(u.clone(), &keys(&["a"])), g);
+        assert_eq!(types(g.clone()), guarded(types_only(), non_record_guard()));
+        assert_eq!(
+            without_types(guarded(types_only(), non_record_guard())),
+            All
+        );
+        // The paths of the guards, outer first.
+        let nested = guarded(key("a", has_any(none(), [path("b")])), non_record_guard());
+        assert_eq!(
+            guard_paths(&nested),
+            vec![(vec![], non_record_guard()), (path("a"), has(&["b"]))]
+        );
+        // The fields and types ignore the guards.
+        assert_eq!(fields(&u), vec![path("a")]);
+    }
+
+    fn non_record_guard() -> Guard {
+        Guard {
+            non_record: true,
+            ..Guard::default()
+        }
+    }
+
+    #[test]
+    fn get_key_of_a_guard() {
+        let d = guarded(keys(&["a.x", "b"]), {
+            let mut g = has(&["a.y"]);
+            g.non_record = true;
+            g
+        });
+        // A field exists only in a record, and a path through it guards
+        // it by the rest of the path.
+        assert_eq!(get_key(&d, "a"), guarded(keys(&["x"]), has(&["y"])));
+        assert_eq!(get_key(&d, "b"), All);
+        // A path through another field needs all of this one.
+        let d = guarded(keys(&["a.x", "b"]), has(&["a.y", "c.z"]));
+        assert_eq!(get_key(&d, "a"), All);
+        // A path that's the field itself needs all of the value.
+        assert_eq!(get_key(&has_any(keys(&["b"]), [path("a")]), "a"), All);
+    }
+
+    #[test]
+    fn map_has_rewrites_or_needs_all() {
+        let d = has_any(keys(&["a"]), [path("x.y")]);
+        let moved = map_has(d.clone(), |p| {
+            Some(vec![[vec!["w".to_string()], p.to_vec()].concat()])
+        });
+        assert_eq!(moved, has_any(keys(&["a"]), [path("w.x.y")]));
+        assert_eq!(map_has(d, |_| None), All);
+        // Without a guard at the top, nothing changes.
+        assert_eq!(map_has(keys(&["a"]), |_| None), keys(&["a"]));
+    }
+
+    #[test]
+    fn delete_keeps_the_type_of_a_field_needed_for_its_type() {
+        // typeof(a) after put a.b:=...: the type of a is still needed.
+        let d = key("a", types_only());
+        assert_eq!(delete(d.clone(), &keys(&["a.b"])), d);
+        // Where the parent needs types, the field's type is implied.
+        let d = types(key("a", types(key("c", all()))));
+        assert_eq!(delete(d, &keys(&["a.c"])), types_only());
+    }
 }
