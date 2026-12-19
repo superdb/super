@@ -28,13 +28,13 @@ pub struct Inputs {
 
 impl Inputs {
     /// The sources of a query read with these options.
-    pub fn sources(&self) -> Rc<Sources> {
+    pub fn sources(&self) -> Arc<Sources> {
         Sources::new(self.reader_opts.clone(), self.static_)
     }
 
     /// The compiler's view of the environment, typing inputs from
     /// `sources`.
-    pub fn compiler_env(&self, sources: &Rc<Sources>) -> comp::Environment {
+    pub fn compiler_env(&self, sources: &Arc<Sources>) -> comp::Environment {
         comp::Environment {
             db: None,
             file_typer: Some(comp::FileTyperRef(Rc::new(Typer(sources.clone())))),
@@ -43,7 +43,21 @@ impl Inputs {
             fuse_input: std::env::var_os("SUPER_FUSEINPUT").is_some_and(|v| !v.is_empty()),
             reader_format: self.reader_opts.format.clone(),
             static_: self.static_,
+            runtime: Some(comp::RuntimeEnvRef(Arc::new(self.runtime_env(sources)))),
         }
+    }
+
+    /// The runtime's environment for a query reading `sources`.
+    pub fn runtime_env(&self, sources: &Sources) -> Environment {
+        let mut env = Environment::new();
+        // Inputs that typing reads into memory, now or later as the query
+        // compiles, are read from memory.
+        env.buffers = Some(sources.buffers());
+        env.reader_opts = self.reader_opts.clone();
+        env.ignore_open_errors = self.ignore_open_errors;
+        env.stream_stdin = true;
+        env.remote = Some(superdb_db::storage::EngineInputs::remote());
+        env
     }
 }
 
@@ -57,7 +71,7 @@ const PARALLELISM: usize = 1;
 pub fn compile(
     ast: &AST,
     inputs: &Inputs,
-    sources: &Rc<Sources>,
+    sources: &Arc<Sources>,
 ) -> Result<superdb_dag::Main, String> {
     let env = inputs.compiler_env(sources);
     let mut main = comp::analyze(ast, &env, false).map_err(|e| e.to_string())?;
@@ -77,15 +91,7 @@ pub fn run(
 ) -> Result<(), String> {
     let rctx = superdb_runtime::Context::new(superdb::Context::new());
     crate::signals::watch(&rctx);
-    let mut env = Environment::new();
-    // Inputs that typing read into memory are read from memory.
-    for (path, bytes) in sources.buffered() {
-        env.add_source(&path, bytes);
-    }
-    env.reader_opts = inputs.reader_opts.clone();
-    env.ignore_open_errors = inputs.ignore_open_errors;
-    env.stream_stdin = true;
-    env.remote = Some(superdb_db::storage::EngineInputs::remote());
+    let env = inputs.runtime_env(sources);
     let mut progress = None;
     let mut err = match Query::new(&rctx, Arc::new(env), main) {
         Err(e) => Some(e.to_string()),
@@ -122,9 +128,62 @@ pub fn run(
     }
 }
 
+/// Runs the script of multiple statements of `ast` (Go's `exec.Script`,
+/// which `runtime.CompileQuery` makes for a script), writing its "main"
+/// output, each statement's values and status record, to `out`, as
+/// [`run`] does.  Its queries read inputs as `inputs` says, with no
+/// database attached.
+pub fn run_script(
+    ast: &AST,
+    inputs: &Inputs,
+    out: &mut dyn Output,
+    stats: bool,
+) -> Result<(), String> {
+    use superdb_db::compiler::Query as _;
+    use superdb_db::exec::{Engine, Environment, QueryCompiler, Script};
+    let rctx = superdb_runtime::Context::new(superdb::Context::new());
+    crate::signals::watch(&rctx);
+    let mut env = Environment::new(Engine::Local, None);
+    env.dynamic = inputs.dynamic;
+    env.ignore_open_errors = inputs.ignore_open_errors;
+    env.reader_opts = inputs.reader_opts.clone();
+    env.static_ = inputs.static_;
+    env.stream_stdin = true;
+    // The statements share the script's sources, as Go's do, so an input
+    // that typing read into memory for one is read from memory by all.
+    let sources = inputs.sources();
+    env.buffers = Some(sources.buffers());
+    env.file_typer = Some(Arc::new(move || {
+        comp::FileTyperRef(Rc::new(Typer(sources.clone())))
+    }));
+    let mut q = Script::new(&rctx, QueryCompiler::new(env), ast);
+    let mut err = copy_mux(&mut q, out).err();
+    if crate::signals::signaled() {
+        // As in run: a statement's thread may be blocked reading an input.
+        std::mem::forget(q);
+        if let Err(e) = out.close()
+            && err.is_none()
+        {
+            err = Some(e);
+        }
+        return err.map_or(Ok(()), Err);
+    }
+    // Go's deferred query.Pull(true).
+    let _ = q.pull(true);
+    if let Err(e) = out.close()
+        && err.is_none()
+    {
+        err = Some(e);
+    }
+    if stats {
+        crate::cli::queryflags::print_stats(&q.progress());
+    }
+    err.map_or(Ok(()), Err)
+}
+
 /// Go's `vio.CopyMux` with outputs "main" (to `out`) and "debug" (to
 /// standard error).
-fn copy_mux(q: &mut Query, out: &mut dyn Output) -> Result<(), String> {
+fn copy_mux(q: &mut dyn Puller, out: &mut dyn Output) -> Result<(), String> {
     let mut debug: Option<anyio::BoxWriter<'static>> = None;
     let res = loop {
         let vec = match q.pull(false) {

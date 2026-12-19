@@ -103,15 +103,18 @@ impl Command for Root {
         if let Some(a) = &const_args {
             ast.bind_args(a);
         }
-        if ast.script().is_some() {
-            return Err(crate::unsupported("scripts of multiple statements").into());
-        }
         let qin = Inputs {
             reader_opts: input.reader_opts(),
             dynamic: input.dynamic.get(),
             static_: input.static_.get(),
             ignore_open_errors: !self.stop_err.borrow().get(),
         };
+        if ast.script().is_some() {
+            let sctx = superdb::Context::new();
+            let mut out = output.open(&sctx)?;
+            query::run_script(&ast, &qin, out.as_mut(), query.stats.get())?;
+            return Ok(());
+        }
         let sources = qin.sources();
         let main = query::compile(&ast, &qin, &sources)?;
         let sctx = superdb::Context::new();

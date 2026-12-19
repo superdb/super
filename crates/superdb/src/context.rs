@@ -1102,9 +1102,13 @@ impl Context {
     }
 
     /// Go's `LookupByValue`: the type whose type value is `tv`.  (As in Go,
-    /// bytes after the type value are ignored.)
+    /// bytes after the type value are ignored.)  Whatever the decoding
+    /// fails on, a malformed value or a name bound to another type, the
+    /// error is Go's "bad type value encoding".
     pub fn lookup_by_value(&self, tv: &[u8]) -> Result<Type> {
-        self.decode_type_value(tv).map(|(t, _)| t)
+        self.decode_type_value(tv)
+            .map(|(t, _)| t)
+            .map_err(|_| Error::msg("bad type value encoding"))
     }
 
     /// Go's `TranslateType`: `ext`, a type of another context, as a type of
@@ -1126,7 +1130,7 @@ impl Context {
             return Ok(t.clone());
         }
         let tv = crate::typevalue::encode_type_value_checked(ext, MAX_FUSED_TYPE_DEPTH)?;
-        let t = self.lookup_by_value(&tv)?;
+        let (t, _) = self.decode_type_value(&tv)?;
         // A translation made while this thread holds the binder isn't
         // cached: it may refer to named types the thread declared, which
         // are forgotten if their definition fails (see Context), and other

@@ -126,8 +126,21 @@ impl Shared {
             static_: self.input.static_.get(),
             ignore_open_errors: false,
         };
-        let mut env = qin.compiler_env(&qin.sources());
-        env.db = root.map(|r| comp::CatalogRef(r as std::sync::Arc<dyn comp::Catalog>));
+        let sources = qin.sources();
+        let mut env = qin.compiler_env(&sources);
+        if let Some(root) = root {
+            // Go's environment here reads local files with the database
+            // attached, and a type query may read either at compile time.
+            let mut denv = superdb_db::exec::Environment::new(
+                superdb_db::exec::Engine::Local,
+                Some(root.clone()),
+            );
+            denv.reader_opts = qin.reader_opts.clone();
+            denv.stream_stdin = true;
+            denv.buffers = Some(sources.buffers());
+            env.runtime = Some(comp::RuntimeEnvRef(std::sync::Arc::new(denv.runtime_env())));
+            env.db = Some(comp::CatalogRef(root as std::sync::Arc<dyn comp::Catalog>));
+        }
         let mut main = comp::analyze(&ast, &env, false).map_err(|e| e.to_string())?;
         if describe {
             let info = superdb_compiler::describe::analyze_dag(&main, &env)?;

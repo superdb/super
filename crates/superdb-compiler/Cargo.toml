@@ -13,6 +13,8 @@ stacker = "0.1.25"
 superdb = { path = "../superdb" }
 superdb-dag = { path = "../superdb-dag" }
 superdb-regexp = { path = "../superdb-regexp" }
+# Compile-time evaluation runs constant expressions with the runtime.
+superdb-runtime = { path = "../superdb-runtime" }
 superdb-sio = { path = "../superdb-sio" }
 
 [dev-dependencies]

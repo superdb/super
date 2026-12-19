@@ -62,9 +62,7 @@ impl<'a> Dagen<'a> {
     }
 
     /// Go's `assembleExpr`, which Go's evaluator uses to run a constant
-    /// expression with the runtime.  Unused until the runtime is ported
-    /// (see evaluator.rs).
-    #[allow(dead_code)]
+    /// expression with the runtime.
     pub fn assemble_expr(
         &mut self,
         e: &Expr,

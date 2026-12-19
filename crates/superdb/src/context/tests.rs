@@ -227,6 +227,15 @@ fn conflicting_bindings_are_errors() {
         c.decode_type_value(&tv),
         Err(Error::Redefined(name)) if name == "foo"
     ));
+    // Go's LookupByValue reports any failure as a bad encoding.
+    assert_eq!(
+        c.lookup_by_value(&tv).unwrap_err().to_string(),
+        "bad type value encoding"
+    );
+    assert_eq!(
+        c.lookup_by_value(&[55]).unwrap_err().to_string(),
+        "bad type value encoding"
+    );
     // The same binding is fine.
     let tv = [55, 3, b'f', b'o', b'o', 8];
     assert_eq!(c.decode_type_value(&tv).unwrap().0.type_id(), 48);

@@ -26,7 +26,7 @@
 //! A query that scans a table (or a meta scan, a deleter, a load) needs
 //! the runtime's database operators (P4-4a in port/P4-PLAN.md), which
 //! rungen builds from the lake (see [`crate::ops`]).
-//! [`QueryCompiler::runtime_env`] is where the lake is handed to the
+//! [`Environment::runtime_env`] is where the lake is handed to the
 //! runtime.  The object scanner of a compaction
 //! ([`Compiler::new_object_scanner`]) is Go's: a lister, a slicer and a
 //! table scanner over the objects.
@@ -104,6 +104,9 @@ pub struct Environment {
     /// Types inputs for the compiler (Go's `FileType`); without one,
     /// inputs are dynamically typed.
     pub file_typer: Option<NewFileTyper>,
+    /// Inputs that the file typer reads into memory, which the runtime
+    /// reads in their place (see the runtime's `Environment::buffers`).
+    pub buffers: Option<rexec::Buffers>,
 }
 
 impl Environment {
@@ -128,6 +131,7 @@ impl Environment {
             static_: false,
             stream_stdin: false,
             file_typer: None,
+            buffers: None,
         }
     }
 
@@ -164,7 +168,28 @@ impl Environment {
             fuse_input: self.fuse_input,
             reader_format: self.reader_opts.format.clone(),
             static_: self.static_,
+            runtime: Some(comp::RuntimeEnvRef(Arc::new(self.runtime_env()))),
         }
+    }
+
+    /// The runtime's environment for one query: its inputs and the
+    /// attached lake.
+    pub fn runtime_env(&self) -> rexec::Environment {
+        let mut env = rexec::Environment::new();
+        for (path, bytes) in &self.sources {
+            env.add_source(path, bytes.clone());
+        }
+        env.reader_opts = self.reader_opts.clone();
+        env.ignore_open_errors = self.ignore_open_errors;
+        env.stream_stdin = self.stream_stdin;
+        env.buffers = self.buffers.clone();
+        env.remote_only = self.engine == Engine::Remote;
+        env.remote = Some(crate::storage::EngineInputs::remote());
+        env.db = self.db.as_ref().map(|r| {
+            Arc::new(crate::ops::RootDatabase(r.clone()))
+                as Arc<dyn superdb_runtime::rungen::Database>
+        });
+        env
     }
 }
 
@@ -197,23 +222,10 @@ impl QueryCompiler {
         &self.env
     }
 
-    /// The runtime's environment for one query: its inputs and the
-    /// attached lake.
+    /// The runtime's environment for one query (see
+    /// [`Environment::runtime_env`]).
     fn runtime_env(&self) -> rexec::Environment {
-        let mut env = rexec::Environment::new();
-        for (path, bytes) in &self.env.sources {
-            env.add_source(path, bytes.clone());
-        }
-        env.reader_opts = self.env.reader_opts.clone();
-        env.ignore_open_errors = self.env.ignore_open_errors;
-        env.stream_stdin = self.env.stream_stdin;
-        env.remote_only = self.env.engine == Engine::Remote;
-        env.remote = Some(crate::storage::EngineInputs::remote());
-        env.db = self.env.db.as_ref().map(|r| {
-            Arc::new(crate::ops::RootDatabase(r.clone()))
-                as Arc<dyn superdb_runtime::rungen::Database>
-        });
-        env
+        self.env.runtime_env()
     }
 
     /// Go's `CompileWithAST`: compiles `ast` (not a script) with the

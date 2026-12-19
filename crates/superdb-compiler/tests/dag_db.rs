@@ -470,13 +470,6 @@ const GO_PANICS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Queries on which Rust fails because compile-time evaluation needs the
-/// runtime (see dag_corpus.rs), where Go reports a missing table.
-const NEEDS_RUNTIME: &[&str] = &[
-    "const TABLE = 3.14 from f\"{TABLE}\"",
-    "const FILE = 127.0.0.1 from f\"{FILE}\"",
-];
-
 #[test]
 fn db_dags_match_go() {
     let Some(bin) = std::env::var_os("SUPER").map(PathBuf::from) else {
@@ -529,12 +522,6 @@ fn db_dags_match_go() {
                         && GO_PANICS.iter().any(|(m, pq, want)| {
                             *m == format!("{mode:?}") && *pq == q && r.to_string().contains(want)
                         }) =>
-                {
-                    errors += 1
-                }
-                (Err(_), Err(r))
-                    if NEEDS_RUNTIME.contains(&q.as_str())
-                        && r.contains("requires the runtime (not yet ported)") =>
                 {
                     errors += 1
                 }

@@ -1109,61 +1109,62 @@ differences.
 
 - What: Go's evaluator panics on a `pass` or `count` operator in a
   constant subquery (`const x = (values 1 | pass) values x`,
-  `head (values 1 | pass)`).  Rust's local interpreter reports that the
-  expression needs the runtime; the runtime's evaluator, when it lands,
-  must not panic either.
+  `head (values 1 | pass)`).  Rust's evaluator lets the runtime run
+  them, so the first is `values 1` and the second `head 1`.
 - Why: a panic on any input is a bug.
-- Where: `Interp` in `crates/superdb-compiler/src/semantic/evaluator.rs`;
+- Where: `Evaluator::op` in
+  `crates/superdb-compiler/src/semantic/evaluator.rs`;
   `tests/data/dag_edges.spq`.
 
-## semantic: compile-time evaluation is partial until the runtime lands
+## semantic: a type query yielding a type value of type any fails (Go bug)
 
-- What: Go evaluates constant expressions (`const`, `let`, type query
+- What: Go's type query declaration takes `Value.Under` of the value
+  its query yields, which doesn't look under a value of type `any`, so
+  `type T = (values upcast(<int64>, <any>)) values <T>` fails with
+  "type query for \"T\" must yield a single type value: 0x08::all" (the
+  type value's bytes shown as a value of type `all`).  Rust looks under
+  the `any` and binds T to int64.
+- Why: the query yields a type value, and the error shows bytes, not a
+  value.
+- Where: `type_query_decl` in
+  `crates/superdb-compiler/src/semantic/op.rs`;
+  `crates/super/tests/const_eval.rs`.
+
+## semantic: compile-time evaluation reports the runtime's error where Go's panics (Go bug)
+
+- What: Go's compile-time evaluation recovers from a runtime panic and
+  yields `error("evalAtCompileTime")`.  Its runtime panics evaluating a
+  subquery that refers to a field the checker found missing, so a type
+  query such as `type T = (values {x:1} | values a) values <T>` reports
+  `type query for "T": error("evalAtCompileTime")`, next to the checker's
+  "no such field" error.  The Rust runtime doesn't panic, and reports the
+  value it evaluates: `error("no such field a")` (and
+  `{a:error("no such field a")}` for `cut a`, `error("cannot access
+  field 'a' of int64")` on an int64).  The checker's errors are the same.
+- Why: a panic is a bug; the value says what went wrong.
+- Where: `eval_at_compile_time` in
+  `crates/superdb-runtime/src/rungen/mod.rs` (which doesn't catch
+  panics); `crates/super/tests/const_eval.rs`.
+
+## semantic: compile-time evaluation that needs an unported runtime path is an error
+
+- What: Go evaluates constant expressions (`const`, type query
   declarations, operator arguments such as `head`'s, f-strings in
   `from`, LIKE and grep patterns, constant indexes) at compile time by
-  generating a DAG and running it with the runtime
-  (`rungen.EvalAtCompileTime`).  The runtime isn't ported, so Rust's
-  semantic pass uses a minimal local interpreter: literals, records,
-  arrays and sets of one element type, `int64` arithmetic (wrapping, as
-  Go's does), `float64` arithmetic, comparisons of `int64`, `string`,
-  `bool` and type values (null gives null), `and`/`or` where a false or
-  true operand decides them, `??` on a null or non-null left side,
-  conditionals, and `concat`, ASCII `lower`/`upper`, `len`, `error`,
-  `is_error`, and casts of strings, `int64`s and `bool`s to `string`.
-  `this` is the error value Go's runtime evaluates it as, which `cast`
-  and `concat` pass through as Go's do.  It refuses
-  anything else, whose result it can't be sure matches the runtime's:
-  null, missing or error operands it doesn't model, floats compared
-  (NaN) or resulting in NaN or -0, negating the least `int64`, non-ASCII
-  case mapping (Go maps a rune at a time: `lower("ΑΣ")` is "ασ"), other
-  casts (Go formats floats its own way and keeps a cast of null), and
-  missing fields and elements.  A refused expression is an error,
-  "compile-time evaluation of ... requires the runtime (not yet
-  ported)", wherever its value matters, including where Go would only
-  try to evaluate it (an f-string in `from` and the HTTP options of
-  the scan it makes, a grep pattern, an index), since going on would
-  make a different DAG than Go's.  That includes an expression that
-  refers to `this` where there's no input (`from
-  f"{typeof(this)}.json"`): Go evaluates `this` as an error value
-  there, and folds `coalesce(this.x,'a')` to "a".  An expression
-  evaluated for each input value that refers to `this` isn't evaluated
-  at all (see "an expression on each value that refers to `this` is
-  folded").  No refusal is reported for an expression with an error
-  already reported, by the checker, say (`const x = 1 == "a" values
-  x`), where Go reports only that error.  An error the checker still
-  holds may yet be dropped (a conditional's branch, the HAVING and
-  ORDER BY demand pass), so a refusal of an expression with only such
-  an error waits until analysis ends and is reported then unless an
-  error within the expression was: `values 'a' | values (this=='a') ?
-  (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'` is refused, not
-  given a head count of 0.  A failed `mustEval` always leaves an error
-  (a debug assertion checks it).
-- Why: temporary, until the runtime's evaluator replaces it.
-- Where: `Interp` and `maybe_eval` in
-  `crates/superdb-compiler/src/semantic/evaluator.rs`.  `dag_corpus.rs`
-  pins the queries that need the runtime, by their text (16 in the
-  corpus, and the repros in `tests/data/dag_edges.spq`), and checks
-  their other errors are Go's.
+  generating a DAG and running it with the runtime, and so does Rust.
+  Where the Rust runtime reaches a part of Go's it doesn't have yet
+  ("not yet supported by the Rust runtime: ..."), the semantic pass
+  reports that error at the expression wherever its value matters,
+  including where Go would only try to evaluate it (an f-string in
+  `from`, a grep pattern, an index), since going on would make a
+  different DAG than Go's.  No such error is reported for an expression
+  with an error already reported (`const x = 1 == "a" values x`, where
+  Go reports only the checker's error), and one the checker still holds
+  waits until analysis ends, since the checker may yet drop its error.
+- Why: temporary, until the runtime has every path; no query in the
+  corpus reaches one.
+- Where: `eval` and `is_unsupported` in
+  `crates/superdb-compiler/src/semantic/evaluator.rs`.
 
 ## semantic: an expression on each value that refers to `this` is folded (Go bug)
 

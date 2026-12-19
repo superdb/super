@@ -92,6 +92,7 @@ cmd/super/ztests/command-args.yaml/1  5a740004
 cmd/super/ztests/command-args.yaml/2  c8859507
 cmd/super/ztests/command-args.yaml/3  7de0b70e
 cmd/super/ztests/command-args.yaml/4  87fe55fe
+cmd/super/ztests/command-args.yaml/5  57f15eeb
 cmd/super/ztests/command-args.yaml/6  4b09d84f
 cmd/super/ztests/error-stdin-name-auto.yaml  bee514d7
 cmd/super/ztests/error-stdin-name.yaml  88e15967
@@ -106,6 +107,7 @@ cmd/super/ztests/o-flag.yaml  4ffd7192
 cmd/super/ztests/query-with-C.yaml  294518d1
 cmd/super/ztests/s3-multiple.yaml  ffa008bb
 cmd/super/ztests/s3-notexist.yaml  2805bab7
+cmd/super/ztests/s3-parquet.yaml  83d7c7bb
 cmd/super/ztests/s3-simple.yaml  89e95d94
 cmd/super/ztests/single-arg-error.yaml  5dbbb117
 cmd/super/ztests/sortmem-0.yaml  c3e96b53
@@ -407,6 +409,7 @@ compiler/ztests/const-from.yaml  f69eea83
 compiler/ztests/const-named-type.yaml  1990d212
 compiler/ztests/const-redefined-error.yaml  08d1eace
 compiler/ztests/const-redefined-scope.yaml  81682fa3
+compiler/ztests/const-source.yaml  258ba2ff
 compiler/ztests/const-switch.yaml  152461ca
 compiler/ztests/const-type-is.yaml  f0e9f8c2
 compiler/ztests/const.yaml/1  8e37038e
@@ -496,6 +499,7 @@ compiler/ztests/remove-passops.yaml  ac46776f
 compiler/ztests/repeated-from-subquery.yaml  71bcb2e7
 compiler/ztests/scoped-this.yaml  2a913649
 compiler/ztests/script-format.yaml  876118f5
+compiler/ztests/script.yaml  0c3249f0
 compiler/ztests/search-regexp-not-glob.yaml  f098573b
 compiler/ztests/search-type-value.yaml  1d1b3126
 compiler/ztests/sql/agg-all.yaml  f02987ea
@@ -643,6 +647,8 @@ compiler/ztests/tail.yaml  619bdff7
 compiler/ztests/this.yaml  2d724519
 compiler/ztests/tuple.yaml/1  c7550739
 compiler/ztests/tuple.yaml/2  3c022509
+compiler/ztests/type-query-error.yaml  f65d11e9
+compiler/ztests/type-query.yaml  7ed6c4a3
 compiler/ztests/udf-err.yaml  a9491deb
 compiler/ztests/udf-implied-where.yaml  3dd2876a
 compiler/ztests/unnest-subquery.yaml  48fce9d1
@@ -715,8 +721,10 @@ db/ztests/sorted-named-record.yaml  66144199
 db/ztests/sortkey.yaml  9b330004
 db/ztests/sql-create-drop-quiet.yaml  d9d39f67
 db/ztests/sql-create-insert.yaml  5d92b229
+db/ztests/sql-create-super.yaml  67e8d58f
 db/ztests/sql-insert-errors.yaml  42596978
 db/ztests/sql-insert-paren.yaml  cf19ba67
+db/ztests/sql-table-types.yaml  95b028b9
 db/ztests/table-pushdown.yaml  e2b59443
 db/ztests/table-type.yaml  134dca30
 db/ztests/time-travel.yaml  2bc8c6a6
@@ -1670,6 +1678,7 @@ runtime/ztests/op/unnest-empty-array.yaml/4  6524ba32
 runtime/ztests/op/unnest-fork-head.yaml  bee21510
 runtime/ztests/op/unnest-fork-sort-outer.yaml  46daf3a2
 runtime/ztests/op/unnest-fork-sort.yaml  7e67e734
+runtime/ztests/op/unnest-fused.yaml  1909ee86
 runtime/ztests/op/unnest-head.yaml  c1f9d61f
 runtime/ztests/op/unnest-inner-scope.yaml  238f75fe
 runtime/ztests/op/unnest-mixed-types.yaml/1  d184070d

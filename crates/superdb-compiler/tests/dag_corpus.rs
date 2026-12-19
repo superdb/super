@@ -45,11 +45,6 @@ enum Outcome {
     GoPanics(String),
     /// A difference listed in port/DIVERGENCES.md.
     Expected(&'static str),
-    /// Rust rejects a query in [`NEEDS_RUNTIME_QUERIES`] because
-    /// compile-time evaluation needs the runtime, which isn't ported yet
-    /// (the semantic pass's local interpreter is minimal), and its other
-    /// errors are Go's.  These are reported but don't fail the test.
-    NeedsRuntime(String),
     /// Anything else, with its category and details.
     Mismatch(String, String),
 }
@@ -127,7 +122,6 @@ fn check(
     let next = Mutex::new(0);
     let nthreads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
     std::thread::scope(|s| {
-        let sources = &sources;
         for _ in 0..nthreads {
             std::thread::Builder::new()
                 .stack_size(64 << 20)
@@ -139,7 +133,7 @@ fn check(
                             *next - 1
                         };
                         let Some(q) = texts.get(i) else { break };
-                        let r = compare(sup, q, sources[i], optimize, parallel);
+                        let r = compare(sup, q, optimize, parallel);
                         results.lock().unwrap()[i] = Some(r);
                     }
                 })
@@ -168,7 +162,6 @@ fn check(
     let same_err = count(&|r| matches!(r, Outcome::SameError));
     let panics = count(&|r| matches!(r, Outcome::GoPanics(_)));
     let expected = count(&|r| matches!(r, Outcome::Expected(_)));
-    let needs_runtime = count(&|r| matches!(r, Outcome::NeedsRuntime(_)));
     let mut mismatches = Vec::new();
     let mut by_category = BTreeMap::<&str, usize>::new();
     let verbose = std::env::var_os("DAG_CORPUS_VERBOSE").is_some();
@@ -176,7 +169,6 @@ fn check(
         match r {
             Outcome::GoPanics(why) => report!("  go panics {source}: {why}"),
             Outcome::Expected(why) => report!("  expected difference {source}: {why}"),
-            Outcome::NeedsRuntime(why) => report!("  needs runtime {source}: {why}"),
             Outcome::Mismatch(cat, why) => {
                 *by_category.entry(cat).or_default() += 1;
                 let m = format!("{source} [{cat}]: {why}\n  query: {text:?}");
@@ -201,14 +193,12 @@ fn check(
     cats.sort_by_key(|c| std::cmp::Reverse(c.1));
     report!(
         "{name}: {} queries: {} same DAG, {} same error, {} Go panics \
-         (Rust rejects), {} expected differences, {} need the runtime, \
-         {} mismatches {:?}",
+         (Rust rejects), {} expected differences, {} mismatches {:?}",
         texts.len(),
         same_dag,
         same_err,
         panics,
         expected,
-        needs_runtime,
         mismatches.len(),
         cats
     );
@@ -228,13 +218,7 @@ fn check(
     );
 }
 
-fn compare(
-    sup: &std::ffi::OsStr,
-    query: &str,
-    source: &str,
-    optimize: bool,
-    parallel: usize,
-) -> Outcome {
+fn compare(sup: &std::ffi::OsStr, query: &str, optimize: bool, parallel: usize) -> Outcome {
     let mut cmd = Command::new(sup);
     cmd.args(["compile", "-dag", "-dynamic", "-f", "bsup"]);
     if parallel > 1 {
@@ -252,11 +236,6 @@ fn compare(
         .unwrap_or_else(|e| Err(RustErr::Panic(panic_message(&e))));
     if let Err(RustErr::Panic(msg)) = &rust {
         return Outcome::Mismatch("Rust panics".into(), msg.clone());
-    }
-    if let Err(RustErr::Compile(msg)) = &rust
-        && let Some(line) = msg.lines().find(|l| is_unported(l))
-    {
-        return needs_runtime(optimize, parallel, query, source, msg, line, &out);
     }
     if !out.status.success() {
         let go_err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -330,6 +309,14 @@ fn compare(
     }
     let mut diffs = Vec::new();
     differences(&go_val, &rust_val, String::new(), &mut diffs);
+    // A query that reads the clock at compile time (`const t = now()`)
+    // gets a different time in each compiler.
+    if query.contains("now()")
+        && !diffs.is_empty()
+        && diffs.iter().all(|(_, g, r)| is_time(g) && is_time(r))
+    {
+        return Outcome::SameDag;
+    }
     // Rust reads a scan in order wherever Go does and more often (never
     // the other way), wherever the query's results depend on the order.
     let n = diffs.len();
@@ -356,115 +343,20 @@ fn compare(
     )
 }
 
+/// Whether `s`, a string value as [`differences`] shows it, is a time.
+fn is_time(s: &str) -> bool {
+    let Some(s) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return false;
+    };
+    matches!(
+        superdb::sup::parse_value(&superdb::Context::new(), s),
+        Ok(Value::Timestamp(_))
+    )
+}
+
 /// The DIVERGENCES.md section of the scans Rust reads in order and Go
 /// doesn't.
 const UNORDERED: &str = "optimizer: an unordered scan changes the results of head, tail, uniq, distinct and sort (Go bug, fixed in Rust)";
-
-/// The tails of the semantic pass's errors for what isn't ported yet: an
-/// expression its local interpreter can't evaluate at compile time.
-const UNPORTED: &[&str] = &["requires the runtime (not yet ported)"];
-
-fn is_unported(line: &str) -> bool {
-    UNPORTED.iter().any(|u| line.contains(u))
-}
-
-/// The queries that Rust rejects because compile-time
-/// evaluation needs the runtime (see port/DIVERGENCES.md), by their text.
-/// Pinned so a change that sends another query here fails the test.
-const NEEDS_RUNTIME_QUERIES: &[&str] = &[
-    "const ABC = [\n  values 'a', 'b', 'c'\n  | upper(this)\n]\nvalues ABC\n",
-    "const c = upcast({a:1}, <any>)\nvalues c, typeof(c)\n| values {v:this, c, d:upcast({b:\"x\"}, <any>)}\n| values c.a, d.b\n",
-    "const m = map{\"a\":1,\"b\":2}\nvalues {b1: x in m,b2: \"a\" in a}\n",
-    "const m = map{\"x\":1,\"y\":\"s\"}\nvalues (m.x.(int64) ?? 0) + 1, m.y, m.zz, m?.zz ?? 0\n",
-    "const networks = map{\n    192.168.1.0/24:\"private net 1\",\n    192.168.2.0/24:\"private net 2\",\n    10.0.0.0/8:\"net 10\"\n}\nnote:=coalesce(networks[network_of(host)], f\"unknown network for host {host}\")\n",
-    "const s = some(1)\nconst n = none::int64\nconst r = some({x:1})\nconst a = some([1,2])\nconst f = {x:some(1),y:none::int64}\nvalues unwrap(s), unwrap(n), unwrap(s), r?.x, unwrap(a)[0], unwrap(f.x), unwrap(f.y)\n",
-    "const t1 = now()\nvalues t1, now()\n| values this::string ~ '[0-9TZ:\\\\-\\\\.]+'\n",
-    "const x = (0.0/0.0)==(0.0/0.0) values x",
-    "const x = (values 1 | pass) values x",
-    "const x = (values 1,2 | join (values 2,3) on left=right)\nvalues x\n",
-    "const x = (values y+1)\nconst y = 2\nvalues x\n",
-    "const x = -(-9223372036854775807-1) values x",
-    "const x = 0x0102::string values x",
-    "const x = [0.0/0.0]==[0.0/0.0] values x",
-    "const x = cast(0.0,<string>) values x",
-    "const x = cast(1.0,<string>) values x",
-    "const x = cast(100.0,<string>) values x",
-    "const x = cast(null,<string>) values x",
-    "const x = lower(\"ΑΣ\") values x",
-    "const x = upper(\"ß\") values x",
-    "const x = upper(\"ﬁ\") values x",
-    "const x = {a:0.0/0.0}=={a:0.0/0.0} values x",
-    "const x = {a:missing} values x",
-    "fn u(s): upper(s)\nconst foo=u('bar')\nvalues foo\n",
-    "from f\"http://a.com/{coalesce(this.x,'a')}\"",
-    "from f\"{1.0}.json\"",
-    "from f\"{coalesce(this.x,'a')}.json\"",
-    "from f\"{trim(' a ')}.json\"",
-    "from f\"{typeof(this)}.json\"",
-    "head (values 1 | pass)",
-    "let q = materialized (values 1,2)\nconst c = [q]\nvalues c\n",
-    "let q = materialized (values <int64>)\ntype T = (values q)\nvalues 1::T\n| typeof(this)\n",
-    "op addEm: (sum(this))\nfn foo(a) : (\n  unnest a | addEm\n)\nconst bar = [\n  values {a:[1,2,3],b:[10]}, {a:[4,5],b:[11,23]}\n  | {a:foo(a),b:foo(b)}\n]\nvalues bar,bar\n",
-    "type conn = {_path:string, id:{src:ip,dst:ip}, etc:string}\ntype dns = {_path:string, id:{src:ip,dst:ip}, query:string, query_size:uint64}\nconst schemas = map{\n  \"conn\": <conn>,\n  \"dns\": <dns>\n}\nvalues cast(this,schemas[_path])\n",
-    "type conn = {_path:string, id:{src:ip,dst:ip}, etc:string}\ntype dns = {_path:string, id:{src:ip,dst:ip}, query:string, query_size:uint64}\nconst schemas = map{\n  \"conn\": conn,\n  \"dns\": dns\n}\nswitch schemas[_path].is_ok()\n  case true ( cut schema:=schemas[_path] )\n  case false ( put _UNCLASSIFIED:=true )\n| sort this\n",
-    "type port = uint16\nconst p = 2::port\nvalues p\n",
-    "values a | from f\"{trim(' a ')}.json\"",
-    "values grep(trim(\" a \"), this)",
-    "values {a:1} | values this[trim(\" a \")]",
-    "values 'a' | values (this=='a') ? (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'",
-    "values 'a' | values (this=='a') ? (values 1,2 | head len(f\"{1.5}{is_error({a:1}.b)}\")) : 'z'",
-    "values 'a' | values (this=='a') ? (const x = f\"{1.5}{is_error({a:1}.b)}\" values x) : 'z'",
-    "values 'a' | where true ? grep(f\"{1.5}{is_error({a:1}.b)}\", this) : false",
-    "values {a:1} | values (this.a==1) ? this[f\"{1.5}{is_error({a:1}.b)}\"] : 1",
-];
-
-/// The outcome for a query on which Rust reports `msg`, whose line `line`
-/// says it needs the runtime: the query must be pinned, and Rust's other
-/// errors must be among Go's, if Go rejects it.
-fn needs_runtime(
-    optimize: bool,
-    parallel: usize,
-    query: &str,
-    source: &str,
-    msg: &str,
-    line: &str,
-    go: &std::process::Output,
-) -> Outcome {
-    if !NEEDS_RUNTIME_QUERIES.contains(&query) {
-        return Outcome::Mismatch(
-            "needs the runtime but isn't in NEEDS_RUNTIME_QUERIES".into(),
-            format!("{source}: {line}\n  query: {query:?}"),
-        );
-    }
-    if !go.status.success() {
-        let go_err = String::from_utf8_lossy(&go.stderr).into_owned();
-        if go_err.starts_with("panic:") {
-            match expected(query, optimize, parallel).map(|pin| pin.check_errors(msg)) {
-                None => {
-                    return Outcome::Mismatch(
-                        "Go panics on a query DIVERGENCES.md doesn't list".into(),
-                        go_err.lines().next().unwrap().to_string(),
-                    );
-                }
-                Some(Outcome::Expected(_)) => {}
-                Some(mismatch) => return mismatch,
-            }
-        } else {
-            let go_errs = error_blocks(&go_err);
-            let extra: Vec<_> = error_blocks(msg)
-                .into_iter()
-                .filter(|b| !is_unported(b) && !go_errs.contains(b))
-                .collect();
-            if !extra.is_empty() {
-                return Outcome::Mismatch(
-                    "needs the runtime, with errors Go doesn't report".into(),
-                    format!("\n  go:   {go_err:?}\n  rust: {msg:?}"),
-                );
-            }
-        }
-    }
-    Outcome::NeedsRuntime(line.to_string())
-}
 
 /// Splits an error message into its errors: a line with a position
 /// (" at line N, column M:") and the two lines that show it, or a line
@@ -742,16 +634,12 @@ const EXPECTED: &[Pin] = &[
     Pin {
         query: "const x = (values 1 | pass) values x",
         why: "semantic: compile-time evaluation of `pass` or `count` panics",
-        rust: Rust::Errors(
-            "compile-time evaluation of this expression requires the runtime (not yet ported) at line 1, column 12:",
-        ),
+        rust: Rust::Sup("{kind:\"ValuesOp\",exprs:[{kind:\"PrimitiveExpr\",value:\"1\"}]}"),
     },
     Pin {
         query: "head (values 1 | pass)",
         why: "semantic: compile-time evaluation of `pass` or `count` panics",
-        rust: Rust::Errors(
-            "compile-time evaluation of this expression requires the runtime (not yet ported) at line 1, column 7:",
-        ),
+        rust: Rust::Sup("{kind:\"HeadOp\",count:1}"),
     },
     Pin {
         query: "select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)",
@@ -1084,24 +972,20 @@ fn holds_string(v: &Value, s: &str) -> bool {
     }
 }
 
-/// The queries pinned in [`EXPECTED`], [`NEEDS_RUNTIME_QUERIES`] and
-/// [`SUBQUERY_NAMES`].
+/// The queries pinned in [`EXPECTED`] and [`SUBQUERY_NAMES`].
 fn pinned_queries() -> impl Iterator<Item = &'static str> {
     EXPECTED
         .iter()
         .chain(EXPECTED_OPTIMIZED)
         .chain(EXPECTED_PARALLELIZED)
         .map(|p| p.query)
-        .chain(NEEDS_RUNTIME_QUERIES.iter().copied())
         .chain(SUBQUERY_NAMES.iter().map(|(q, _)| *q))
 }
 
 /// Whether `query` is pinned for the DAG compared: an optimized-only pin
 /// doesn't apply to the unoptimized DAG.
 fn is_pinned(query: &str, optimize: bool, parallel: usize) -> bool {
-    expected(query, optimize, parallel).is_some()
-        || NEEDS_RUNTIME_QUERIES.contains(&query)
-        || SUBQUERY_NAMES.iter().any(|(q, _)| *q == query)
+    expected(query, optimize, parallel).is_some() || SUBQUERY_NAMES.iter().any(|(q, _)| *q == query)
 }
 
 /// The pin for `query`: in [`EXPECTED_PARALLELIZED`] for the

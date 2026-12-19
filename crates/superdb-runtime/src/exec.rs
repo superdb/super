@@ -53,10 +53,124 @@ pub struct Environment {
     /// The attached database, which builds the operators and functions of
     /// a DAG that read or write it (see [`crate::rungen::Database`]).
     pub db: Option<Arc<dyn crate::rungen::Database>>,
+    /// Inputs read into memory by something else that reads them first
+    /// (the `super` command's typing of inputs, which may read standard
+    /// input to type it while the query compiles), by path.  They're
+    /// looked up when an input is opened, after the added sources (Go's
+    /// `anyio.Sources`, which the compiler and runtime share).
+    pub buffers: Option<Buffers>,
     /// Opens inputs with remote URIs, such as `s3://bucket/key` (Go's
     /// storage engine for those schemes).  Without it they aren't
     /// supported.
     pub remote: Option<Arc<dyn RemoteInputs>>,
+}
+
+/// Inputs read into memory, by path, shared by whatever reads them first
+/// and the environments that later open them (see
+/// [`Environment::buffers`]).
+pub type Buffers = Arc<std::sync::Mutex<HashMap<String, Buffer>>>;
+
+/// An input read into memory (see [`Buffers`]).  It's held in chunks of
+/// a fixed size, so none is copied as it grows: the copies a growing
+/// `Vec` leaves behind stay resident for a while under mimalloc, which
+/// raised `super -static`'s peak memory over 91 MB of standard input by
+/// about 30 MB.
+#[derive(Clone)]
+pub struct Buffer(Arc<Vec<Vec<u8>>>);
+
+/// The size of a [`Buffer`]'s chunks.  All but the last are full.
+const BUFFER_CHUNK: usize = 1 << 20;
+
+impl Buffer {
+    /// Reads `r` to its end.
+    pub fn read_from(mut r: impl std::io::Read) -> std::io::Result<Buffer> {
+        use std::io::Read as _;
+        let mut chunks = Vec::new();
+        loop {
+            let mut c = Vec::with_capacity(BUFFER_CHUNK);
+            (&mut r).take(BUFFER_CHUNK as u64).read_to_end(&mut c)?;
+            let full = c.len() == BUFFER_CHUNK;
+            if !c.is_empty() {
+                chunks.push(c);
+            }
+            if !full {
+                return Ok(Buffer(Arc::new(chunks)));
+            }
+        }
+    }
+
+    /// The number of bytes.
+    pub fn len(&self) -> u64 {
+        self.0.iter().map(|c| c.len() as u64).sum()
+    }
+
+    /// Whether there are no bytes.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the bytes start with `prefix`.
+    pub fn starts_with(&self, prefix: &[u8]) -> bool {
+        let mut b = Vec::with_capacity(prefix.len());
+        let _ = std::io::Read::read_to_end(
+            &mut std::io::Read::take(self.reader(), prefix.len() as u64),
+            &mut b,
+        );
+        b == prefix
+    }
+
+    /// A reader of the bytes, from the start.
+    pub fn reader(&self) -> BufferReader {
+        BufferReader {
+            buf: self.clone(),
+            len: self.len(),
+            pos: 0,
+        }
+    }
+}
+
+/// A [`Buffer`]'s bytes as a seekable reader (as a `Cursor` is).
+pub struct BufferReader {
+    buf: Buffer,
+    len: u64,
+    pos: u64,
+}
+
+impl std::io::Read for BufferReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.len {
+            return Ok(0);
+        }
+        let chunk = &self.buf.0[(self.pos / BUFFER_CHUNK as u64) as usize];
+        let rest = &chunk[(self.pos % BUFFER_CHUNK as u64) as usize..];
+        let n = rest.len().min(out.len());
+        out[..n].copy_from_slice(&rest[..n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for BufferReader {
+    fn seek(&mut self, from: std::io::SeekFrom) -> std::io::Result<u64> {
+        let (base, off) = match from {
+            std::io::SeekFrom::Start(n) => {
+                self.pos = n;
+                return Ok(n);
+            }
+            std::io::SeekFrom::End(off) => (self.len, off),
+            std::io::SeekFrom::Current(off) => (self.pos, off),
+        };
+        match base.checked_add_signed(off) {
+            Some(pos) => {
+                self.pos = pos;
+                Ok(pos)
+            }
+            None => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to a negative or overflowing position",
+            )),
+        }
+    }
 }
 
 /// Opens remote inputs for an [`Environment`].  The storage engines that
@@ -133,8 +247,16 @@ impl Environment {
         delim: &str,
         pushdown: &Pushdown,
     ) -> Result<BoxPuller> {
-        let input = match self.sources.get(path) {
-            Some(b) => Input::from_bytes(b.clone()),
+        let buffered = || {
+            let b = self.buffers.as_ref()?;
+            b.lock().unwrap().get(path).cloned()
+        };
+        let source = self.sources.get(path).cloned();
+        let input = match source
+            .map(Input::from_bytes)
+            .or_else(|| buffered().map(|b| Input::from_seekable(b.reader())))
+        {
+            Some(input) => input,
             None => match Uri::parse(path).map_err(Error::new)? {
                 Uri::File(_) if self.remote_only => {
                     return Err(Error::new("scheme \"file\" not allowed"));
@@ -298,7 +420,48 @@ pub(crate) fn read_at(r: Box<dyn ReadSeek>) -> std::io::Result<Arc<dyn ReadAt>> 
             bytes: c.into_inner(),
         }));
     }
+    if any.is::<BufferReader>() {
+        let r: Box<dyn Any> = r;
+        let r = *r.downcast::<BufferReader>().expect("a BufferReader");
+        return Ok(Arc::new(BufferAt {
+            start: r.pos.min(r.len),
+            size: r.len.saturating_sub(r.pos),
+            buf: r.buf,
+        }));
+    }
     Ok(Arc::new(superdb::bsup::SeekReadAt::new(r)?))
+}
+
+/// A [`Buffer`] read at offsets from `start`, for `size` bytes.
+struct BufferAt {
+    buf: Buffer,
+    start: u64,
+    size: u64,
+}
+
+impl ReadAt for BufferAt {
+    fn read_exact_at(&self, mut out: &mut [u8], off: u64) -> std::io::Result<()> {
+        if off
+            .checked_add(out.len() as u64)
+            .is_none_or(|end| end > self.size)
+        {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        let mut pos = self.start + off;
+        while !out.is_empty() {
+            let chunk = &self.buf.0[(pos / BUFFER_CHUNK as u64) as usize];
+            let rest = &chunk[(pos % BUFFER_CHUNK as u64) as usize..];
+            let n = rest.len().min(out.len());
+            out[..n].copy_from_slice(&rest[..n]);
+            out = &mut out[n..];
+            pos += n as u64;
+        }
+        Ok(())
+    }
+
+    fn size(&self) -> std::io::Result<u64> {
+        Ok(self.size)
+    }
 }
 
 /// A [`GoFile`] read at offsets from `start`, for `size` bytes.
@@ -596,5 +759,41 @@ impl Puller for Query {
             self.rctx.flush()?;
         }
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A buffer read at offsets, from where its reader was, reads what a
+    /// slice of its bytes does, across chunks.
+    #[test]
+    fn buffer_read_at() {
+        use std::io::Seek;
+        let bytes: Vec<u8> = (0..(3 * BUFFER_CHUNK + 17))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let buf = Buffer::read_from(&bytes[..]).unwrap();
+        let mut r = buf.reader();
+        let start = BUFFER_CHUNK - 3;
+        r.seek(std::io::SeekFrom::Start(start as u64)).unwrap();
+        let at = read_at(Box::new(r)).unwrap();
+        let want = &bytes[start..];
+        assert_eq!(at.size().unwrap(), want.len() as u64);
+        for (off, n) in [
+            (0, 10),
+            (0, 2 * BUFFER_CHUNK + 5),
+            (BUFFER_CHUNK - 1, 2),
+            (want.len() - 4, 4),
+            (want.len(), 0),
+        ] {
+            let mut got = vec![0; n];
+            at.read_exact_at(&mut got, off as u64).unwrap();
+            assert!(got == want[off..off + n], "{n} bytes at {off}");
+        }
+        let mut got = [0; 2];
+        let err = at.read_exact_at(&mut got, want.len() as u64 - 1);
+        assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::UnexpectedEof);
     }
 }

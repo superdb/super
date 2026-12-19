@@ -272,6 +272,45 @@ fn inputs_and_outputs() {
             String::from_utf8_lossy(&out.stderr),
             "s3://bucket/missing.sup: file does not exist\n"
         );
+        // Typing a missing object to compile a query (-static) reports
+        // the engine's error without the path, as Go does.
+        let out = s3.run(bin, &["-static", "-s", "-c", "from 's3://bucket/nope.sup'"]);
+        assert!(!out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "file does not exist at line 1, column 6:\n\
+             from 's3://bucket/nope.sup'\n     ~~~~~~~~~~~~~~~~~~~~~~\n",
+            "{bin}"
+        );
+    }
+    // Rust's errors for missing objects under -static are Go's.
+    if let Some(g) = &go {
+        for args in [
+            &["-static", "-s", "s3://bucket/missing.sup"][..],
+            &[
+                "-static",
+                "-s",
+                "-c",
+                "from 's3://bucket/nope.sup' | count()",
+            ],
+            &["-static", "-s", "-c", "from 's3://nobucket/x.sup'"],
+            &["-static", "-s", "-c", "from 's3://bucket/a.sup' | count()"],
+        ] {
+            let (r, g) = (s3.run(RUST, args), s3.run(g, args));
+            assert_eq!(
+                (
+                    r.status.code(),
+                    String::from_utf8_lossy(&r.stdout),
+                    String::from_utf8_lossy(&r.stderr)
+                ),
+                (
+                    g.status.code(),
+                    String::from_utf8_lossy(&g.stdout),
+                    String::from_utf8_lossy(&g.stderr)
+                ),
+                "{args:?}"
+            );
+        }
     }
 
     // Each reads what the other writes, small and large (a multipart

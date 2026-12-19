@@ -227,7 +227,8 @@ pub struct Translator {
     /// them (see port/DIVERGENCES.md), so the translator remembers them to
     /// resolve such a reference without another error.
     pub failed_type_names: std::collections::HashSet<String>,
-    /// Refusals of the local interpreter (see evaluator.rs) held back
+    /// Refusals of compile-time evaluation that needs a part of the
+    /// runtime that isn't ported (see evaluator.rs), held back
     /// because the checker holds an error within the expression.  The
     /// checker may yet drop that error, so when analysis finishes, each
     /// refusal whose expression has no reported error is reported.
