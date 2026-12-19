@@ -11,6 +11,7 @@ use superdb::{Context, Type, Value};
 use superdb_vector::{self as vector, Any};
 
 use super::fromvec::{arrow_data_type, build_field, is_recursive};
+use super::gather::{Pick, gather};
 use crate::Error;
 
 /// Go's `recordBatchSize`: the values in each record batch but the last.
@@ -80,24 +81,83 @@ impl<'w, W: Write + Send + 'w> Writer<'w, W> {
         if vec.is_empty() {
             return Ok(());
         }
+        self.check_type(typ, vec, 0)?;
+        let field = self.field.as_ref().unwrap();
+        let arr = build_field(field, typ.under(), vec).map_err(|e| self.error(e))?;
+        self.push_array(arr)
+    }
+
+    /// Writes the values of a dynamic vector: each run of values of one
+    /// type at a time, as Go writes them, but each of the vector's
+    /// vectors made an array only once (a vector per run, a view of a few
+    /// of a vector's values, would make its whole array each time).
+    fn push_dynamic(&mut self, d: &vector::Dynamic) -> Result<(), Error> {
+        let forward = d.forward_tag_map();
+        let types: Vec<Type> = d.values.iter().map(|v| v.typ()).collect();
+        let mut built: Vec<Option<ArrayRef>> = vec![None; d.values.len()];
+        let mut i = 0;
+        while i < d.tags.len() {
+            let typ = &types[d.tags[i] as usize];
+            let mut j = i + 1;
+            while j < d.tags.len() && types[d.tags[j] as usize] == *typ {
+                j += 1;
+            }
+            self.check_type(typ, &d.values[d.tags[i] as usize], forward[i])?;
+            let field = self.field.clone().unwrap();
+            // The vectors of the run, in order of first use, and the
+            // (vector, slot) of each value.
+            let mut srcs: Vec<usize> = Vec::new();
+            let mut picks: Vec<Pick> = Vec::with_capacity(j - i);
+            for k in i..j {
+                let t = d.tags[k] as usize;
+                if built[t].is_none() {
+                    let arr = build_field(&field, typ.under(), &d.values[t])
+                        .map_err(|e| self.error(e))?;
+                    built[t] = Some(arr);
+                }
+                let s = match srcs.iter().position(|&x| x == t) {
+                    Some(s) => s,
+                    None => {
+                        srcs.push(t);
+                        srcs.len() - 1
+                    }
+                };
+                picks.push(Some((s, forward[k] as usize)));
+            }
+            let refs: Vec<&dyn Array> = srcs
+                .iter()
+                .map(|&t| built[t].as_ref().unwrap().as_ref())
+                .collect();
+            let arr = gather(field.data_type(), &refs, &picks).map_err(|e| self.error(e))?;
+            self.push_array(arr)?;
+            i = j;
+        }
+        Ok(())
+    }
+
+    /// Checks that values of type `typ` (the first of which is `slot` of
+    /// `vec`) can be written: Go's errors for a value that isn't a record
+    /// and a change of type.  The first type makes the schema.
+    fn check_type(&mut self, typ: &Type, vec: &Any, slot: u32) -> Result<(), Error> {
         let rec = typ.under();
         if rec.fields().is_none() {
-            let v = vector::to_value(vec, 0)?;
+            let v = vector::to_value(vec, slot)?;
             return Err(self.error(format!("not a record: {}", superdb::sup::format_value(&v))));
         }
         match &self.typ {
-            None => self.start(typ)?,
-            Some(t) if t != rec => {
-                return Err(self.error(format!(
-                    "encountered multiple types (consider 'fuse'): {} and {}",
-                    superdb::sup::format_type(t),
-                    superdb::sup::format_type(rec)
-                )));
-            }
-            Some(_) => {}
+            None => self.start(typ),
+            Some(t) if t != rec => Err(self.error(format!(
+                "encountered multiple types (consider 'fuse'): {} and {}",
+                superdb::sup::format_type(t),
+                superdb::sup::format_type(rec)
+            ))),
+            Some(_) => Ok(()),
         }
-        let field = self.field.as_ref().unwrap();
-        let arr = build_field(field, rec, vec);
+    }
+
+    /// Adds `arr`, records of the schema's type, to those pending, and
+    /// writes record batches of them.
+    fn push_array(&mut self, arr: ArrayRef) -> Result<(), Error> {
         self.pending_len += arr.len();
         self.pending.push(arr);
         // Go's Parquet writer prefixes the errors of its Write, including
@@ -142,7 +202,7 @@ impl<'w, W: Write + Send + 'w> Writer<'w, W> {
     fn flush(&mut self, min: usize) -> Result<(), Error> {
         while self.pending_len >= min && self.pending_len > 0 {
             let n = self.pending_len.min(RECORD_BATCH_SIZE);
-            let batch = self.take_batch(n);
+            let batch = self.take_batch(n).map_err(|e| self.error(e))?;
             let schema = self.schema.clone().unwrap();
             let s = batch.as_any().downcast_ref::<StructArray>().unwrap();
             let rb =
@@ -153,7 +213,7 @@ impl<'w, W: Write + Send + 'w> Writer<'w, W> {
     }
 
     /// Takes the first `n` pending records as one array.
-    fn take_batch(&mut self, n: usize) -> ArrayRef {
+    fn take_batch(&mut self, n: usize) -> Result<ArrayRef, Error> {
         let mut parts: Vec<ArrayRef> = Vec::new();
         let mut need = n;
         let mut rest = Vec::new();
@@ -172,10 +232,17 @@ impl<'w, W: Write + Send + 'w> Writer<'w, W> {
         self.pending = rest;
         self.pending_len -= n;
         if parts.len() == 1 {
-            return parts.pop().unwrap();
+            return Ok(parts.pop().unwrap());
         }
+        // Not arrow-rs's concat, which checks nulls gather doesn't (see
+        // gather.rs).
         let refs: Vec<&dyn Array> = parts.iter().map(|a| a.as_ref()).collect();
-        arrow_select::concat::concat(&refs).expect("concat")
+        let picks: Vec<Pick> = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(s, a)| (0..a.len()).map(move |i| Some((s, i))))
+            .collect();
+        gather(parts[0].data_type(), &refs, &picks)
     }
 }
 
@@ -189,22 +256,13 @@ impl<'w, W: Write + Send + 'w> crate::Writer for Writer<'w, W> {
 
     fn push(&mut self, vec: &Any) -> Result<(), Error> {
         match vector::under(vec) {
-            Any::Dynamic(d) => {
-                // Values of different types, a run of each type at a time.
-                let forward = d.forward_tag_map();
-                let mut i = 0;
-                while i < d.tags.len() {
-                    let tag = d.tags[i];
-                    let mut j = i;
-                    while j < d.tags.len() && d.tags[j] == tag {
-                        j += 1;
-                    }
-                    let v = vector::pick(&d.values[tag as usize], &forward[i..j]);
-                    self.push_typed(&d.values[tag as usize].typ(), &v)?;
-                    i = j;
-                }
-                Ok(())
-            }
+            // Vectors of one type (as fuse gives, many short ones) are
+            // merged first: one array each, rather than a gather of
+            // values from many.
+            Any::Dynamic(d) => match vector::vbuild::merge_same_types_in_dynamic(d) {
+                Any::Dynamic(d) => self.push_dynamic(&d),
+                vec => self.push_typed(&vec.typ(), &vec),
+            },
             Any::View(_) | Any::Const(_) | Any::Dict(_) if vector::type_at_is_dynamic(vec) => {
                 crate::write_vec(self, vec)
             }

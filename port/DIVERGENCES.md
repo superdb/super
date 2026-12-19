@@ -5201,7 +5201,10 @@ differences.
 - What: Go's Arrow reader builds each fixed-size list from the child
   array's first values, as many as the batch has lists, instead of from
   the list's own offset, so every row of a batch but the first reads
-  wrong.  (Go's Parquet reader gets this right.)
+  wrong.  (Go's Parquet reader gets this right.)  For example, Go
+  reads `[1,2]`, `[3,4]` and `[5,6]` of `arrow_fixed_size_list_2` from
+  an Arrow stream (its own or Rust's) as `[1,2,3]` three times: the
+  first values of the child, as many as there are lists.
 - Why: Rust reads each list's own values.
 - Where: `crates/superdb-sio/src/arrowio/tovec.rs` (`FixedSizeList`);
   Go's `sio/arrowio/reader.go`.
@@ -5221,6 +5224,90 @@ differences.
   calls `NullableUnionTagsAndType` on the result, which panics.  Rust
   gives the field the flattened union type and reads its values.
 - Where: `crates/superdb-sio/src/arrowio/tovec.rs` (`field`).
+
+## Arrow writer: an option member of a nullable union (Go bug, fixed in Rust)
+
+- What: Go's `nullableUnion` skips option members, so a union of one
+  type, nulls and options (`int64|option(int64)`, `bool|option(string)|
+  missing`, as `fuse` makes from `{x:1}` and `{x?:2}`) is written as a
+  nullable field of the one type.  Go then writes each option value
+  with that type's builder: `some(2)` in an int64 column is 131200,
+  `none` is -128 or `true`, and an option of a string, float or record
+  panics the writer (`unexpected type for StringBuilder:
+  option(int64)`, an index out of range, a nil dereference), for Arrow
+  and Parquet alike.
+  - Rust writes an option of the one type (or of a type with the same
+    Arrow type, as `option([int64])` beside `set[int64]`) as its values:
+    `some(2)` is 2 and `none` is null.  The schema is Go's.
+  - A union with an option of another Arrow type (`bool|option(string)`)
+    is no nullable union in Rust: it's written as a dense union, as
+    other unions are (`x:bool|string` read back), so Parquet fails with
+    Go's error for unions (`parquetio: unsupported type: not
+    implemented: support for DENSE_UNION`) where Go panics or writes
+    garbage.
+  - In a dense union with an option member (`missing|option(int64)`,
+    from `fuse` of `{x?:2}`, `{x?:none::int64}` and `{}`), Go writes an
+    option's none as a zero in the option's child, which every reader
+    reads as 0 (`""` for strings).  An option of a union
+    (`missing|option(int64|string)`, from `{x?:1}`, `{x?:"s"}`,
+    `{x?:none::int64}` and `{}`) is a child that's itself a union, and
+    Go's none is a zero of its first member, read as 0 by Rust (Go's
+    reader panics on the file: see "a union child that's a union").
+    Rust writes either none as a value of the outer union's Null child,
+    read as null.  An option of a union outside a union
+    (`{b?:1::(int64|string)}`, `{b?:none::(int64|string)}`, alone or in
+    a list) is a union with a Null child added if it has none, and its
+    none is a value there, read as null (`int64|string|null`); Go writes
+    a zero of the union's first child (0, `""`, 1970-01-01), and Go's
+    reader panics on Rust's file ("a nullable or nested union").  So
+    does a nullable union whose one other member is a union (or an
+    option of it), as `fuse` makes of a named union field that's
+    sometimes absent (`type u=int64|string`, `{x:"a"::u}`, `{}`), or
+    `u|null`, `u|missing` or `u|option(u)`: its null, missing or none is
+    a value of an added Null child, where Go writes the first child's
+    zero (`{x:0}`, `false` or `0x`).  A union with an option member and no Null child
+    (none of null, missing or none among its members, as
+    `bool|option(string)` or `timestamp|option(timestamp|null)`) gets
+    one: its schema has a Null child Go's doesn't, so it reads back with
+    `null` among its types, and an option's none or `some(null)` is a
+    null there.  (Go writes zeros, and readers read a null in another
+    child as the zero beneath it: `some(null)` of a timestamp was
+    1970-01-01.)
+- Where: `crates/superdb-sio/src/arrowio/fromvec.rs` (`nullable_union`,
+  `build_field`); Go's `sio/arrowio/writer.go` (`nullableUnion`,
+  `buildArrowValue`).  `crates/super/tests/arrow_fused.rs` counts these
+  cases and checks that Rust's files read the same in Go and Rust.
+
+## Arrow reader: a union child that's a union panics in Go (Go bug, fixed in Rust)
+
+- What: Go and Rust write an option of a union inside a union
+  (`missing|option(int64|string)`, from `fuse` of `{a?:1}`, `{a?:"s"}`
+  and `{}`) as a dense union with a child that's a dense union.  Go's
+  reader panics on it (`MustLookupTypeUnion` of a union in a union),
+  on its own files as on Rust's.  Rust reads the child's members as
+  members of the outer union (`a:1::(int64|string|null)`).
+- Where: `crates/superdb-sio/src/arrowio/types.rs` (`data_type`),
+  `tovec.rs` (`union`, `ChildSlots`); Go's `sio/arrowio/reader.go`
+  (`newUnionType`).
+
+## Arrow reader: two unions of one super type, children in different orders (Go bug)
+
+- What: Go's Arrow reader keeps the mapping from a dense union's
+  children to its super type's members in a map keyed by the super type
+  (`unionTagMappings`), so when two union fields map to the same super
+  type with their children in different orders, every field of that
+  type is read with the last mapping made.  Go's writer orders children
+  by the super type's members, so it never writes such a file; Rust's
+  writer does when a union has an option of another type: from
+  `{a:1,b:"s"}` and `{a:"t",b?:2}`, `fuse` gives `a:int64|string`
+  (children int64, utf8) and `b:string|option(int64)` (children utf8,
+  int64, both read as `int64|string`).  Go reads `a` as `"\u0002"` and
+  `58`; Rust reads `1` and `"t"`.  Rust's reader keeps each union's own
+  mapping.
+- Where: Go's `sio/arrowio/reader.go` (`newUnionType`,
+  `buildScodeUnion`); Rust's `crates/superdb-sio/src/arrowio/tovec.rs`
+  (`union`).  `crates/super/tests/arrow_fused.rs` recognizes it from
+  the file's schema (`permuted_unions`).
 
 ## Parquet reader: an empty fixed-size binary array panics in Go (Go bug, fixed in Rust)
 
@@ -5607,6 +5694,62 @@ differences.
   Go's `bsup/seekable.go`.  Tests: `filtered_super_frames_in_file_order`
   in `crates/superdb-vector/tests/loader.rs`, and
   `crates/super/tests/bsup_pruning.rs`.  Not yet fixed in Go.
+
+## Vector merge: a Dynamic of one vector (Go bug, fixed in Rust)
+
+Go's `vbuild.MergeSameTypesInDynamic` returns a Dynamic of one vector
+as it is, and `upcast`'s `deunionAndUpcast` hands the result to a
+builder of the target type.  When a set or array's elements are a
+union with one vector (as after reading a fused Arrow union with a set
+member), fuse panics in the union builder:
+
+    printf '{a:null::([int64]|int64|null)}\n{b?:false,a:set["é",error({m:1})]}\n' |
+      super -f arrows -c fuse - | super -i arrows -s -c fuse -
+
+Go: `panic: interface conversion: vector.Any is *vector.Dynamic, not
+*vector.Union`.  Rust's `merge_same_types_in_dynamic` returns the one
+vector, and the output matches fusing the same values read from SUP.
+
+## Arrow writer: a map key that can be null (Go panics or writes it)
+
+Arrow map keys can't be null.  For a key type that can hold one (null,
+an option, or a union with such a member), Go's writer panics or writes
+a file arrow-rs can't read:
+
+    echo '{a:map{1:1,null:2}}' | super -f arrows -        # Go: slice bounds out of range [3:1]
+    echo '{a:map{null:2}}' | super -f arrows -            # Go: map array keys array should have no nulls
+    echo '{a:map{2:1,null:2,"a":3}}' | super -f arrows -  # Go writes a union key with a Null child
+
+Go reads its file of the last back, but arrow-rs's reader rejects it
+(`unmasked nulls for non-nullable StructArray field key`; a map's key
+field can't be made nullable to read it), so Rust can't read Go's file.
+Rust's Arrow writer fails on all of them with `arrowio: unsupported
+type: map key <type> (an Arrow map key can't be null)`.  For Parquet
+both give Go's errors (`not implemented: support for DENSE_UNION`, or
+`nulltype arrow field must be nullable` for a key of type null).
+
+- Where: `crates/superdb-sio/src/arrowio/fromvec.rs` (`build_field`,
+  `can_be_null`), `crates/superdb-sio/src/parquetio/writer.rs`
+  (`check_field`).
+
+## Arrow reader: union children of one type (Go bug, fixed in Rust)
+
+An Arrow union whose children all have one super type (or that has one
+child), as Go and Rust write for `num|int64` (with `type num=int64`) or
+`net|error(string)` (both Utf8), is read by Go as a union of one type,
+which prints as `([int64]|[int64])` or `"10.0.0.0/8"::(string)`.
+super can't read that back (`duplicate type in union`), and fuse of it
+fails (`cannot upcast to {b:string}`):
+
+    echo '{b:10.0.0.0/8::(net|error(string))}' | super -f arrows - |
+      super -s -i arrows -c fuse -
+
+Rust reads such a union as its one type (`{d:[1]}`, `{b:"10.0.0.0/8"}`),
+merging duplicate members.
+
+- Where: `crates/superdb-sio/src/arrowio/types.rs` (`data_type`) and
+  `tovec.rs` (the `Union` case of `build`); Go's
+  `sio/arrowio/reader.go`.
 
 ## demand: a drop that empties a projected record (Go bug, not fixed)
 

@@ -329,7 +329,18 @@ impl VecBuilder<'_> {
             }
             D::Union(uf, _) => {
                 let a = arr.as_union();
-                self.union(a, uf, typ)?
+                if let Type::Union(_) = typ {
+                    self.union(a, uf, typ)?
+                } else {
+                    // A union of children of one type is that type (see
+                    // Types::data_type): its values are those of the union
+                    // of that one type.
+                    let one = self.sctx.must_lookup_type_union(std::slice::from_ref(typ));
+                    let Any::Union(u) = self.union(a, uf, &one)? else {
+                        return Err(Error::new("arrow union: not a union vector"));
+                    };
+                    u.values()[0].clone()
+                }
             }
             D::Dictionary(..) => {
                 let a = arr.as_any_dictionary();
@@ -375,68 +386,107 @@ impl VecBuilder<'_> {
         typ: &Type,
     ) -> Result<Any, Error> {
         let members = union_types(typ);
-        // The tag and vector of each child, by type ID.
-        let mut children: Vec<Option<(usize, Any)>> = vec![None; 128];
+        // The vectors of the values of the children, each with its tag in
+        // `typ`, and how each child's slots map to them, by type ID.  A
+        // child that's a union gives a vector of each of its own vectors.
+        let mut vecs: Vec<(usize, Any)> = Vec::new();
+        let mut slots: Vec<Option<ChildSlots>> = vec![None; 128];
         for (tid, f) in uf.iter() {
             let t = self.types().of_field(f)?;
-            let tag = union_tag_of(typ, &t).expect("union member");
             let vec = self.build(a.child(tid), f, &t)?;
-            children[tid as usize] = Some((tag, vec));
+            if let Type::Union(inner) = &t {
+                let Any::Union(u) = vector::under(&vec) else {
+                    return Err(Error::new("arrow union: child isn't a union"));
+                };
+                let base = vecs.len();
+                for (k, v) in u.values().iter().enumerate() {
+                    let tag = union_tag_of(typ, &inner[u.type_tags()[k]])
+                        .ok_or_else(|| Error::new("arrow union: member not in union"))?;
+                    vecs.push((tag, v.clone()));
+                }
+                let d = u.dynamic();
+                slots[tid as usize] = Some(ChildSlots::Union {
+                    base,
+                    tags: d.tags.clone(),
+                    forward: d.forward_tag_map().to_vec(),
+                });
+            } else {
+                let tag = union_tag_of(typ, &t)
+                    .ok_or_else(|| Error::new("arrow union: member not in union"))?;
+                slots[tid as usize] = Some(ChildSlots::One(vecs.len()));
+                vecs.push((tag, vec));
+            }
         }
         let offsets = a.offsets();
         let mut tags = Vec::with_capacity(a.len());
-        // For each tag, the (type ID, slot) of each of its values.
-        let mut picks: Vec<Vec<(i8, u32)>> = vec![Vec::new(); members.len()];
+        // For each tag, the (vector, slot) of each of its values.
+        let mut picks: Vec<Vec<(usize, u32)>> = vec![Vec::new(); members.len()];
         for (i, &tid) in a.type_ids().iter().enumerate() {
-            let (tag, _) = children[tid as usize].as_ref().expect("union child");
             let slot = match offsets {
                 Some(o) => o[i] as u32,
                 None => i as u32,
             };
-            tags.push(*tag as u32);
-            picks[*tag].push((tid, slot));
+            let (v, slot) = match slots[tid as usize].as_ref().expect("union child") {
+                ChildSlots::One(v) => (*v, slot),
+                ChildSlots::Union {
+                    base,
+                    tags,
+                    forward,
+                } => (base + tags[slot as usize] as usize, forward[slot as usize]),
+            };
+            let tag = vecs[v].0;
+            tags.push(tag as u32);
+            picks[tag].push((v, slot));
         }
         let mut vals = Vec::with_capacity(members.len());
         for (tag, member) in members.iter().enumerate() {
-            let tids: Vec<i8> = uf
-                .iter()
-                .map(|(tid, _)| tid)
-                .filter(|&tid| matches!(&children[tid as usize], Some((t, _)) if *t == tag))
-                .collect();
-            let vec = match tids.as_slice() {
+            let vs: Vec<usize> = (0..vecs.len()).filter(|&v| vecs[v].0 == tag).collect();
+            let vec = match vs.as_slice() {
                 [] => {
                     // Only null, from a nullable union, has no child.
                     assert_eq!(*member, Type::NULL);
                     vector::Null::new(0).into()
                 }
-                [tid] => {
-                    let (_, child) = children[*tid as usize].as_ref().unwrap();
+                [v] => {
                     let index: Vec<u32> = picks[tag].iter().map(|&(_, s)| s).collect();
-                    vector::pick(child, &index)
+                    vector::pick(&vecs[*v].1, &index)
                 }
                 _ => {
-                    // Children of one type: merge their values in order.
-                    let mut vecs = Vec::new();
-                    for tid in &tids {
-                        let (_, child) = children[*tid as usize].as_ref().unwrap();
+                    // Vectors of one type: merge their values in order.
+                    let mut parts = Vec::new();
+                    for v in &vs {
                         let index: Vec<u32> = picks[tag]
                             .iter()
-                            .filter(|(t, _)| t == tid)
+                            .filter(|(w, _)| w == v)
                             .map(|&(_, s)| s)
                             .collect();
-                        vecs.push(vector::pick(child, &index));
+                        parts.push(vector::pick(&vecs[*v].1, &index));
                     }
                     let subtags: Vec<u32> = picks[tag]
                         .iter()
-                        .map(|(t, _)| tids.iter().position(|x| x == t).unwrap() as u32)
+                        .map(|(w, _)| vs.iter().position(|x| x == w).unwrap() as u32)
                         .collect();
-                    vector::vbuild::merge(&subtags, &vecs)
+                    vector::vbuild::merge(&subtags, &parts)
                 }
             };
             vals.push(vec);
         }
         Ok(vector::Union::new(typ.clone(), tags, vals).into())
     }
+}
+
+/// How a union child's slots map to the vectors of a union's values.
+#[derive(Clone)]
+enum ChildSlots {
+    /// Each slot is that of a vector.
+    One(usize),
+    /// A child that's itself a union: slot `s` is slot `forward[s]` of
+    /// vector `base + tags[s]`.
+    Union {
+        base: usize,
+        tags: Vec<u32>,
+        forward: Vec<u32>,
+    },
 }
 
 /// Go's `buildNullableUnion`: `vec` in union `typ` with null, its values

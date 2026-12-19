@@ -277,10 +277,21 @@ impl Types<'_> {
             D::Union(fields, _) => {
                 let mut types = Vec::with_capacity(fields.len());
                 for (_, f) in fields.iter() {
-                    types.push(self.of_field(f)?);
+                    // A child that's a union (Go and Rust write one for
+                    // an option of a union in a union) adds its members:
+                    // Go panics here (port/DIVERGENCES.md).
+                    match self.of_field(f)? {
+                        Type::Union(u) => types.extend(u.iter().cloned()),
+                        t => types.push(t),
+                    }
                 }
-                self.sctx
-                    .must_lookup_type_union(&superdb::unique_types(types))
+                // Children of one type (or one child) make that type, not
+                // a union of one type, which Go reads and super can't
+                // (port/DIVERGENCES.md).
+                match superdb::unique_types(types).as_slice() {
+                    [t] => t.clone(),
+                    types => self.sctx.must_lookup_type_union(types),
+                }
             }
             D::Dictionary(_, v) => self.data_type(v)?,
             D::Map(entries, _) => {
