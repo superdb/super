@@ -116,7 +116,7 @@ jobs:
 
     - name: Install Rust
       run: |
-        rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
         echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
 
     - uses: Swatinem/rust-cache@v2
@@ -341,23 +341,64 @@ jobs:
             "text": "super-rs ztests or book examples failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
 
-  # The book builds with mdbook (its examples run in the ztest job, with
-  # cargo xtask mdtest).
-  book:
+  # The engine for browsers (crates/superdb-wasm) and the book, whose
+  # playground runs it: builds the module (with wasm-bindgen and binaryen's
+  # wasm-opt, as the book's Makefile does), builds the book with mdbook, and
+  # runs every book example through the module in Node, checking its
+  # output against the native super's, the module's JavaScript API tests,
+  # and the runtime's tests on its single-threaded build (make
+  # test-wasm).  No Go is needed.  (The book's examples also run on the
+  # native super in the ztest job, with cargo xtask mdtest.)
+  wasm:
     runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+      BINARYEN_VERSION: version_123
     steps:
     - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
 
     - uses: actions/setup-node@v4
       with:
         node-version: 22
 
-    - name: Install mdbook
+    - name: Install Rust
       run: |
+        rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: wasm
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    # wasm-bindgen-cli must be the version crates/superdb-wasm pins.
+    - name: Install wasm-bindgen, binaryen, and mdbook
+      run: |
+        version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/superdb-wasm/Cargo.toml)
         mkdir -p "$HOME/.local/bin"
+        cargo install wasm-bindgen-cli --version "$version" --locked
+        curl -sSLf "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN_VERSION/binaryen-$BINARYEN_VERSION-x86_64-linux.tar.gz" |
+          tar -xz -C "$HOME/.local"
+        ln -s "$HOME/.local/binaryen-$BINARYEN_VERSION/bin/wasm-opt" "$HOME/.local/bin/wasm-opt"
         curl -sSLf https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz |
           tar -xz -C "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: Build the book
       run: make book
+
+    - name: Test the WebAssembly build
+      run: make test-wasm
+
+    - name: Inform Slack users of failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs wasm failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }

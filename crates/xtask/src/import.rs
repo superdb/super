@@ -13,7 +13,8 @@
 //! - to `book/`, the whole of Go's `book/`.
 //!
 //! It deletes the files git tracks under `ztests/` and `book/` that the Go
-//! tree no longer has (except [`KEEP`], which are this repository's own;
+//! tree no longer has (except [`KEEP`], which are this repository's own,
+//! such as the book's playground;
 //! untracked files, such as the book's build outputs or a test being
 //! written, are left alone), writes the Go commit to `port/SUPER_PIN`, and
 //! reports the files it added, removed and changed.  It refuses a Go tree
@@ -38,8 +39,23 @@ pub const EXTRA: &[&str] = &[
 ];
 
 /// Files under the destination directories that belong to this
-/// repository, not the Go tree, so the import leaves them alone.
-pub const KEEP: &[&str] = &["ztests/README.md"];
+/// repository, not the Go tree, so the import leaves them alone: neither
+/// copied from Go nor deleted.  A path ending in "/" keeps everything
+/// under it.  The book's playground runs this repository's engine built
+/// for WebAssembly (crates/superdb-wasm), with its own build and glue.
+pub const KEEP: &[&str] = &[
+    "ztests/README.md",
+    "book/.gitignore",
+    "book/Makefile",
+    "book/README.md",
+    "book/super-example/",
+];
+
+/// Whether `rel` is one of [`KEEP`]'s.
+pub fn kept(rel: &str) -> bool {
+    KEEP.iter()
+        .any(|k| rel == *k || (k.ends_with('/') && rel.starts_with(k)))
+}
 
 #[derive(Args)]
 pub struct ImportArgs {
@@ -66,7 +82,7 @@ pub struct Source {
 /// imported.
 pub fn destination(rel: &str) -> Option<String> {
     if rel.starts_with("book/") {
-        return Some(rel.to_string());
+        return (!kept(rel)).then(|| rel.to_string());
     }
     if rel.ends_with(".go") {
         return None;
@@ -170,7 +186,7 @@ fn tracked_dest(root: &Path) -> Result<Vec<String>, String> {
         .split(|&b| b == 0)
         .filter(|e| !e.is_empty())
         .map(|e| String::from_utf8_lossy(e).into_owned())
-        .filter(|rel| !KEEP.contains(&rel.as_str()))
+        .filter(|rel| !kept(rel))
         .collect())
 }
 
@@ -478,10 +494,10 @@ mod tests {
             Some("ztests/compiler/parser/valid.spq")
         );
         assert_eq!(d("book/book.toml").as_deref(), Some("book/book.toml"));
-        assert_eq!(
-            d("book/super-example/main.go").as_deref(),
-            Some("book/super-example/main.go")
-        );
+        // The playground is this repository's own.
+        assert_eq!(d("book/super-example/main.go"), None);
+        assert_eq!(d("book/super-example/super.js"), None);
+        assert_eq!(d("book/Makefile"), None);
         assert_eq!(d("runtime/ztests/ztest_test.go"), None);
         assert_eq!(d("compiler/parser/parser.peg"), None);
         assert_eq!(d("Makefile"), None);

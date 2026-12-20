@@ -64,6 +64,27 @@ pub struct Environment {
     /// storage engine for those schemes).  Without it they aren't
     /// supported.
     pub remote: Option<Arc<dyn RemoteInputs>>,
+    /// Opens inputs that its owner holds, by path, before any other way
+    /// but the added sources and buffers (Go's storage engine with files
+    /// added by `AddOpenFunc`): the WebAssembly build's inputs, which its
+    /// JavaScript caller reads.  It returns `None` for a path it doesn't
+    /// have.
+    pub opener: Option<Arc<dyn Opener>>,
+}
+
+/// The error for an HTTP input in a build without HTTP (the runtime's
+/// `http` feature), such as the WebAssembly build for browsers.
+#[cfg(not(feature = "http"))]
+fn no_http() -> Error {
+    Error::new("HTTP inputs are not available in this build of super")
+}
+
+/// Opens the inputs an [`Environment`]'s owner holds (see
+/// [`Environment::opener`]).
+pub trait Opener: Send + Sync {
+    /// Opens `path` (as the query gives it, with "-" as "stdio:stdin"),
+    /// or returns `None` if it isn't one of the owner's.
+    fn open(&self, path: &str) -> Option<Result<Input>>;
 }
 
 /// Inputs read into memory, by path, shared by whatever reads them first
@@ -254,10 +275,11 @@ impl Environment {
         };
         let source = self.sources.get(path).cloned();
         let input = match source
-            .map(Input::from_bytes)
-            .or_else(|| buffered().map(|b| Input::from_seekable(b.reader())))
+            .map(|b| Ok(Input::from_bytes(b)))
+            .or_else(|| buffered().map(|b| Ok(Input::from_seekable(b.reader()))))
+            .or_else(|| self.opener.as_ref()?.open(path))
         {
-            Some(input) => input,
+            Some(input) => input?,
             None => match Uri::parse(path).map_err(Error::new)? {
                 Uri::File(_) if self.remote_only => {
                     return Err(Error::new("scheme \"file\" not allowed"));
@@ -268,8 +290,13 @@ impl Environment {
                 // HTTP inputs go through the query's HTTP client, which
                 // its cancellation stops; other remote inputs (S3) through
                 // the storage engines.
+                #[cfg(feature = "http")]
                 Uri::Remote(r) if r.scheme == "http" || r.scheme == "https" => {
                     Input::from_reader(crate::http::get(Some(rctx), path).map_err(Error::new)?)
+                }
+                #[cfg(not(feature = "http"))]
+                Uri::Remote(r) if r.scheme == "http" || r.scheme == "https" => {
+                    return Err(no_http());
                 }
                 Uri::Remote(r) => match &self.remote {
                     Some(remote) => remote.open(&Uri::Remote(r))?,
@@ -365,21 +392,29 @@ impl Environment {
         body: Option<&[u8]>,
         pushdown: &Pushdown,
     ) -> Result<BoxPuller> {
-        let resp = crate::http::send(
-            Some(rctx),
-            &crate::http::Request {
-                url,
-                method,
-                headers,
-                body,
-            },
-        )
-        .map_err(Error::new)?;
-        if !(200..=299).contains(&resp.status) {
-            return Err(Error::new(format!("{url}: {}", resp.status_text)));
+        #[cfg(not(feature = "http"))]
+        {
+            let _ = (rctx, url, format, delim, method, headers, body, pushdown);
+            Err(no_http())
         }
-        self.open_input(rctx, Input::from_reader(resp.body), format, delim, pushdown)
-            .map_err(|e| e.prefixed(url))
+        #[cfg(feature = "http")]
+        {
+            let resp = crate::http::send(
+                Some(rctx),
+                &crate::http::Request {
+                    url,
+                    method,
+                    headers,
+                    body,
+                },
+            )
+            .map_err(Error::new)?;
+            if !(200..=299).contains(&resp.status) {
+                return Err(Error::new(format!("{url}: {}", resp.status_text)));
+            }
+            self.open_input(rctx, Input::from_reader(resp.body), format, delim, pushdown)
+                .map_err(|e| e.prefixed(url))
+        }
     }
 }
 
@@ -698,6 +733,10 @@ fn stdin_input() -> Input {
 /// (Go decodes a row group's columns concurrently and, under the
 /// optimizer's parallel paths, several row groups at once.)
 fn parquet_readers() -> usize {
+    // Single-threaded, the Parquet reader reads on its puller's thread.
+    if cfg!(feature = "single-thread") {
+        return 1;
+    }
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)

@@ -24,7 +24,7 @@ use crate::ast::{
 };
 use crate::srcfiles::{self, ErrorList, Input, List};
 
-pub use peg::{ActionError, DEPTH_ERROR, MAX_DEPTH};
+pub use peg::{ActionError, DEPTH_ERROR, MAX_DEPTH, MAX_NEST, MAX_SEQ, NEST_ERROR, SEQ_ERROR};
 
 /// A parsed program and the source files it came from.
 #[derive(Clone, Debug)]
@@ -206,6 +206,10 @@ pub fn parse_files(inputs: &[Input]) -> Result<AST, Error> {
             for e in errs {
                 let msg = if e.msg == peg::DEPTH_ERROR {
                     peg::DEPTH_ERROR
+                } else if e.msg == peg::NEST_ERROR {
+                    peg::NEST_ERROR
+                } else if e.msg == peg::SEQ_ERROR {
+                    peg::SEQ_ERROR
                 } else {
                     "parse error"
                 };

@@ -40,7 +40,9 @@ use superdb_runtime::vio::Puller;
 use superdb_vector::{to_values, unlabel};
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Whether Go's `super` (SUPER) is an arm64 executable (ELF or 64-bit

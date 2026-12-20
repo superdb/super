@@ -27,7 +27,7 @@ superdb-vector = { path = "../superdb-vector" }
 # would decode every crate's responses (features unify), where Go's
 # transport decodes only the gzip it asked for (see src/http.rs), and the
 # S3 engine and superdb-client want bodies as they are.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 # The uuid function.
 uuid = { version = "1", features = ["v7"] }
 
@@ -35,7 +35,30 @@ uuid = { version = "1", features = ["v7"] }
 # platform's verifier, as Go does (see src/http/tls.rs).  On macOS it links
 # Security.framework and CoreFoundation (see port/RUST-DEV-PLAN.md).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
+
+# In WebAssembly (crates/superdb-wasm), the uuid function's randomness
+# and the time (now, which std's SystemTime can't tell there) come from
+# the browser's JavaScript.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"
+uuid = { version = "1", features = ["v7", "js"] }
+
+[features]
+default = ["http"]
+# HTTP and HTTPS inputs (src/http.rs).  The WebAssembly build
+# (crates/superdb-wasm) leaves it off: a browser has no sockets, and
+# ureq's TLS needs C (aws-lc-sys).  Without it, an HTTP input is an
+# unsupported input, as an S3 one is without a storage engine.
+http = ["dep:ureq"]
+# Runs a query on its caller's thread, for WebAssembly, which has no
+# threads without SharedArrayBuffer (and so COOP and COEP headers, which
+# SuperLens's and the book's hosts don't send).  The operators that pull
+# their parents from threads of their own (the mux's pumps, the router of
+# fork and switch, combine, merge and the joins) and the readers that read
+# on several threads (BSUP, JSON and Parquet) take turns on the caller's
+# thread instead, buffering what a branch that isn't pulled yet is sent.
+single-thread = []
 
 [dev-dependencies]
 # The scale of the randomized tests (SUPER_TEST_SCALE).

@@ -6,6 +6,12 @@
 //! from.  Go's channel is unbuffered; this one buffers a few small vectors
 //! (see [`Outputs::send`]).
 
+// With the single-thread feature, the threaded code here is unused.
+#![cfg_attr(
+    feature = "single-thread",
+    allow(dead_code, unused_imports, unused_variables)
+)]
+
 use std::any::Any as StdAny;
 use std::collections::{BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -37,6 +43,12 @@ impl Default for Outputs {
 impl Outputs {
     /// Go's `NewOutputs`.
     pub fn new() -> Outputs {
+        // Single-threaded, the mux pulls a leaf only when the channel is
+        // empty, and a pull sends what it outputs, so the channel holds
+        // what one pull sends.
+        #[cfg(feature = "single-thread")]
+        let (tx, rx) = crossbeam_channel::unbounded();
+        #[cfg(not(feature = "single-thread"))]
         let (tx, rx) = crossbeam_channel::bounded(BUFFERED);
         Outputs {
             tx,
@@ -65,7 +77,10 @@ impl Outputs {
     /// be received keeps what the channel holds small.  A pump's vectors
     /// and its end are received in the order they're sent.
     pub(crate) fn send(&self, rctx: &Context, label: &str, vec: Any) -> Result<()> {
-        let (ack, received) = if vec.len() < SMALL {
+        // Single-threaded, the mux receives only after the pull that sends
+        // returns, so nothing waits.
+        let wait = cfg!(not(feature = "single-thread")) && vec.len() >= SMALL;
+        let (ack, received) = if !wait {
             (None, None)
         } else {
             let (tx, rx) = crossbeam_channel::bounded(1);
@@ -143,6 +158,10 @@ impl Mux {
         }
     }
 
+    #[cfg(feature = "single-thread")]
+    fn start(&mut self) {}
+
+    #[cfg(not(feature = "single-thread"))]
     fn start(&mut self) {
         for pump in self.pumps.drain(..) {
             let rctx = self.rctx.clone();
@@ -193,6 +212,32 @@ pub(crate) fn panic_message(panic: &Box<dyn StdAny + Send>) -> String {
     }
 }
 
+#[cfg(feature = "single-thread")]
+impl Mux {
+    /// Single-threaded, the pumps take turns on the mux's thread: pulls
+    /// the first pump once (its output operators send what it outputs),
+    /// and when it's done, sends its end as its thread would and drops it.
+    fn pump_once(&mut self) {
+        let Some(p) = self.pumps.first_mut() else {
+            return;
+        };
+        let err = match catch_unwind(AssertUnwindSafe(|| p.pull(false))) {
+            Ok(Ok(Some(_))) => return,
+            Ok(Ok(None)) => None,
+            Ok(Err(err)) => Some(err),
+            Err(panic) => Some(Error::new(format!("panic: {}", panic_message(&panic)))),
+        };
+        drop(self.pumps.remove(0));
+        let _ = self.outputs.tx.send(MuxResult {
+            vec: None,
+            label: String::new(),
+            err,
+            pumped: true,
+            ack: None,
+        });
+    }
+}
+
 impl Puller for Mux {
     /// Returns the next vector from any output.  `done` is ignored since
     /// the mux doesn't pull from the flowgraph: to stop a query early,
@@ -206,6 +251,15 @@ impl Puller for Mux {
             // Go's select picks at random between a pending output and
             // cancellation; checking first makes a canceled query stop.
             self.rctx.err()?;
+            #[cfg(feature = "single-thread")]
+            let res = match self.outputs.rx.try_recv() {
+                Ok(res) => res,
+                Err(_) => {
+                    self.pump_once();
+                    continue;
+                }
+            };
+            #[cfg(not(feature = "single-thread"))]
             let res = select! {
                 recv(self.outputs.rx) -> res => res.expect("the mux holds a sender"),
                 recv(self.rctx.done()) -> _ => return Err(canceled()),
@@ -322,6 +376,10 @@ mod tests {
     /// An endless leaf blocked sending to the mux: dropping the mux
     /// cancels the query and joins the leaf's thread.
     #[test]
+    #[cfg_attr(
+        feature = "single-thread",
+        ignore = "a leaf has no thread on one thread"
+    )]
     fn drop_cancels() {
         struct Endless;
         impl Puller for Endless {
@@ -397,6 +455,10 @@ mod tests {
     // query at -inputcap 1), but it does for a large one, which keeps
     // what the channel holds small.
     #[test]
+    #[cfg_attr(
+        feature = "single-thread",
+        ignore = "tests the channel between threads"
+    )]
     fn small_vectors_are_buffered() {
         let rctx = Context::new(superdb::Context::new());
         let outputs = Arc::new(Outputs::new());

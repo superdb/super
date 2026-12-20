@@ -257,6 +257,35 @@ fn parquet_error(e: parquet::errors::ParquetError) -> Error {
     Error::new(e.to_string())
 }
 
+/// The deepest Parquet schema read.  Converting a schema to Arrow's
+/// recurses for each level (in the parquet crate), so deeper schemas are
+/// an error rather than a stack overflow in a browser, whose stack is
+/// small (see [`superdb::MAX_DEPTH`]).
+const MAX_SCHEMA_DEPTH: usize = superdb::MAX_DEPTH;
+
+/// [`ArrowReaderMetadata::load`], failing on a schema nested deeper than
+/// [`MAX_SCHEMA_DEPTH`] before converting it.
+fn load_metadata(source: &Shared, opts: ArrowReaderOptions) -> Result<ArrowReaderMetadata, Error> {
+    let md = parquet::file::metadata::ParquetMetaDataReader::new()
+        .parse_and_finish(source)
+        .map_err(parquet_error)?;
+    // Each leaf's path names the groups above it.
+    let depth = md
+        .file_metadata()
+        .schema_descr()
+        .columns()
+        .iter()
+        .map(|c| c.path().parts().len())
+        .max()
+        .unwrap_or(0);
+    if depth > MAX_SCHEMA_DEPTH {
+        return Err(Error::new(format!(
+            "Parquet schema nested too deeply ({depth} levels; the limit is {MAX_SCHEMA_DEPTH})"
+        )));
+    }
+    ArrowReaderMetadata::try_new(Arc::new(md), opts).map_err(parquet_error)
+}
+
 /// A panic in arrow-rs or parquet as an error (as corrupt input can make
 /// them panic).
 fn guarded<T>(f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
@@ -583,8 +612,7 @@ impl Reader {
         // wrong storage), all of which Rust reads.  See DIVERGENCES
         // "Parquet reader: a stored Arrow schema".
         let opts = ArrowReaderOptions::new().with_skip_arrow_metadata(true);
-        let meta = match guarded(|| ArrowReaderMetadata::load(&source, opts).map_err(parquet_error))
-        {
+        let meta = match guarded(|| load_metadata(&source, opts)) {
             Ok(m) => m,
             Err(e) => {
                 let Shared(src) = source;

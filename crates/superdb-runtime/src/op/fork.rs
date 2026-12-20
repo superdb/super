@@ -297,6 +297,10 @@ mod tests {
     /// When the router's thread fails to start, every branch gets that
     /// error, not just the first one pulled.
     #[test]
+    #[cfg_attr(
+        feature = "single-thread",
+        ignore = "a router has no thread on one thread"
+    )]
     fn spawn_fails() {
         within(10, || {
             let rctx = rctx();
@@ -315,6 +319,10 @@ mod tests {
 
     /// Canceling the query ends a branch's wait.
     #[test]
+    #[cfg_attr(
+        feature = "single-thread",
+        ignore = "on one thread a route queues what another has not taken, so nothing waits"
+    )]
     fn cancel() {
         within(10, || {
             let rctx = rctx();

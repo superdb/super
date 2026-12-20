@@ -6016,3 +6016,141 @@ merging duplicate members.
   `runtime/expr/dot.go` and `runtime/expr/function/under.go`.  Tests:
   `dict_encoded_type_values` in `crates/super/tests/sort_vectors.rs`.
   Not yet fixed in Go.
+
+## WebAssembly: no HTTP or S3 inputs, no scripts, no lake
+
+- What: the engine for browsers (`crates/superdb-wasm`) can't read
+  `http://`, `https://` or `s3://` inputs, run a query that reads a
+  script, or use a database (lake).  A query that tries fails with an
+  error that names what isn't supported.  Go's wasm builds (the book's
+  `super-example/main.go` and SuperLens's `wasm/main.go`) compile Go's
+  HTTP client, which in a browser goes through `fetch`.
+- Why: the Rust HTTP client (ureq with rustls, whose crypto is C) and
+  S3 don't build for `wasm32-unknown-unknown` without a C toolchain, and
+  `fetch` is asynchronous while the engine reads synchronously.  No book
+  example and no SuperLens feature reads a URL; both read text or files
+  given to them.
+- Where: the runtime's `http` feature (on by default, off in the wasm
+  build), `crates/superdb-runtime/src/exec.rs` (`open_http`),
+  `crates/superdb-wasm`.
+
+## WebAssembly: one thread, and sort doesn't spill
+
+- What: in the wasm build (the runtime's `single-thread` feature), every
+  operator runs on the caller's thread: fork and switch branches,
+  combine, merge, hash join, the scan mux, and the BSUP, JSON and Parquet
+  readers.  Combine takes values from its parents round-robin, so the
+  order of a query's output from parallel branches can differ from a
+  native run's (Go's wasm build, which interleaves goroutines, has no
+  fixed order either).  Sort keeps everything in memory instead of
+  spilling to a temporary file, since a browser has no file system.
+- Why: threads in the browser need SharedArrayBuffer, which needs the
+  page served with COOP/COEP headers, which neither the book nor
+  SuperLens sends.  Every book example gives the same output as native
+  super (`make test-wasm`).
+- Where: `crates/superdb-runtime/src/op/{router_st,combine_st}.rs`,
+  `op/{mux,merge,hashjoin,sort}.rs`, `jsonio.rs`, `bsupio.rs`, `exec.rs`.
+
+## WebAssembly: zstd decompression only, in pure Rust
+
+- What: the wasm build reads zstd-compressed Arrow IPC and Parquet with
+  ruzstd (a pure-Rust decoder) in place of zstd's C library, and can't
+  write zstd (nothing super writes uses it).
+- Why: zstd's C doesn't build for `wasm32-unknown-unknown` without clang.
+- Where: `port/patches/zstd-ruzstd`, patched in by
+  `crates/superdb-wasm/Cargo.toml` only.
+
+## WebAssembly: a panic restarts the module
+
+- What: a panic in the wasm build aborts (`panic = "abort"` is the only
+  choice on `wasm32-unknown-unknown`), a WebAssembly trap, and the
+  panic's message goes to `globalThis.__superdb_panic__` (SuperLens shows
+  it) or the console.  The module's JavaScript (`js/restart.js`, which
+  `build.sh` puts in `superdb_wasm.js`) then discards the instance, makes
+  a new one from the compiled module (about 2 ms), gives it the inputs
+  `setInputs` last gave, and rejects the call with an `Error` ("the query
+  engine crashed (...); it has restarted, so other queries can run", or
+  "out of memory (needed N MB more, with M MB in use); ...", which the
+  module's allocator tells from other traps); runs under way on the old
+  instance fail with "the query engine restarted while this query ran;
+  run it again", and their inputs' reads fail, so they stop.  The
+  browser's stack overflow (a `RangeError`, or in Firefox an
+  `InternalError`) does the same, with "query or data nested too deeply
+  for the browser; ...", as does any error a JavaScript function the
+  module calls throws through it (e.g., SUP output longer than V8's
+  longest string), with "the query engine failed (...); ...".  If the new
+  instance can't be made, the next call tries again.  Natively the query fails with the
+  panic's message, and Go's wasm mains (the book's
+  `super-example/main.go`, SuperLens's `wasm/main.go`) `recover()` in
+  `run` and return "panic: ..." as the query's error.
+- Why: unwinding isn't available on this target without nightly Rust,
+  so a panic can't be caught per run, and what the aborted call held
+  (memory, locks, borrowed cells) is never released, so the instance
+  can't be used again; a new instance has memory of its own, so nothing
+  leaks.  Inputs read with promises are read again by the new instance.
+- Where: `crates/superdb-wasm/js/restart.js`, `crates/superdb-wasm/build.sh`,
+  `crates/superdb-wasm/src/lib.rs` (the panic hook, `run`),
+  `crates/superdb-wasm/src/alloc.rs`; the tests in
+  `crates/superdb-wasm/tests/api.mjs`.
+
+## WebAssembly: lower limits on nesting and recursion
+
+- What: in the wasm build, values may nest 1,000 levels deep
+  (`superdb::MAX_DEPTH`, natively 10,000), JSON 1,000 (sonic's
+  `MAX_RECURSE`, natively 4,096) and Parquet schemas 1,000 (the Parquet
+  reader's `MAX_SCHEMA_DEPTH`, which is `superdb::MAX_DEPTH` natively
+  too); the types of values and the types readers accept (e.g., a BSUP
+  frame's fused type) 1,504 (`MAX_TYPE_DEPTH` and `MAX_FUSED_TYPE_DEPTH`,
+  natively 40,004 and 160,020); a query's parentheses, brackets and other
+  recursive rules 250 (the parser's `MAX_NEST`, "query nested too deeply
+  (over 250 levels)") and its AST, counting left-deep chains such as `a or
+  b or c`, 1,000 (the parser's `MAX_DEPTH`, natively 10,000 for both); a
+  query may have 1,000 operators in a row (`MAX_SEQ`, "too many operators
+  in a row (over 1000)"; natively and in Go there's no limit) and 1,000 in
+  all, counting each expansion of an operator call and the operators of
+  functions and constants (the analyzer's `MAX_OPS`, "query has too many
+  operators (over 1000)", and superdb-wasm's `MAX_OPS` after optimizing);
+  and a
+  user-defined function may recurse 500 calls deep (`MAX_STACK_DEPTH`,
+  natively 10,000), past which it returns the same `error("stack overflow
+  in function ...")` value as natively.  Deeper input fails with the same
+  errors as natively past its limits.  Values built at runtime are bounded
+  by these: a UDF builds at most 500 levels, and an operator that copies a
+  value nested deeper than 1,000 levels fails with "value nested too
+  deeply".
+- Why: in a browser the recursion runs on the JavaScript engine's stack
+  (about 1 MB in V8), which can't grow as native threads' stacks do (with
+  stacker) or Go's do.  Overflowing it throws a `RangeError` through the
+  module that skips its destructors, leaking a few MB each time until
+  the module runs out of memory.  The limits are about half of the
+  depths that overflow it in Node (a third for operators in a row, which
+  overflow near 3,000): values ~1,850-2,600, fusing types ~2,500,
+  converting Parquet schemas ~2,500, query nesting ~600, chains ~2,500,
+  UDF calls ~1,070.  They don't bound every recursion (e.g., a UDF's
+  recursion times the nesting of its expression): past them, a stack
+  overflow restarts the module (see "WebAssembly: a panic restarts the
+  module").  The fuser fails on a type deeper than 1,504 ("type too
+  deeply nested to fuse") before fusing it.  BSUP's writers give a frame
+  whose fused type is too deep (or too deep to fuse) the fused type
+  `any`, and a super footer none (and no zone maps); vectors whose own
+  type is too deep can't be written as BSUP ("could not encode BSUP
+  vectors: type nested more than 1504 deep"): e.g., JSON given as `run`'s
+  `input` string, 600 records where the kth is `{"a":...}` nested k deep,
+  which is read as one vector whose type has a union at each level
+  (`values this` with `outputFormat: "bsup"`; the same JSON as a file in
+  `inputs` writes, and 999 deep overflows the stack, which restarts the
+  module).  A super footer's fused type too deep to read gives no zone
+  map pruning.  Column frames' vectors may nest 2,000
+  deep (`MAX_LOCATOR_DEPTH`, natively `MAX_DEPTH`), since such a union
+  nests vectors at each level.  SuperLens reads a BSUP file whose super
+  footer's fused type is too deep without a static type.
+- Where: `crates/superdb/src/lib.rs`, `crates/superdb/src/typedefs.rs`,
+  `crates/superdb-sio/src/sonic/mod.rs`,
+  `crates/superdb-sio/src/parquetio/reader.rs`,
+  `crates/superdb-compiler/src/parser/peg.rs` and `grammar.rs`,
+  `crates/superdb-compiler/src/semantic/op.rs` (`MAX_OPS`),
+  `crates/superdb-runtime/src/expr/udf.rs`, `crates/superdb/src/bsup/writer.rs`
+  and `frame.rs`, `crates/superdb/src/fuser.rs`,
+  `crates/superdb-vector/src/bsup/writer.rs`,
+  `crates/superdb-wasm/src/lib.rs` and `typer.rs`; the tests in
+  `crates/superdb-wasm/tests/api.mjs`.

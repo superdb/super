@@ -88,7 +88,12 @@ const ERR_RECURSE_MAX: i64 = 7;
 const ERR_FLOAT_INF: i64 = 8;
 
 /// The maximum nesting depth of `skip` (native/types.h's `MAX_RECURSE`).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 const MAX_RECURSE: usize = 4096;
+/// In a browser, `superdb::MAX_DEPTH`, below what overflows the JavaScript
+/// engine's stack.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+const MAX_RECURSE: usize = superdb::MAX_DEPTH;
 
 /// The native `isspace` of `scanning.h` (and Go's `utils.IsSpace`).
 fn is_space(c: u8) -> bool {

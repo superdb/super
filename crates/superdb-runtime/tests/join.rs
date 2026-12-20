@@ -356,7 +356,9 @@ const DIVERGENT: &[(&str, &[&str])] = &[
 ];
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// A directory holding L.sup and R.sup, removed when dropped.

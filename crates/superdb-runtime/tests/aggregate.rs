@@ -235,7 +235,9 @@ const DIVERGENT_ORDER: &[(&str, &str, &[&str])] = &[
 const BIG_INTS: &str = "{k:1,x:9223372036854775807} {k:1,x:1} {k:2,x:18446744073709551615} {k:2,x:1::uint8} {k:2,x:2::uint8}";
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Runs `super` with `args` and `input` on standard input.  Returns its

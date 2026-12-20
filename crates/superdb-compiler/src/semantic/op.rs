@@ -1160,6 +1160,19 @@ impl Translator {
     /// intermediate representation that can be compiled into the runtime
     /// object.
     pub fn sem_op(&mut self, o: &ast::Op, seq: Seq, in_type: &Type) -> (Seq, Type) {
+        // Past the limit, the rest of the query isn't translated (and so
+        // can't be run at compile time), which keeps it short.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        {
+            self.ops += 1;
+            if self.ops > super::MAX_OPS {
+                if self.ops == super::MAX_OPS + 1 {
+                    let msg = format!("query has too many operators (over {})", super::MAX_OPS);
+                    self.error(o, msg);
+                }
+                return (seq, self.unknown());
+            }
+        }
         match o {
             ast::Op::SQLOp(o) => {
                 let (seq, sch) = self.sql_query_body(&o.body, &[], seq, Some(in_type));

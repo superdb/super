@@ -31,7 +31,9 @@ use superdb_runtime::vio::Puller;
 use superdb_vector::{to_values, unlabel};
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Runs `super` with `args` and `input` on standard input.  Returns its
@@ -846,6 +848,10 @@ fn go_bugs() {
 /// allocations, unlike timing, doesn't depend on the machine.  (Go's put
 /// is quadratic in the depth, so this doesn't run Go.)
 #[test]
+#[cfg_attr(
+    feature = "single-thread",
+    ignore = "a 3,200-level cut overflows a test thread's stack when every operator runs on it"
+)]
 fn deep_paths() {
     let Some(sup) = go_super() else {
         return;

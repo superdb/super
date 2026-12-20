@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-exclude = ["port/patches/iana-time-zone"]
+exclude = ["crates/superdb-wasm", "port/patches/iana-time-zone"]
 
 [workspace.package]
 license-file = "LICENSE.md"

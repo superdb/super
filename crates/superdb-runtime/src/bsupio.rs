@@ -266,7 +266,13 @@ impl Reader {
         pushdown: Pushdown,
         budget: u64,
     ) -> Reader {
-        let readers = pushdown.concurrent_readers;
+        // Single-threaded, frames are read and decoded on the puller's
+        // thread.
+        let readers = if cfg!(feature = "single-thread") {
+            1
+        } else {
+            pushdown.concurrent_readers
+        };
         let decoder = Decoder::new(rctx, pushdown);
         let state = if readers > 1 {
             State::Starting(frames, decoder, readers, budget)
@@ -671,10 +677,13 @@ fn eval_meta_filter(
     let loader = FrameLoader::new(sctx, zone_maps).map_err(bsup_error)?;
     let fused = match fused {
         [] => None,
-        b => Some(
-            sctx.lookup_by_value(b)
-                .map_err(|e| Error::new(format!("super footer fused type: {e}")))?,
-        ),
+        // A fused type too deep to read (only in a browser, where the
+        // limit is lower) covers no bounds, so no frame is skipped.
+        b => match sctx.lookup_by_value(b) {
+            Ok(t) => Some(t),
+            Err(e) if e.to_string() == superdb::TYPE_TOO_DEEP => None,
+            Err(e) => return Err(Error::new(format!("super footer fused type: {e}"))),
+        },
     };
     let mut projection = covered_projection(&mf.projection, fused.as_ref(), mf.in_paths.as_deref());
     if !projection.is_all() {
@@ -1996,6 +2005,7 @@ type eid=error(id)
     }
 
     #[test]
+    #[cfg_attr(feature = "single-thread", ignore = "tests the reader threads")]
     fn stopping_ends_the_threads() {
         // Done, cancellation and dropping the reader partway each stop the
         // reader's threads and wait for them to end.
@@ -2053,6 +2063,7 @@ type eid=error(id)
     }
 
     #[test]
+    #[cfg_attr(feature = "single-thread", ignore = "tests the reader threads")]
     fn frames_in_flight_are_bounded_by_bytes() {
         // Row frames of 2000 int64s, each about 10 KB in the file and 16 KB
         // as a vector, read by 8 threads with budgets of no frame, of about
@@ -2113,6 +2124,7 @@ type eid=error(id)
     }
 
     #[test]
+    #[cfg_attr(feature = "single-thread", ignore = "tests the reader threads")]
     fn stopping_doesnt_wait_for_a_stalled_stream() {
         // A query that stops after the first frame of a pipe that then
         // stalls (`head 1` of a slow producer) returns at once, though a
@@ -2150,6 +2162,7 @@ type eid=error(id)
     }
 
     #[test]
+    #[cfg_attr(feature = "single-thread", ignore = "tests the reader threads")]
     fn a_threads_panic_reaches_the_puller() {
         // A thread that panics while it holds the frame iterator, outside
         // of the reader's catch_unwind (as a bug would), ends the frames:
@@ -2191,6 +2204,7 @@ type eid=error(id)
     }
 
     #[test]
+    #[cfg_attr(feature = "single-thread", ignore = "tests the reader threads")]
     fn one_frame_starts_no_threads() {
         // A seekable input of one frame is decoded on the puller's thread;
         // one of two frames starts threads.

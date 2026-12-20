@@ -1,6 +1,10 @@
 //! Time functions (Go's `runtime/expr/function` `time.go`).
 
 use std::sync::Arc;
+#[cfg_attr(
+    all(target_family = "wasm", target_os = "unknown"),
+    allow(unused_imports)
+)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use superdb_vector::types::Type;
@@ -129,6 +133,11 @@ pub struct Now;
 
 impl Function for Now {
     fn call(&mut self, args: &[Any]) -> Any {
+        // std can't tell the time in a browser: JavaScript's clock, in
+        // milliseconds.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let now = (js_sys::Date::now() * 1e6) as i64;
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
             Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
             Err(e) => i64::try_from(e.duration().as_nanos()).map_or(i64::MIN, |n| -n),

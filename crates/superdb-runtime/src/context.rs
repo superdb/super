@@ -32,6 +32,7 @@ pub struct Context {
     /// [`Context::on_cancel`]); `None` once canceled.
     cancelers: Mutex<Option<Vec<Canceler>>>,
     /// The query's HTTP client, made when it first sends a request.
+    #[cfg(feature = "http")]
     pub(crate) http: std::sync::OnceLock<Arc<crate::http::Client>>,
 }
 
@@ -58,6 +59,7 @@ impl Context {
             probing: false,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
+            #[cfg(feature = "http")]
             http: std::sync::OnceLock::new(),
         })
     }
@@ -79,6 +81,7 @@ impl Context {
             probing: true,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
+            #[cfg(feature = "http")]
             http: std::sync::OnceLock::new(),
         }
     }

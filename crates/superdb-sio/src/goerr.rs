@@ -94,7 +94,11 @@ pub fn mkdir_all(path: &Path, perm: u32) -> Result<(), (io::Error, String)> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => return Ok(()),
         Ok(_) => {
+            #[cfg(not(target_family = "wasm"))]
             let e = errno(libc::ENOTDIR);
+            // wasm32-unknown-unknown's libc has no errnos.
+            #[cfg(target_family = "wasm")]
+            let e = io::Error::new(io::ErrorKind::NotADirectory, "not a directory");
             let msg = path_error("mkdir", path, &e);
             return Err((e, msg));
         }
@@ -108,6 +112,7 @@ pub fn mkdir_all(path: &Path, perm: u32) -> Result<(), (io::Error, String)> {
     {
         mkdir_all(parent, perm)?;
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

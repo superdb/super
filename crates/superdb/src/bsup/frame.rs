@@ -106,6 +106,16 @@ impl ReadAt for File {
             }
             Ok(())
         }
+        // Elsewhere (e.g., WebAssembly, whose files, if any, are rarely
+        // read this way), seek and read on a handle of the file's own,
+        // which leaves this one's position alone.
+        #[cfg(not(any(unix, windows)))]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut f = self.try_clone()?;
+            f.seek(SeekFrom::Start(off))?;
+            f.read_exact(buf)
+        }
     }
 
     fn size(&self) -> io::Result<u64> {
@@ -261,7 +271,14 @@ pub const KIND_NONE: u8 = 3;
 
 /// Bounds the nesting of vectors in a locator section (Go's
 /// `MaxLocatorDepth`).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub const MAX_LOCATOR_DEPTH: usize = crate::MAX_DEPTH;
+/// In a browser, where values nest at most 1,000 levels, vectors may nest
+/// twice that: a column frame of values whose fused type has a union at
+/// each level (e.g., records nested 1 to 600 deep) nests a union's vectors
+/// at each level too.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_LOCATOR_DEPTH: usize = 2 * crate::MAX_DEPTH;
 
 /// The compression formats of a [`Segment`].
 pub const COMPRESSION_NONE: u8 = 0;

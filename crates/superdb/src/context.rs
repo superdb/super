@@ -27,6 +27,9 @@ use crate::typevalue::{
 };
 use crate::varint::Cursor;
 
+/// The error for a type value nested more than `MAX_FUSED_TYPE_DEPTH` deep.
+pub const TYPE_TOO_DEEP: &str = "type value nested too deeply";
+
 /// The most translations a context caches (see [`Context::translate_type`]).
 pub(crate) const MAX_TRANSLATED: usize = 4096;
 
@@ -1106,9 +1109,14 @@ impl Context {
     /// fails on, a malformed value or a name bound to another type, the
     /// error is Go's "bad type value encoding".
     pub fn lookup_by_value(&self, tv: &[u8]) -> Result<Type> {
+        // Go's error, but for a type nested too deeply to decode, which
+        // Go doesn't bound.
         self.decode_type_value(tv)
             .map(|(t, _)| t)
-            .map_err(|_| Error::msg("bad type value encoding"))
+            .map_err(|e| match e {
+                Error::Malformed(m) if m == TYPE_TOO_DEEP => Error::msg(TYPE_TOO_DEEP),
+                _ => Error::msg("bad type value encoding"),
+            })
     }
 
     /// Go's `TranslateType`: `ext`, a type of another context, as a type of
@@ -1193,7 +1201,7 @@ impl Context {
         crate::stack::grow(|| {
             let bad = || Error::malformed("bad type value encoding");
             if depth > MAX_FUSED_TYPE_DEPTH {
-                return Err(Error::malformed("type value nested too deeply"));
+                return Err(Error::malformed(TYPE_TOO_DEEP));
             }
             let depth = depth + 1;
             let code = c.byte()?;

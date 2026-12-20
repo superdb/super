@@ -20,6 +20,8 @@
 use crate::ast::*;
 
 use super::peg::{DEPTH_ERROR, DerefEntry, MAX_DEPTH, Parser, Rule, choice, lower};
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use super::peg::{MAX_SEQ, SEQ_ERROR};
 use super::support::{
     make_arg_map, make_unicode_char, new_script, parse_int, sql_body_loc, sql_table_expr_loc,
 };
@@ -369,6 +371,12 @@ impl Parser<'_> {
         self.seq(|p| {
             let first = p.PipeOp()?;
             let rest = p.star(|p| p.SeqTail());
+            // MAX_SEQ is usize::MAX but in a browser.
+            #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+            if rest.len() >= MAX_SEQ {
+                p.stop(SEQ_ERROR);
+                return None;
+            }
             Some(prepend(first, rest))
         })
     }
