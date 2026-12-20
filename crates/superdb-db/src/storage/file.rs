@@ -46,6 +46,18 @@ fn path_of(uri: &Uri) -> Result<&Path> {
     }
 }
 
+/// Opens the existing file at `path` with `opts`, waiting out a moment
+/// when Windows refuses it while a put renames a new file over it (see
+/// [`super::replace::retry_refused`]).
+fn open_existing(opts: &OpenOptions, path: &Path) -> io::Result<File> {
+    super::replace::retry_refused(|| opts.open(path))
+}
+
+/// Opens the existing file at `path` for reading (see [`open_existing`]).
+fn open_read(path: &Path) -> io::Result<File> {
+    open_existing(OpenOptions::new().read(true), path)
+}
+
 /// Locks `file` exclusively, waiting for another holder (`flock`).
 #[cfg(unix)]
 fn lock(file: &File) -> io::Result<()> {
@@ -115,7 +127,7 @@ fn still_at(file: &File, path: &Path) -> io::Result<bool> {
             info.nFileIndexLow,
         ))
     };
-    Ok(id(file)? == id(&File::open(path)?)?)
+    Ok(id(file)? == id(&open_read(path)?)?)
 }
 
 /// Go's `fileErr` over the path error of `op` on `path`.
@@ -154,7 +166,7 @@ impl Engine for FileSystem {
         loop {
             // Writable, though it's only read: on Linux NFS, flock is an
             // fcntl lock, which takes a descriptor open for writing.
-            let mut file = match OpenOptions::new().read(true).write(true).open(path) {
+            let mut file = match open_existing(OpenOptions::new().read(true).write(true), path) {
                 Ok(f) => f,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(super::changed(uri)),
                 Err(e) => return Err(file_error("open", path, &e)),
@@ -180,7 +192,7 @@ impl Engine for FileSystem {
 
     fn get(&self, uri: &Uri) -> Result<Box<dyn Reader>> {
         let path = path_of(uri)?;
-        let file = File::open(path).map_err(|e| file_error("open", path, &e))?;
+        let file = open_read(path).map_err(|e| file_error("open", path, &e))?;
         Ok(Box::new(FileReader {
             file,
             path: path.to_path_buf(),
@@ -766,6 +778,49 @@ mod tests {
         // A put replaces.
         put(&fs, &u, b"bye").unwrap();
         assert_eq!(get(&fs, &u).unwrap(), b"bye");
+    }
+
+    /// Readers opening a file while puts rename new versions over it
+    /// always open it and read a whole version.  On Windows an open can be
+    /// refused for a moment while the old file is replaced (as a reader of
+    /// a journal's TAIL was during move_tail), and so can the rename while
+    /// a reader has the old file open, which retry_refused waits out.
+    #[test]
+    fn reads_during_replaces() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const PUTS: usize = 2000;
+        let tmp = tempfile::tempdir().unwrap();
+        let fs = std::sync::Arc::new(FileSystem::new());
+        let u = uri(&tmp.path().join("TAIL"));
+        let version = |i: usize| format!("version {i:08}").into_bytes();
+        put(&*fs, &u, &version(0)).unwrap();
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let (fs, u, done) = (fs.clone(), u.clone(), done.clone());
+                std::thread::spawn(move || {
+                    let mut reads = 0;
+                    while !done.load(Ordering::SeqCst) {
+                        let b = get(&*fs, &u).unwrap_or_else(|e| panic!("{e}"));
+                        assert!(
+                            b.len() == version(0).len() && b.starts_with(b"version "),
+                            "{:?}",
+                            String::from_utf8_lossy(&b)
+                        );
+                        reads += 1;
+                    }
+                    reads
+                })
+            })
+            .collect();
+        for i in 1..=PUTS {
+            put(&*fs, &u, &version(i)).unwrap();
+        }
+        done.store(true, Ordering::SeqCst);
+        for r in readers {
+            r.join().unwrap();
+        }
+        assert_eq!(get(&*fs, &u).unwrap(), version(PUTS));
     }
 
     /// Files and directories get Go's modes, 0666 and 0755, less the

@@ -3599,6 +3599,17 @@ differences.
   refused with EPERM or EACCES (another user's file in a sticky
   directory), the write is in place, as Go's.  A replacement doesn't
   keep extended attributes or ACLs.
+  On Windows the rename uses POSIX semantics (FileRenameInfoEx with
+  REPLACE_IF_EXISTS and POSIX_SEMANTICS), so the name goes from the old
+  file to the new at once, as on Unix: `std::fs::rename` deleted the old
+  file first there, and readers of a journal's `HEAD` and `TAIL` on CI
+  were refused (ERROR_ACCESS_DENIED, the old file pending delete) or
+  found no file in between.  Where the file system lacks POSIX semantics
+  (FAT, some shares; wine), it renames as `std::fs::rename` does, and the
+  engine's opens of an existing file and its rename try again for about
+  60 ms while refused with ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION
+  (`storage::replace::retry_refused`).  Go's opens, which share delete
+  access as Rust's do, don't meet a rename, as Go writes in place.
 - Why: P4's writers must finish or roll back cleanly on SIGINT and
   SIGTERM (P4-PLAN.md, section 6), and an all-or-nothing writer is how a
   write rolls back.  It is also what S3 does (an object appears when its

@@ -154,7 +154,7 @@ impl FileReplacer {
         }
         #[cfg(windows)]
         drop(self.file.take());
-        match std::fs::rename(&tmp, &self.path) {
+        match retry_refused(|| rename_replacing(&tmp, &self.path)) {
             Ok(()) => {}
             // (Unix only: Windows refuses a rename for reasons, such as the
             // target being open, that a write in place doesn't get past,
@@ -309,6 +309,117 @@ where
     let mut r = FileReplacer::new(path, perm)?;
     f(&mut r)?;
     r.close()
+}
+
+/// Renames `from` over `to`, which a reader opening `to` meanwhile sees
+/// as the old file or the new.
+#[cfg(not(windows))]
+fn rename_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+/// Renames `from` over `to` with POSIX semantics (FileRenameInfoEx), so
+/// the name goes from the old file to the new at once, as on Unix: a
+/// reader opening `to` meanwhile sees one or the other.  A rename without
+/// them (MoveFileEx) deletes the old file first, so an open in between is
+/// refused with ERROR_ACCESS_DENIED while the old one is pending delete
+/// and then finds no file, as readers of a journal's `HEAD` and `TAIL`
+/// did on CI.  Where the file system lacks POSIX semantics (FAT, some
+/// network shares), it renames as `std::fs::rename` does.
+#[cfg(windows)]
+fn rename_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{
+        ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FileRenameInfoEx, SetFileInformationByHandle,
+    };
+    // winbase.h's FILE_RENAME_FLAG_REPLACE_IF_EXISTS and
+    // FILE_RENAME_FLAG_POSIX_SEMANTICS.
+    const REPLACE_IF_EXISTS: u32 = 1;
+    const POSIX_SEMANTICS: u32 = 2;
+    let file = File::options()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(from)?;
+    let name: Vec<u16> = to.as_os_str().encode_wide().collect();
+    let name_offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    let size = name_offset + (name.len() + 1) * 2;
+    // u64s, for FILE_RENAME_INFO's alignment.
+    let mut buf = vec![0u64; size.div_ceil(8)];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buf` is zeroed, aligned for FILE_RENAME_INFO and holds it
+    // and the name after its FileName offset, with a NUL after the name.
+    unsafe {
+        (*info).Anonymous.Flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS;
+        (*info).FileNameLength = (name.len() * 2) as u32;
+        let dst = info.cast::<u8>().add(name_offset).cast::<u16>();
+        std::ptr::copy_nonoverlapping(name.as_ptr(), dst, name.len());
+    }
+    // SAFETY: the handle is open with DELETE access, and `info` is `size`
+    // bytes of a FILE_RENAME_INFO.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileRenameInfoEx,
+            info.cast(),
+            size as u32,
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    drop(file);
+    match e.raw_os_error() {
+        Some(c)
+            if c == ERROR_INVALID_PARAMETER as i32
+                || c == ERROR_NOT_SUPPORTED as i32
+                || c == ERROR_INVALID_FUNCTION as i32 =>
+        {
+            std::fs::rename(from, to)
+        }
+        _ => Err(e),
+    }
+}
+
+/// Runs `f` once, or on Windows, again a few times (for about 60 ms in
+/// all) while it fails with ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION:
+/// an open of a file a put renames over, where the rename can't be atomic
+/// (see [`rename_replacing`]), or the rename while a reader has the old
+/// file open, where it can't use POSIX semantics (as under wine).  Go's
+/// file engine writes in place, so its opens don't meet a rename (its
+/// open, pkg/fs, shares delete access, as Rust's does).  A file refused
+/// for good (by its permissions) is refused with the same error after the
+/// tries.
+pub(super) fn retry_refused<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+        let mut wait = std::time::Duration::from_millis(1);
+        loop {
+            match f() {
+                Err(e)
+                    if wait.as_millis() <= 32
+                        && matches!(
+                            e.raw_os_error(),
+                            Some(c) if c == ERROR_ACCESS_DENIED as i32
+                                || c == ERROR_SHARING_VIOLATION as i32
+                        ) =>
+                {
+                    std::thread::sleep(wait);
+                    wait *= 2;
+                }
+                r => return r,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    f()
 }
 
 #[cfg(test)]
