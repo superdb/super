@@ -431,7 +431,11 @@ off until then, so the port can match Go exactly:
   port ports the new features after each pin bump.
 * **Cutover: hard freeze, and Rust moves into superdb/super.**  No
   repo renames: superdb/super keeps its history, stars, issues, PR
-  links and release tags.  In order:
+  links and release tags.  This repo freezes too: nothing merges here
+  from the last import (step 3) until it's archived (step 4).  A PR
+  still open then moves once the merge is on superdb/super's main:
+  push its branch there, open it again (no rebase), and close it here
+  with a link to the new one before step 4.  In order:
   1. Tag the last Go commit in superdb/super (`go-final`) and cut the
      last Go release from it.  Go history stays reachable in super.
   2. Mirror superdb/super to superdb/super-go (`git clone --mirror`,
@@ -440,18 +444,28 @@ off until then, so the port can match Go exactly:
      fixes only.  Released Go module versions stay fetchable through
      the tags in super; if super-go ever ships Go fixes, change its
      `go.mod` module path to the new repo first.
-  3. In superdb/super, on a cutover branch: delete the Go tree, then
-     merge this repo's main with `--allow-unrelated-histories`, so the
-     Rust history and `git blame` survive.  The ztests and the book
+  3. In superdb/super, on a cutover branch: move each Go file that
+     `make import-tests` copies to `ztests/` to its path there
+     (`destination()` in crates/xtask/src/import.rs; `book/` already
+     matches), and delete the rest of the Go tree.  Then merge this
+     repo's main with `--allow-unrelated-histories --no-commit -s ours`
+     and `git read-tree -u --reset` to it, so the result is exactly
+     this repo's tree.  The Rust history and `git blame` survive, and
+     so does the Go history of the book and ztests: deleted and added
+     back instead, every line of them would blame the commit that
+     copied them here (mostly super-rs#86).  The ztests and the book
      already live in this repo (`ztests/`, `book/`, with the book's
      markdown-lint workflow), so super keeps the tests and docs that
      define it: before the merge, run `make import-tests
      GO_TREE=<checkout at go-final>` once more, update the pass lists,
      and land that here.  After cutover, edit them here; there is
-     nothing left to import.  Land the merge as one merge, then move CI
+     nothing left to import.  Land the merge by pushing the cutover
+     branch to main once its PR is approved (GitHub then marks the PR
+     merged), or turn on merge commits just for this PR.  Never Squash
+     and merge: that drops this repo's history.  Then move CI
      and the release process over.  CI builds the comparison `super`
      from superdb/super at `port/SUPER_PIN`: once the Go tree is gone,
      point it at super-go (or the `go-final` tag).
-  4. Archive superdb/super-rs (don't delete it), so links to its PRs
-     keep working.
+  4. Archive superdb/super-rs right after the merge (don't delete it),
+     so nothing more lands here and links to its PRs keep working.
   Open issues stay in superdb/super, where they already are.
