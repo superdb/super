@@ -43,8 +43,11 @@ pub const EXTRA: &[&str] = &[
 /// copied from Go nor deleted.  A path ending in "/" keeps everything
 /// under it.  The book's playground runs this repository's engine built
 /// for WebAssembly (crates/superdb-wasm), with its own build and glue.
+/// from-type.yaml has a fix Go doesn't (its cat can die of SIGPIPE, #94),
+/// and Go is frozen.
 pub const KEEP: &[&str] = &[
     "ztests/README.md",
+    "ztests/compiler/semantic/ztests/from-type.yaml",
     "book/.gitignore",
     "book/Makefile",
     "book/README.md",
@@ -264,7 +267,7 @@ pub fn import(from: &Path, to: &Path, dry_run: bool) -> Result<Changes, String> 
     // Read: the Go files wanted, and what's here now.
     let mut want: BTreeMap<String, (Vec<u8>, bool)> = BTreeMap::new();
     for src in tracked(from)? {
-        if let Some(dest) = destination(&src.rel) {
+        if let Some(dest) = destination(&src.rel).filter(|d| !kept(d)) {
             let data = fs::read(from.join(&src.rel)).map_err(|e| format!("{}: {e}", src.rel))?;
             want.insert(dest, (data, src.exec));
         }
@@ -439,6 +442,25 @@ mod tests {
         let pin = fs::read_to_string(to.path().join("port/SUPER_PIN")).unwrap();
         assert_eq!(pin.trim(), c.commit);
         assert!(!c.commit.contains("dirty"));
+    }
+
+    #[test]
+    fn kept_files_are_not_copied() {
+        let (go, to) = setup();
+        let kept = "compiler/semantic/ztests/from-type.yaml";
+        write(go.path(), kept, "go\n");
+        git(go.path(), &["add", "."]);
+        git(go.path(), &["commit", "-q", "-m", "kept"]);
+        write(to.path(), &format!("ztests/{kept}"), "ours\n");
+        git(to.path(), &["add", "."]);
+        git(to.path(), &["commit", "-q", "-m", "kept"]);
+
+        let c = import(go.path(), to.path(), false).unwrap();
+        let dest = format!("ztests/{kept}");
+        assert!(!c.changed.contains(&dest), "{:?}", c.changed);
+        assert!(!c.removed.contains(&dest), "{:?}", c.removed);
+        let got = fs::read_to_string(to.path().join(&dest)).unwrap();
+        assert_eq!(got, "ours\n");
     }
 
     #[test]
