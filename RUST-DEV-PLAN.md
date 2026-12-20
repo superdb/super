@@ -188,6 +188,19 @@ port:
   footer and the projection, and harder for BSUP, which needs the
   frame index, zone maps and projection.  Don't tune the block size
   or add exact-range special cases to the cache in the meantime.
+* **Form-specialized arithmetic and comparison loops.**  Go generates
+  a loop for every operator, number kind and pair of operand forms
+  (flat, dict, view, const) in genarithfuncs.go and
+  gencomparefuncs.go.  The port replaced them with generic loops that
+  pick the form per slot: arith.rs's `Nums::get` matches on it, and
+  compare.rs's `compare_forms` calls a boxed closure that does two
+  recursive `int_value`-style lookups per slot.  Results match Go
+  (`forms_agree`), but hot filters and arithmetic over big inputs are
+  likely slower.  Benchmark against Go first (e.g. `where x > 5` and
+  `+` over e100k).  If the gap is real, write each loop once, generic
+  over a per-form accessor, and match on the form pair outside the
+  loop, so the compiler emits one specialized loop per combination,
+  as Go's generator does, with no generated source.
 * **Revisit macOS TLS trust.**  The platform verifier links
   CoreFoundation and Security, about 1.6 ms of startup on every run;
   consider loading them only on first HTTPS use.
