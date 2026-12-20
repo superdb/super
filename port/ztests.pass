@@ -290,7 +290,7 @@ compiler/semantic/ztests/from-json.yaml  f699139c
 compiler/semantic/ztests/from-query-decl.yaml  d8c1d72e
 compiler/semantic/ztests/from-regexp-fs-err.yaml  c455b6a8
 compiler/semantic/ztests/from-subquery.yaml  39bd62aa
-compiler/semantic/ztests/from-type.yaml  4e7f552b
+compiler/semantic/ztests/from-type.yaml  11560a47
 compiler/semantic/ztests/from-url-format.yaml  00efdcd1
 compiler/semantic/ztests/func-arg-missing.yaml/1  304e4a16
 compiler/semantic/ztests/func-arg-missing.yaml/2  1f1c1688

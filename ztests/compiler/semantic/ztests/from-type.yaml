@@ -12,8 +12,11 @@ script: |
     super compile -C -dag -static "from test.$format"
     super compile -C -dag -static pass test.$format
     echo "=== $format (default pipe)"
-    cat test.$format | super compile -C -dag "from /dev/stdin"
-    cat test.$format | super compile -C -dag pass /dev/stdin
+    # Without -static, super compile doesn't read stdin and can exit
+    # before cat writes, so cat may die of SIGPIPE.  Read from a pipe
+    # whose writer's exit status isn't checked.
+    super compile -C -dag "from /dev/stdin" < <(cat test.$format)
+    super compile -C -dag pass /dev/stdin < <(cat test.$format)
     echo "=== $format (default redirect)"
     super compile -C -dag "from /dev/stdin" < test.$format
     echo "=== $format (static pipe)"
