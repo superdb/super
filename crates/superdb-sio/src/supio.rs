@@ -35,6 +35,10 @@ pub struct WriterOpts {
     /// Shows values of super types as such rather than as values of their
     /// subtypes (`-superfused`).
     pub superfused: bool,
+    /// Colors the output with terminal escapes.  Go's writer reads this
+    /// from the global `color.Enabled`, which the CLI sets when output
+    /// goes to a terminal.
+    pub color: bool,
 }
 
 /// Writes values as SUP, each followed by a newline and preceded by the
@@ -49,7 +53,7 @@ pub struct Writer<W: Write> {
 
 impl<W: Write> Writer<W> {
     pub fn new(writer: W, opts: WriterOpts) -> Writer<W> {
-        let mut formatter = superdb::sup::Formatter::with_pretty(opts.pretty);
+        let mut formatter = superdb::sup::Formatter::with_pretty(opts.pretty).color(opts.color);
         if opts.superfused {
             formatter = formatter.superfused();
         }

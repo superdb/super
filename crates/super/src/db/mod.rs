@@ -210,6 +210,7 @@ pub fn copy_query(
                         superdb_sio::supio::WriterOpts {
                             pretty: 0,
                             superfused: true,
+                            color: false,
                         },
                     ))
                 });

@@ -136,6 +136,7 @@ pub struct Formatter {
     pretty: usize,
     decls: HashSet<String>,
     superfused: bool,
+    color: bool,
     /// Kept between values for its buffers.
     fmt: Option<formatter::Fmt>,
 }
@@ -160,6 +161,7 @@ impl Formatter {
             pretty,
             decls: HashSet::new(),
             superfused: false,
+            color: false,
             fmt: None,
         }
     }
@@ -169,6 +171,13 @@ impl Formatter {
     /// as Go's `super -superfused` does.
     pub fn superfused(mut self) -> Formatter {
         self.superfused = true;
+        self
+    }
+
+    /// Returns the formatter coloring its output with terminal escapes
+    /// if `enabled`, as Go's does when output goes to a terminal.
+    pub fn color(mut self, enabled: bool) -> Formatter {
+        self.color = enabled;
         self
     }
 
@@ -190,10 +199,11 @@ impl Formatter {
         } else {
             v
         };
-        let mut f = self
-            .fmt
-            .take()
-            .unwrap_or_else(|| formatter::Fmt::new(self.pretty));
+        let mut f = self.fmt.take().unwrap_or_else(|| {
+            let mut f = formatter::Fmt::new(self.pretty);
+            f.colors = crate::color::Stack::new(self.color);
+            f
+        });
         f.reset();
         f.defused = !self.superfused;
         if formatter::value_type_decls(&mut f, &mut self.decls, v) {
@@ -418,6 +428,32 @@ mod tests {
     use super::*;
     use crate::context::Context;
     use crate::types::Field;
+
+    /// Colored output is Go's, byte for byte (from Go's `super -s` on a
+    /// terminal), including the empty color pair Go writes when a
+    /// decorator turns out to be unneeded.
+    #[test]
+    fn colors_match_go() {
+        let c = Context::new();
+        let v = parse_value(
+            &c,
+            r#"{s:"hi",n:1::uint8,e:error("x"),t:<int64>,u:[1,"a"],"q f":{}}"#,
+        )
+        .unwrap();
+        let want = concat!(
+            "{\x1b[38;5;4ms\x1b[0m:\x1b[38;5;2m\"hi\"\x1b[0m,",
+            "\x1b[38;5;4mn\x1b[0m:\x1b[0m1\x1b[0m\x1b[38;5;249m::uint8\x1b[0m,",
+            "\x1b[38;5;4me\x1b[0m:\x1b[38;5;1merror\x1b[0m(\x1b[38;5;2m\"x\"\x1b[0m),",
+            "\x1b[38;5;4mt\x1b[0m:\x1b[38;5;249m\x1b[38;5;246m<int64>\x1b[38;5;249m\x1b[0m,",
+            "\x1b[38;5;4mu\x1b[0m:[\x1b[0m1\x1b[0m,\x1b[38;5;2m\"a\"\x1b[0m]\x1b[38;5;249m\x1b[0m,",
+            "\x1b[38;5;4m\"q f\"\x1b[0m:{}}\x1b[38;5;249m\x1b[0m",
+        );
+        let mut f = Formatter::new().color(true);
+        assert_eq!(f.format(&v), want);
+        // Twice, as the formatter keeps its state between values.
+        assert_eq!(f.format(&v), want);
+        assert!(!Formatter::new().format(&v).contains('\x1b'));
+    }
 
     /// String values are put in stream-safe NFC, as Go's reader does with
     /// golang.org/x/text: a CGJ follows each 30 non-starters.

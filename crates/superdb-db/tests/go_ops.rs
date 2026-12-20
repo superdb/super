@@ -276,6 +276,7 @@ fn drain(q: &mut dyn Puller) -> Run {
         superdb_sio::supio::WriterOpts {
             pretty: 0,
             superfused: false,
+            color: false,
         },
     );
     let mut err = None;

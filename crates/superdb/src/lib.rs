@@ -53,6 +53,7 @@
 
 pub mod bsup;
 mod coerce;
+pub mod color;
 mod context;
 pub mod de;
 mod error;

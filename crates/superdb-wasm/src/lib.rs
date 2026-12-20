@@ -399,6 +399,7 @@ impl Opts {
                 sup: superdb_sio::supio::WriterOpts {
                     pretty: 0,
                     superfused: false,
+                    color: false,
                 },
                 ..WriterOpts::default()
             },
@@ -807,6 +808,7 @@ fn copy(
                         superdb_sio::supio::WriterOpts {
                             pretty: 0,
                             superfused: true,
+                            color: false,
                         },
                     ))
                 });
