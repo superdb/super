@@ -86,13 +86,23 @@ impl Sort {
             parent,
             exprs: Some(exprs),
             guess_reverse,
-            mem_max: MEM_MAX_BYTES.load(AtomicOrdering::Relaxed),
+            // WebAssembly has no files to spill to (and std has no temp
+            // dir there), so the sort holds everything in memory.
+            mem_max: if cfg!(target_family = "wasm") {
+                usize::MAX
+            } else {
+                MEM_MAX_BYTES.load(AtomicOrdering::Relaxed)
+            },
             cmp: None,
             batches: Vec::new(),
             rows: Vec::new(),
             nbytes: 0,
             spiller: None,
-            spill_dir: std::env::temp_dir(),
+            spill_dir: if cfg!(target_family = "wasm") {
+                std::path::PathBuf::new()
+            } else {
+                std::env::temp_dir()
+            },
             sorted: false,
             out_pos: 0,
             merging: false,

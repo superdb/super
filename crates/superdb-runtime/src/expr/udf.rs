@@ -13,7 +13,12 @@ use crate::error::Result;
 
 /// The deepest a user-defined function may recurse (Go's
 /// `MaxStackDepth`).  A call nested deeper returns an error value.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub const MAX_STACK_DEPTH: usize = 10_000;
+/// In a browser, about half the depth at which a recursion overflows the
+/// JavaScript engine's stack (see `superdb::MAX_DEPTH`).
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_STACK_DEPTH: usize = 500;
 
 /// Compiles a copy of a function's body, for a [`Udf`] that compiles
 /// its body when it's called (see [`Udf::pooled`]).

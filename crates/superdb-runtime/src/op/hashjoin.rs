@@ -11,6 +11,12 @@
 //! Go's full join emits the unmatched rows of only one side; this one
 //! emits both (port/DIVERGENCES.md).
 
+// With the single-thread feature, the threaded code here is unused.
+#![cfg_attr(
+    feature = "single-thread",
+    allow(dead_code, unused_imports, unused_variables)
+)]
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -419,10 +425,42 @@ impl Puller for HashJoin {
     }
 }
 
+/// Pulls from `a` and `b` in turn, a vector at a time, until one reaches
+/// EOS (Go's `pullRace`, on one thread: see the threaded one below, with
+/// the single-thread feature).  So the side with fewer vectors ends
+/// first, as the side that's quicker to read does when they race.
+#[cfg(feature = "single-thread")]
+pub(crate) fn pull_race(
+    rctx: &Context,
+    a: &mut BoxPuller,
+    b: &mut BoxPuller,
+) -> Result<(BufPuller, BufPuller)> {
+    let (mut ba, mut bb) = (BufPuller::default(), BufPuller::default());
+    loop {
+        rctx.err()?;
+        match a.pull(false)? {
+            Some(vec) => ba.vecs.push_back(vec),
+            None => {
+                ba.eos = true;
+                return Ok((ba, bb));
+            }
+        }
+        rctx.err()?;
+        match b.pull(false)? {
+            Some(vec) => bb.vecs.push_back(vec),
+            None => {
+                bb.eos = true;
+                return Ok((ba, bb));
+            }
+        }
+    }
+}
+
 /// Pulls from `a` and `b` concurrently until one reaches EOS (Go's
 /// `pullRace`).  It returns buffers of the vectors pulled from each, one
 /// of which is at EOS (both may be).  `b` is pulled on a new thread, `a`
 /// on this one.
+#[cfg(not(feature = "single-thread"))]
 pub(crate) fn pull_race(
     rctx: &Context,
     a: &mut BoxPuller,
@@ -438,6 +476,7 @@ pub(crate) fn pull_race(
     Ok((ra?, rb?))
 }
 
+#[cfg(not(feature = "single-thread"))]
 fn spawn_race_thread<'scope, 'env, T: Send + 'scope>(
     s: &'scope std::thread::Scope<'scope, 'env>,
     f: impl FnOnce() -> T + Send + 'scope,
@@ -458,6 +497,7 @@ thread_local! {
     pub(crate) static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(not(feature = "single-thread"))]
 fn pull_until_eos_or_done(
     rctx: &Context,
     done: &AtomicBool,

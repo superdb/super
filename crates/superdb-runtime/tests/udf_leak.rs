@@ -67,7 +67,7 @@ fn references_left(sup: &Path, query: &str) -> usize {
 
 #[test]
 fn queries_are_freed() {
-    let Some(sup) = std::env::var_os("SUPER") else {
+    let Some(sup) = std::env::var_os("SUPER").filter(|s| !s.is_empty()) else {
         return;
     };
     let sup = Path::new(&sup);

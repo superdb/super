@@ -50,7 +50,14 @@ pub const MAX_UNION_TYPES: usize = 100_000;
 /// writers ensure.  (Go has no bound.)  A value nested `MAX_DEPTH` deep, as
 /// readers count it, can have a named, record, option and union type at
 /// each level, as in `{a?:n1|string}` where `n1` is `{a?:n0|string}`.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub(crate) const MAX_TYPE_DEPTH: usize = 4 * crate::MAX_DEPTH + 4;
+/// In a browser, whose stack is small (see [`crate::MAX_DEPTH`]), the
+/// types of values and the types readers accept are bounded alike, at
+/// about half the depth at which fusing a type overflows V8's stack in
+/// Node (about 2,500), so a frame's fused type can't overflow it.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub(crate) const MAX_TYPE_DEPTH: usize = 3 * crate::MAX_DEPTH / 2 + 4;
 
 /// Bounds the nesting of types in typedef tables and type values that
 /// readers accept, so malformed input can't take unbounded stack.  The
@@ -60,7 +67,11 @@ pub(crate) const MAX_TYPE_DEPTH: usize = 4 * crate::MAX_DEPTH + 4;
 /// the types fused, and merging adds at most a super type for each level of
 /// that, so the fused type of types nested `MAX_TYPE_DEPTH` deep is nested
 /// at most `4 * MAX_TYPE_DEPTH + 2` deep.  (Go writes such headers too.)
-pub(crate) const MAX_FUSED_TYPE_DEPTH: usize = 4 * MAX_TYPE_DEPTH + 4;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub const MAX_FUSED_TYPE_DEPTH: usize = 4 * MAX_TYPE_DEPTH + 4;
+/// See [`MAX_TYPE_DEPTH`].
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_FUSED_TYPE_DEPTH: usize = MAX_TYPE_DEPTH;
 
 /// Go's `unboundID`: the inner type ID of a named type declared but not yet
 /// bound.
@@ -179,16 +190,24 @@ impl TypeDefs {
 
     /// Go's `conncomps`: the named types of the connected components of a
     /// possibly mutually recursive type, or `None` if the table is
-    /// malformed.  `acyclic` holds the IDs of types that earlier walks of
+    /// malformed or nested more than `MAX_FUSED_TYPE_DEPTH` deep (which
+    /// sets `too_deep`).  `acyclic` holds the IDs of types that earlier walks of
     /// the table found reach no loop, which aren't walked again; if the
     /// type with ID `id` reaches none, the IDs this walk reached are added.
-    fn conncomps(&self, id: u32, acyclic: &mut HashSet<u32>) -> Option<Vec<CompId>> {
+    fn conncomps(
+        &self,
+        id: u32,
+        acyclic: &mut HashSet<u32>,
+        too_deep: &mut bool,
+    ) -> Option<Vec<CompId>> {
         let mut w = Walk {
             scoreboard: HashMap::new(),
             done: HashSet::new(),
             acyclic,
+            too_deep: false,
         };
         if !self.loops(id, &mut w, 0) {
+            *too_deep |= w.too_deep;
             return None;
         }
         let comps: Vec<CompId> = w
@@ -228,6 +247,7 @@ impl TypeDefs {
                 return true;
             }
             if depth > MAX_FUSED_TYPE_DEPTH {
+                w.too_deep = true;
                 return false;
             }
             if w.done.contains(&id) || w.acyclic.contains(&id) {
@@ -302,6 +322,8 @@ struct Walk<'a> {
     done: HashSet<u32>,
     /// The IDs of types earlier walks found reach no loop.
     acyclic: &'a HashSet<u32>,
+    /// Whether the walk went too deep.
+    too_deep: bool,
 }
 
 struct Comp {
@@ -562,6 +584,18 @@ pub struct TypeDefsEncoder {
     /// The keys entered in `to_id` by the current lookup, which are
     /// removed if it fails.
     log: Vec<(u64, u32)>,
+    /// How deep the current lookup is in the type it looks up.
+    level: usize,
+}
+
+/// The error for a type nested more than [`MAX_FUSED_TYPE_DEPTH`] deep.
+fn too_deep() -> Error {
+    Error::msg(format!("type nested more than {MAX_FUSED_TYPE_DEPTH} deep"))
+}
+
+/// Whether `e` is [`TypeDefsEncoder`]'s error for a type nested too deeply.
+pub(crate) fn is_too_deep(e: &Error) -> bool {
+    e.to_string() == too_deep().to_string()
 }
 
 impl TypeDefsEncoder {
@@ -622,7 +656,32 @@ impl TypeDefsEncoder {
         self.log.push(key);
     }
 
+    /// Like [`TypeDefsEncoder::lookup_type`], but for a type that's too deep
+    /// (see [`is_too_deep`]) it enters `any`, which every type fits: a
+    /// frame's fused type, which is only a summary of its values' types.
+    pub fn lookup_fused_type(&mut self, ty: &Type) -> Result<u32> {
+        match self.lookup_type(ty) {
+            Err(e) if is_too_deep(&e) => self.lookup_type(&Type::ANY),
+            res => res,
+        }
+    }
+
+    /// Fails before descending more than [`MAX_FUSED_TYPE_DEPTH`] levels
+    /// into a type, so a type too deep to enter can't overflow the stack
+    /// (in a browser, where it can't grow).
     fn lookup(&mut self, ty: &Type) -> Result<u32> {
+        // A type at this level is nested this deep in the type looked up
+        // (a primitive type at the bottom doesn't count).
+        if self.level > MAX_FUSED_TYPE_DEPTH {
+            return Err(too_deep());
+        }
+        self.level += 1;
+        let res = self.lookup1(ty);
+        self.level -= 1;
+        res
+    }
+
+    fn lookup1(&mut self, ty: &Type) -> Result<u32> {
         crate::stack::grow(|| {
             let ctx = match ty.ctx() {
                 None => return Ok(ty.type_id()),
@@ -702,9 +761,7 @@ impl TypeDefsEncoder {
             .max()
             .unwrap_or(0);
         if depth > MAX_FUSED_TYPE_DEPTH {
-            return Err(Error::msg(format!(
-                "type nested more than {MAX_FUSED_TYPE_DEPTH} deep"
-            )));
+            return Err(too_deep());
         }
         Ok(depth)
     }
@@ -969,7 +1026,9 @@ impl TypeDefsMapper {
         }
         // The name isn't declared and isn't in a loop being resolved, so see
         // whether it starts a loop and otherwise just resolve it.
-        let mut comps = self.defs.conncomps(id, &mut self.acyclic)?;
+        let mut comps = self
+            .defs
+            .conncomps(id, &mut self.acyclic, &mut self.too_deep)?;
         if comps.is_empty() {
             let inner = self.lookup_type(inner_id)?;
             return match self.sctx.lookup_type_named(&name, &inner) {
@@ -1182,6 +1241,22 @@ mod tests {
         assert!(m.lookup_type(id).is_none());
         assert!(m.too_deep());
         assert_eq!(m.redefined(), None);
+    }
+
+    /// A chain of named types too long for the mapper is reported as too
+    /// deep, as other types are, not as a malformed table.
+    #[test]
+    fn named_types_chained_too_deeply() {
+        let mut b = TypeDefsBuilder::new();
+        let mut id = Primitive::Int64.id();
+        for k in 0..=MAX_FUSED_TYPE_DEPTH + 1 {
+            let (named, patch) = b.declare_type_named(&format!("n{k}")).unwrap();
+            b.bind_type_named(patch, id);
+            id = named;
+        }
+        let mut m = TypeDefsMapper::new(&Context::new(), Arc::new(b.type_defs().clone()));
+        assert!(m.lookup_type(id).is_none());
+        assert!(m.too_deep());
     }
 
     /// A lookup that fails leaves the encoder as it was, so a named type

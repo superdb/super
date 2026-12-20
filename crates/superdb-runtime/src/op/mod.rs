@@ -36,9 +36,14 @@
 //! | [`values`]   | `values.go`                     |
 
 pub mod aggregate;
+#[cfg(not(feature = "single-thread"))]
+pub mod combine;
+#[cfg(feature = "single-thread")]
+#[path = "combine_st.rs"]
 pub mod combine;
 pub mod count;
 pub mod debug;
+mod deep_drop;
 pub mod distinct;
 pub mod exprswitch;
 pub mod filescan;
@@ -58,6 +63,12 @@ pub mod nestedloopjoin;
 pub mod nones;
 pub mod output;
 pub mod robot;
+// Fork's and switch's router: on a thread of its own, or with the
+// single-thread feature, on its routes' (see router_st.rs).
+#[cfg(not(feature = "single-thread"))]
+pub mod router;
+#[cfg(feature = "single-thread")]
+#[path = "router_st.rs"]
 pub mod router;
 pub mod skip;
 pub mod sort;

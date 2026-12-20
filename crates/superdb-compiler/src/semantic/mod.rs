@@ -236,7 +236,21 @@ pub struct Translator {
     /// Whether a mustEval failed, which must leave an error behind (see
     /// `analyze`).
     pub must_eval_failed: bool,
+    /// The operators translated so far, counting each expansion of an
+    /// operator declaration, function bodies and constants' queries, which
+    /// [`MAX_OPS`] bounds.
+    pub ops: usize,
 }
+
+/// The most operators a query may translate to.  (Go has no limit.)
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub const MAX_OPS: usize = usize::MAX;
+/// In a browser, each operator pulls from the one before it, a few frames
+/// deeper on the JavaScript engine's stack, which some 3,000 in a row
+/// overflow.  Counting them is a bound, not a measure: operators that
+/// aren't in a row don't nest.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_OPS: usize = 1_000;
 
 impl Translator {
     pub fn new(reporter: Reporter, env: Environment) -> Translator {
@@ -256,6 +270,7 @@ impl Translator {
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),
             must_eval_failed: false,
+            ops: 0,
         }
     }
 

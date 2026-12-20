@@ -29,7 +29,9 @@ use superdb_runtime::vio::Puller;
 use superdb_vector::{to_values, unlabel};
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Runs `super` with `args` and `input` on standard input.  Returns its

@@ -52,11 +52,49 @@ pub struct ActionError {
 }
 
 /// The deepest nesting the parser accepts: the depth of recursive rules
-/// plus the lengths of the left-deep chains that enclose them.
+/// plus the lengths of the left-deep chains that enclose them, which is
+/// the height of the AST.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub const MAX_DEPTH: usize = 10_000;
+/// In a browser, about half the height at which a query overflows the
+/// JavaScript engine's stack (see `superdb::MAX_DEPTH`).
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_DEPTH: usize = 1_000;
+
+/// The deepest the parser's recursive rules nest, not counting left-deep
+/// chains (which it parses in a loop).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub const MAX_NEST: usize = MAX_DEPTH;
+/// In a browser, about half the depth at which the parser's recursion
+/// overflows the JavaScript engine's stack.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_NEST: usize = 250;
+
+/// The most operators in a row the parser accepts.  (Go has no limit.)
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub const MAX_SEQ: usize = usize::MAX;
+/// In a browser, about a third of the number at which compiling or
+/// running a query overflows the JavaScript engine's stack.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const MAX_SEQ: usize = 1_000;
+
+/// The message of the error for more than [`MAX_SEQ`] operators in a row.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub const SEQ_ERROR: &str = "too many operators in a row";
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const SEQ_ERROR: &str = "too many operators in a row (over 1000)";
 
 /// The message of the error for nesting beyond [`MAX_DEPTH`].
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub const DEPTH_ERROR: &str = "query nested too deeply (over 10000 levels)";
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const DEPTH_ERROR: &str = "query nested too deeply (over 1000 levels)";
+
+/// The message of the error for nesting beyond [`MAX_NEST`].
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub const NEST_ERROR: &str = DEPTH_ERROR;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub const NEST_ERROR: &str = "query nested too deeply (over 250 levels)";
 
 /// The stack the parser keeps for the frames between two levels of
 /// nesting.  (The AST's `Drop` looks after its own stack.)
@@ -208,13 +246,13 @@ impl<'a> Parser<'a> {
     }
 
     /// Runs the recursive rule `f` one level deeper, with stack to spare.
-    /// Beyond [`MAX_DEPTH`], it stops the parse.
+    /// Beyond [`MAX_NEST`], it stops the parse.
     pub(super) fn nest<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         if self.fatal.is_some() {
             return None;
         }
-        if self.depth >= MAX_DEPTH {
-            self.stop(DEPTH_ERROR);
+        if self.depth >= MAX_NEST {
+            self.stop(NEST_ERROR);
             return None;
         }
         self.depth += 1;

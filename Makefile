@@ -16,7 +16,8 @@ BINDIR ?= $(HOME)/.cargo/bin
 MDBOOK ?= mdbook
 
 .PHONY: build install install-superust fmt fmt-check lint test test-full \
-	ztest mdtest test-ci bench import-tests book markdown-lint clean
+	ztest mdtest test-ci bench import-tests book wasm test-wasm test-single-thread \
+	markdown-lint clean
 
 # Release build of super at target/release/super.
 build:
@@ -35,22 +36,45 @@ install-superust: build
 fmt:
 	cargo fmt --all
 	cargo fmt $(PATCH_IANA)
+	cargo fmt $(PATCH_ZSTD)
+	cargo fmt $(WASM)
 
 # The iana-time-zone stand-in (a [patch], outside the workspace).
 PATCH_IANA = --manifest-path port/patches/iana-time-zone/Cargo.toml
+# The zstd stand-in for WebAssembly (a [patch] of crates/superdb-wasm).
+PATCH_ZSTD = --manifest-path port/patches/zstd-ruzstd/Cargo.toml
+# The engine for browsers, a workspace of its own (see its Cargo.toml).
+WASM = --manifest-path crates/superdb-wasm/Cargo.toml
 
 fmt-check:
 	cargo fmt --all --check
 	cargo fmt $(PATCH_IANA) --check
+	cargo fmt $(PATCH_ZSTD) --check
+	cargo fmt $(WASM) --check
 
+# The runtime's single-threaded build (its single-thread feature, which
+# the WebAssembly build uses) is linted natively too, and the engine for
+# browsers for its target.
 lint:
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy -p superdb-runtime --no-default-features --features single-thread --all-targets -- -D warnings
 	cargo clippy $(PATCH_IANA) --all-targets --target-dir target -- -D warnings
+	cargo clippy $(PATCH_ZSTD) --all-targets --target-dir target -- -D warnings
+	cargo clippy $(WASM) --target wasm32-unknown-unknown --target-dir target -- -D warnings
 
 # Randomized tests run at a small, random scale.
 test: bin/rustfs
 	SUPER=$(SUPER) cargo test --workspace
 	cargo test $(PATCH_IANA) --target-dir target
+	cargo test $(PATCH_ZSTD) --target-dir target
+	$(MAKE) test-single-thread
+
+# The runtime's tests on its single-threaded build, which the
+# WebAssembly build uses (tests that need threads are ignored there).
+# Without Go's super (as in CI's wasm job), SUPER is unset, so the tests
+# that compare with it skip.
+test-single-thread:
+	$(if $(wildcard $(SUPER)),SUPER=$(SUPER),env -u SUPER) cargo test -p superdb-runtime --no-default-features --features single-thread
 
 # Randomized tests run at full scale, as deep reviews do.
 test-full: bin/rustfs
@@ -94,16 +118,28 @@ bin/rustfs: Makefile
 	unzip -oq $@.zip -d $(@D)
 	touch -c $@
 
-# The book, in book/book, built with mdbook.  Its playground script is
-# bundled with esbuild (from npm).  The playground runs Go's super
-# compiled to Wasm (book/src/super.wasm), which only `make -C book` in a
-# Go tree builds; without it the book builds, but its playground
-# examples don't run.
+# The book, in book/book, built with mdbook.  Its playground runs the
+# Rust engine compiled to WebAssembly (book/src/super.wasm, from
+# crates/superdb-wasm), with its script bundled with esbuild (from npm):
+# `make -C book` builds both (see book/Makefile).  No Go is needed.
 book:
-	cd book && npm install --no-save && \
-	  ./node_modules/.bin/esbuild --bundle --outfile=super-example.bundle.js \
-	    super-example/super-example.js
+	$(MAKE) -C book
 	$(MDBOOK) build book
+
+# The engine for browsers (crates/superdb-wasm), in target/superdb-wasm/pkg,
+# and its checks: every book example run through it in Node matches the
+# native super's output (SUPER_RS, built here), its JavaScript API's tests
+# pass, and so do the runtime's tests on one thread.
+SUPER_RS ?= target/release/super
+
+wasm:
+	crates/superdb-wasm/build.sh
+
+test-wasm: wasm
+	cargo build --release -p super
+	node crates/superdb-wasm/tests/book.mjs target/superdb-wasm/pkg $(SUPER_RS) book
+	node --expose-gc crates/superdb-wasm/tests/api.mjs target/superdb-wasm/pkg
+	$(MAKE) test-single-thread
 
 # The book's Markdown lint, as Go ran it (the markdown-lint workflow,
 # which also runs `make -C book codespell`).  The rest of this repo's

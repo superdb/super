@@ -74,6 +74,10 @@ pub struct Writer<W: Write> {
     frames: usize,
     frame_fuser: Fuser,
     super_fuser: Fuser,
+    /// Whether a type of the current frame (or super frame) was too deep
+    /// to fuse (only in a browser), which makes its fused type `any`.
+    frame_any: bool,
+    super_any: bool,
     size: u64,
     scratch: Vec<u8>,
     columns: Columns,
@@ -118,6 +122,8 @@ impl<W: Write> Writer<W> {
             frame_fuser: Fuser::new(&sctx),
             zone_maps: ZoneMaps::new(&sctx),
             super_fuser: Fuser::new(&sctx),
+            frame_any: false,
+            super_any: false,
             sctx,
             w: Some(w),
             opts,
@@ -157,8 +163,20 @@ impl<W: Write> Writer<W> {
             put_uvarint(&mut self.values, self.scratch.len() as u64);
             self.values.extend_from_slice(&self.scratch);
         }
-        self.frame_fuser.fuse(&ty)?;
-        self.super_fuser.fuse(&ty)?;
+        // A fused type too deep for the fuser (in a browser) is `any` (see
+        // TypeDefsEncoder::lookup_fused_type).
+        if let Err(e) = self.frame_fuser.fuse(&ty) {
+            if !crate::fuser::is_too_deep(&e) {
+                return Err(e);
+            }
+            self.frame_any = true;
+        }
+        if let Err(e) = self.super_fuser.fuse(&ty) {
+            if !crate::fuser::is_too_deep(&e) {
+                return Err(e);
+            }
+            self.super_any = true;
+        }
         self.count += 1;
         if self.count >= self.opts.frame_values
             || self.values.len() + self.columns.bytes >= self.opts.frame_bytes
@@ -253,11 +271,14 @@ impl<W: Write> Writer<W> {
         if self.values.is_empty() {
             return Ok(());
         }
-        let fused = self
-            .frame_fuser
-            .fused_type()
-            .expect("a frame with values has a fused type");
-        let fused = self.typedefs.lookup_type(&fused)?;
+        let fused = match self.frame_any {
+            true => Type::ANY,
+            false => self
+                .frame_fuser
+                .fused_type()
+                .expect("a frame with values has a fused type"),
+        };
+        let fused = self.typedefs.lookup_fused_type(&fused)?;
         let typedefs = self.typedefs.bytes();
         let values = std::mem::take(&mut self.values);
         self.write_frame(ROW_MAGIC, fused, &typedefs, &values)?;
@@ -274,10 +295,13 @@ impl<W: Write> Writer<W> {
             self.columns.failed = true;
             return Err(Error::msg("BSUP writer failed in a column frame"));
         }
-        let fused = self
-            .frame_fuser
-            .fused_type()
-            .expect("a frame with values has a fused type");
+        let fused = match self.frame_any {
+            true => Type::ANY,
+            false => self
+                .frame_fuser
+                .fused_type()
+                .expect("a frame with values has a fused type"),
+        };
         for (ty, col) in &columns.roots {
             let zone_maps = &mut self.zone_maps;
             stats(col, ty, &mut Vec::new(), &mut |path, min, max| {
@@ -298,6 +322,7 @@ impl<W: Write> Writer<W> {
     /// Starts the next frame after a frame is written.
     fn frame_done(&mut self) -> Result<()> {
         self.frame_fuser = Fuser::new(&self.sctx);
+        self.frame_any = false;
         self.count = 0;
         self.frames += 1;
         if let Some(n) = self.opts.super_frame_frames {
@@ -340,13 +365,19 @@ impl<W: Write> Writer<W> {
         if self.size == 0 {
             return Ok(());
         }
-        let fused = match self.super_fuser.fused_type() {
+        let fused = match self.super_fuser.fused_type().filter(|_| !self.super_any) {
             // The fused type is deeper than the types of values may be,
-            // but no deeper than a reader allows (see MAX_FUSED_TYPE_DEPTH).
-            Some(t) => crate::typevalue::encode_type_value(&t)?,
+            // and, if the values' types are deep enough (in a browser,
+            // whose limit is lower), deeper than a reader allows, in which
+            // case the footer has none, as if the super frame were empty.
+            Some(t) => crate::typevalue::encode_fused_type_value(&t),
             None => Vec::new(),
         };
-        let zone_maps = self.encode_zone_maps()?;
+        let mut zone_maps = self.encode_zone_maps()?;
+        if fused.is_empty() {
+            // Zone maps are read with the fused type.
+            zone_maps.clear();
+        }
         let footer_size =
             (SUPER_FOOTER_SIZE + fused.len() + zone_maps.len() + SUPER_FOOTER_TRAILER) as u64;
         let mut footer = Vec::with_capacity(footer_size as usize);
@@ -367,6 +398,7 @@ impl<W: Write> Writer<W> {
         self.size = 0;
         self.frames = 0;
         self.super_fuser = Fuser::new(&self.sctx);
+        self.super_any = false;
         Ok(())
     }
 
@@ -418,7 +450,7 @@ fn column_frame(roots: Vec<(Type, Column)>, tags: &[u32], fused: &Type) -> Resul
     // those of the vectors, as SuperDB enters them.
     let mut types = TypeDefsEncoder::new();
     let frame = encode_column_frame(roots, tags, &mut types)?;
-    let fused = types.lookup_type(fused)?;
+    let fused = types.lookup_fused_type(fused)?;
     let type_values = types.bytes();
     let sections = [
         &frame.vector_typedefs,

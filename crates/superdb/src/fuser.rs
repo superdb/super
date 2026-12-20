@@ -9,6 +9,52 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::types::{flatten, Field, Kind, Primitive, Type};
 
+/// The error of [`Fuser::fuse`] for a type too deep to fuse (only in a
+/// browser).
+pub const TOO_DEEP: &str = "type too deeply nested to fuse";
+
+/// Whether `e` is [`Fuser::fuse`]'s error for a type too deep to fuse or
+/// to translate into its context.
+pub fn is_too_deep(e: &crate::Error) -> bool {
+    let e = e.to_string();
+    e == TOO_DEEP || e.starts_with("type value nested more than ")
+}
+
+/// The depth of `t` (zero for a type that refers to no other), at `level`
+/// in the type being measured, or more than `max` if it's deeper than that.
+/// `memo` has the depths of the types measured so far.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn depth(t: &Type, memo: &mut HashMap<Type, usize>, max: usize, level: usize) -> usize {
+    if level > max {
+        return max + 1;
+    }
+    if let Some(&d) = memo.get(t) {
+        return d;
+    }
+    let deepest = |ts: &mut dyn Iterator<Item = &Type>, memo: &mut HashMap<Type, usize>| {
+        let mut d = 0;
+        for t in ts {
+            d = d.max(depth(t, memo, max, level + 1));
+            if d > max {
+                break;
+            }
+        }
+        d + 1
+    };
+    let d = match t {
+        Type::Record(fields) => deepest(&mut fields.iter().map(|f| &f.ty), memo),
+        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Super(x) | Type::Option(x) => {
+            deepest(&mut std::iter::once::<&Type>(x), memo)
+        }
+        Type::Map(kv) => deepest(&mut [&kv.0, &kv.1].into_iter(), memo),
+        Type::Union(members) => deepest(&mut members.iter(), memo),
+        Type::Named(n) => deepest(&mut std::iter::once::<&Type>(n.inner()), memo),
+        _ => 0,
+    };
+    memo.insert(t.clone(), d);
+    d
+}
+
 /// Fuser computes a fused supertype of all the types passed to
 /// [`Fuser::fuse`].
 ///
@@ -60,9 +106,26 @@ impl Fuser {
     /// into the fuser's context (see [`Context::translate_type`]).
     pub fn fuse(&mut self, t: &Type) -> Result<()> {
         let t = &self.sctx.translate_type(t)?;
-        if !self.seen.insert(t.clone()) {
+        if self.seen.contains(t) {
             return Ok(());
         }
+        // In a browser, fusing recurses for each level of the types fused,
+        // on a stack that can't grow, so types (and supertypes) too deep
+        // are an error (see is_too_deep) before fusing them.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        {
+            let max = crate::typedefs::MAX_FUSED_TYPE_DEPTH;
+            let mut memo = HashMap::new();
+            if depth(t, &mut memo, max, 0) > max {
+                return Err(crate::Error::msg(TOO_DEEP));
+            }
+            if let Some(s) = &self.sup {
+                if depth(s, &mut memo, max, 0) > max {
+                    return Err(crate::Error::msg(TOO_DEEP));
+                }
+            }
+        }
+        self.seen.insert(t.clone());
         self.subtypes.push(t.clone());
         self.ordered = None;
         let t = self.normalize(t);

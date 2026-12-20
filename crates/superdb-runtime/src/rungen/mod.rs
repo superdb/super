@@ -834,6 +834,13 @@ impl Builder {
             .ok()
             .and_then(|id| mapper.lookup_type(id))
             .ok_or_else(|| {
+                // A type too deep for the mapper (as BSUP's reader says).
+                if mapper.too_deep() {
+                    return Error::new(format!(
+                        "type nested more than {} deep",
+                        superdb::MAX_FUSED_TYPE_DEPTH
+                    ));
+                }
                 Error::new(format!(
                     "internal error: type ID {id} not found in types table"
                 ))

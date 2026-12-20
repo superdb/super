@@ -4,11 +4,11 @@
 
 use std::io::Write;
 
+use superdb::Fuser;
 use superdb::bsup::{
     COLUMN_HEADER_SIZE, ColumnHeader, ROW_HEADER_SIZE, RowHeader, SUPER_FOOTER_SIZE,
     SUPER_FOOTER_TRAILER, SuperFooter, ZoneMaps,
 };
-use superdb::{Fuser, encode_type_value};
 
 use super::encoder::DynamicEncoder;
 use crate::types::{Context, Type, TypeDefsEncoder};
@@ -34,20 +34,20 @@ pub fn new_writer<W: Write>(w: W, opts: WriterOpts) -> Writer<W> {
     if opts.rows {
         let mut r = RowWriter::new(w);
         r.frame_cap = opts.frame_cap;
-        return Writer::Row(r);
+        return Writer::Row(Box::new(r));
     }
     let mut c = ColumnWriter::new(w);
     c.frame_cap = opts.frame_cap;
-    Writer::Column(c)
+    Writer::Column(Box::new(c))
 }
 
 /// A column or row writer (Go's `vio.PushCloser` from
 /// `NewWriterWithOpts`).
 pub enum Writer<W: Write> {
-    /// A column writer.
-    Column(ColumnWriter<W>),
+    /// A column writer.  (Both are boxed: they differ much in size.)
+    Column(Box<ColumnWriter<W>>),
     /// A row writer.
-    Row(RowWriter<W>),
+    Row(Box<RowWriter<W>>),
 }
 
 impl<W: Write> Writer<W> {
@@ -105,13 +105,13 @@ impl<W: Write> ColumnWriter<W> {
     /// returns the underlying writer.
     pub fn close(mut self) -> superdb::Result<W> {
         self.push_frame()?;
-        let zone_maps = self.encode_zone_map_frame()?;
-        write_footer(
-            &mut self.writer,
-            self.size,
-            &self.fuser.type_bytes()?,
-            &zone_maps,
-        )?;
+        let mut zone_maps = self.encode_zone_map_frame()?;
+        let fused = self.fuser.type_bytes()?;
+        if fused.is_empty() {
+            // Zone maps are read with the fused type, which is too deep.
+            zone_maps.clear();
+        }
+        write_footer(&mut self.writer, self.size, &fused, &zone_maps)?;
         Ok(self.writer)
     }
 
@@ -138,7 +138,7 @@ impl<W: Write> ColumnWriter<W> {
     /// Go's `FusedType`: the fused type of the values written so far, in
     /// the writer's context, or `None` if none were.
     pub fn fused_type(&mut self) -> Option<Type> {
-        self.fuser.fuser.fused_type()
+        self.fuser.fused_type()
     }
 
     /// Go's `Push`: appends the values of `vec` to the current frame, which
@@ -245,7 +245,7 @@ pub fn write_column_frame(
 ) -> superdb::Result<(DynamicEncoder, ColumnHeader)> {
     let mut enc = DynamicEncoder::new(vec)?;
     let fused_id = match fused {
-        Some(t) => enc.typedefs.lookup_type(t)?,
+        Some(t) => enc.typedefs.lookup_fused_type(t)?,
         None => 0,
     };
     let (vtypes, locators, data_size) = enc.encode().map_err(|e| {
@@ -385,10 +385,9 @@ impl<W: Write> RowWriter<W> {
         }
         let fused = self
             .fuser
-            .fuser
             .fused_type()
             .expect("a frame with values has a fused type");
-        let fused_id = self.typedefs.lookup_type(&fused)?;
+        let fused_id = self.typedefs.lookup_fused_type(&fused)?;
         let typedefs = self.typedefs.bytes();
         let header = RowHeader {
             frame_size: (ROW_HEADER_SIZE + typedefs.len() + self.bytes.len()) as u64,
@@ -433,6 +432,9 @@ impl<W: Write> RowWriter<W> {
 struct TypeFuser {
     sctx: Context,
     fuser: Fuser,
+    /// Whether a type was too deep to fuse (only in a browser), which makes
+    /// the fused type `any`.
+    any: bool,
 }
 
 impl TypeFuser {
@@ -440,12 +442,29 @@ impl TypeFuser {
         TypeFuser {
             sctx: sctx.clone(),
             fuser: Fuser::new(sctx),
+            any: false,
         }
     }
 
     fn fuse(&mut self, typ: &Type) -> superdb::Result<()> {
-        let t = self.sctx.translate_type(typ)?;
-        self.fuser.fuse(&t)
+        let res = self
+            .sctx
+            .translate_type(typ)
+            .and_then(|t| self.fuser.fuse(&t));
+        match res {
+            Err(e) if superdb::fuse_too_deep(&e) => {
+                self.any = true;
+                Ok(())
+            }
+            res => res,
+        }
+    }
+
+    fn fused_type(&mut self) -> Option<Type> {
+        match self.any {
+            true => Some(Type::ANY),
+            false => self.fuser.fused_type(),
+        }
     }
 
     fn fuse_vec(&mut self, vec: &Any) -> superdb::Result<()> {
@@ -474,7 +493,10 @@ impl TypeFuser {
     fn fuse_vecs_standalone(&self, vecs: &[Any]) -> superdb::Result<Option<Type>> {
         let mut f = Fuser::new(&self.sctx);
         for v in vecs {
-            f.fuse(&self.sctx.translate_type(&v.typ())?)?;
+            match self.sctx.translate_type(&v.typ()).and_then(|t| f.fuse(&t)) {
+                Err(e) if superdb::fuse_too_deep(&e) => return Ok(Some(Type::ANY)),
+                res => res?,
+            }
         }
         Ok(f.fused_type())
     }
@@ -482,12 +504,13 @@ impl TypeFuser {
     /// Go's `typeBytes`: the fused type as a type value's body, or nothing.
     fn type_bytes(&mut self) -> superdb::Result<Vec<u8>> {
         match self.fuser.fused_type() {
-            Some(t) => encode_type_value(&t),
-            None => Ok(Vec::new()),
+            Some(t) if !self.any => Ok(superdb::encode_fused_type_value(&t)),
+            _ => Ok(Vec::new()),
         }
     }
 
     fn reset(&mut self) {
         self.fuser = Fuser::new(&self.sctx);
+        self.any = false;
     }
 }

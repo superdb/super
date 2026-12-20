@@ -22,6 +22,12 @@
 //! detection carries over from batch to batch, so the batches are parsed
 //! in order on one thread, as the value reader parses them.
 
+// With the single-thread feature, the threaded code here is unused.
+#![cfg_attr(
+    feature = "single-thread",
+    allow(dead_code, unused_imports, unused_variables)
+)]
+
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
@@ -61,6 +67,10 @@ enum State {
     Start(Input, Opts),
     /// One batch, parsed on the caller's thread.
     Inline(Box<Batch>, Opts),
+    /// Batches read and parsed on the caller's thread, one at a time
+    /// (with the single-thread feature).
+    #[cfg(feature = "single-thread")]
+    Serial(Box<Serial>),
     Concurrent(Concurrent),
     Done,
 }
@@ -140,8 +150,26 @@ impl Reader {
                 Some(second) => seed = vec![first, second],
             }
         }
+        self.state = self.started(stream, seed, opts)?;
+        Ok(())
+    }
+
+    /// The state that reads `stream` after `seed`, on one thread.
+    #[cfg(feature = "single-thread")]
+    fn started(&self, stream: Batches, seed: Vec<Batch>, opts: Opts) -> Result<State> {
+        Ok(State::Serial(Box::new(Serial {
+            builder: VectorBuilder::with_projection(&self.rctx.sctx, &opts.projection),
+            maps: opts.maps.then(MapPaths::default),
+            stream,
+            seed: seed.into(),
+        })))
+    }
+
+    /// The state that reads `stream` after `seed`, on threads.
+    #[cfg(not(feature = "single-thread"))]
+    fn started(&self, stream: Batches, seed: Vec<Batch>, opts: Opts) -> Result<State> {
         let max = if opts.maps { 1 } else { opts.max_workers };
-        self.state = State::Concurrent(Concurrent::start(
+        Ok(State::Concurrent(Concurrent::start(
             &self.rctx,
             stream,
             seed,
@@ -149,8 +177,7 @@ impl Reader {
             opts.budget,
             opts.maps,
             opts.projection.clone(),
-        )?);
-        Ok(())
+        )?))
     }
 
     /// Returns the vector of `built`, keeping its error for the next pull,
@@ -198,6 +225,19 @@ impl Puller for Reader {
                     let built = b.build(&batch, maps.as_mut());
                     return self.outcome(built);
                 }
+                #[cfg(feature = "single-thread")]
+                State::Serial(s) => {
+                    self.rctx.err()?;
+                    let Some(batch) = s.seed.pop_front().or_else(|| s.stream.next()) else {
+                        self.state = State::Done;
+                        return Ok(None);
+                    };
+                    let built = s.builder.build(&batch, s.maps.as_mut());
+                    if let (None, None) = built {
+                        continue;
+                    }
+                    return self.outcome(built);
+                }
                 State::Concurrent(c) => match c.next(&self.rctx)? {
                     None => {
                         self.state = State::Done;
@@ -214,6 +254,17 @@ impl Puller for Reader {
             }
         }
     }
+}
+
+/// A reader's batches on one thread (see [`State::Serial`]).
+#[cfg(feature = "single-thread")]
+struct Serial {
+    stream: Batches,
+    /// The batches read while starting.
+    seed: std::collections::VecDeque<Batch>,
+    builder: VectorBuilder,
+    /// Map detection, which carries over from batch to batch.
+    maps: Option<MapPaths>,
 }
 
 /// The most threads that parse batches: the available CPUs, up to
@@ -824,6 +875,10 @@ mod tests {
 
     // Canceling the query wakes a puller waiting on a blocked input.
     #[test]
+    #[cfg_attr(
+        feature = "single-thread",
+        ignore = "a blocked read blocks its one thread"
+    )]
     fn cancel_wakes_a_blocked_pull() {
         let (pr, w) = pipe(1);
         let rctx = Context::new(superdb::Context::new());

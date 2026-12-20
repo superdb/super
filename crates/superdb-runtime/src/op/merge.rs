@@ -11,6 +11,12 @@
 //! slow parent and a fast one, it can queue all of the fast one's input
 //! (port/DIVERGENCES.md, "Cost").
 
+// With the single-thread feature, the threaded code here is unused.
+#![cfg_attr(
+    feature = "single-thread",
+    allow(dead_code, unused_imports, unused_variables)
+)]
+
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -50,11 +56,17 @@ pub struct Merge {
     pending_err: Option<Error>,
 }
 
-/// The merge's end of a parent's thread (Go's `mergeParent`).
+/// The merge's end of a parent's thread (Go's `mergeParent`).  With the
+/// single-thread feature, the merge pulls the parent itself, when it
+/// needs its next vector, and nothing is queued.
 struct MergeParent {
     tag: u32,
+    #[cfg(not(feature = "single-thread"))]
     cmd_tx: Sender<Cmd>,
+    #[cfg(not(feature = "single-thread"))]
     data_rx: Receiver<Msg>,
+    #[cfg(feature = "single-thread")]
+    parent: DeepDrop<BoxPuller>,
     /// What the parent sent while the merge waited for another.
     queue: VecDeque<Msg>,
     vec: Option<Any>,
@@ -84,6 +96,28 @@ impl Merge {
         }
     }
 
+    #[cfg(feature = "single-thread")]
+    fn start(&mut self) -> Result<()> {
+        let Some(pending) = self.pending.take() else {
+            return Ok(());
+        };
+        for (tag, parent) in pending.into_iter().enumerate() {
+            self.parents.push(MergeParent {
+                tag: tag as u32,
+                parent: DeepDrop::new(parent),
+                queue: VecDeque::new(),
+                vec: None,
+                keys: None,
+                off: 0,
+                last_off: 0,
+                open: false,
+                sending: false,
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "single-thread"))]
     fn start(&mut self) -> Result<()> {
         let Some(pending) = self.pending.take() else {
             return Ok(());
@@ -125,6 +159,7 @@ impl Merge {
     /// puts those with a vector in the heap.
     fn wake_and_replenish(&mut self) -> Result<()> {
         for i in 0..self.parents.len() {
+            #[cfg(not(feature = "single-thread"))]
             if self.parents[i].cmd_tx.send(Cmd::Wake).is_err() {
                 return Err(self.gone());
             }
@@ -142,6 +177,7 @@ impl Merge {
 
     /// Receives the next message from any of the parents in `from`,
     /// returning its index in `from`.
+    #[cfg(not(feature = "single-thread"))]
     fn recv_any(&self, from: &[usize]) -> Result<(usize, Msg)> {
         let mut sel = Select::new();
         for &j in from {
@@ -160,9 +196,27 @@ impl Merge {
         }
     }
 
+    /// Returns parent `i`'s next message, pulled from it on this thread.
+    /// A panic becomes an error, as on the parent's thread.
+    #[cfg(feature = "single-thread")]
+    fn next_msg(&mut self, i: usize) -> Result<Msg> {
+        let p = &mut self.parents[i];
+        let msg = match catch_unwind(AssertUnwindSafe(|| p.parent.pull(false))) {
+            Ok(Ok(Some(vec))) => Msg::Vec(vec),
+            Ok(Ok(None)) => Msg::Eos,
+            Ok(Err(err)) => Msg::Err(err),
+            Err(panic) => Msg::Err(Error::new(format!("panic: {}", panic_message(&panic)))),
+        };
+        if matches!(msg, Msg::Eos | Msg::Err(_)) {
+            p.sending = false;
+        }
+        Ok(msg)
+    }
+
     /// Returns parent `i`'s next message.  While it waits, it queues what
     /// the other parents send, so a parent never waits on the merge while
     /// the merge waits on another.
+    #[cfg(not(feature = "single-thread"))]
     fn next_msg(&mut self, i: usize) -> Result<Msg> {
         if let Some(msg) = self.parents[i].queue.pop_front() {
             return Ok(msg);
@@ -344,11 +398,28 @@ impl Merge {
                 waiting.push(i);
             }
         }
+        // Single-threaded, the parents whose streams haven't ended get
+        // done here, as their threads would pass it.
+        #[cfg(feature = "single-thread")]
+        for i in waiting.drain(..) {
+            let p = &mut self.parents[i];
+            p.open = false;
+            p.sending = false;
+            let res =
+                catch_unwind(AssertUnwindSafe(|| p.parent.pull(true))).unwrap_or_else(|panic| {
+                    Err(Error::new(format!("panic: {}", panic_message(&panic))))
+                });
+            if let Err(err) = res {
+                self.pending_err.get_or_insert(err);
+            }
+        }
         for &i in &waiting {
+            #[cfg(not(feature = "single-thread"))]
             if self.parents[i].cmd_tx.send(Cmd::Done).is_err() {
                 return Err(self.gone());
             }
         }
+        #[cfg(not(feature = "single-thread"))]
         while !waiting.is_empty() {
             let (k, msg) = self.recv_any(&waiting)?;
             match msg {

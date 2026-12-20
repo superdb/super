@@ -391,7 +391,9 @@ fn query(funcs: &[&str], filter: &str, by: &str) -> String {
 }
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Runs `super` with `args`, `input` on standard input and GOMAXPROCS

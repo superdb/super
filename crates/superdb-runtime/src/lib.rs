@@ -44,6 +44,7 @@ pub mod dial;
 pub mod error;
 pub mod exec;
 pub mod expr;
+#[cfg(feature = "http")]
 pub mod http;
 pub mod jsonio;
 pub mod op;

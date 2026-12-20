@@ -42,7 +42,9 @@ fn with_mem_max<T>(n: usize, f: impl FnOnce() -> T) -> T {
 }
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Runs `super` with `args` and `input` on standard input.  Returns its

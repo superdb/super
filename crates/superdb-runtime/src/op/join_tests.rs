@@ -164,6 +164,15 @@ impl Puller for Signal {
 /// The parents of a join of `left` and `right`, with the side that is
 /// `first` reaching EOS before the other is pulled.
 fn ordered(left: Vec<Any>, right: Vec<Any>, left_first: bool) -> (BoxPuller, BoxPuller) {
+    // On one thread the second side can't wait for the first: a join
+    // pulls its sides in turn.
+    if cfg!(feature = "single-thread") {
+        let _ = left_first;
+        return (
+            Box::new(VecPuller::new(left)),
+            Box::new(VecPuller::new(right)),
+        );
+    }
     let (tx, rx) = bounded(0);
     let first = |vecs| -> BoxPuller {
         Box::new(Signal {
@@ -470,6 +479,10 @@ fn parent_errors() {
 
 /// A join whose thread fails to start fails with an error.
 #[test]
+#[cfg_attr(
+    feature = "single-thread",
+    ignore = "a join has no thread on one thread"
+)]
 fn join_thread_fails_to_start() {
     for kind in [Kind::Hash, Kind::Loop] {
         let rctx = rctx();

@@ -33,7 +33,9 @@ use superdb_vector::{to_values, unlabel};
 const QUERY: &str = "values parse_uri(s)";
 
 fn go_super() -> Option<PathBuf> {
-    std::env::var_os("SUPER").map(PathBuf::from)
+    std::env::var_os("SUPER")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Runs `super` with `args` and `input` on standard input and returns its
