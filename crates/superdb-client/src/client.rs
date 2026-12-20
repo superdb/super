@@ -162,6 +162,13 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The system call Go names when a dial fails to connect.
+const CONNECT: &str = if cfg!(windows) {
+    "connectex"
+} else {
+    "connect"
+};
+
 fn io_error_text(e: &io::Error) -> String {
     if e.raw_os_error().is_some() {
         superdb_sio::goerr::errno_text(e)
@@ -494,8 +501,9 @@ impl Connection {
     fn request_error(&self, method: &http::Method, path: &str, e: ureq::Error) -> Error {
         let text = match &e {
             ureq::Error::Io(io) if is_connect_error(io) => match dial_addr(&self.host_url) {
-                // Go's net.OpError for a failed connect(2).
-                Some(addr) => format!("dial tcp {addr}: connect: {}", io_error_text(io)),
+                // Go's net.OpError for a failed connect(2) (ConnectEx on
+                // Windows).
+                Some(addr) => format!("dial tcp {addr}: {CONNECT}: {}", io_error_text(io)),
                 None => http_error(e).to_string(),
             },
             _ => http_error(e).to_string(),
@@ -1426,11 +1434,15 @@ mod tests {
             .port();
         let conn = Connection::new(&format!("http://127.0.0.1:{port}"));
         let err = conn.ping().unwrap_err().to_string();
+        // Windows' text for WSAECONNREFUSED, as Go prints it.
+        let refused = if cfg!(windows) {
+            "connectex: No connection could be made because the target machine actively refused it."
+        } else {
+            "connect: connection refused"
+        };
         assert_eq!(
             err,
-            format!(
-                "Get \"http://127.0.0.1:{port}/status\": dial tcp 127.0.0.1:{port}: connect: connection refused"
-            )
+            format!("Get \"http://127.0.0.1:{port}/status\": dial tcp 127.0.0.1:{port}: {refused}")
         );
     }
 

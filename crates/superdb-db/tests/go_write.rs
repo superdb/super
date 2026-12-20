@@ -86,6 +86,7 @@ impl Go {
         let mut child = Command::new(&self.bin)
             .args(args)
             .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
             .env_remove("SUPER_DB")
             // Go's default commit author, as the Rust tests give it.
             .env("SUPERDB_USER", "tester")

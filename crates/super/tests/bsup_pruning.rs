@@ -281,6 +281,7 @@ fn run(bin: &Path, dir: &Path, args: &[&str]) -> String {
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
+        .env("USERPROFILE", dir)
         .stdin(Stdio::null())
         .output()
         .expect("run super");

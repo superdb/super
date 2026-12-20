@@ -53,6 +53,11 @@ superdb-vector = { path = "../superdb-vector" }
 yaml-rust2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
+# The console (terminal.rs, signals.rs), the memory size (runtimeflags.rs)
+# and the host name (db/flags.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_SystemInformation"] }
+
 [dev-dependencies]
 # Reading the schemas of Arrow files in tests/arrow_fused.rs.
 arrow-ipc = { version = "60.2.0", default-features = false, features = ["lz4", "zstd"] }

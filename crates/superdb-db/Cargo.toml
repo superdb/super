@@ -44,6 +44,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 futures = "0.3"
 bytes = "1"
 
+# The file engine's lock and file IDs (storage/file.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
 [dev-dependencies]
 # rustfs for the S3 engine's tests.
 superdb-testutil = { path = "../superdb-testutil" }

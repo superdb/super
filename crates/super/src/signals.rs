@@ -12,11 +12,17 @@
 //! Here a signal handler writes a byte to a pipe, which is
 //! async-signal-safe, and a watcher thread reading the pipe cancels the
 //! query that [`watch`] registered, or the next one registered.
+//!
+//! On Windows, where Go's `signal.Notify` turns Ctrl+C and Ctrl+Break into
+//! SIGINT and a console's close, logoff or shutdown into SIGTERM, a console
+//! control handler does the same.  Windows runs it on a thread of its own,
+//! so it cancels the query itself.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The write end of the pipe the handler writes to.
+#[cfg(unix)]
 static PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
 /// A signal has arrived.
 static SIGNALED: AtomicBool = AtomicBool::new(false);
@@ -25,6 +31,7 @@ static SIGNAL: AtomicI32 = AtomicI32::new(0);
 /// The running query's context, if any.
 static QUERY: Mutex<Option<Arc<superdb_runtime::Context>>> = Mutex::new(None);
 
+#[cfg(unix)]
 extern "C" fn handler(sig: libc::c_int) {
     let fd = PIPE_WRITE.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -45,6 +52,28 @@ pub fn install() {
     ONCE.call_once(install_once);
 }
 
+/// Go's handling of console control events on Windows: Ctrl+C and
+/// Ctrl+Break are SIGINT, and the rest SIGTERM.
+#[cfg(windows)]
+fn install_once() {
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+    };
+    unsafe extern "system" fn handler(event: u32) -> windows_sys::core::BOOL {
+        let sig = match event {
+            CTRL_C_EVENT | CTRL_BREAK_EVENT => libc::SIGINT,
+            _ => libc::SIGTERM,
+        };
+        deliver(sig);
+        1
+    }
+    // SAFETY: the handler is a function that lives for the process.
+    unsafe {
+        SetConsoleCtrlHandler(Some(handler), 1);
+    }
+}
+
+#[cfg(unix)]
 fn install_once() {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: fds has room for the two descriptors pipe(2) returns.
@@ -77,6 +106,7 @@ fn install_once() {
 }
 
 /// Waits for the handler's first byte and cancels the query.
+#[cfg(unix)]
 fn watch_pipe(fd: libc::c_int) {
     let mut b = 0u8;
     loop {
@@ -89,7 +119,17 @@ fn watch_pipe(fd: libc::c_int) {
             return;
         }
     }
-    SIGNAL.store(i32::from(b), Ordering::SeqCst);
+    deliver(i32::from(b));
+}
+
+/// Records the first signal and cancels the query, if one is running.
+fn deliver(sig: i32) {
+    if SIGNAL
+        .compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
     SIGNALED.store(true, Ordering::SeqCst);
     if let Some(rctx) = QUERY.lock().unwrap().as_ref() {
         rctx.cancel();

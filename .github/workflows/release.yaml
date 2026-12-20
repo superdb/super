@@ -1,0 +1,418 @@
+# Builds, signs and publishes the release of super for a v* tag, with the
+# archives Go's goreleaser published (names, formats and layout), so
+# Homebrew's super cask and install scripts keep working:
+#
+#   super-<tag>.{linux,darwin}-{amd64,arm64}.tar.gz
+#   super-<tag>.windows-{amd64,arm64}.zip
+#   super-checksums.txt
+#
+# each archive holding super (super.exe), LICENSE.md and acknowledgments.txt.
+# The Windows binaries are signed with SSL.com's CodeSignTool and the macOS
+# ones signed and notarized with quill (what goreleaser's notarize uses),
+# from the secrets Go's release used.
+#
+# A run that isn't for a tag is a dry run: it builds, packages and checks
+# everything the same way but signs nothing and publishes nothing.  Its
+# archives are kept as the run's "release" artifact.  Dry runs happen for
+# pull requests that change the release or what goes into it (the crates
+# and Cargo.lock), and by hand (Actions > Release > Run workflow, or `gh
+# workflow run release.yaml --ref <branch>`, once this file is on the
+# default branch).
+#
+# Only the publish job, which runs only for a tag, sees the signing and
+# publishing secrets: they belong to the "release" environment, which
+# admits only v* tags (and should require a reviewer; see the environment's
+# settings).  Nothing is signed or published until the gate (the Linux
+# tests, the ztests and the book's examples) passes.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - .github/workflows/release.yaml
+      - release/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - port/patches/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  # Go's builds were stripped (-ldflags -s).
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  # The version the binaries report and the archives are named for: the tag,
+  # or for a dry run git describe's version of the commit (v0.0.0-g<commit>
+  # with no tag to describe from).
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+    - id: v
+      env:
+        EVENT: ${{ github.event_name }}
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+          version=$REF_NAME
+          publish=true
+        else
+          version=$(git describe --tags --always)
+          case $version in
+          v[0-9]*) ;;
+          *) version=v0.0.0-g$version ;;
+          esac
+          publish=false
+        fi
+        echo "version=$version publish=$publish"
+        {
+          echo "version=$version"
+          echo "publish=$publish"
+        } >> "$GITHUB_OUTPUT"
+
+  # The gate is what `make test-ci` checks, in two jobs as test.yaml runs
+  # it.  This one runs `make test-release`: fmt, clippy and the tests,
+  # without Go's super, so the comparisons with Go don't run.  (Go's release
+  # ran fmt, vet, the unit tests and the system and heavy tests the same
+  # way, on Linux only.)
+  gate:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: false
+    - run: make test-release
+
+  # The ztests and the book's examples, as test.yaml's ztest job runs
+  # them: the ztests still need Go's super, built at port/SUPER_PIN, to
+  # compile their queries, and mdtest go-vets the book's Go examples in
+  # the Go tree checked out there.
+  gate-ztest:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        path: super-rs
+
+    - name: Check out super at the pin
+      run: echo "ref=$(cat super-rs/port/SUPER_PIN)" >> "$GITHUB_OUTPUT"
+      id: super
+
+    - uses: actions/checkout@v5
+      with:
+        repository: superdb/super
+        ref: ${{ steps.super.outputs.ref }}
+        path: super
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: super-rs
+        key: ztest
+        save-if: false
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Run the ztests
+      working-directory: super-rs
+      run: make ztest SUPER="$GITHUB_WORKSPACE/super/dist/super"
+
+    - name: Run the book examples
+      if: success() || failure()
+      working-directory: super-rs
+      run: make mdtest
+      env:
+        SUPER_SRC: ${{ github.workspace }}/super
+
+  build:
+    name: build (${{ matrix.platform }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        # Linux binaries are static (musl, linked by zig), as Go's are, so
+        # they run on any distribution.  super's allocator is mimalloc, not
+        # musl's.
+        - platform: linux-amd64
+          runner: ubuntu-24.04
+          target: x86_64-unknown-linux-musl
+        - platform: linux-arm64
+          runner: ubuntu-24.04-arm
+          target: aarch64-unknown-linux-musl
+        - platform: darwin-amd64
+          runner: macos-15-intel
+          target: x86_64-apple-darwin
+        - platform: darwin-arm64
+          runner: macos-15
+          target: aarch64-apple-darwin
+        # The C runtime is linked statically, so super.exe needs no Visual
+        # C++ redistributable, as Go's needs none.
+        - platform: windows-amd64
+          runner: windows-2025
+          target: x86_64-pc-windows-msvc
+        - platform: windows-arm64
+          runner: windows-11-arm
+          target: aarch64-pc-windows-msvc
+    env:
+      SUPER_VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v5
+
+    # The Windows Arm image may come without rustup.
+    - name: Install Rust
+      run: |
+        if ! command -v rustup > /dev/null; then
+          curl -sSfL -o rustup-init.exe https://win.rustup.rs/aarch64
+          ./rustup-init.exe -y --profile minimal --default-toolchain none
+          echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$USERPROFILE/.cargo/bin:$PATH"
+        fi
+        rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    # ring needs clang to build for Windows on Arm.
+    - name: Install clang
+      if: matrix.platform == 'windows-arm64'
+      run: |
+        if ! command -v clang > /dev/null; then
+          choco install llvm -y --no-progress
+          printf '%s\n' 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+        fi
+
+    - uses: mlugg/setup-zig@v2
+      if: startsWith(matrix.platform, 'linux-')
+      with:
+        version: 0.15.1
+
+    - name: Install cargo-zigbuild
+      if: startsWith(matrix.platform, 'linux-')
+      run: |
+        arch=$(uname -m)
+        v=v0.25.1
+        f=cargo-zigbuild-$arch-unknown-linux-gnu.tar.xz
+        curl -sSfLO "https://github.com/rust-cross/cargo-zigbuild/releases/download/$v/$f"
+        curl -sSfLO "https://github.com/rust-cross/cargo-zigbuild/releases/download/$v/$f.sha256"
+        sha256sum -c "$f.sha256"
+        tar xJf "$f"
+        mkdir -p "$HOME/.local/bin"
+        mv "cargo-zigbuild-$arch-unknown-linux-gnu/cargo-zigbuild" "$HOME/.local/bin/"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Build
+      run: |
+        case ${{ matrix.platform }} in
+        linux-*) build=zigbuild ;;
+        # aws-lc-sys's prebuilt assembly for x86_64 Windows, which
+        # otherwise needs NASM.
+        windows-*)
+          build=build
+          export RUSTFLAGS="-C target-feature=+crt-static" AWS_LC_SYS_PREBUILT_NASM=1
+          ;;
+        *) build=build ;;
+        esac
+        cargo --version
+        cargo $build --locked --release -p super --bin super --target ${{ matrix.target }}
+        exe=super
+        case ${{ matrix.platform }} in windows-*) exe=super.exe ;; esac
+        mkdir -p out/${{ matrix.platform }}
+        cp target/${{ matrix.target }}/release/$exe out/${{ matrix.platform }}/
+        ls -l out/${{ matrix.platform }}
+
+    # Each binary runs here on its own platform: it reports the release's
+    # version and runs a query, a Linux one is static, a macOS one loads
+    # only system libraries, and a Windows one only system DLLs.
+    - name: Check the binary
+      run: release/check-binary.sh ${{ matrix.platform }} out/${{ matrix.platform }} "$SUPER_VERSION"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bin-${{ matrix.platform }}
+        path: out
+        if-no-files-found: error
+        retention-days: 7
+
+  # A dry run's packaging: the unsigned binaries, packaged as a release's
+  # are, kept as the run's "release" artifact.
+  package:
+    needs: [version, gate, gate-ztest, build]
+    if: needs.version.outputs.publish != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: actions/download-artifact@v5
+      with:
+        pattern: bin-*
+        path: bin
+        merge-multiple: true
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - name: Package
+      run: release/package.sh "$VERSION" bin dist
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release
+        path: |
+          dist
+          notes.md
+        if-no-files-found: error
+
+  # A tag's release: signs, packages and publishes, all on Linux as Go's
+  # goreleaser did.  The signing and publishing secrets are the "release"
+  # environment's, which admits only v* tags, so no other run sees them.
+  publish:
+    needs: [version, gate, gate-ztest, build]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: actions/download-artifact@v5
+      with:
+        pattern: bin-*
+        path: bin
+        merge-multiple: true
+
+    - name: Install SSL.com CodeSignTool
+      run: |
+        curl -sSfL -o /tmp/codesigntool.zip https://www.ssl.com/download/codesigntool-for-linux-and-macos/
+        unzip -q /tmp/codesigntool.zip -d /tmp/codesigntool
+        sudo tee /usr/local/bin/CodeSignTool > /dev/null << 'EOF'
+        #!/bin/sh
+        CODE_SIGN_TOOL_PATH=/tmp/codesigntool exec bash /tmp/codesigntool/CodeSignTool.sh "$@"
+        EOF
+        sudo chmod +x /usr/local/bin/CodeSignTool
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+
+    - name: Sign the Windows binaries
+      env:
+        SSLDOTCOM_USERNAME: ${{ secrets.SSLDOTCOM_USERNAME }}
+        SSLDOTCOM_PASSWORD: ${{ secrets.SSLDOTCOM_PASSWORD }}
+        SSLDOTCOM_CREDENTIAL_ID: ${{ secrets.SSLDOTCOM_CREDENTIAL_ID }}
+        SSLDOTCOM_TOTP_SECRET: ${{ secrets.SSLDOTCOM_TOTP_SECRET }}
+      run: release/sign-windows.sh bin/windows-*/super.exe
+
+    - name: Install quill
+      run: |
+        v=0.7.1
+        f=quill_${v}_linux_amd64.tar.gz
+        curl -sSfLO "https://github.com/anchore/quill/releases/download/v$v/$f"
+        curl -sSfLO "https://github.com/anchore/quill/releases/download/v$v/quill_${v}_checksums.txt"
+        grep " $f\$" "quill_${v}_checksums.txt" | sha256sum -c
+        tar xzf "$f" quill
+        sudo mv quill /usr/local/bin/
+
+    - name: Sign and notarize the macOS binaries
+      env:
+        QUILL_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+        QUILL_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        QUILL_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        QUILL_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+        QUILL_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      run: release/sign-macos.sh bin/darwin-*/super
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - name: Package
+      run: release/package.sh "$VERSION" bin dist
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release
+        path: |
+          dist
+          notes.md
+        if-no-files-found: error
+
+    # A repository variable RELEASE_DRAFT=true makes the release a draft, to
+    # look over before publishing it by hand.
+    - name: Publish the release
+      env:
+        GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        DRAFT: ${{ vars.RELEASE_DRAFT }}
+      run: |
+        draft=
+        [ "$DRAFT" = true ] && draft=--draft
+        gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" \
+          --verify-tag --title "$VERSION" --notes-file notes.md $draft
+
+  # A failed tag release, wherever it failed.
+  notify:
+    needs: [version, gate, gate-ztest, build, publish]
+    if: failure() && needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Inform Slack users of a failed release
+      uses: tiloio/slack-webhook-action@v1.1.2
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "release",
+            "text": "Release ${{ needs.version.outputs.version }} failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }

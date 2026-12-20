@@ -1,5 +1,6 @@
 /target
 /vendor
-Cargo.lock
 /bin
 node_modules/
+/port/patches/*/Cargo.lock
+/crates/superdb-wasm/Cargo.lock

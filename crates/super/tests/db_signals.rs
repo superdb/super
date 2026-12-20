@@ -11,6 +11,9 @@
 //! it committed) can make them miss: see [`run_gated`] and
 //! [`load_from_pipe`].  `manage` signals after a range of delays.
 
+// Signals (kill(2)) and fifos are Unix-only.
+#![cfg(unix)]
+
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -45,6 +48,7 @@ impl Lake {
         c.args(args)
             .current_dir(self.dir.path())
             .env("HOME", self.dir.path())
+            .env("USERPROFILE", self.dir.path())
             .env("SUPERDB_USER", "test")
             .env_remove("SUPER_HEAD_DIR");
         c

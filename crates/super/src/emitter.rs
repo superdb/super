@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufWriter, Write};
-use std::os::fd::AsFd;
 use std::sync::{Arc, Mutex};
 
 use superdb::{Context, Value};
@@ -230,12 +229,27 @@ fn open_uri(uri: &Uri) -> Result<Opened, String> {
 /// Opens standard error (if `stderr`) or standard output, and says
 /// whether it's standard output on a terminal.
 fn open_stdio(stderr: bool) -> Result<Opened, String> {
-    let fd = if stderr {
-        io::stderr().as_fd().try_clone_to_owned()
-    } else {
-        io::stdout().as_fd().try_clone_to_owned()
-    }
-    .map_err(|e| e.to_string())?;
+    // A duplicate of the descriptor (a handle on Windows), so the file
+    // can own it.
+    #[cfg(unix)]
+    let fd = {
+        use std::os::fd::AsFd;
+        if stderr {
+            io::stderr().as_fd().try_clone_to_owned()
+        } else {
+            io::stdout().as_fd().try_clone_to_owned()
+        }
+    };
+    #[cfg(windows)]
+    let fd = {
+        use std::os::windows::io::AsHandle;
+        if stderr {
+            io::stderr().as_handle().try_clone_to_owned()
+        } else {
+            io::stdout().as_handle().try_clone_to_owned()
+        }
+    };
+    let fd = fd.map_err(|e| e.to_string())?;
     let is_tty = !stderr && crate::terminal::stdout_is_terminal();
     Ok(Opened::plain(Box::new(std::fs::File::from(fd)), is_tty))
 }

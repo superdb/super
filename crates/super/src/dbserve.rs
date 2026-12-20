@@ -300,6 +300,7 @@ fn serve(
     // signal.Notify for SIGPIPE turns every broken pipe into an error.
     // SAFETY: setting a signal's disposition is thread-safe, and nothing
     // in super relies on SIGPIPE's default action while serving.
+    #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
@@ -372,12 +373,21 @@ fn watch_brimfd(
     logger: &Logger,
     stop: std::sync::mpsc::Sender<String>,
 ) -> Result<(), String> {
-    use std::os::fd::FromRawFd;
-    let fd = i32::try_from(fd).map_err(|_| format!("bad file descriptor: {fd}"))?;
     logger.info("Listening to Zui process pipe", &[("fd", "brimfd".into())]);
     // SAFETY: Zui passes its pipe's read end as fd, which nothing else in
     // this process uses, so the file can own it.
-    let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+    #[cfg(unix)]
+    let mut f = {
+        use std::os::fd::FromRawFd;
+        let fd = i32::try_from(fd).map_err(|_| format!("bad file descriptor: {fd}"))?;
+        unsafe { std::fs::File::from_raw_fd(fd) }
+    };
+    // On Windows the descriptor is a handle, as Go's os.NewFile takes it.
+    #[cfg(windows)]
+    let mut f = {
+        use std::os::windows::io::FromRawHandle;
+        unsafe { std::fs::File::from_raw_handle(fd as isize as std::os::windows::io::RawHandle) }
+    };
     std::thread::Builder::new()
         .name("super-serve-brimfd".into())
         .spawn(move || {

@@ -55,6 +55,7 @@ impl Server {
             .args(flags)
             .arg(tmp.path().join("lake"))
             .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .env_remove("SUPER_DB")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -92,6 +93,7 @@ impl Server {
         self.tmp.path().join("home")
     }
 
+    #[cfg(unix)]
     fn lake(&self) -> PathBuf {
         self.tmp.path().join("lake")
     }
@@ -102,6 +104,8 @@ impl Server {
 
     /// Sends `sig` and waits for the server to exit, returning its exit
     /// status and standard error.
+    // Unix-only: sends signals with kill(2).
+    #[cfg(unix)]
     fn signal_and_wait(&mut self, sig: i32) -> (std::process::ExitStatus, String) {
         // SAFETY: kill(2) on the child this test started.
         unsafe {
@@ -634,6 +638,7 @@ fn run_cli_script(go: &Path, s: &Server) -> Vec<String> {
                 .args(["db", "-attach", &url])
                 .args(*args)
                 .env("HOME", s.home())
+                .env("USERPROFILE", s.home())
                 .env_remove("SUPER_DB")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -691,6 +696,8 @@ fn go_cli_like_go() {
 /// SIGTERM stops an idle server, which exits zero, logging Go's
 /// shutdown messages.
 #[test]
+// Unix-only: sends signals with kill(2).
+#[cfg(unix)]
 fn sigterm_stops_idle_server() {
     let mut s = Server::start(&rust_super(), &[]);
     assert_eq!(s.request("GET", "/status", &[], b"").body, b"ok");
@@ -709,6 +716,8 @@ fn sigterm_stops_idle_server() {
 /// an event stream open: the server ends both, rolls the load back (no
 /// commit, no data objects left) and exits zero.
 #[test]
+// Unix-only: sends signals with kill(2).
+#[cfg(unix)]
 fn sigint_rolls_back_inflight_load() {
     let s = Server::start(&rust_super(), &[]);
     let created = s.request(
@@ -826,6 +835,8 @@ fn start_query(s: &Server, query: &str) -> TcpStream {
 /// SIGTERM cancels a running query rather than wait for it (Go cancels
 /// its request contexts), and its client gets an empty 200, as from Go.
 #[test]
+// Unix-only: sends signals with kill(2).
+#[cfg(unix)]
 fn sigterm_cancels_a_running_query() {
     let (mut s, q) = join_server(&["-log.level=debug"], 60_000);
     let mut c = start_query(&s, q);
@@ -1059,6 +1070,8 @@ fn stalled_body_after_first_value_closes() {
 /// quietly, which killed the service mid-test, resetting the client's
 /// next request.  That write's timing is a race, so this sends SIGPIPE.
 #[test]
+// Unix-only: sends signals with kill(2).
+#[cfg(unix)]
 fn sigpipe_leaves_server_running() {
     let mut s = Server::start(&rust_super(), &[]);
     // SAFETY: kill(2) on the child this test started.
@@ -1072,6 +1085,7 @@ fn sigpipe_leaves_server_running() {
 }
 
 /// What an [`http_source`] tells the test.
+#[cfg(unix)]
 #[derive(Debug, PartialEq)]
 enum SourceEvent {
     /// A request arrived (and was answered as far as the source answers).
@@ -1085,6 +1099,7 @@ enum SourceEvent {
 /// server writes nothing; a trickling one, a response head and the start
 /// of a long body), and then waits for the client to close the
 /// connection, telling the test of each.
+#[cfg(unix)]
 fn http_source(reply: &'static [u8]) -> (u16, std::sync::mpsc::Receiver<SourceEvent>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1113,6 +1128,7 @@ fn http_source(reply: &'static [u8]) -> (u16, std::sync::mpsc::Receiver<SourceEv
 /// Waits for the next event of a source.  The limit only turns a hang
 /// (the bug this guards against) into a failure; no event is expected
 /// to take long.
+#[cfg(unix)]
 fn next_event(rx: &std::sync::mpsc::Receiver<SourceEvent>, what: &str) -> SourceEvent {
     rx.recv_timeout(Duration::from_secs(60))
         .unwrap_or_else(|_| panic!("{what}"))
@@ -1124,6 +1140,8 @@ fn next_event(rx: &std::sync::mpsc::Receiver<SourceEvent>, what: &str) -> Source
 /// query's threads have ended).  Go closes the connection of a request
 /// whose context is canceled.
 #[test]
+// Unix-only: sends signals with kill(2).
+#[cfg(unix)]
 fn canceling_a_query_closes_its_http_connection() {
     const TRICKLE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n{a:1}\n{a:";
     for (name, reply) in [("stalled", &b""[..]), ("trickling", TRICKLE)] {

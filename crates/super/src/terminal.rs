@@ -11,6 +11,7 @@ pub fn stdout_is_terminal() -> bool {
 /// The width in columns of the terminal that is standard input, or 80 if
 /// standard input isn't a terminal or its size is unknown (Go's
 /// `terminal.Width`).
+#[cfg(unix)]
 pub fn width() -> usize {
     let mut ws = libc::winsize {
         ws_row: 0,
@@ -25,6 +26,27 @@ pub fn width() -> usize {
         return 80;
     }
     ws.ws_col as usize
+}
+
+/// The width in columns of the console that is standard input, or 80 if
+/// standard input isn't a console (Go's `terminal.Width`, whose
+/// `term.GetSize` on Windows is the console window's width).
+#[cfg(windows)]
+pub fn width() -> usize {
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_INPUT_HANDLE,
+    };
+    // SAFETY: GetStdHandle takes no pointers, and
+    // GetConsoleScreenBufferInfo writes a CONSOLE_SCREEN_BUFFER_INFO into
+    // the zeroed struct we pass, which lives for the call (and fails on a
+    // handle that isn't a console).
+    unsafe {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = std::mem::zeroed();
+        if GetConsoleScreenBufferInfo(GetStdHandle(STD_INPUT_HANDLE), &mut info) == 0 {
+            return 80;
+        }
+        (info.srWindow.Right - info.srWindow.Left + 1) as usize
+    }
 }
 
 /// Writes `text` and a newline to standard output in one write, as Go's

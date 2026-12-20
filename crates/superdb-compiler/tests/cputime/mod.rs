@@ -4,7 +4,24 @@
 
 use std::time::Duration;
 
+/// The CPU time the calling thread has used, from its cycle count, taken
+/// as 3 GHz: Windows counts a thread's CPU time (GetThreadTimes) only in
+/// clock ticks of about 15.6 ms, too coarse for these tests, which compare
+/// times with each other.
+#[cfg(windows)]
+pub fn thread_cpu_time() -> Duration {
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+    let mut cycles = 0u64;
+    // SAFETY: QueryThreadCycleTime writes the count, which outlives the
+    // call, for the pseudo-handle of the calling thread.
+    let ok = unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+    assert_ne!(ok, 0, "QueryThreadCycleTime failed");
+    Duration::from_nanos(cycles / 3)
+}
+
 /// The CPU time the calling thread has used.
+#[cfg(unix)]
 pub fn thread_cpu_time() -> Duration {
     let mut ts = libc::timespec {
         tv_sec: 0,

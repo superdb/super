@@ -41,6 +41,16 @@ mod util;
 pub use util::go_quote;
 pub mod zeekio;
 
+/// The user's home directory, as Go's `os.UserHomeDir` finds it:
+/// `%USERPROFILE%` on Windows and `$HOME` elsewhere, or `None` if it is
+/// unset or empty.  (Go's AWS SDK finds `~/.aws` the same way.)
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var)
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 use superdb::Value;
 
 /// An error reading or writing a format.  Its message is Go's.

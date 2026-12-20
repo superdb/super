@@ -669,12 +669,12 @@ fn check_not_under_file(path: &std::path::Path) -> Result<(), String> {
                 return Err(crate::goerr::path_error(
                     "mkdir",
                     a,
-                    &std::io::Error::from_raw_os_error(libc::ENOTDIR),
+                    &superdb_sio::goerr::errno(libc::ENOTDIR),
                 ));
             }
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
-                    || e.raw_os_error() == Some(libc::ENOTDIR) => {}
+                    || e.kind() == std::io::ErrorKind::NotADirectory => {}
             Err(_) => return Ok(()),
         }
     }
@@ -897,6 +897,7 @@ impl Sub for Mcp {
         // A write to a closed standard output fails with EPIPE, which ends
         // the server as Go's SIGPIPE does, rather than killing it.
         // SAFETY: setting a signal's disposition to SIG_IGN.
+        #[cfg(unix)]
         unsafe {
             libc::signal(libc::SIGPIPE, libc::SIG_IGN);
         }

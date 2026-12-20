@@ -38,5 +38,10 @@ superdb-vector = { path = "../superdb-vector" }
 # The scale of the randomized tests (SUPER_TEST_SCALE).
 superdb-testutil = { path = "../superdb-testutil" }
 tempfile = "3"
-# For the interop test's ztest extraction (tests/interop.rs).
+
+# For the ztest extraction of the tests against Go (tests/interop.rs,
+# formats.rs and scripts.rs).  xtask runs the ztests' shell scripts and is
+# Unix-only, so on Windows those tests aren't built (interop.rs, scripts.rs)
+# or go without the ztest inputs (formats.rs).
+[target.'cfg(unix)'.dev-dependencies]
 xtask = { path = "../xtask" }

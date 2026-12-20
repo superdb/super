@@ -22,6 +22,7 @@ fn run(dir: &Path, args: &[&str]) -> (bool, String) {
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
+        .env("USERPROFILE", dir)
         .stdin(Stdio::null())
         .output()
         .expect("run super");

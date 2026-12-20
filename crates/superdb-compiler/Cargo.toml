@@ -22,3 +22,7 @@ libc = "0.2"
 # A lake for the DAG comparison over an attached database (tests/dag_db.rs).
 superdb-db = { path = "../superdb-db" }
 tempfile = "3"
+
+# The thread CPU time of the tests of linear growth (tests/cputime).
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_System_WindowsProgramming"] }

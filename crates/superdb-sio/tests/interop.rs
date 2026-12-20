@@ -23,6 +23,9 @@
 //! harness can model (error line numbers, values discarded with an error),
 //! it computes Go's output from Rust's and expects exactly that.
 
+// xtask (the ztest reader) is Unix-only; see Cargo.toml.
+#![cfg(unix)]
+
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};

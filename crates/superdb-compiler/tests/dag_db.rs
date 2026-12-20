@@ -53,6 +53,7 @@ impl Go {
         let mut child = Command::new(&self.bin)
             .args(args)
             .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
             .env_remove("SUPER_DB")
             .env("SUPER_FUSEINPUT", if self.fuse_input { "1" } else { "" })
             .current_dir(self.tmp.path())

@@ -24,6 +24,24 @@ fn default_mem_max_bytes() -> u64 {
 
 /// The system's physical memory in bytes (Go's `memory.TotalMemory`), or
 /// 0 if it can't be found.
+#[cfg(windows)]
+fn total_memory() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: GlobalMemoryStatusEx fills the struct passed, whose dwLength
+    // is set as it requires.
+    unsafe {
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut m) == 0 {
+            return 0;
+        }
+        m.ullTotalPhys
+    }
+}
+
+/// The system's physical memory in bytes (Go's `memory.TotalMemory`), or
+/// 0 if it can't be found.
+#[cfg(unix)]
 fn total_memory() -> u64 {
     // SAFETY: sysconf only reads system configuration.
     let (pages, size) = unsafe {

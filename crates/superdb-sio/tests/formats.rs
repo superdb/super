@@ -1221,7 +1221,15 @@ fn readers_match_go() {
     tally.finish("readers_match_go");
 }
 
+/// No ztest inputs on Windows, where xtask (the ztest reader) isn't built
+/// (see Cargo.toml).
+#[cfg(not(unix))]
+fn ztest_inputs(_src: &Path) -> Vec<ReadCase> {
+    Vec::new()
+}
+
 /// Every ztest input (with the format of its test's `-i` flag, if any).
+#[cfg(unix)]
 fn ztest_inputs(src: &Path) -> Vec<ReadCase> {
     let mut out = Vec::new();
     for rel in xtask::runner::find_ztest_files(src).unwrap() {

@@ -54,6 +54,7 @@ fn run(bin: &Path, dir: &Path, home: &Path, args: &[&str]) -> (bool, String) {
         .args(args)
         .current_dir(dir)
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .stdin(Stdio::null())
         .output()
         .expect("run super");

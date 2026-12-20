@@ -1,0 +1,33 @@
+name: Notify docs update
+
+# Go's notify-docs-update.yaml, unchanged but for the repository guard:
+# after a pull request merges into main, superdb/superdb-website rebuilds
+# the docs (the book) from the merge commit.  It runs only in superdb/super,
+# so it starts sending once this code (and the book) is in superdb/super.
+#
+# Secrets: PAT_USERNAME and PAT_TOKEN, a token that can send a
+# repository_dispatch to superdb/superdb-website.
+#
+# Use pull_request_target because, unlike pull_request, it gets this
+# repository's secrets when the pull request comes from a fork.  So this
+# workflow must never check out or run the pull request's code.
+on:
+  pull_request_target:
+    branches:
+      - main
+    types: closed
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository == 'superdb/super' && github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Send dispatch event
+      env:
+        AUTH: ${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}
+        SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      run: |
+        payload=$(jq -nc --arg sha "$SHA" '{"event_type": "super-docs-update", "client_payload": {"commit_sha": $sha}}')
+        curl --fail-with-body -XPOST -u "$AUTH" -H "Accept: application/vnd.github.v3+json" -H "Content-Type: application/json" https://api.github.com/repos/superdb/superdb-website/dispatches --data "$payload"

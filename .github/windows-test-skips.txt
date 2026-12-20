@@ -1,0 +1,66 @@
+# Tests the Windows job in .github/workflows/test.yaml skips: one per
+# line, a test name (matched as a substring, as `cargo test -- --skip`
+# matches) and, after it, why it's skipped.  Tests that can't build on
+# Windows (Unix signals, symlinks, fifos, Unix error texts) are compiled
+# only on Unix instead, each with its reason where it's gated.
+#
+# The workspace was first built for Windows in December 2026.  This list
+# began as what fails under wine on Linux for reasons real Windows shares,
+# test by test (the other tests of the same modules pass and run), and
+# follows the Windows runner's results since (first run: PR #93).
+
+# Expectations written with Unix paths ("/lake", "/j/1.bsup", "/dev/stdin"),
+# or storage requests matched by Unix path pieces ("/branches/",
+# "/commits/"), which Go's Windows path rules (superdb_sio::uri::windows)
+# make absolute on the current drive ("C:\lake\branches\").  To run them
+# here, the tests need paths that are absolute on both.
+journal::tests::commit_below_tail Unix paths ("/j/...") in the mock storage's keys
+journal::tests::commit_below_tail_within_lag Unix paths ("/j/...") in the mock storage's keys
+journal::tests::committed_while_tail_within_lag Unix paths ("/j/...") in the mock storage's keys
+journal::tests::definite_put_error Unix paths ("/j/...") in the mock storage's keys
+journal::tests::delayed_tail_write_cant_move_tail_back Unix paths ("/j/...") in the mock storage's keys
+journal::tests::delete_folded_after_landing Unix paths ("/j/...") in the mock storage's keys
+journal::tests::entries_deleted_only_lag_below_tail Unix paths ("/j/...") in the mock storage's keys
+journal::tests::folded_delete_then_insert_keeps_the_insert Unix paths ("/j/...") in the mock storage's keys
+journal::tests::folded_insert_then_delete_keeps_the_delete Unix paths ("/j/...") in the mock storage's keys
+journal::tests::folded_reload_failure_is_uncertain Unix paths ("/j/...") in the mock storage's keys
+journal::tests::head_write_fails_after_commit Unix paths ("/j/...") in the mock storage's keys
+journal::tests::head_writes_and_reads Unix paths ("/j/...") in the mock storage's keys
+journal::tests::insert_folded_after_landing Unix paths ("/j/...") in the mock storage's keys
+journal::tests::lost_response_then_position_reused_update Unix paths ("/j/...") in the mock storage's keys
+journal::tests::move_tail Unix paths ("/j/...") in the mock storage's keys
+journal::tests::move_with_unreadable_tail_after_412_is_uncertain Unix paths ("/j/...") in the mock storage's keys
+journal::tests::moves_never_take_the_tail_back Unix paths ("/j/...") in the mock storage's keys
+journal::tests::older_commit_doesnt_hide_newer Unix paths ("/j/...") in the mock storage's keys
+journal::tests::older_head_write_doesnt_hide_newer Unix paths ("/j/...") in the mock storage's keys
+journal::tests::queue_reader Unix paths ("/j/...") in the mock storage's keys
+journal::tests::read_back_finds_nothing Unix paths ("/j/...") in the mock storage's keys
+journal::tests::retried_put_below_tail_applies_once Unix paths ("/j/...") in the mock storage's keys
+journal::tests::same_change_from_another_writer Unix paths ("/j/...") in the mock storage's keys
+journal::tests::taken_position_moved_away Unix paths ("/j/...") in the mock storage's keys
+journal::tests::taken_position_moved_within_lag Unix paths ("/j/...") in the mock storage's keys
+journal::tests::uncertain_commit Unix paths ("/j/...") in the mock storage's keys
+write_tests::cancel_stops_a_retrying_load matches storage requests by Unix path pieces
+write_tests::cancel_stops_journal_retries matches storage requests by Unix path pieces
+write_tests::delete_where_query_cancels_only_itself matches storage requests by Unix path pieces
+write_tests::delete_where_retries_leave_no_orphans matches storage requests by Unix path pieces
+write_tests::drop_that_never_happened_keeps_renamed_table matches storage requests by Unix path pieces
+write_tests::failed_compact_leaves_no_files matches storage requests by Unix path pieces
+write_tests::failed_create_leaves_no_storage matches storage requests by Unix path pieces
+write_tests::folded_create_with_failed_reads_keeps_storage matches storage requests by Unix path pieces
+write_tests::lost_response_then_tail_move matches storage requests by Unix path pieces
+write_tests::starved_commit_hits_the_limit matches storage requests by Unix path pieces
+write_tests::uncertain_branch_move_keeps_data matches storage requests by Unix path pieces
+write_tests::uncertain_branch_move_past matches storage requests by Unix path pieces
+write_tests::unknown_history_keeps_load_objects matches storage requests by Unix path pieces
+root::tests::open_and_create Unix paths ("/lake") in expected errors
+root::tests::open_bad_lakes matches the mock storage's keys by Unix path pieces ("/tables/")
+commits::tests::store_ Unix paths in the mock storage's URIs
+data::tests::uris Unix paths in expected URIs
+uri::tests::parses_as_go Unix paths ("/b") in expected URIs
+uri::tests::strings_as_go Unix paths in expected strings
+uri::tests::go_strings Unix paths ("/dev/stdin") in expected strings
+anyio::path::tests::formats /dev/stdin, which exists only on Unix
+
+# Unix error texts: Go's text on Windows is the system's message.
+auth::tests::missing_jwks expects "no such file or directory"

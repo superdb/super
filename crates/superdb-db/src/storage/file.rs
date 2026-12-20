@@ -46,20 +46,76 @@ fn path_of(uri: &Uri) -> Result<&Path> {
     }
 }
 
-/// Whether two stats are of one file.
+/// Locks `file` exclusively, waiting for another holder (`flock`).
 #[cfg(unix)]
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    (a.dev(), a.ino()) == (b.dev(), b.ino())
+fn lock(file: &File) -> io::Result<()> {
+    file.lock()
 }
 
-/// Elsewhere (Windows) the file ID isn't on stable Rust's metadata, and
-/// an open file can be renamed over, so a waiter may compare a replaced
-/// file: there the file engine's conditional replace relies on the tail
-/// lock (port/DIVERGENCES.md).
-#[cfg(not(unix))]
-fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
-    true
+/// Locks `file` exclusively, waiting for another holder.  Windows' locks
+/// are mandatory: `File::lock` locks every byte, which fails other
+/// handles' reads (ERROR_LOCK_VIOLATION) until it's released.  So, as
+/// SQLite does, this locks one byte far past the end, which no read
+/// reaches.  Closing the handle releases it.
+#[cfg(windows)]
+fn lock(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LockFileEx};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    // SAFETY: an all-zero OVERLAPPED is valid; its offset is set below.
+    let mut at: OVERLAPPED = unsafe { std::mem::zeroed() };
+    at.Anonymous.Anonymous.Offset = 0xffff_fffe;
+    at.Anonymous.Anonymous.OffsetHigh = 0x7fff_ffff;
+    // SAFETY: the handle is the open file's, and `at` outlives the call,
+    // which (without LOCKFILE_FAIL_IMMEDIATELY, on a handle not opened for
+    // overlapped I/O) returns once the lock is held.
+    let ok = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK,
+            0,
+            1,
+            0,
+            &mut at,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether the file at `path` is still `file` (a waiter's lock may be of
+/// a file another caller has since renamed a new one over).
+#[cfg(unix)]
+fn still_at(file: &File, path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let (a, b) = (file.metadata()?, std::fs::metadata(path)?);
+    Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
+}
+
+/// Whether the file at `path` is still `file`, by volume serial number
+/// and file index (stable Rust's metadata has no file ID on Windows).
+#[cfg(windows)]
+fn still_at(file: &File, path: &Path) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let id = |f: &File| -> io::Result<(u32, u32, u32)> {
+        // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is valid, and the
+        // call fills it from the open file's handle.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    };
+    Ok(id(file)? == id(&File::open(path)?)?)
 }
 
 /// Go's `fileErr` over the path error of `op` on `path`.
@@ -103,11 +159,10 @@ impl Engine for FileSystem {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(super::changed(uri)),
                 Err(e) => return Err(file_error("open", path, &e)),
             };
-            file.lock().map_err(|e| file_error("flock", path, &e))?;
-            let locked = file.metadata().map_err(|e| file_error("stat", path, &e))?;
-            match std::fs::metadata(path) {
-                Ok(m) if same_file(&m, &locked) => {}
-                Ok(_) => continue,
+            lock(&file).map_err(|e| file_error("flock", path, &e))?;
+            match still_at(&file, path) {
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     return Err(super::changed(uri));
                 }
@@ -254,7 +309,7 @@ fn remove(path: &Path) -> io::Result<()> {
     };
     match std::fs::remove_dir(path) {
         Ok(()) => Ok(()),
-        Err(e1) if e1.raw_os_error() != Some(libc::ENOTDIR) => Err(e1),
+        Err(e1) if e1.kind() != io::ErrorKind::NotADirectory => Err(e1),
         Err(_) => Err(e),
     }
 }
@@ -271,7 +326,7 @@ fn remove_all(path: &Path) -> Result<()> {
         return Ok(());
     }
     // Go refuses a path whose last element is "." (e.g., "a/.").
-    if s == b"." || s.ends_with(b"/.") {
+    if s == b"." || s.ends_with(b"/.") || (cfg!(windows) && s.ends_with(b"\\.")) {
         return Err(Error::other(goerr::path_error(
             "RemoveAll",
             path,
@@ -283,6 +338,24 @@ fn remove_all(path: &Path) -> Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(_) => {}
     }
+    remove_tree(path)
+}
+
+/// The rest of [`remove_all`] on Windows, where Go's os.RemoveAll works
+/// by path (removeall_noat.go) and a directory can't be opened as a file
+/// without backup semantics.
+#[cfg(windows)]
+fn remove_tree(path: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::other(goerr::path_error("remove", path, &e))),
+    }
+}
+
+/// The rest of [`remove_all`] on Unix: Go's removeall_at.go.
+#[cfg(unix)]
+fn remove_tree(path: &Path) -> Result<()> {
     let (parent, base) = split_path(path);
     match File::open(&parent) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -297,6 +370,7 @@ fn remove_all(path: &Path) -> Result<()> {
     })
 }
 
+#[cfg(unix)]
 /// A failure in [`remove_all_from`]: Go's `*PathError`, whose path is
 /// relative to the directory the removal started in.
 struct RemoveError {
@@ -305,6 +379,7 @@ struct RemoveError {
     err: io::Error,
 }
 
+#[cfg(unix)]
 impl RemoveError {
     fn new(op: &'static str, path: &std::ffi::OsStr, err: io::Error) -> RemoveError {
         RemoveError {
@@ -315,6 +390,7 @@ impl RemoveError {
     }
 }
 
+#[cfg(unix)]
 /// Go's `removeAllFrom`: removes the entry `base` of the directory `dir`,
 /// and if it is a directory, everything in it first.
 fn remove_all_from(dir: &Path, base: &std::ffi::OsStr) -> std::result::Result<(), RemoveError> {
@@ -372,6 +448,7 @@ fn remove_all_from(dir: &Path, base: &std::ffi::OsStr) -> std::result::Result<()
     }
 }
 
+#[cfg(unix)]
 /// Go's `splitPath` (in os): the parent directory and last element of
 /// `path`, ignoring trailing slashes, with "." as the parent of a bare
 /// name.
@@ -397,11 +474,6 @@ fn split_path(path: &Path) -> (PathBuf, std::ffi::OsString) {
 fn os_str(b: &[u8]) -> std::ffi::OsString {
     use std::os::unix::ffi::OsStrExt;
     std::ffi::OsStr::from_bytes(b).to_owned()
-}
-
-#[cfg(not(unix))]
-fn os_str(b: &[u8]) -> std::ffi::OsString {
-    String::from_utf8_lossy(b).into_owned().into()
 }
 
 /// A local file open for reading, whose errors are Go's for its path.
@@ -562,20 +634,45 @@ fn put_exclusive(
     }
 }
 
+/// The system's error codes with which a rename or link says the file
+/// system (or system) doesn't have it.  ENOTSUP and EOPNOTSUPP are one
+/// value on Linux, two on macOS; a file system without hard links can
+/// also say EPERM.
+#[cfg(unix)]
+const UNSUPPORTED: &[i32] = &[
+    libc::ENOTSUP,
+    libc::EOPNOTSUPP,
+    libc::EINVAL,
+    libc::EPERM,
+    libc::EXDEV,
+    libc::ENOSYS,
+];
+
+/// The Win32 error codes with which CreateHardLinkW says the file system
+/// can't link the file: ERROR_INVALID_FUNCTION (FAT and exFAT, which have
+/// no hard links), ERROR_NOT_SAME_DEVICE (a link to another volume) and
+/// ERROR_NOT_SUPPORTED (e.g., some SMB shares).
+#[cfg(windows)]
+const UNSUPPORTED: &[i32] = &[
+    ERROR_INVALID_FUNCTION,
+    ERROR_NOT_SAME_DEVICE,
+    ERROR_NOT_SUPPORTED,
+];
+#[cfg(windows)]
+const ERROR_INVALID_FUNCTION: i32 = 1;
+#[cfg(windows)]
+const ERROR_NOT_SAME_DEVICE: i32 = 17;
+#[cfg(windows)]
+const ERROR_NOT_SUPPORTED: i32 = 50;
+
+#[cfg(not(any(unix, windows)))]
+const UNSUPPORTED: &[i32] = &[];
+
 /// Whether a rename or link failed because the file system (or system)
 /// doesn't have it.
 fn unsupported(e: &io::Error) -> bool {
-    // ENOTSUP and EOPNOTSUPP are one value on Linux, two on macOS; a file
-    // system without hard links can also say EPERM.
-    let none = [
-        libc::ENOTSUP,
-        libc::EOPNOTSUPP,
-        libc::EINVAL,
-        libc::EPERM,
-        libc::EXDEV,
-        libc::ENOSYS,
-    ];
-    e.raw_os_error().is_some_and(|n| none.contains(&n))
+    e.kind() == io::ErrorKind::Unsupported
+        || e.raw_os_error().is_some_and(|n| UNSUPPORTED.contains(&n))
 }
 
 /// Renames `from` to `to`, failing with EEXIST if `to` exists.
@@ -583,15 +680,16 @@ fn unsupported(e: &io::Error) -> bool {
 fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
-    let cstr = |p: &Path| {
-        CString::new(p.as_os_str().as_bytes())
-            .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
-    };
+    let cstr =
+        |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| goerr::errno(libc::EINVAL));
     let (from, to) = (cstr(from)?, cstr(to)?);
+    // The system call rather than libc's renameat2, which musl (the static
+    // release builds' C library) gained only in 1.2.6.
     // SAFETY: both are NUL-terminated paths that outlive the call.
     #[cfg(target_os = "linux")]
     let r = unsafe {
-        libc::renameat2(
+        libc::syscall(
+            libc::SYS_renameat2,
             libc::AT_FDCWD,
             from.as_ptr(),
             libc::AT_FDCWD,
@@ -611,7 +709,10 @@ fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn rename_noreplace(_: &Path, _: &Path) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(libc::ENOSYS))
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "rename without replacing",
+    ))
 }
 
 /// Go's `PutIfNotExists`: an `O_EXCL` open, which fails if the file
@@ -727,6 +828,8 @@ mod tests {
         fs.put_if_not_exists(&u, b"first").unwrap();
         let e = fs.put_if_not_exists(&u, b"second").unwrap_err();
         assert!(e.is_exists());
+        // Unix's error text (Go's on Windows is the system's).
+        #[cfg(unix)]
         assert_eq!(e.to_string(), format!("open {}: file exists", p.display()));
         assert_eq!(get(&fs, &u).unwrap(), b"first");
     }
@@ -781,7 +884,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("1.bsup");
         let p = path.as_path();
-        let refuse = |errno| move |_: &Path, _: &Path| Err(io::Error::from_raw_os_error(errno));
+        let refuse = |code| move |_: &Path, _: &Path| Err(io::Error::from_raw_os_error(code));
+        let no_rename = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
         let link = |from: &Path, to: &Path| std::fs::hard_link(from, to);
         type Put<'a> = Box<dyn Fn(&[u8]) -> Result<()> + 'a>;
         let mut cases: Vec<(&str, Put)> = vec![
@@ -791,15 +895,15 @@ mod tests {
             ),
             (
                 "link",
-                Box::new(|d: &[u8]| super::put_exclusive(p, d, refuse(libc::EINVAL), link)),
+                Box::new(|d: &[u8]| {
+                    super::put_exclusive(p, d, refuse(super::UNSUPPORTED[0]), link)
+                }),
             ),
         ];
-        for errno in [libc::ENOTSUP, libc::EPERM, libc::EXDEV] {
+        for &code in super::UNSUPPORTED {
             cases.push((
                 "in place",
-                Box::new(move |d: &[u8]| {
-                    super::put_exclusive(p, d, refuse(libc::ENOSYS), refuse(errno))
-                }),
+                Box::new(move |d: &[u8]| super::put_exclusive(p, d, no_rename, refuse(code))),
             ));
         }
         for (what, put) in &cases {
@@ -851,6 +955,8 @@ mod tests {
     }
 
     #[test]
+    // Unix's error texts (Go's on Windows are the system's).
+    #[cfg(unix)]
     fn errors_as_go() {
         let tmp = tempfile::tempdir().unwrap();
         let fs = FileSystem::new();
@@ -899,10 +1005,14 @@ mod tests {
         put(&fs, &uri(&d.join("data/2.bsup")), b"2").unwrap();
         // Go's os.Remove fails on a directory that isn't empty...
         let err = fs.delete(&uri(&d.join("data"))).unwrap_err();
+        // (Unix's error text: Go's on Windows is the system's.)
+        #[cfg(unix)]
         assert_eq!(
             err.to_string(),
             format!("remove {}: directory not empty", d.join("data").display())
         );
+        #[cfg(not(unix))]
+        let _ = err;
         fs.delete(&uri(&d.join("data/1.bsup"))).unwrap();
         fs.delete(&uri(&d.join("data/2.bsup"))).unwrap();
         // ...and removes an empty one.

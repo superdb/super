@@ -15,6 +15,7 @@ fn run(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
+        .env("USERPROFILE", dir)
         .env("TMPDIR", dir)
         .stdin(Stdio::null())
         .output()

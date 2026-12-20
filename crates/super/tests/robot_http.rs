@@ -907,6 +907,7 @@ fn run_script(bin: &str, port: u16, script: &str) -> String {
     let out = Command::new("bash")
         .args(["-c", script])
         .env("HOME", dir.path())
+        .env("USERPROFILE", dir.path())
         .env("SUPER", bin)
         .current_dir(dir.path())
         .stdin(Stdio::null())
@@ -1110,10 +1111,12 @@ fn request_bytes_match_go() {
 }
 
 /// The CA of the HTTPS test server's certificate (see tests/data/tls).
+#[cfg(unix)]
 const TLS_CA: &str = include_str!("data/tls/ca.pem");
 
 /// An HTTPS server on 127.0.0.1 whose certificate [`TLS_CA`] signed,
 /// answering every request with a record.
+#[cfg(unix)]
 fn tls_server() -> u16 {
     use rustls::pki_types::pem::PemObject as _;
     let certs = rustls_pki_types_certs(include_bytes!("data/tls/leaf.pem"));
@@ -1158,6 +1161,7 @@ fn tls_server() -> u16 {
     port
 }
 
+#[cfg(unix)]
 fn rustls_pki_types_certs(pem: &[u8]) -> Vec<rustls::pki_types::CertificateDer<'static>> {
     use rustls::pki_types::pem::PemObject;
     rustls::pki_types::CertificateDer::pem_slice_iter(pem)
@@ -1171,6 +1175,9 @@ fn rustls_pki_types_certs(pem: &[u8]) -> Vec<rustls::pki_types::CertificateDer<'
 /// system's.  Errors differ (see port/DIVERGENCES.md), so a request is
 /// reported as trusted or not.
 #[test]
+// Unix-only: makes symlinks (which Windows allows only with Developer
+// Mode or as administrator) and compares with Go's Unix root loading.
+#[cfg(unix)]
 fn tls_roots_match_go() {
     let Some(go) = go_super() else {
         eprintln!("SUPER not set: skipping");

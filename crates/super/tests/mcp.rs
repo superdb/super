@@ -8,6 +8,11 @@
 //! take Go's `super` from `$SUPER` and check nothing without it.  Table
 //! and commit IDs and the servers' versions are masked.
 
+// The fixture makes symlinks (which Windows allows only with Developer
+// Mode or as administrator), and tests use fifos and SIGINT, so this is
+// Unix-only.
+#![cfg(unix)]
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};

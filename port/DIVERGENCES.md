@@ -5153,11 +5153,10 @@ differences.
   exclusive `flock` on `TAIL` (opened for writing: on Linux NFS, flock
   is an fcntl lock, which needs that), checks that the locked file is
   still the one at the path, compares, and renames a new file over it
-  (a crash leaves the old or the new content).  On Windows the file ID
-  isn't on stable Rust's metadata, so that check is skipped, and as an
-  open file can be renamed over there, a waiter can compare a replaced
-  file: the file engine's replace isn't atomic on Windows, which relies
-  on the tail lock to keep movers apart.  Go's file writes of `TAIL` don't
+  (a crash leaves the old or the new content).  On Windows, whose locks
+  are mandatory (a lock on the whole file fails other handles' reads),
+  the lock is on one byte far past the end, as SQLite's are, and the
+  file is compared by volume serial number and file index.  Go's file writes of `TAIL` don't
   take the `flock`, but a Go move holds the tail lock, which a Rust move
   respects.
   A mover that loses the race can leave its new base file behind (its
