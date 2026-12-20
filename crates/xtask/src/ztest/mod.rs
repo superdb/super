@@ -221,11 +221,28 @@ impl ZTest {
         temp_dir: &Path,
         timeout: Duration,
     ) -> Result<(), String> {
+        self.run_script_replacing(path, test_dir, temp_dir, timeout, &[])
+    }
+
+    /// [`ZTest::run_script`], with the inputs named in `replace` holding
+    /// the data given there in place of their own.
+    pub fn run_script_replacing(
+        &self,
+        path: &str,
+        test_dir: &Path,
+        temp_dir: &Path,
+        timeout: Duration,
+        replace: &[(&str, &[u8])],
+    ) -> Result<(), String> {
         self.check().map_err(|e| format!("bad yaml format: {e}"))?;
         let mut stdin = None;
         for f in self.inputs.iter().flatten() {
-            let Expected::Data(b) = f.load(test_dir)? else {
-                unreachable!("check rejects regexp inputs")
+            let b = match replace.iter().find(|(name, _)| *name == f.name) {
+                Some((_, b)) => b.to_vec(),
+                None => match f.load(test_dir)? {
+                    Expected::Data(b) => b,
+                    Expected::Re(_) => unreachable!("check rejects regexp inputs"),
+                },
             };
             if f.name == "stdin" {
                 stdin = Some(b);

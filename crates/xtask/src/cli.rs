@@ -30,6 +30,11 @@ enum Cmd {
     /// Refresh ztests/ and book/ from a Go super tree, and report the
     /// files added, removed and changed.
     ImportTests(crate::import::ImportArgs),
+    /// Start the rustfs at RUSTFS with DIR for its data, leave it running,
+    /// and print shell commands that export the `AWS_*` variables for it
+    /// and set `RUSTFS_PID`.  For the S3 ztests' `s3.sh` (see src/s3.rs).
+    #[command(hide = true)]
+    RustfsServer { rustfs: PathBuf, dir: PathBuf },
 }
 
 #[derive(Args)]
@@ -127,6 +132,9 @@ pub fn main() -> ExitCode {
         Cmd::Ztest(args) => ztest(args),
         Cmd::Bench(args) => crate::bench::bench(args).map(|()| ExitCode::SUCCESS),
         Cmd::ImportTests(args) => crate::import::import_tests(args).map(|()| ExitCode::SUCCESS),
+        Cmd::RustfsServer { rustfs, dir } => {
+            crate::s3::rustfs_server(&rustfs, &dir).map(|()| ExitCode::SUCCESS)
+        }
     };
     // If a signal interrupted the run, the tests it killed failed, and
     // this thread may get here before the handler's thread exits.  Exit
@@ -268,7 +276,7 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
     let cfg = Config {
         spq: spq.as_ref(),
         no_scripts: None,
-        s3_path: s3_tools.as_ref().map(|t| t.path()),
+        s3: s3_tools.as_ref(),
         script_path,
         jobs: args
             .jobs

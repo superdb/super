@@ -39,12 +39,13 @@ pub fn find() -> Option<PathBuf> {
 }
 
 /// A running rustfs with its own data directory.  Dropping it kills the
-/// server and removes the directory.
+/// server and removes the directory, unless it was [`Rustfs::detach`]ed.
 pub struct Rustfs {
     child: Child,
     dir: PathBuf,
     port: u16,
     secret: String,
+    detached: bool,
 }
 
 impl Rustfs {
@@ -72,20 +73,37 @@ impl Rustfs {
     ///
     /// If it doesn't start.
     pub fn start_bin(bin: &Path) -> Rustfs {
+        Rustfs::start_on(bin, None, free_port).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Starts the rustfs at `bin` as [`Rustfs::start_bin`] does, but with
+    /// `dir` (made if missing) for its data (`dir/s3`) and log
+    /// (`dir/rustfs.log`), and returns an error rather than panicking: for
+    /// a server another process uses (see [`Rustfs::detach`]).
+    pub fn start_in(bin: &Path, dir: &Path) -> Result<Rustfs, String> {
+        Rustfs::start_on(bin, Some(dir), free_port)
+    }
+
+    /// Starts the rustfs at `bin` in `dir`, or in a new temporary
+    /// directory, on the ports `port` gives (see [`Rustfs::start_bin`]).
+    fn start_on(
+        bin: &Path,
+        dir: Option<&Path>,
+        mut port: impl FnMut() -> Result<u16, String>,
+    ) -> Result<Rustfs, String> {
         let mut tries = 0;
         loop {
-            let dir = unique_dir();
-            let secret = format!(
-                "secret-{}",
-                dir.file_name().unwrap_or_default().to_string_lossy()
-            );
+            let dir = dir.map_or_else(unique_dir, Path::to_path_buf);
+            let secret = unique_secret();
             let data = dir.join("s3");
-            std::fs::create_dir_all(&data).expect("making rustfs's data directory");
-            let port = TcpListener::bind("127.0.0.1:0")
-                .and_then(|l| l.local_addr())
-                .expect("allocating a port")
-                .port();
-            let log = std::fs::File::create(dir.join("rustfs.log")).expect("making rustfs's log");
+            std::fs::create_dir_all(&data)
+                .map_err(|e| format!("making {}: {e}", data.display()))?;
+            let port = port()?;
+            let log = std::fs::File::create(dir.join("rustfs.log"))
+                .map_err(|e| format!("making rustfs's log: {e}"))?;
+            let err = log
+                .try_clone()
+                .map_err(|e| format!("cloning rustfs's log: {e}"))?;
             let child = Command::new(bin)
                 .arg("server")
                 .arg(&data)
@@ -100,22 +118,31 @@ impl Rustfs {
                 .env("RUSTFS_CONSOLE_ENABLE", "false")
                 .current_dir(&dir)
                 .stdin(Stdio::null())
-                .stdout(log.try_clone().expect("cloning rustfs's log"))
-                .stderr(log)
+                .stdout(log)
+                .stderr(err)
                 .spawn()
-                .unwrap_or_else(|e| panic!("starting {}: {e}", bin.display()));
+                .map_err(|e| format!("starting {}: {e}", bin.display()))?;
+            // Dropped on failure, it removes `dir`; a retry makes it again.
             let mut fs = Rustfs {
                 child,
                 dir,
                 port,
                 secret,
+                detached: false,
             };
             match fs.wait_ready() {
-                Ok(()) => return fs,
+                Ok(()) => return Ok(fs),
                 Err(log) if log.contains("Address in use") && tries < 10 => tries += 1,
-                Err(log) => panic!("rustfs didn't start: {log}"),
+                Err(log) => return Err(format!("rustfs didn't start: {log}")),
             }
         }
+    }
+
+    /// Leaves the server running when this is dropped, with its directory,
+    /// and returns its process id: for a script that kills it itself.
+    pub fn detach(mut self) -> u32 {
+        self.detached = true;
+        self.child.id()
     }
 
     /// Waits for the server to accept connections, as s3.sh does, and then
@@ -225,6 +252,9 @@ impl Rustfs {
 
 impl Drop for Rustfs {
     fn drop(&mut self) {
+        if self.detached {
+            return;
+        }
         // s3.sh kills it with -9 too.
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -313,6 +343,29 @@ pub fn counting_proxy(upstream: u16) -> (u16, Arc<Counts>) {
     (port, counts)
 }
 
+/// A free port: one the system gave and took back.
+fn free_port() -> Result<u16, String> {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .map_err(|e| format!("allocating a port: {e}"))
+}
+
+/// A secret key no other server has: this process's, told apart from its
+/// other servers' by a count, and from earlier processes with its id by
+/// the time.  (A server started for another process, by
+/// `cargo xtask rustfs-server`, gets a directory from it, so the
+/// directory's name isn't enough.)
+fn unique_secret() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("secret-{}-{n}-{t}", std::process::id())
+}
+
 /// A new directory under the system's temporary directory.
 fn unique_dir() -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -322,4 +375,39 @@ fn unique_dir() -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("making a temporary directory");
     d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A port taken by another server (one with another key: it refuses
+    /// this one's requests) before rustfs binds it: rustfs exits, and it's
+    /// started again on another port, rather than the other server being
+    /// taken for it.
+    #[test]
+    fn a_taken_port_is_not_taken_for_the_server() {
+        let Some(bin) = find() else { return };
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = other.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in other.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut buf = [0; 4096];
+                let _ = c.read(&mut buf);
+                let _ = c.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n");
+            }
+        });
+        let mut ports = vec![taken];
+        let fs = Rustfs::start_on(&bin, None, || match ports.pop() {
+            Some(p) => Ok(p),
+            None => free_port(),
+        })
+        .unwrap();
+        assert_ne!(fs.port(), taken);
+        fs.create_bucket("bucket");
+        fs.put_object("bucket", "x", b"x");
+        assert_eq!(fs.curl(&[], "bucket/x").unwrap(), b"x");
+    }
 }
