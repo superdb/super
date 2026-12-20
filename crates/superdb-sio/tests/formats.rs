@@ -535,12 +535,6 @@ fn known_write_mismatch(
         return None;
     }
     let rust_err = rust_err.unwrap_or("");
-    if format == "zeek"
-        && goerr.starts_with("panic: runtime error: invalid memory address")
-        && rust_err.starts_with("Zeek output encountered non-record value: ")
-    {
-        return Some("Go panics on a non-record (zeek writer)");
-    }
     if matches!(format, "csv" | "tsv" | "zeek")
         && rust_err.starts_with("duplicate field: ")
         && goerr.starts_with(&format!("panic: {rust_err}\n"))

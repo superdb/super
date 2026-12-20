@@ -56,6 +56,17 @@ pub fn has_bool_result(name: &str) -> bool {
     )
 }
 
+/// Go's `function.IsVolatile`: whether a call to the function `name` might
+/// return different results for the same arguments (e.g., now) or change
+/// state (e.g., put), so the compiler must not move, drop, duplicate, or
+/// evaluate the call at compile time.  It covers every call tag, including
+/// get, put, deref, and resolve, which rungen compiles itself, but not
+/// user-defined functions.  A new built-in that's volatile must be added
+/// here.
+pub fn is_volatile(name: &str) -> bool {
+    matches!(name, "deref" | "get" | "now" | "put" | "resolve" | "uuid")
+}
+
 /// Go's `agg.IsAggFunc`.
 pub fn is_agg_func(name: &str) -> bool {
     matches!(

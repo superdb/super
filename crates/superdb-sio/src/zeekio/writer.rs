@@ -92,11 +92,19 @@ impl<W: Write> Writer<W> {
 
 impl<W: Write> crate::Writer for Writer<W> {
     fn write(&mut self, val: &Value) -> Result<(), Error> {
-        // Go's Flattener panics on a value that isn't a record
-        // (port/DIVERGENCES.md).
+        // Go's r.Under(): a record inside a union (or of a named, ref or
+        // super type) is written like any other record.
+        let mut val = val;
+        while let Value::Union(_, x)
+        | Value::Named(_, x)
+        | Value::Ref(_, x)
+        | Value::Super(_, x, _) = val
+        {
+            val = x;
+        }
         let Some(fields) = flatten(val) else {
             return Err(Error::new(format!(
-                "Zeek output encountered non-record value: {}",
+                "zeekio: not a record: {}",
                 superdb::sup::format_value(val)
             )));
         };

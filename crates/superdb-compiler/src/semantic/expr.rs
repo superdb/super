@@ -405,8 +405,13 @@ impl Translator {
                 if e.op == "+" {
                     return (operand, typ);
                 }
-                if e.op == "-" {
-                    typ = self.ck_negate(e.operand.loc(), &typ);
+                match e.op.as_str() {
+                    "-" => typ = self.ck_negate(e.operand.loc(), &typ),
+                    "!" => {
+                        self.ck_boolean(e.loc, &typ);
+                        typ = Type::BOOL;
+                    }
+                    _ => {}
                 }
                 (sem::new_unary(e.loc, &e.op, operand), typ)
             }
@@ -1120,6 +1125,90 @@ impl Translator {
         (e, self.ck_or_none(&fused))
     }
 
+    /// Go's `semResolve`: translates resolve(val), which evaluates to val
+    /// with each ref in it replaced by its row.  Its type is val's type
+    /// with each ref type replaced by the type of the rows of its table's
+    /// main branch.
+    fn sem_resolve(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
+        if let Err(err) = functions::check_arg_count(call.args.len(), 1, 1) {
+            self.error(call.loc, err);
+            return (sem::Expr::bad(), self.unknown());
+        }
+        let (val, val_type) = self.expr(&call.args[0], in_type);
+        self.ck_not_missing(val.node(), &val_type);
+        let e = sem::new_call(call.loc, "resolve", vec![val]);
+        if has_unknown(&val_type) {
+            return (e, self.unknown());
+        }
+        match self.resolve_type(call, &val_type) {
+            Some(typ) => (e, typ),
+            None => (e, self.unknown()),
+        }
+    }
+
+    /// Go's `resolveType`: `typ` with each ref type replaced by the type of
+    /// the rows of its table's main branch (and a named type with refs by
+    /// its underlying type, as resolve does), or `None` if a table's type
+    /// is unknown.
+    fn resolve_type(&mut self, call: &ast::CallExpr, typ: &Type) -> Option<Type> {
+        Some(match typ {
+            Type::Ref(r) => {
+                let table = Uuid(r.0);
+                let commit = self.env.commit_object(table, "main").ok()?;
+                let table_type = self.table_type(call.loc, table, commit);
+                if super::is_unknown(&table_type) {
+                    return None;
+                }
+                table_type
+            }
+            Type::Named(n) => {
+                let inner = self.resolve_type(call, n.inner())?;
+                if inner == *n.inner() {
+                    return Some(typ.clone());
+                }
+                inner
+            }
+            Type::Record(r) => {
+                let mut fields = Vec::with_capacity(r.len());
+                for f in r.iter() {
+                    fields.push(Field::new(f.name.clone(), self.resolve_type(call, &f.ty)?));
+                }
+                self.sctx.must_lookup_type_record(fields)
+            }
+            Type::Array(a) => {
+                let inner = self.resolve_type(call, a.wrapped())?;
+                self.sctx.lookup_type_array(&inner)
+            }
+            Type::Set(s) => {
+                let inner = self.resolve_type(call, s.wrapped())?;
+                self.sctx.lookup_type_set(&inner)
+            }
+            Type::Map(m) => {
+                let key = self.resolve_type(call, &m.0)?;
+                let val = self.resolve_type(call, &m.1)?;
+                self.sctx.lookup_type_map(&key, &val)
+            }
+            Type::Option(o) => {
+                let inner = self.resolve_type(call, o.wrapped())?;
+                self.sctx.lookup_type_option(&inner)
+            }
+            Type::Union(u) => {
+                let mut types = Vec::with_capacity(u.len());
+                for m in u.iter() {
+                    types.push(self.resolve_type(call, m)?);
+                }
+                self.ck_fuse(&types)
+            }
+            Type::Super(s) => {
+                // E.g., the fused type of a table field that has refs in
+                // some rows and is missing in others.
+                let inner = self.resolve_type(call, s.wrapped())?;
+                self.sctx.lookup_type_super(&inner).ok()?
+            }
+            _ => typ.clone(),
+        })
+    }
+
     pub fn sem_call(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
         if let Some(out) = self.maybe_convert_agg(call, in_type) {
             return out;
@@ -1147,6 +1236,9 @@ impl Translator {
                 }
                 if lower == "deref" && self.lookup_entry(&f.name).is_none() {
                     return self.sem_deref(call, in_type);
+                }
+                if lower == "resolve" && self.lookup_entry(&f.name).is_none() {
+                    return self.sem_resolve(call, in_type);
                 }
                 if lower == "is_ok" {
                     // is_ok(e) is ok(e) != none so the type errors in e are
@@ -2132,6 +2224,9 @@ fn array_subquery(elems: &[sem::ArrayElem]) -> Option<sem::SubqueryExpr> {
 fn collect_refs(typ: &Type, refs: &mut Vec<[u8; 16]>, passed: &mut Vec<Type>) {
     match typ {
         Type::Named(n) => collect_refs(n.inner(), refs, passed),
+        // E.g., the fused type of a table field that has refs in some rows
+        // and is missing in others.
+        Type::Super(s) => collect_refs(s.wrapped(), refs, passed),
         Type::Ref(r) => {
             // Go keeps each ref type, so a table with refs of two key
             // types adds its type twice, which fusing ignores.

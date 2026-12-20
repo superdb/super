@@ -32,7 +32,7 @@ impl Resolve for NoDatabase {
 /// Go's `Deref`: the row of a table that a ref refers to, i.e., the row
 /// whose primary key is the ref's key, or none if the table has no such
 /// row.  A null is passed through, as is an error, an option derefs its
-/// value (and a none is none), a value of a named type derefs its
+/// value (and a none or an option none is none), a value of a named type derefs its
 /// underlying value, and a value that's not a ref is an error.
 pub struct Deref {
     rctx: Arc<Context>,
@@ -105,14 +105,15 @@ impl Evaluator for Deref {
 }
 
 /// Go's `refValue`: `v` with any named types, unions and options around a
-/// ref removed, or `None` for an option's none.
+/// ref removed, or `None` for a none (e.g., from `?.` on an absent field)
+/// or an option's none.
 fn ref_value(v: &Value) -> Option<&Value> {
     let mut v = v;
     loop {
         v = match v {
             Value::Named(_, x) | Value::Union(_, x) => x,
             Value::Option(_, Some(x)) => x,
-            Value::Option(_, None) => return None,
+            Value::Option(_, None) | Value::None => return None,
             _ => return Some(v),
         };
     }

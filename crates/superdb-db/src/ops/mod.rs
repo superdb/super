@@ -55,6 +55,7 @@ use lister::Pruner;
 use lookup::{Get, Lookup};
 use put::{Put, Putter};
 use superdb_runtime::expr::deref::{Deref, Resolve};
+use superdb_runtime::expr::resolve::ResolveRefs;
 
 /// A lake as the runtime's attached database.
 pub struct RootDatabase(pub Arc<Root>);
@@ -261,6 +262,18 @@ impl QueryOps {
         Ok(Box::new(Deref::new(b.rctx(), self.0.clone(), arg)))
     }
 
+    /// Go's `compileVamResolve`: resolve(val), which resolves the refs in
+    /// val as deref does (see `deref_lookup`).
+    fn compile_resolve(&self, b: &mut Builder, call: &dag::CallExpr) -> RtResult<BoxEval> {
+        let [arg] = call.args.as_slice() else {
+            return Err(RtError::new(
+                "internal error: resolve requires one argument",
+            ));
+        };
+        let arg = b.compile_expr(arg)?;
+        Ok(Box::new(ResolveRefs::new(b.rctx(), self.0.clone(), arg)))
+    }
+
     /// Compiles a key pruner, if there is one.
     fn pruner(b: &mut Builder, e: &Option<dag::Expr>) -> RtResult<Option<Pruner>> {
         Ok(match e {
@@ -382,6 +395,7 @@ impl DbBuilder for QueryOps {
             "get" => self.compile_get(b, call),
             "put" => self.compile_put(b, call),
             "deref" => self.compile_deref(b, call),
+            "resolve" => self.compile_resolve(b, call),
             f => Err(RtError::new(format!(
                 "internal error: not a database function: {f}"
             ))),

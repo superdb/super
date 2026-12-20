@@ -16,6 +16,8 @@ superdb-regexp = { path = "../superdb-regexp" }
 # Compile-time evaluation runs constant expressions with the runtime.
 superdb-runtime = { path = "../superdb-runtime", default-features = false }
 superdb-sio = { path = "../superdb-sio" }
+# The join filter pushdown evaluates predicates on a missing value.
+superdb-vector = { path = "../superdb-vector" }
 
 [dev-dependencies]
 libc = "0.2"

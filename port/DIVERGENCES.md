@@ -1,11 +1,11 @@
 # Divergences from Go
 
 This file records every intended difference between the Rust port and
-the Go implementation (pinned at c2d392e1c), and every Go bug found
-while porting, as PORT.md's "Divergences" section requires.  Each entry
-says what differs, why, and where.  Go bugs are fixed in Rust, not in
-Go and not copied; a test that compares with Go lists them as expected
-differences.
+the Go implementation (pinned at e887166fd, where Go is frozen), and
+every Go bug found while porting, as PORT.md's "Divergences" section
+requires.  Each entry says what differs, why, and where.  Go bugs are
+fixed in Rust, not in Go and not copied; a test that compares with Go
+lists them as expected differences.
 
 ## bitvec: Append after Shorten reads a stale bit (Go bug)
 
@@ -1296,6 +1296,47 @@ differences.
   pins the difference from Go's parallelized DAG
   (`tests/data/dag_edges.spq`).  Not yet fixed in Go.
 
+## resolve: a union of refs keeps unresolved members in its type (Go bug, fixed in Rust)
+
+- What: Go's resolve works a vector at a time and replaces each ref type
+  in a union by walking the union's values, but a container's element
+  type is built from the members its vector holds, so members with no
+  values in the vector survive unresolved, refs included.  In a database
+  with users and msgs tables, `values [7::ref(<users>,int64)::(ref(<msgs>,string)|ref(<users>,int64))]
+  | values resolve(this)` gives `[{id:7,name:"ann"}]::[ref(<msgs>,string)|{id:int64,name:string}]`
+  in Go, with a ref type left in a resolved value's type (and
+  `[int64|{id:int64,name:string}]` for an `int64|ref` element).  Rust
+  resolves a value at a time, so each resolved value has the types of
+  its own elements: `[{id:7,name:"ann"}]`.
+- Why: resolve's result shouldn't have ref types it resolved, and its
+  types shouldn't depend on which values share a batch.
+- Where: `crates/superdb-runtime/src/expr/resolve.rs` (its doc comment
+  explains the value-at-a-time choice); Go's `runtime/op/resolve.go`.
+  Not fixed in Go (frozen).
+
+## optimizer: volatile calls in a user-defined function are dropped or repeated (Go bug, fixed in Rust)
+
+- What: Go's `function.IsVolatile` lists only built-ins, so the
+  optimizer treats a call to a user-defined function as not volatile
+  even when its body calls uuid, now, put or another volatile built-in.
+  Merging values operators then calls it once per use of its field,
+  lifting a filter past it calls it again, and removing an unused field
+  skips it: `fn f(): uuid() values 1,2 | values {u:f()} | values
+  {a:u,b:u} | values a==b` gives false (true with `uuid()` inline), `fn
+  f(): now() values 1,2 | values {u:f()} | where u==u | count()` gives
+  0, and in a database `fn p(x): put(users, x) values {id:20,name:"z"} |
+  values {r:p(this), k:1} | values k` never puts the row.  Rust treats a
+  call to a function whose body calls a volatile built-in, directly or
+  through other functions (recursion included), as volatile wherever the
+  optimizer checks volatility, so these give true, 2, and a put row.
+- Why: dropping a put loses data, and repeating uuid or now changes
+  results; inline, the same calls are kept.
+- Where: `Volatile` in `crates/superdb-compiler/src/optimizer/deadfields.rs`
+  (used by dead-field removal, `lift_filter_ops` and `merge_values_ops`
+  in `optimizer/mod.rs`); `crates/super/tests/volatile_udf.rs`.  The join
+  filter pushdown already keeps any user-defined call after the join.
+  Not fixed in Go (frozen).
+
 ## optimizer: a filter on a join input of one operator panics (Go bug)
 
 - What: Go's `liftFilterIntoJoin` moves a filter that refers to one
@@ -1304,13 +1345,15 @@ differences.
   has only one: `from 'a.json' | join (from 'b.json') on left.x=right.y
   | where left.x==left.y`.  A path whose first two operators aren't a
   fork and a join leaves the filter where it is, so Rust does that for a
-  path of one operator too.  (Go also panics on a fork of other than two
-  paths before a join, which the semantic pass doesn't make; Rust leaves
-  the filter.)
+  path of one operator too, and the join filter pushdown that follows
+  (Go's `joinFilterPullup`) then pushes the filter into the join's input,
+  as it does for a filter on a longer path.  (Go also panics on a fork of
+  other than two paths before a join, which the semantic pass doesn't
+  make; Rust leaves the filter.)
 - Why: a panic on any input is a bug.
 - Where: `lift_filter_into_join` in
   `crates/superdb-compiler/src/optimizer/join.rs`;
-  `tests/data/dag_edges.spq`.
+  `tests/data/dag_edges.spq` (pinned in `tests/dag_corpus.rs`).
 
 ## optimizer: a filter on `this` after a join panics (Go bug)
 
@@ -2540,18 +2583,6 @@ differences.
   `op/hashjoin.rs` (`HashJoin::pull` and `pull_race`) and
   `op/nestedloopjoin.rs`; Go's `runtime/op/router.go`, `hashjoin.go`
   and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.
-
-## zeekio: the writer panics on a value that isn't a record (Go bug, fixed in Rust)
-
-- What: `echo 1 | super -i sup -f zeek -` panics in Go with a nil
-  pointer dereference.  Rust fails with `Zeek output encountered
-  non-record value: 1`, as the CSV writer does for its format.
-- Why: Go's Zeek writer passes the value to a flattener that assumes
-  a record.
-- Where: `crates/superdb-sio/src/zeekio/writer.rs`; Go's
-  `sio/zeekio/writer.go`.  The format harness
-  (`crates/superdb-sio/tests/formats.rs`) lists Go's panics as known.
-  Not yet fixed in Go.
 
 ## zeekio: the writer's type error shows a Go struct (Go bug, fixed in Rust)
 
@@ -5882,6 +5913,22 @@ merging duplicate members.
 - Where: `crates/superdb-sio/src/arrowio/types.rs` (`data_type`) and
   `tovec.rs` (the `Union` case of `build`); Go's
   `sio/arrowio/reader.go`.
+
+## SQL: a CTE with a volatile call runs once per reference (shared with Go, to revisit)
+
+- What: a CTE is translated into its query wherever it's referenced, so
+  a volatile call in it (uuid, now, put, ...) runs once per reference:
+  `with t as (select uuid() as u from (values 1,2) x) select a.u = b.u
+  as eq from t a join t b on true` gives four `{eq:false}` rows in Go and
+  Rust, where Postgres, which runs a CTE with volatile calls once (as if
+  materialized), gives true where a row meets itself.
+- Why not fixed: Rust matches Go here, and running such a CTE once
+  means materializing it (as `let ... = materialized` does) whenever it
+  has a volatile call, a semantic-pass change to make with care.  To
+  revisit after the freeze.
+- Where: `from_cte` in `crates/superdb-compiler/src/semantic/op.rs` and
+  `sql_with` in `semantic/sql.rs`; Go's `compiler/semantic/op.go` and
+  `sql.go`.
 
 ## demand: a drop that empties a projected record (Go bug, not fixed)
 

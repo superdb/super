@@ -873,12 +873,20 @@ impl Builder {
     /// Go's `compileVamCall`.
     fn compile_call(&mut self, call: &dag::CallExpr) -> Result<BoxEval> {
         let is_udf = self.defs.is_func(&call.tag);
-        if !is_udf && call.tag == "deref" && self.env.db.is_none() {
+        if !is_udf && matches!(call.tag.as_str(), "deref" | "resolve") && self.env.db.is_none() {
             let [arg] = call.args.as_slice() else {
-                return Err(Error::new("internal error: deref requires one argument"));
+                return Err(Error::new(format!(
+                    "internal error: {} requires one argument",
+                    call.tag
+                )));
             };
             let arg = self.compile_expr(arg)?;
             let resolve = Arc::new(crate::expr::deref::NoDatabase);
+            if call.tag == "resolve" {
+                return Ok(Box::new(crate::expr::resolve::ResolveRefs::new(
+                    &self.rctx, resolve, arg,
+                )));
+            }
             return Ok(Box::new(crate::expr::deref::Deref::new(
                 &self.rctx, resolve, arg,
             )));
@@ -888,7 +896,7 @@ impl Builder {
             self.table_arg_strings(&call.tag, call)?;
             return Err(no_database());
         }
-        if !is_udf && matches!(call.tag.as_str(), "get" | "put" | "deref") {
+        if !is_udf && matches!(call.tag.as_str(), "get" | "put" | "deref" | "resolve") {
             let db = self.db()?;
             return db.compile_call(self, call);
         }
@@ -1179,6 +1187,28 @@ pub fn eval_at_compile_time(
     let val = b.eval_at_compile_time_expr(main.expr.as_ref());
     rctx.check_unsupported()?;
     val
+}
+
+/// Go's `EvalOn`: evaluates `e` on `this`, as at run time, so the
+/// optimizer can learn what `e` does for particular values.  `types` holds
+/// the named types `e` may refer to (see `dag::Main`), and `e` must not
+/// call a user-defined function or read data.  It fails if `e` can't be
+/// compiled or needs a part of the runtime that isn't ported.  (Go also
+/// fails if evaluating `e` panics.)
+pub fn eval_on(
+    sctx: &superdb::Context,
+    types: &dag::TypeDefs,
+    e: &dag::Expr,
+    this: &superdb_vector::Any,
+) -> Result<superdb_vector::Any> {
+    let rctx = Context::new(sctx.clone());
+    let mut b = Builder::new(&rctx, Arc::default(), Arc::new(Outputs::new()));
+    b.outputs = None;
+    b.init(types, &[], &[])?;
+    let mut evaluator = b.compile_expr(e)?;
+    let vec = evaluator.eval(this);
+    rctx.check_unsupported()?;
+    Ok(vec)
 }
 
 #[cfg(test)]

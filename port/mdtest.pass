@@ -404,9 +404,9 @@ book/src/super-sql/functions/strings/substring.md:75  e1a1ea56
 book/src/super-sql/functions/strings/trim.md:20  14c4b0cd
 book/src/super-sql/functions/strings/upper.md:22  623bc5ff
 book/src/super-sql/functions/strings/upper.md:35  65c7e95e
-book/src/super-sql/functions/tables/deref.md:40  7e24e68a
-book/src/super-sql/functions/tables/deref.md:60  dce37a84
-book/src/super-sql/functions/tables/deref.md:72  319e3d85
+book/src/super-sql/functions/tables/deref.md:42  7e24e68a
+book/src/super-sql/functions/tables/deref.md:62  dce37a84
+book/src/super-sql/functions/tables/deref.md:74  319e3d85
 book/src/super-sql/functions/tables/get.md:44  b787cd94
 book/src/super-sql/functions/tables/get.md:60  a1bb65bc
 book/src/super-sql/functions/tables/get.md:72  d2cc53aa
@@ -414,6 +414,9 @@ book/src/super-sql/functions/tables/get.md:85  11b25323
 book/src/super-sql/functions/tables/put.md:42  298bf2bd
 book/src/super-sql/functions/tables/put.md:57  1f72dc2c
 book/src/super-sql/functions/tables/put.md:74  182a5a82
+book/src/super-sql/functions/tables/resolve.md:38  a2f3cd7c
+book/src/super-sql/functions/tables/resolve.md:58  80ee6a68
+book/src/super-sql/functions/tables/resolve.md:67  bf8f9ac7
 book/src/super-sql/functions/time/bucket.md:28  f6e5574a
 book/src/super-sql/functions/time/bucket.md:43  cbb49273
 book/src/super-sql/functions/time/bucket.md:59  e6639bfb
@@ -734,8 +737,8 @@ book/src/super-sql/types/numbers.md:153  39b80f67
 book/src/super-sql/types/numbers.md:183  8acfe3c7
 book/src/super-sql/types/numbers.md:203  e0f69514
 book/src/super-sql/types/option.md:111  8908d625
-book/src/super-sql/types/option.md:138  81a82cbc
-book/src/super-sql/types/option.md:162  1f119305
+book/src/super-sql/types/option.md:140  81a82cbc
+book/src/super-sql/types/option.md:164  1f119305
 book/src/super-sql/types/option.md:75  55815987
 book/src/super-sql/types/option.md:92  23114bfd
 book/src/super-sql/types/record.md:101  5cc0eb4c
@@ -744,8 +747,8 @@ book/src/super-sql/types/record.md:130  e487a8fd
 book/src/super-sql/types/record.md:145  b75d475d
 book/src/super-sql/types/record.md:158  43464828
 book/src/super-sql/types/record.md:59  d746fd54
-book/src/super-sql/types/ref.md:54  0b17a551
-book/src/super-sql/types/ref.md:70  d6929280
+book/src/super-sql/types/ref.md:56  0b17a551
+book/src/super-sql/types/ref.md:72  d6929280
 book/src/super-sql/types/set.md:103  7e35b030
 book/src/super-sql/types/set.md:116  ff48c585
 book/src/super-sql/types/set.md:67  447fcead

@@ -112,9 +112,10 @@ fn bool_mask_ridx(ridx: Option<&[u32]>, bools: &mut Vec<u32>, vec: &Any) {
         return;
     }
     let slot = |i: u32| ridx.map_or(i, |r| r[i as usize]);
-    match vec {
+    // A named bool is a bool.
+    match under(vec) {
         Any::Const(c) => {
-            if c.any.typ() != Type::BOOL || !bool_value(vec, 0) {
+            if *c.any.typ().under() != Type::BOOL || !bool_value(vec, 0) {
                 return;
             }
             bools.extend((0..vec.len()).map(slot));

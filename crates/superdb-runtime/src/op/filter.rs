@@ -1,7 +1,7 @@
 //! The filter operator, `where` (Go's `runtime/op/filter.go`).
 
 use superdb_vector::types::Type;
-use superdb_vector::{APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, bool_value, pick};
+use superdb_vector::{APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, bool_value, pick, under};
 
 use crate::error::Result;
 use crate::expr::{BoxEval, apply_all};
@@ -106,9 +106,10 @@ fn bool_mask_ridx(
         }
         return;
     }
-    match vec {
+    // A named bool is a bool.
+    match under(vec) {
         Any::Const(c) => {
-            if c.any.typ().id() != Type::BOOL.id() || !bool_value(vec, 0) {
+            if *c.any.typ().under() != Type::BOOL || !bool_value(vec, 0) {
                 return;
             }
             match ridx {

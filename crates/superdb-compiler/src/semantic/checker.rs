@@ -129,6 +129,24 @@ pub fn is_record_type(typ: &Type) -> bool {
     matches!(cu(typ), Type::Record(_))
 }
 
+/// Go's `isUnionType`.
+fn is_union_type(typ: &Type) -> bool {
+    matches!(cu(typ), Type::Union(_))
+}
+
+/// Go's `unionMembers`: `types` with each union in it, such as a named
+/// union, replaced by that union's members.
+fn flat_union_members<'a>(types: impl Iterator<Item = &'a Type>) -> Vec<Type> {
+    let mut out = Vec::new();
+    for t in types {
+        match cu(t) {
+            Type::Union(u) => out.extend(flat_union_members(u.iter())),
+            _ => out.push(t.clone()),
+        }
+    }
+    out
+}
+
 fn has_field(typ: &Type, field: &str) -> bool {
     match cu(typ) {
         Type::Record(r) => {
@@ -1732,7 +1750,15 @@ impl Translator {
     }
 
     pub fn ck_boolean(&mut self, loc: Node, typ: &Type) -> bool {
-        let ok = type_check(typ, &|t| *t == Type::BOOL || *t == Type::NULL);
+        if has_option(typ) {
+            let s = self.ck_format_type(typ);
+            self.ck_error(loc, format!("{s}: {ERR_OPTION}"));
+            return false;
+        }
+        let ok = type_check(typ, &|t| {
+            let t = cu(t);
+            t == Type::BOOL || t == Type::NULL
+        });
         if !ok {
             let s = self.ck_format_type(typ);
             self.ck_error(
@@ -1791,10 +1817,21 @@ impl Translator {
                 field_type
             }
             Type::Union(u) => {
-                let ut = Type::Union(u.clone());
+                let union = Type::Union(u.clone());
+                let ut = if u.iter().any(is_union_type) {
+                    // Check a union in this one, such as a named union, by
+                    // its members.
+                    let members = superdb::unique_types(flat_union_members(u.iter()));
+                    self.sctx.must_lookup_type_union(&members)
+                } else {
+                    union.clone()
+                };
+                let Type::Union(u) = &ut else {
+                    unreachable!("a union type")
+                };
                 if has_none(&ut) {
                     if !noneish {
-                        let s = self.ck_format_type(&ut);
+                        let s = self.ck_format_type(&union);
                         self.ck_error(loc, format!("{s}: {ERR_NONE}"));
                         return unknown;
                     }

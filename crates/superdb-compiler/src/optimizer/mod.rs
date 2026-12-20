@@ -34,6 +34,7 @@ use superdb_dag::{
 };
 
 use crate::compiler::Environment;
+use crate::semantic::functions::is_volatile;
 use crate::semantic::grow;
 
 mod deadfields;
@@ -71,11 +72,20 @@ pub struct Optimizer<'a> {
     env: &'a Environment,
     /// The number of entry points (sources) seen, for parallelizing.
     nent: usize,
+    /// The named types of the DAG being optimized (see `dag::Main`).
+    types: dag::TypeDefs,
+    /// The volatile user-defined functions of the DAG being optimized.
+    volatile: deadfields::Volatile,
 }
 
 impl<'a> Optimizer<'a> {
     pub fn new(env: &'a Environment) -> Optimizer<'a> {
-        Optimizer { env, nent: 0 }
+        Optimizer {
+            env,
+            nent: 0,
+            types: Default::default(),
+            volatile: Default::default(),
+        }
     }
 
     /// Transforms the DAG by attempting to lift stateless operators from the
@@ -85,6 +95,8 @@ impl<'a> Optimizer<'a> {
     /// source's pushdown predicate.  This should be called before
     /// [`Optimizer::parallelize`].
     pub fn optimize(&mut self, main: &mut dag::Main) -> Result<(), String> {
+        self.types = main.types.clone();
+        self.volatile = deadfields::Volatile::new(&main.funcs);
         stringmatch::rewrite_string_matches(main);
         for m in main.materialized_defs.iter_mut() {
             let body = std::mem::take(&mut m.body);
@@ -96,14 +108,14 @@ impl<'a> Optimizer<'a> {
     }
 
     fn optimize_seq(&mut self, seq: Seq) -> Result<Seq, String> {
-        let seq = lift_filter_ops(seq);
+        let seq = lift_filter_ops(seq, &self.volatile);
         let seq = merge_filters(seq);
-        let mut seq = merge_values_ops(seq);
+        let mut seq = merge_values_ops(seq, &self.volatile);
         inline_record_expr_spreads(&mut seq);
         outerjoin::convert_outer_joins(&mut seq);
         let mut seq = join::lift_filters_into_joins(seq);
         join::replace_join_with_hash_join(&mut seq);
-        let seq = join_filter_pullup(seq, true);
+        let seq = self.join_filter_pullup(seq, true);
         let seq = remove_pass_ops(seq);
         let mut seq = replace_sort_and_head_or_tail_with_top(seq);
         self.optimize_parallels(&mut seq);
@@ -111,7 +123,7 @@ impl<'a> Optimizer<'a> {
         let seq = self.optimize_source_paths(seq)?;
         let mut seq = remove_pass_ops(seq);
         let mut table = analyze_demand(&seq);
-        while deadfields::remove_dead_fields(&mut seq, &table) {
+        while deadfields::remove_dead_fields(&mut seq, &table, &self.volatile) {
             table = analyze_demand(&seq);
         }
         self.add_sort_key_demand(&mut seq, &mut table)?;
@@ -697,74 +709,150 @@ fn is_non_none_literal(e: Option<&Expr>) -> bool {
     }
 }
 
-/// Go's `joinFilterPullup`.  Go merges the filters of all of `seq` each
-/// time it recurses into a join's input, but only the top of the input can
-/// have new adjacent filters then (the ones this appends), so `full` is
-/// false for the recursive calls and they merge only there.
-fn join_filter_pullup(seq: Seq, full: bool) -> Seq {
-    grow(|| {
-        let seq = if full {
-            merge_filters(seq)
-        } else {
-            let mut seq = seq;
-            merge_filters_shallow(&mut seq);
-            seq
-        };
-        // Rebuild the seq in one pass: `rest` is what's left to look at,
-        // from its front (Go removes each filter from the slice, which is
-        // quadratic in a long seq).
-        let mut rest: VecDeque<Op> = seq.into();
-        let mut seq = Seq::with_capacity(rest.len());
-        while rest.len() >= 3 {
-            let is_fork = matches!(&rest[0], Op::ForkOp(f) if f.paths.len() == 2);
-            let join = is_join(&rest[1]);
-            let is_filter = matches!(rest[2], Op::FilterOp(_));
-            let (Some((style, left_alias, right_alias)), true, true) = (join, is_fork, is_filter)
-            else {
-                // Go panics on a join after a fork of other than two paths.
-                seq.extend(rest.pop_front());
-                continue;
-            };
-            let (push_left, push_right) = pushable_sides(&style);
-            let Op::FilterOp(filter) = &rest[2] else {
-                unreachable!()
-            };
-            let pred = filter.expr.clone();
-            let Op::ForkOp(fork) = &mut rest[0] else {
-                unreachable!()
-            };
-            let Some(pred) = pred else {
-                // Go splits the nil predicate into itself, which stays.
-                seq.extend(rest.pop_front());
-                continue;
-            };
-            let mut remaining = Vec::new();
-            for e in split_predicate(pred) {
-                if push_left && let Some(pullup) = pullup_expr(&left_alias, &e) {
-                    fork.paths[0].push(new_filter(pullup));
-                    continue;
-                }
-                if push_right && let Some(pullup) = pullup_expr(&right_alias, &e) {
-                    fork.paths[1].push(new_filter(pullup));
-                    continue;
-                }
-                remaining.push(e);
-            }
-            let p0 = std::mem::take(&mut fork.paths[0]);
-            fork.paths[0] = join_filter_pullup(p0, false);
-            let p1 = std::mem::take(&mut fork.paths[1]);
-            fork.paths[1] = join_filter_pullup(p1, false);
-            if remaining.is_empty() {
-                // Filter has been fully pulled up and can be removed.
-                rest.remove(2);
+impl Optimizer<'_> {
+    /// Go's `joinFilterPullup`.  Go merges the filters of all of `seq` each
+    /// time it recurses into a join's input, but only the top of the input can
+    /// have new adjacent filters then (the ones this appends), so `full` is
+    /// false for the recursive calls and they merge only there.
+    fn join_filter_pullup(&self, seq: Seq, full: bool) -> Seq {
+        grow(|| {
+            let seq = if full {
+                merge_filters(seq)
             } else {
-                rest[2] = new_filter(build_conjunction(remaining));
+                let mut seq = seq;
+                merge_filters_shallow(&mut seq);
+                seq
+            };
+            // Rebuild the seq in one pass: `rest` is what's left to look at,
+            // from its front (Go removes each filter from the slice, which is
+            // quadratic in a long seq).
+            let mut rest: VecDeque<Op> = seq.into();
+            let mut seq = Seq::with_capacity(rest.len());
+            while rest.len() >= 3 {
+                let is_fork = matches!(&rest[0], Op::ForkOp(f) if f.paths.len() == 2);
+                let join = is_join(&rest[1]);
+                let is_filter = matches!(rest[2], Op::FilterOp(_));
+                let (Some((style, left_alias, right_alias)), true, true) =
+                    (join, is_fork, is_filter)
+                else {
+                    // Go panics on a join after a fork of other than two paths.
+                    seq.extend(rest.pop_front());
+                    continue;
+                };
+                let (push_left, push_right) = pushable_sides(&style);
+                let Op::FilterOp(filter) = &rest[2] else {
+                    unreachable!()
+                };
+                let pred = filter.expr.clone();
+                let Op::ForkOp(fork) = &mut rest[0] else {
+                    unreachable!()
+                };
+                let Some(pred) = pred else {
+                    // Go splits the nil predicate into itself, which stays.
+                    seq.extend(rest.pop_front());
+                    continue;
+                };
+                let mut remaining = Vec::new();
+                for e in split_predicate(pred) {
+                    // A filter implied by e is pushed down, and e stays here
+                    // unless the filter is equivalent to it.
+                    let mut keep = true;
+                    if push_left && let Some((pullup, exact)) = self.implied_filter(&left_alias, &e)
+                    {
+                        fork.paths[0].push(new_filter(pullup));
+                        keep = !exact;
+                    }
+                    if push_right
+                        && keep
+                        && let Some((pullup, exact)) = self.implied_filter(&right_alias, &e)
+                    {
+                        fork.paths[1].push(new_filter(pullup));
+                        keep = !exact;
+                    }
+                    if keep {
+                        remaining.push(e);
+                    }
+                }
+                let p0 = std::mem::take(&mut fork.paths[0]);
+                fork.paths[0] = self.join_filter_pullup(p0, false);
+                let p1 = std::mem::take(&mut fork.paths[1]);
+                fork.paths[1] = self.join_filter_pullup(p1, false);
+                if remaining.is_empty() {
+                    // Filter has been fully pulled up and can be removed.
+                    rest.remove(2);
+                } else {
+                    rest[2] = new_filter(build_conjunction(remaining));
+                }
+                seq.extend(rest.pop_front());
             }
-            seq.extend(rest.pop_front());
+            seq.extend(rest);
+            seq
+        })
+    }
+
+    /// Go's `impliedFilter`: a filter for the join input that predicate
+    /// `e`, which follows the join, refers to as `alias`, and whether the
+    /// filter is equivalent to `e`, or `None` if `e` implies no filter.
+    /// The filter is true for each input value in a join value for which
+    /// `e` is true, so applying it before the join removes only input
+    /// values whose join values `e` would remove.  For an "and", the filter
+    /// is the conjunction of the filters its operands imply, and for an
+    /// "or", the disjunction, so, e.g., "(left.a=1 and right.b=1) or
+    /// (left.a=2 and right.b=2)" implies "a=1 or a=2" for alias left.
+    /// Other predicates imply filters only if they reject missing values
+    /// (see [`Optimizer::rejects_missing_value`]).
+    fn implied_filter(&self, alias: &str, e: &Expr) -> Option<(Expr, bool)> {
+        grow(|| {
+            let b = match e {
+                Expr::BinaryExpr(b) if b.op == "and" || b.op == "or" => b,
+                _ => {
+                    let filter = pullup_expr(alias, e)?;
+                    if !self.rejects_missing_value(alias, e, &filter) {
+                        return None;
+                    }
+                    return Some((filter, true));
+                }
+            };
+            // Go's nil operand implies no filter.
+            let lhs = b.lhs.as_ref().and_then(|e| self.implied_filter(alias, e));
+            let rhs = b.rhs.as_ref().and_then(|e| self.implied_filter(alias, e));
+            match (lhs, rhs) {
+                (Some((lhs, lexact)), Some((rhs, rexact))) => {
+                    Some((new_binary(&b.op, lhs, rhs), lexact && rexact))
+                }
+                (Some((lhs, _)), None) if b.op == "and" => Some((lhs, false)),
+                (None, Some((rhs, _))) if b.op == "and" => Some((rhs, false)),
+                _ => None,
+            }
+        })
+    }
+
+    /// Go's `rejectsMissingValue`: whether a filter drops a missing value
+    /// from a join input both for predicate `e`, which follows the join and
+    /// refers to the input as `alias`, and for `pushed`, `e` as
+    /// [`pullup_expr`] rewrites it to run on the input.  `pushed` reads the
+    /// value as missing, but `e` reads the join's field for it as a missing
+    /// field (e.g., as null in SQL), so the two can differ (e.g., for IS
+    /// NULL).  Since both are deterministic and read only this one value,
+    /// this evaluates them on it.
+    fn rejects_missing_value(&self, alias: &str, e: &Expr, pushed: &Expr) -> bool {
+        let sctx = superdb::Context::new();
+        let missing: superdb_vector::Any = superdb_vector::Missing::new(1).into();
+        let typ =
+            sctx.must_lookup_type_record(vec![superdb::Field::new(alias, superdb::Type::MISSING)]);
+        let joined: superdb_vector::Any =
+            superdb_vector::Record::new(typ, vec![missing.clone()], 1).into();
+        !self.may_keep(&sctx, pushed, &missing) && !self.may_keep(&sctx, e, &joined)
+    }
+
+    /// Go's `mayKeep`: whether a filter with predicate `e` might keep the
+    /// value in `this`, a vector of one value.
+    fn may_keep(&self, sctx: &superdb::Context, e: &Expr, this: &superdb_vector::Any) -> bool {
+        match superdb_runtime::rungen::eval_on(sctx, &self.types, e, this) {
+            Ok(vec) => !superdb_runtime::op::filter::bool_mask(&vec).is_empty(),
+            Err(_) => true,
         }
-        seq.extend(rest);
-        seq
-    })
+    }
 }
 
 fn is_join(op: &Op) -> Option<(String, String, String)> {
@@ -848,35 +936,46 @@ fn missing() -> Expr {
     dag::BadExpr {}.into()
 }
 
-fn pullup_expr(alias: &str, expr: &Expr) -> Option<Expr> {
-    grow(|| {
-        let Expr::BinaryExpr(e) = expr else {
-            return None;
-        };
-        let (lhs, rhs) = (e.lhs.as_ref()?, e.rhs.as_ref()?);
-        if e.op == "and" || e.op == "or" {
-            let lhs = pullup_expr(alias, lhs);
-            let rhs = pullup_expr(alias, rhs);
-            return Some(new_binary(&e.op, lhs?, rhs?));
-        }
-        let (this, c, const_first) = match (lhs, rhs) {
-            (Expr::ThisExpr(t), c) if is_const(c) => (t, c, false),
-            (c, Expr::ThisExpr(t)) if is_const(c) => (t, c, true),
-            _ => return None,
-        };
-        if this.chain.first().is_none_or(|first| first.id != alias) {
-            return None;
-        }
-        let path = new_this(this.chain[1..].to_vec());
-        Some(if const_first {
-            new_binary(&e.op, c.clone(), path)
-        } else {
-            new_binary(&e.op, path, c.clone())
-        })
-    })
+/// Go's `pullupExpr`: a copy of `e` that refers to the values of a join
+/// input as this rather than as `alias` if `e` refers only to them and
+/// evaluating `e` on the input rather than after the join can't change its
+/// result or effect, i.e., `e` is deterministic, changes no table, and has
+/// no aggregate, subquery, or subexpression evaluated on other values
+/// (e.g., a lambda or the cases of a match).
+fn pullup_expr(alias: &str, e: &Expr) -> Option<Expr> {
+    let mut e = e.clone();
+    let (mut ok, mut has_path) = (true, false);
+    walk_expr(
+        &mut e,
+        &mut ExprFn(|e: &mut Expr| match e {
+            Expr::ThisExpr(t) => {
+                has_path = true;
+                ok = ok && t.chain.first().is_some_and(|first| first.id == alias);
+            }
+            Expr::CallExpr(call) => {
+                // A user-defined function, whose tag is a number, might
+                // call a volatile function.  We can't tell whether one
+                // does because its body (in dag::Main's funcs) isn't
+                // available here, and eval_on can't compile a call to it
+                // either.
+                ok = ok && call.tag.parse::<i64>().is_err() && !is_volatile(&call.tag);
+            }
+            Expr::AggExpr(_)
+            | Expr::BadExpr(_)
+            | Expr::MapCallExpr(_)
+            | Expr::MatchExpr(_)
+            | Expr::SubqueryExpr(_) => ok = false,
+            _ => {}
+        }),
+    );
+    if !ok || !has_path {
+        return None;
+    }
+    join::strip_first_this_path_component(&mut e);
+    Some(e)
 }
 
-fn lift_filter_ops(mut seq: Seq) -> Seq {
+fn lift_filter_ops(mut seq: Seq, vol: &deadfields::Volatile) -> Seq {
     walk_seq(
         &mut seq,
         &mut SeqFn(|seq: &mut Seq| {
@@ -890,11 +989,11 @@ fn lift_filter_ops(mut seq: Seq) -> Seq {
                 let Op::FilterOp(f) = &seq[i + 1] else {
                     continue;
                 };
-                // Lifting a filter past a values operator that calls put
-                // would skip or repeat the put.
+                // Lifting a filter past a values operator that calls a
+                // volatile function would skip or repeat the call.
                 if has_this_with_empty_path_op(&seq[i + 1])
                     || has_subquery_with_this_op(&seq[i + 1])
-                    || deadfields::has_put(&y.exprs[0])
+                    || vol.call(&y.exprs[0])
                 {
                     continue;
                 }
@@ -937,13 +1036,13 @@ fn lift_filter_ops(mut seq: Seq) -> Seq {
     seq
 }
 
-fn merge_values_ops(mut seq: Seq) -> Seq {
+fn merge_values_ops(mut seq: Seq, vol: &deadfields::Volatile) -> Seq {
     walk_par(&mut seq, &mut |seq: &mut Seq| {
         // Rebuild the seq in one pass, merging each op into the last one
         // kept if they merge.
         for op in std::mem::take(seq) {
             if let Some(last) = seq.last_mut()
-                && let Some(merged) = merge_values_pair(last, &op)
+                && let Some(merged) = merge_values_pair(last, &op, vol)
             {
                 *last = merged;
                 continue;
@@ -956,7 +1055,7 @@ fn merge_values_ops(mut seq: Seq) -> Seq {
 
 /// Merges the values operator `v1` into the operator `next` that follows
 /// it, if it can.
-fn merge_values_pair(v1: &Op, next: &Op) -> Option<Op> {
+fn merge_values_pair(v1: &Op, next: &Op, vol: &deadfields::Volatile) -> Option<Op> {
     let Op::ValuesOp(v1) = v1 else {
         return None;
     };
@@ -966,9 +1065,10 @@ fn merge_values_pair(v1: &Op, next: &Op) -> Option<Op> {
     if has_this_with_empty_path_op(next) || has_subquery_with_this_op(next) {
         return None;
     }
-    // Merging a values operator that calls put would drop the put if its
-    // field isn't used or repeat it if it's used more than once.
-    if deadfields::has_put(&v1.exprs[0]) {
+    // Merging a values operator that calls a volatile function would drop
+    // the call if its field isn't used or repeat it if it's used more than
+    // once.
+    if vol.call(&v1.exprs[0]) {
         return None;
     }
     let (fields, spread) = record_elems_fields_and_spread(&re1.elems)?;
@@ -1397,27 +1497,4 @@ pub(super) fn primitive(value: &str) -> Expr {
         value: value.to_string(),
     }
     .into()
-}
-
-/// Go's `dag.IsConst`: whether `e` is a literal or a record, array, set, or
-/// map expression built entirely from literals.
-pub(super) fn is_const(e: &Expr) -> bool {
-    grow(|| match e {
-        Expr::PrimitiveExpr(_) => true,
-        Expr::RecordExpr(r) => r.elems.iter().all(
-            |elem| matches!(elem, RecordElem::Field(f) if f.value.as_ref().is_some_and(is_const)),
-        ),
-        Expr::ArrayExpr(a) => is_const_vector_elems(&a.elems),
-        Expr::SetExpr(s) => is_const_vector_elems(&s.elems),
-        Expr::MapExpr(m) => m.entries.iter().all(|entry| {
-            entry.key.as_ref().is_some_and(is_const) && entry.value.as_ref().is_some_and(is_const)
-        }),
-        _ => false,
-    })
-}
-
-fn is_const_vector_elems(elems: &[dag::VectorElem]) -> bool {
-    elems
-        .iter()
-        .all(|elem| matches!(elem, dag::VectorElem::VectorValue(v) if v.expr.as_ref().is_some_and(is_const)))
 }
