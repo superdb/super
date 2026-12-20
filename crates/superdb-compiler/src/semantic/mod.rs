@@ -12,7 +12,7 @@ mod compare;
 mod dagen;
 mod evaluator;
 mod expr;
-mod functions;
+pub(crate) mod functions;
 mod literal;
 mod narrow;
 mod nonempty;

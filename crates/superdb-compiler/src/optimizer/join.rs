@@ -220,7 +220,7 @@ fn first_this_path_component(e: &Expr) -> Option<String> {
 }
 
 /// Removes the first component of every path of this in `e`.
-fn strip_first_this_path_component(e: &mut Expr) {
+pub(super) fn strip_first_this_path_component(e: &mut Expr) {
     walk_expr(
         e,
         &mut ExprFn(|e: &mut Expr| {

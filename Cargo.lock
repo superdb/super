@@ -2127,6 +2127,7 @@ dependencies = [
  "superdb-regexp",
  "superdb-runtime",
  "superdb-sio",
+ "superdb-vector",
  "tempfile",
  "windows-sys 0.61.2",
 ]

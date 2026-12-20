@@ -2030,7 +2030,12 @@ impl Translator {
         for c in &op.cases {
             let mut e = None;
             if let Some(ce) = &c.expr {
-                e = Some(self.expr(ce, in_type).0);
+                let (ce_sem, typ) = self.expr(ce, in_type);
+                if op.expr.is_none() {
+                    // Each case is a condition.
+                    self.ck_boolean(ce.loc(), &typ);
+                }
+                e = Some(ce_sem);
             } else if op.expr.is_none() {
                 e = Some(sem::new_literal(
                     op.loc,

@@ -1,0 +1,76 @@
+# A field access on a union that has a named union as a member (here, a
+# nullable Dim) checks the named union's members.  ok() and ?. handle a field
+# that only some members have.
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  values {dim:{radius:1}::Circ::Dim},{dim:{side:2}::Sq::Dim},{dim:null}
+  | values {r:ok(dim.radius),q:dim?.radius}
+
+output: |
+  {r:1,q:1}
+  {}
+  {r:null,q:null}
+
+---
+
+# Without ok(), the error names the member that lacks the field.
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  values {dim:{radius:1}::Circ::Dim},{dim:{side:2}::Sq::Dim},{dim:null}
+  | values dim.radius
+
+error: |
+  no such field "radius": . applied to Sq in Dim|null at line 5, column 14:
+  | values dim.radius
+               ~~~~~~
+
+---
+
+# A field that no member has is still an error inside ok().
+spq: |
+  type Circ={radius:int64}
+  type Sq={side:int64}
+  type Dim=Circ|Sq
+  values {dim:{radius:1}::Circ::Dim},{dim:{side:2}::Sq::Dim},{dim:null}
+  | values ok(dim.radiuz)
+
+error: |
+  no such field "radiuz": . applied to Circ|Sq in Dim|null at line 5, column 17:
+  | values ok(dim.radiuz)
+                  ~~~~~~
+
+---
+
+# A named union with none as a member, in a union with a record type.  This
+# overflowed the stack.
+spq: |
+  type R={a:int64}
+  type N=R|none
+  values {b:1},{a:2}::R::N
+  | values this?.a
+
+output: |
+  2
+
+---
+
+# A named union reached through another name (X) and with a named union (In)
+# as a member.
+spq: |
+  type C={radius:int64}
+  type S={side:int64}
+  type T={tri:int64}
+  type In=S|T
+  type D=C|In
+  type X=D
+  values {dim:{radius:1}::C::D::X},{dim:{tri:3}::T::In::D::X},{dim:null}
+  | values {r:ok(dim.radius)}
+
+output: |
+  {r:1}
+  {}
+  {r:null}

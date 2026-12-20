@@ -1,0 +1,174 @@
+# A conjunct of a filter after a join that refers to only one of the join's
+# inputs is pushed into that input, whatever its operators (e.g., LIKE), if a
+# filter drops a missing input value for it whether it runs before or after
+# the join (see join-filter-pushdown-missing.yaml) and if it's deterministic,
+# changes no table, and has no aggregate, match, lambda, or subquery (see
+# join-filter-no-pushdown.yaml).  It isn't pushed into the input of an outer
+# join that can be missing from its output (e.g., the right input of a left
+# join).  An OR whose branches each have conjuncts that refer only to one
+# input implies a filter on that input, which is pushed into it while the OR
+# stays after the join.  A conjunct is pushed through nested joins, too, into
+# the input it refers to (e.g., TPC-H q9's p_name LIKE '%green%' into the
+# scan of part).
+script: |
+  for where in "l.s LIKE '%green%'" "l.s NOT LIKE '%green%'" "(l.k=1 AND r.t='x') OR (l.s NOT LIKE '%green%' AND r.b>1)" "(l.k=1 AND r.t='x') OR r.b=5"; do
+    echo "// $where"
+    super -s -c "SELECT l.id FROM 'l.sup' l JOIN 'r.sup' r ON l.id=r.id WHERE $where ORDER BY l.id"
+  done
+  echo "// left join"
+  super -s -c "SELECT l.id FROM 'l.sup' l LEFT JOIN 'r.sup' r ON l.id=r.id WHERE l.k=4 AND r.t IS NULL"
+  echo "// spq"
+  super -s -c "from 'l.sup' | join (from 'r.sup') as {a,b} on a.id=b.id | where grep('x', b.t) or (a.k==3 and b.b==3) | sort a.id | values a.id"
+  echo "// nested joins"
+  super -s -c "SELECT l.id, n.y FROM 'l.sup' l, 'r.sup' r, 'n.sup' n, 'r.sup' r2 WHERE l.id=r.id AND r.id=r2.id AND l.s LIKE '%green%' ORDER BY n.y"
+  echo ===
+  super compile -C -O -c "SELECT l.id FROM 'l.sup' l JOIN 'r.sup' r ON l.id=r.id WHERE l.s LIKE '%green%'"
+  echo ===
+  super compile -C -O -c "SELECT l.id FROM 'l.sup' l LEFT JOIN 'r.sup' r ON l.id=r.id WHERE l.k=4 AND r.t IS NULL"
+  echo ===
+  super compile -C -O -c "SELECT l.id FROM 'l.sup' l JOIN 'r.sup' r ON l.id=r.id WHERE (l.k=1 AND r.t='x') OR (l.s NOT LIKE '%green%' AND r.b>1)"
+  echo ===
+  super compile -C -O -c "from 'l.sup' | join (from 'r.sup') as {a,b} on a.id=b.id | where grep('x', b.t) or (a.k==3 and b.b==3) | values a.id"
+  echo ===
+  super compile -C -O -c "SELECT l.id, n.y FROM 'l.sup' l, 'r.sup' r, 'n.sup' n, 'r.sup' r2 WHERE l.id=r.id AND r.id=r2.id AND l.s LIKE '%green%'"
+
+inputs:
+  - name: l.sup
+    data: |
+      {id:1,k:1,s:"green apple"}
+      {id:2,k:2,s:"red"}
+      {id:3,k:3,s:null}
+      {id:4,k:4}
+  - name: r.sup
+    data: |
+      {id:1,b:1,t:"x"}
+      {id:2,b:2,t:null}
+      {id:3,b:3,t:"z"}
+      {id:5,b:5,t:"w"}
+  - name: n.sup
+    data: |
+      {y:1}
+      {y:2}
+
+outputs:
+  - name: stdout
+    data: |
+      // l.s LIKE '%green%'
+      {id:1}
+      // l.s NOT LIKE '%green%'
+      {id:2}
+      // (l.k=1 AND r.t='x') OR (l.s NOT LIKE '%green%' AND r.b>1)
+      {id:1}
+      {id:2}
+      // (l.k=1 AND r.t='x') OR r.b=5
+      {id:1}
+      // left join
+      {id:4}
+      // spq
+      1
+      3
+      // nested joins
+      {id:1,y:1}
+      {id:1,y:2}
+      ===
+      fork
+        (
+          file l.sup format sup type {id:int64,k:int64,s:super(string|null|missing)} unordered project [id,s]
+            data-filter project [s] (
+              contains(this!.s, "green")
+            )
+          | where contains(this!.s, "green")
+        )
+        (
+          file r.sup format sup type {id:int64,b:int64,t:super(string|null)} unordered project [id]
+        )
+      | inner hashjoin as {left,right} on this!.id==this!.id
+      | values {id:this!.left!.id}
+      | output main
+      ===
+      fork
+        (
+          file l.sup format sup type {id:int64,k:int64,s:super(string|null|missing)} unordered project [id,k]
+            meta-filter project [max.k,min.k] (
+              compare(4, min.k, true)>=0 and compare(4, max.k, true)<=0
+            )
+            data-filter project [k] (
+              this!.k==4
+            )
+          | where this!.k==4
+        )
+        (
+          file r.sup format sup type {id:int64,b:int64,t:super(string|null)} unordered project [id,t]
+        )
+      | left hashjoin as {left,right} on this!.id==this!.id
+      | where this!.right!.t IS NULL
+      | values {id:this!.left!.id}
+      | output main
+      ===
+      fork
+        (
+          file l.sup format sup type {id:int64,k:int64,s:super(string|null|missing)} unordered project [id,k,s]
+            data-filter project [k,s] (
+              this!.k==1 or !contains(this!.s, "green")
+            )
+          | where this!.k==1 or !contains(this!.s, "green")
+        )
+        (
+          file r.sup format sup type {id:int64,b:int64,t:super(string|null)} unordered project [b,id,t]
+            meta-filter project [max.b,max.t,min.t] (
+              compare("x", min.t, true)>=0 and compare("x", max.t, true)<=0 or compare(max.b, 1, true)>0
+            )
+            data-filter project [b,t] (
+              this!.t=="x" or this!.b>1
+            )
+          | where this!.t=="x" or this!.b>1
+        )
+      | inner hashjoin as {left,right} on this!.id==this!.id
+      | where this!.left!.k==1 and this!.right!.t=="x" or !contains(this!.left!.s, "green") and this!.right!.b>1
+      | values {id:this!.left!.id}
+      | output main
+      ===
+      fork
+        (
+          file l.sup format sup type {id:int64,k:int64,s:super(string|null|missing)} unordered project [id,k]
+        )
+        (
+          file r.sup format sup type {id:int64,b:int64,t:super(string|null)} unordered project [b,id,t]
+            data-filter project [b,t] (
+              regexp_search(r"x", t) or b==3
+            )
+          | where regexp_search(r"x", t) or b==3
+        )
+      | inner hashjoin as {a,b} on id==id
+      | where regexp_search(r"x", b.t) or a.k==3 and b.b==3
+      | values a.id
+      | output main
+      ===
+      fork
+        (
+          fork
+            (
+              fork
+                (
+                  file l.sup format sup type {id:int64,k:int64,s:super(string|null|missing)} unordered project [id,s]
+                    data-filter project [s] (
+                      contains(this!.s, "green")
+                    )
+                  | where contains(this!.s, "green")
+                )
+                (
+                  file r.sup format sup type {id:int64,b:int64,t:super(string|null)} unordered project [id]
+                )
+              | inner hashjoin as {left,right} on this!.id==this!.id
+            )
+            (
+              file n.sup format sup type {y:int64} unordered project [y]
+            )
+          | cross join as {left,right}
+        )
+        (
+          file r.sup format sup type {id:int64,b:int64,t:super(string|null)} unordered project [id]
+        )
+      | inner hashjoin as {left,right} on this!.left!.right!.id==this!.id
+      | values {id:this!.left!.left!.left!.id,y:this!.left!.right!.y}
+      | output main

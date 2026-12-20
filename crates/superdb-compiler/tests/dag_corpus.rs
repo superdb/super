@@ -767,6 +767,18 @@ const EXPECTED_PARALLELIZED: &[Pin] = &[
 /// same Go bugs, seen after the optimizer has moved things around.
 const EXPECTED_OPTIMIZED: &[Pin] = &[
     Pin {
+        query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y",
+        why: "optimizer: a filter on a join input of one operator panics (Go bug)",
+        // The filter is pushed into the left input, after its scan.
+        rust: Rust::Sup("Nullish:false}]}}}],[{kind:\"FileScan\",paths:[\"b.json\"]"),
+    },
+    Pin {
+        query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where right.x==right.y",
+        why: "optimizer: a filter on a join input of one operator panics (Go bug)",
+        // The filter is pushed into the right input, after its scan.
+        rust: Rust::Sup("Nullish:false}]}}}]]},{kind:\"HashJoinOp\""),
+    },
+    Pin {
         query: "from 'a.json' | where a.b.c >= 1.5 and x == null",
         why: "optimizer: zone-map pruning skips frames holding a matching bool (Go bug, fixed in Rust)",
         // Go's meta filter also prunes on x == null, which no zone map

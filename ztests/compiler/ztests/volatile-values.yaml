@@ -1,0 +1,40 @@
+# A values operator whose record calls a volatile function (e.g., uuid or
+# now) isn't merged with the next values operator, nor is a filter lifted
+# past it, since either would copy the call to each place its field is used,
+# and its fields aren't removed when unused, since that would skip the call.
+# So a field holding a uuid has one value wherever it's used.
+script: |
+  super -s -c "values 1 | values {u:uuid()} | values {a:u,b:u} | values a==b"
+  super -s -c "values 1,2 | values {u:uuid()} | where u==u | values 'kept'"
+  echo ===
+  super compile -C -O -c "values 1 | values {u:uuid()} | values {a:u,b:u} | values a==b"
+  echo ===
+  super compile -C -O -c "values 1 | values {u:uuid(),x:this} | where u!=uuid() | values x"
+  echo ===
+  super compile -C -O -c "values 1 | values {t:now(),x:1} | values x"
+
+outputs:
+  - name: stdout
+    data: |
+      true
+      "kept"
+      "kept"
+      ===
+      null
+      | values 1
+      | values {u:uuid()}
+      | values u==u
+      | output main
+      ===
+      null
+      | values 1
+      | values {u:uuid(),x:this}
+      | where u!=uuid()
+      | values x
+      | output main
+      ===
+      null
+      | values 1
+      | values {t:now(),x:1}
+      | values x
+      | output main

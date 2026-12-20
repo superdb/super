@@ -1,5 +1,5 @@
 `ast.bsup` is the AST of the query in `ast.spq`, written by the pinned
-super (port/SUPER_PIN, c2d392e1c) with
+super (port/SUPER_PIN, e887166fd) with
 
     super compile -f bsup -I ast.spq > ast.bsup
 

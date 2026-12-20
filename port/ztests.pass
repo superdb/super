@@ -231,6 +231,11 @@ compiler/semantic/ztests/checker-compare.yaml/8  5a9c7ae2
 compiler/semantic/ztests/checker-compare.yaml/9  a43ab683
 compiler/semantic/ztests/checker-cond-fail.yaml  f43590bc
 compiler/semantic/ztests/checker-cond.yaml  d9099505
+compiler/semantic/ztests/checker-deref-named-union.yaml/1  1137c508
+compiler/semantic/ztests/checker-deref-named-union.yaml/2  1905422b
+compiler/semantic/ztests/checker-deref-named-union.yaml/3  674c0869
+compiler/semantic/ztests/checker-deref-named-union.yaml/4  cac74548
+compiler/semantic/ztests/checker-deref-named-union.yaml/5  e9b3ba3b
 compiler/semantic/ztests/checker-deref.yaml/1  44c4d6ad
 compiler/semantic/ztests/checker-deref.yaml/2  63f873c5
 compiler/semantic/ztests/checker-deref.yaml/3  6536da28
@@ -354,6 +359,16 @@ compiler/semantic/ztests/ok-no-such-field.yaml/9  fa74d3bf
 compiler/semantic/ztests/op-args-err.yaml  a2fced76
 compiler/semantic/ztests/op-func-thunk-esc.yaml  2bdb6a5a
 compiler/semantic/ztests/op-func-thunk-scope.yaml  b894396e
+compiler/semantic/ztests/option-condition.yaml/1  5ac7cd2b
+compiler/semantic/ztests/option-condition.yaml/10  ce2c09c5
+compiler/semantic/ztests/option-condition.yaml/2  3e0688e7
+compiler/semantic/ztests/option-condition.yaml/3  f79a60c4
+compiler/semantic/ztests/option-condition.yaml/4  3b0a19e0
+compiler/semantic/ztests/option-condition.yaml/5  4c77ad96
+compiler/semantic/ztests/option-condition.yaml/6  bf85e933
+compiler/semantic/ztests/option-condition.yaml/7  3da5db02
+compiler/semantic/ztests/option-condition.yaml/8  3b2086b9
+compiler/semantic/ztests/option-condition.yaml/9  9d6dec02
 compiler/semantic/ztests/pipe-schema-parquet.yaml  d43bf5af
 compiler/semantic/ztests/pipe-schema-sup.yaml  5cb1384e
 compiler/semantic/ztests/pipe-schema-values.yaml  02849e33
@@ -448,6 +463,7 @@ compiler/ztests/is-field.yaml  da664080
 compiler/ztests/is.yaml  b26f0206
 compiler/ztests/join-convert-cross.yaml  8d927ffd
 compiler/ztests/join-desc.yaml  976549bc
+compiler/ztests/join-filter-no-pushdown.yaml  140270a1
 compiler/ztests/join-hash-conjunction.yaml  7292e55e
 compiler/ztests/join-using-this-field.yaml  97b3b2c7
 compiler/ztests/join-values.yaml  5c39bcf6
@@ -629,7 +645,7 @@ compiler/ztests/sql/subqueries.yaml/3  5de1082f
 compiler/ztests/sql/subqueries.yaml/4  a719cea6
 compiler/ztests/sql/subqueries.yaml/5  86913efc
 compiler/ztests/sql/subqueries.yaml/6  1756c773
-compiler/ztests/sql/subqueries.yaml/7  8ce4379b
+compiler/ztests/sql/subqueries.yaml/7  dabc6131
 compiler/ztests/sql/substring.yaml/1  cc3c79c8
 compiler/ztests/sql/substring.yaml/2  257bafed
 compiler/ztests/sql/super.yaml  63f546da
@@ -672,6 +688,7 @@ compiler/ztests/values-subquery.yaml/6  5c32bfba
 compiler/ztests/values-subquery.yaml/7  be1d3bbc
 compiler/ztests/values-subquery.yaml/8  0bb00c8b
 compiler/ztests/values-subquery.yaml/9  95528ebb
+compiler/ztests/volatile-values.yaml  7d548b99
 db/ztests/aggregate-func.yaml  008774d9
 db/ztests/aggregate-ts.yaml  15007ead
 db/ztests/appmeta.yaml  87117534
@@ -688,7 +705,7 @@ db/ztests/delete-where-invalid.yaml  60696fe3
 db/ztests/delete-where-missing.yaml  54edf2a8
 db/ztests/delete-where.yaml  0ba1008e
 db/ztests/delete.yaml  e128ae83
-db/ztests/deref.yaml  9032855d
+db/ztests/deref.yaml  3c488383
 db/ztests/deterministic-merge.yaml  5340609b
 db/ztests/dirs.yaml  ef2986fe
 db/ztests/drop.yaml  5600a418
@@ -719,6 +736,7 @@ db/ztests/query-error.yaml  c05c8877
 db/ztests/query-parse-error.yaml  22a5d039
 db/ztests/quiet-cut.yaml  f947dfde
 db/ztests/rename.yaml  769729ab
+db/ztests/resolve.yaml  225785c6
 db/ztests/revert-revert.yaml  6e91e0b1
 db/ztests/revert.yaml  842ba45e
 db/ztests/robot.yaml  070d3627
@@ -1134,6 +1152,7 @@ runtime/ztests/expr/fuser.yaml/8  e3cc4d42
 runtime/ztests/expr/fuser.yaml/9  10d22f2c
 runtime/ztests/expr/implied-named.yaml  be10e283
 runtime/ztests/expr/in-field.yaml  2013c1d9
+runtime/ztests/expr/in-hash-set.yaml  03d57217
 runtime/ztests/expr/in-issue-5554.yaml  60203f57
 runtime/ztests/expr/in-set.yaml  d55355c5
 runtime/ztests/expr/in-subquery.yaml  d2f80853
@@ -1189,6 +1208,9 @@ runtime/ztests/expr/match.yaml/8  c4b54a12
 runtime/ztests/expr/match.yaml/9  75b2054c
 runtime/ztests/expr/math-coerce.yaml  979eb9f5
 runtime/ztests/expr/math-incompatible.yaml  5e3e8b6c
+runtime/ztests/expr/named-bool.yaml/1  f89734f6
+runtime/ztests/expr/named-bool.yaml/2  b0983c89
+runtime/ztests/expr/named-bool.yaml/3  2fc657ab
 runtime/ztests/expr/named-option.yaml/1  598a701c
 runtime/ztests/expr/named-option.yaml/2  3222b4dd
 runtime/ztests/expr/named-option.yaml/3  e37bfbcd
@@ -1634,7 +1656,7 @@ runtime/ztests/op/superfuse.yaml/8  0e4d1f05
 runtime/ztests/op/superfuse.yaml/9  b1bb6c54
 runtime/ztests/op/switch-chained.yaml  d3e1fcdb
 runtime/ztests/op/switch-default.yaml  632a82e5
-runtime/ztests/op/switch-error.yaml/1  6535c716
+runtime/ztests/op/switch-error.yaml/1  09ffc2ad
 runtime/ztests/op/switch-error.yaml/2  a0d03326
 runtime/ztests/op/switch-error.yaml/3  ff74c981
 runtime/ztests/op/switch-expr-default.yaml  76b5e708
@@ -1976,6 +1998,8 @@ sio/zeekio/ztests/nested-record-named.yaml  77aeae56
 sio/zeekio/ztests/nested-record-with-nonadjacent-fields.yaml  353d2df3
 sio/zeekio/ztests/nested.yaml  b5d55285
 sio/zeekio/ztests/no-path.yaml  58472142
+sio/zeekio/ztests/not-record.yaml/1  02adc298
+sio/zeekio/ztests/not-record.yaml/2  c44081e9
 sio/zeekio/ztests/path.yaml  60d42cd2
 sio/zeekio/ztests/path2.yaml  2b44fa30
 sio/zeekio/ztests/read-escaped-backslash.yaml  79cfcd17
