@@ -31,7 +31,7 @@ fn run_tree(root: &Path, super_bin: &Path) -> Vec<(String, Outcome)> {
         timeout: Duration::from_secs(60),
         ztest_tag: String::new(),
         no_scripts: None,
-        s3_path: None,
+        s3: None,
     };
     let refs: Vec<_> = cases.iter().collect();
     let outcomes = runner::run_all(&refs, &Default::default(), &cfg, &|_, _| {});

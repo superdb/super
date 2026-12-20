@@ -181,10 +181,9 @@ pub struct Config<'a> {
     /// Why script tests can't run, if they can't (on the Rust runtime,
     /// until there's a Rust `super` command).  They fail with this.
     pub no_scripts: Option<String>,
-    /// The directory of tools put first on `PATH` for tests that use Go's
-    /// `s3.sh`, or `None` if there's no rustfs, so they can't run (see
-    /// [`crate::s3`]).
-    pub s3_path: Option<String>,
+    /// What tests that use Go's `s3.sh` run with (see [`crate::s3`]), or
+    /// `None` if there's no rustfs, so they can't run.
+    pub s3: Option<&'a crate::s3::Tools>,
 }
 
 /// Runs one test (Go's `ZTest.Run`, without the skip check).
@@ -200,19 +199,22 @@ pub fn run_case(case: &Case, cfg: &Config) -> Outcome {
         Style::Spq => z.run_spq(cfg.spq, cfg.timeout),
         Style::Script if cfg.no_scripts.is_some() => Err(cfg.no_scripts.clone().unwrap()),
         Style::Script => {
-            let path = if crate::s3::needs_s3(z) {
-                match &cfg.s3_path {
-                    Some(p) => format!("{p}:{}", cfg.script_path),
+            let (path, replace) = if crate::s3::needs_s3(z) {
+                match cfg.s3 {
+                    Some(t) => (
+                        format!("{}:{}", t.path(), cfg.script_path),
+                        vec![("s3.sh", t.s3_sh())],
+                    ),
                     None => return Outcome::Unavailable(crate::s3::UNAVAILABLE.into()),
                 }
             } else {
-                cfg.script_path.clone()
+                (cfg.script_path.clone(), vec![])
             };
             match crate::cleanup::TempDir::new("ztest") {
                 Err(e) => Err(e.to_string()),
                 Ok(tmp) => {
                     let test_dir = case.path.parent().expect("file has a parent");
-                    z.run_script(&path, test_dir, tmp.path(), cfg.timeout)
+                    z.run_script_replacing(&path, test_dir, tmp.path(), cfg.timeout, &replace)
                 }
             }
         }

@@ -6,48 +6,83 @@
 //! exports the `AWS_*` variables for its clients (`super` and the `aws`
 //! CLI, which GitHub's runners have).
 //!
-//! This runner does the same, with two differences.  It finds rustfs
-//! where `superdb_testutil::rustfs::find` looks (`$RUSTFS`, `PATH`,
-//! `bin/rustfs` from `make bin/rustfs`), and when there is none it reports those tests as
-//! unavailable rather than failing them, so machines without rustfs (CI
-//! today, a Mac) still pass.  And it puts a directory of stand-ins first
-//! on those tests' `PATH`:
+//! This runner does the same, with these differences.
 //!
-//! * `rustfs`, which runs the real one bound to 127.0.0.1 rather than
-//!   `localhost`, and without its web console (which would listen on all
-//!   interfaces at the fixed port 9001, so parallel tests would collide).
-//! * `aws`, if there is no aws CLI: the two commands the tests use,
+//! * It finds rustfs where `superdb_testutil::rustfs::find` looks
+//!   (`$RUSTFS`, `PATH`, `bin/rustfs` from `make bin/rustfs`), and when
+//!   there is none it reports those tests as unavailable rather than
+//!   failing them, so machines without rustfs (CI today, a Mac) still
+//!   pass.
+//! * It gives those tests its own `s3.sh` in place of Go's.  Go's frees a
+//!   port and then starts rustfs on it, so another process can take the
+//!   port first (rustfs then exits, "Address in use"), and its clients
+//!   use the key every such server has ("secret"), so its wait for a
+//!   connection, and the test after it, can reach another test's server.
+//!   The runner's has `cargo xtask rustfs-server` start rustfs as the
+//!   Rust tests' `superdb_testutil::rustfs` does: bound to 127.0.0.1,
+//!   without its web console (which would listen on all interfaces at the
+//!   fixed port 9001), with a secret key of its own, and started again on
+//!   another port if its port was taken; it waits for the server to
+//!   answer, and exports the same variables as Go's, pointing at it.  The
+//!   script kills the server on exit, as Go's does.
+//! * It puts a directory of stand-ins first on those tests' `PATH`:
+//!   `aws`, if there is no aws CLI, for the two commands the tests use,
 //!   `aws s3api create-bucket --bucket B` and `aws s3 cp [--quiet] FILE
 //!   s3://B[/KEY]`, done with curl, which signs S3 requests itself.  Like
-//!   the aws CLI, it retries a 503, which rustfs answers while it starts.
+//!   the aws CLI, it retries a 503.
 
 use std::path::Path;
 
 use crate::cleanup::TempDir;
 
-/// The stand-ins' directory, which lives as long as this does.
+/// The stand-ins' directory, which lives as long as this does, and the
+/// `s3.sh` that replaces Go's.
 pub struct Tools {
     dir: TempDir,
+    s3_sh: Vec<u8>,
 }
 
 impl Tools {
-    /// Makes the stand-ins for the rustfs at `rustfs`.
+    /// Makes the stand-ins and `s3.sh` for the rustfs at `rustfs`.
     pub fn new(rustfs: &Path) -> Result<Tools, String> {
         let dir = TempDir::new("ztest-s3").map_err(|e| e.to_string())?;
         let rustfs = rustfs
             .canonicalize()
             .map_err(|e| format!("{}: {e}", rustfs.display()))?;
-        write_script(&dir.path().join("rustfs"), &rustfs_script(&rustfs))?;
+        let xtask = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
         if !on_path("aws") {
             write_script(&dir.path().join("aws"), AWS_SCRIPT)?;
         }
-        Ok(Tools { dir })
+        Ok(Tools {
+            dir,
+            s3_sh: s3_script(&xtask, &rustfs).into_bytes(),
+        })
     }
 
     /// The directory to put first on `PATH`.
     pub fn path(&self) -> String {
         self.dir.path().display().to_string()
     }
+
+    /// The `s3.sh` that tests get in place of Go's.
+    pub fn s3_sh(&self) -> &[u8] {
+        &self.s3_sh
+    }
+}
+
+/// `cargo xtask rustfs-server`: starts the rustfs at `rustfs` in `dir`,
+/// leaves it running, and prints the shell commands that point clients at
+/// it and set `RUSTFS_PID`.
+pub fn rustfs_server(rustfs: &Path, dir: &Path) -> Result<(), String> {
+    use superdb_testutil::rustfs::{ACCESS_KEY, REGION, Rustfs};
+    let fs = Rustfs::start_in(rustfs, dir)?;
+    // The values are letters, digits, '-', ':', '/' and '.'.
+    println!("export AWS_ACCESS_KEY_ID={ACCESS_KEY}");
+    println!("export AWS_SECRET_ACCESS_KEY={}", fs.secret_key());
+    println!("export AWS_ENDPOINT_URL_S3={}", fs.endpoint());
+    println!("export AWS_REGION={REGION}");
+    println!("RUSTFS_PID={}", fs.detach());
+    Ok(())
 }
 
 /// Whether a test needs the S3 server: it sources Go's `s3.sh`.
@@ -70,22 +105,21 @@ fn write_script(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn rustfs_script(rustfs: &Path) -> String {
-    let quoted = rustfs.display().to_string().replace('\'', r"'\''");
+fn quote(p: &Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', r"'\''"))
+}
+
+fn s3_script(xtask: &Path, rustfs: &Path) -> String {
     format!(
         r#"#!/bin/bash
-# Runs rustfs as Go's testdata/s3.sh asks, but bound to 127.0.0.1 rather
-# than localhost, and without its web console.
-args=()
-for a in "$@"; do
-  case $a in
-    localhost:*) a=127.0.0.1:${{a#localhost:}} ;;
-  esac
-  args+=("$a")
-done
-export RUSTFS_CONSOLE_ENABLE=false
-exec '{quoted}' "${{args[@]}}"
-"#
+# The ztest runner's s3.sh, in place of Go's testdata/s3.sh: see
+# crates/xtask/src/s3.rs.  Starts rustfs and exports AWS_* for it.
+s3_env=$({} rustfs-server {} "$PWD/s3") || exit 1
+eval "$s3_env"
+trap "kill -9 $RUSTFS_PID" EXIT
+"#,
+        quote(xtask),
+        quote(rustfs)
     )
 }
 
