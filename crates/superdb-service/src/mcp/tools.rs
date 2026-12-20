@@ -991,6 +991,7 @@ fn run_query(
         sup: superdb_sio::supio::WriterOpts {
             pretty: 0,
             superfused: false,
+            color: false,
         },
         defuse: Some(superdb_runtime::expr::writer_defuse()),
         ..WriterOpts::default()

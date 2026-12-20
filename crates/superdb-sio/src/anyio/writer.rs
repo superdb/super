@@ -55,6 +55,7 @@ impl Default for WriterOpts {
             sup: supio::WriterOpts {
                 pretty: 2,
                 superfused: false,
+                color: false,
             },
             defuse: None,
         }

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use super::{format_duration, format_float, format_timestamp, lexer};
 use std::cmp::Ordering;
 
+use crate::color::{self, Stack};
 use crate::types::Flag::{Implied, Short};
 use crate::types::{compare_types, format_uuid, Kind, NamedType, Primitive, Type, TypeRef};
 use crate::value::{has_super, Value};
@@ -279,6 +280,8 @@ pub(super) struct Fmt {
     pub(super) defused: bool,
     /// The depth of the calls of [`Fmt::value`].
     depth: usize,
+    /// Terminal colors, as Go's formatter writes when `color.Enabled`.
+    pub(super) colors: Stack,
 }
 
 impl Fmt {
@@ -290,6 +293,7 @@ impl Fmt {
             implied: HashMap::new(),
             defused: true,
             depth: 0,
+            colors: Stack::default(),
         }
     }
 
@@ -298,6 +302,15 @@ impl Fmt {
         self.out.clear();
         self.implied.clear();
         self.depth = 0;
+        self.colors.clear();
+    }
+
+    fn start_color(&mut self, code: color::Code) {
+        self.colors.start(&mut self.out, code);
+    }
+
+    fn end_color(&mut self) {
+        self.colors.end(&mut self.out);
     }
 
     fn build(&mut self, s: &str) {
@@ -405,17 +418,25 @@ impl Fmt {
                 self.build("\"");
             }
             Value::Error(x) => {
-                self.build("error(");
+                self.start_color(color::RED);
+                self.build("error");
+                self.end_color();
+                self.build("(");
                 self.value(indent, x, known, true, false);
                 self.build(")");
             }
             Value::Super(t, x, sub) => {
                 if *t == Type::ALL {
                     self.value(indent, x, false, true, is_opt_field);
+                    self.start_color(color::gray(200));
                     self.build("::any");
+                    self.end_color();
                     return;
                 }
-                self.build("super(");
+                self.start_color(color::GREEN);
+                self.build("super");
+                self.end_color();
+                self.build("(");
                 self.value(indent, x, known, true, false);
                 self.build(",");
                 self.type_value(indent, sub);
@@ -439,8 +460,22 @@ impl Fmt {
                     self.build(")");
                 }
             }
-            Value::Type(t) => self.type_value(indent, t),
-            v => format_primitive(&mut self.out, v),
+            Value::Type(t) => {
+                self.start_color(color::gray(200));
+                self.type_value(indent, t);
+                self.end_color();
+            }
+            v => {
+                // Go colors strings green and resets around the others.
+                let code = if matches!(v, Value::String(_)) {
+                    color::GREEN
+                } else {
+                    color::RESET
+                };
+                self.start_color(code);
+                format_primitive(&mut self.out, v);
+                self.end_color();
+            }
         }
         if decorate && !parent_known {
             self.decorate(ty, empty, is_none, indent);
@@ -449,6 +484,7 @@ impl Fmt {
 
     /// Go's `formatTypeValue`.
     fn type_value(&mut self, indent: usize, t: &Type) {
+        self.start_color(color::gray(160));
         self.build("<");
         if is_short(t) {
             self.ty(indent, Ty::of_type(t), false);
@@ -460,6 +496,7 @@ impl Fmt {
             self.indent(indent - self.tab, "");
         }
         self.build(">");
+        self.end_color();
     }
 
     /// Go's `formatter.decorate`.
@@ -470,6 +507,13 @@ impl Fmt {
         {
             return;
         }
+        self.start_color(color::gray(200));
+        self.decorate_(ty, empty, is_typed_none, indent);
+        self.end_color();
+    }
+
+    /// The decorator [`Fmt::decorate`] colors, once it's needed.
+    fn decorate_(&mut self, ty: Ty, empty: bool, is_typed_none: bool, indent: usize) {
         if let Some(name) = ty.name() {
             self.build("::");
             self.build(&quote_hexy(quoted_type_name(name)));
@@ -595,6 +639,7 @@ impl Fmt {
                 self.build(",");
             }
             self.build(self.newline);
+            self.start_color(color::BLUE);
             self.indent(indent, "");
             if lexer::is_identifier(name) {
                 self.build(name);
@@ -605,6 +650,7 @@ impl Fmt {
             if is_opt_field {
                 self.build("?");
             }
+            self.end_color();
             self.build(":");
             if self.tab > 0 {
                 self.build(" ");

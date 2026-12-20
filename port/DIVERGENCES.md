@@ -3380,12 +3380,16 @@ differences.
   while checking the BSUP reader (see above); Rust returned the error in
   40 runs of 40.
 
-## super: -color applies only to JSON output
+## super: debug output isn't colored
 
-- What: `-color` (on by default on a terminal) colors JSON output as in
-  Go, but SUP output on a terminal isn't colored.
-- Why: not yet ported: the Rust SUP writer has no color support.
-- Where: `crates/super/src/cli/outputflags.rs` (`open`).
+- What: when standard output is a terminal, Go colors the SUP of
+  `debug` operators, which goes to standard error, even if standard
+  error is a file or pipe.  Rust colors only the main output.
+- Why: Go's debug writer reads the global `color.Enabled`, which is set
+  from standard output, so escapes can land in a file.
+- Where: Go's `cmd/super/root/command.go` and `cmd/super/db/command.go`;
+  `crates/super/src/query.rs` (`copy_mux`) and
+  `crates/super/src/db/mod.rs` (`copy_query`).
 
 ## BSUP of constant vectors differs in bytes
 

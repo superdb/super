@@ -222,6 +222,7 @@ impl Flags {
         let color = file.is_empty() && self.color.get() && terminal::stdout_is_terminal();
         if color {
             opts.json.color = true;
+            opts.sup.color = true;
         }
         if opts.format == "db" {
             let db = superdb_client::dbio::WriterOpts {

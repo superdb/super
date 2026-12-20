@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 
+use superdb::color::{BLUE, GRAY_YELLOW, GREEN, Stack, TURQUOISE};
 use superdb::{Type, Value};
 use superdb_dag::Uuid;
 
@@ -41,7 +42,7 @@ pub struct Writer<W: Write> {
     /// The branches whose tips are at each commit.
     branches: HashMap<Uuid, Vec<String>>,
     width: usize,
-    colors: ColorStack,
+    colors: Stack,
     head_id: Uuid,
     head_name: String,
 }
@@ -56,10 +57,10 @@ impl<W: Write> Writer<W> {
         };
         Writer {
             writer: w,
-            sup: superdb::sup::Formatter::new(),
+            sup: superdb::sup::Formatter::new().color(opts.color),
             branches: HashMap::new(),
             width: 80,
-            colors: ColorStack::new(opts.color),
+            colors: Stack::new(opts.color),
             head_id,
             head_name,
         }
@@ -443,72 +444,6 @@ fn wrap_words<'a>(words: &[&'a str], spc: i64, lim: i64, pen: i64) -> Vec<Vec<&'
         i = nbrk[i];
     }
     lines
-}
-
-/// Go's `color.Code`s used here.
-type Code = i32;
-const RESET: Code = -1;
-const BOLD: Code = -2;
-const GREEN: Code = 2;
-const GRAY_YELLOW: Code = 3;
-const BLUE: Code = 4;
-const TURQUOISE: Code = 31;
-
-fn code_string(code: Code) -> String {
-    match code {
-        RESET => "\u{1b}[0m".into(),
-        BOLD => "\u{1b}[1m".into(),
-        c => format!("\u{1b}[38;5;{c}m"),
-    }
-}
-
-/// Go's `color.Stack`, which nests colors when they're enabled.
-struct ColorStack {
-    enabled: bool,
-    stack: Vec<Code>,
-}
-
-impl ColorStack {
-    fn new(enabled: bool) -> ColorStack {
-        ColorStack {
-            enabled,
-            stack: Vec::new(),
-        }
-    }
-
-    fn start(&mut self, b: &mut String, code: Code) {
-        if self.enabled {
-            self.stack.push(code);
-            b.push_str(&code_string(code));
-        }
-    }
-
-    fn end(&mut self, b: &mut String) {
-        if !self.enabled {
-            return;
-        }
-        let n = self.stack.len();
-        if n == 1 {
-            self.stack.clear();
-            b.push_str(&code_string(RESET));
-            return;
-        }
-        let tos = self.stack[n - 1];
-        let next = self.stack[n - 2];
-        self.stack.pop();
-        if tos != next {
-            b.push_str(&code_string(next));
-        }
-    }
-
-    /// Go's `color.Embolden`.
-    fn embolden(&self, s: &str) -> String {
-        if self.enabled {
-            format!("{}{s}{}", code_string(BOLD), code_string(RESET))
-        } else {
-            s.to_string()
-        }
-    }
 }
 
 #[cfg(test)]

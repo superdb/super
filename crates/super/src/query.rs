@@ -210,6 +210,7 @@ fn copy_mux(q: &mut dyn Puller, out: &mut dyn Output) -> Result<(), String> {
                         superdb_sio::supio::WriterOpts {
                             pretty: 0,
                             superfused: true,
+                            color: false,
                         },
                     ))
                 });
