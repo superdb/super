@@ -216,6 +216,56 @@ impl Cursor<'_> {
     }
 }
 
+impl Cursor<'_> {
+    /// A time of day as ParseAny takes it after a month-first date
+    /// (`Jan 2, 2006` or `1/2/2006`): `15:04[:05[.999999999]]` with
+    /// one- or two-digit fields, then nothing or one of the suffixes
+    /// below.  `None` for anything else (offsets, zones, other suffixes,
+    /// extra spaces), whose handling isn't ported.  ParseAny turns the
+    /// string into a layout for Go's `time.Parse`, so the suffixes act as
+    /// that layout's tokens: `PM` and `pm` (attached or after a space)
+    /// add 12 to an hour below 12; `AM`, the uppercase token's other
+    /// value, makes hour 12 midnight; and a lowercase `am` isn't a token
+    /// but literal text, so it changes nothing (`12:05am` is 12:05).  An
+    /// hour, minute or second out of range fails (in [`civil`]).
+    fn clock(&mut self) -> Option<(i64, i64, i64, i64)> {
+        let (mut hour, _) = self.num(1, 2)?;
+        if !self.eat(b':') {
+            return None;
+        }
+        let (min, _) = self.num(1, 2)?;
+        let (mut sec, mut nsec) = (0, 0);
+        if self.eat(b':') {
+            (sec, _) = self.num(1, 2)?;
+            if self.eat(b'.') {
+                let n = self.b[self.k..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_digit())
+                    .count();
+                if n == 0 {
+                    return None;
+                }
+                // Go's time.Parse ignores digits past nanoseconds.
+                let digits = &self.b[self.k..self.k + n.min(9)];
+                nsec = digits.iter().fold(0, |v, c| v * 10 + i64::from(c - b'0'))
+                    * 10i64.pow(9 - digits.len() as u32);
+                self.k += n;
+            }
+        }
+        if !self.done() {
+            self.eat(b' ');
+            match &self.b[self.k..] {
+                b"PM" | b"pm" if hour < 12 => hour += 12,
+                b"AM" if hour == 12 => hour = 0,
+                b"PM" | b"pm" | b"AM" | b"am" => {}
+                _ => return None,
+            }
+            self.k = self.b.len();
+        }
+        Some((hour, min, sec, nsec))
+    }
+}
+
 /// `2006-01-02` with an optional time and offset.
 fn iso(b: &[u8]) -> Parsed {
     let mut c = Cursor { b, k: 0 };
@@ -298,14 +348,14 @@ fn slash(b: &[u8], i: usize) -> Parsed {
             (y, 2) => two_digit_year(y),
             _ => return None,
         };
-        let (mut hour, mut min, mut sec) = (0, 0, 0);
+        let (mut hour, mut min, mut sec, mut nsec) = (0, 0, 0, 0);
         if c.eat(b' ') {
-            (hour, min, sec, _) = c.time(false, false)?;
+            (hour, min, sec, nsec) = c.clock()?;
         }
         if !c.done() {
             return None;
         }
-        Some(civil(year, month, day, hour, min, sec, 0, 0))
+        Some(civil(year, month, day, hour, min, sec, nsec, 0))
     };
     parse(&mut c).unwrap_or(Parsed::Unsupported)
 }
@@ -371,7 +421,8 @@ fn day_month_year(b: &[u8]) -> Parsed {
 
 /// `Jan 2, 2006`, `Jan 2, 06`, `Jan 2 2006` or `Jan 2 06` (with a
 /// three-letter month), or `January 2, 2006` or `January 2 2006` (with a
-/// full month name), with no time.  Other layouts that start with a word
+/// full month name), optionally followed by a time ([`Cursor::clock`]).
+/// Other layouts that start with a word
 /// are unsupported, since ParseAny's handling of them (weekdays, times,
 /// day suffixes like `2nd`, and day numbers of more than two digits) isn't
 /// ported.
@@ -407,7 +458,7 @@ fn month_day_year(b: &[u8]) -> Parsed {
             return None;
         }
         let (day, _) = c.num(1, 2)?;
-        c.eat(b',');
+        let comma = c.eat(b',');
         if !c.eat(b' ') {
             return None;
         }
@@ -417,10 +468,16 @@ fn month_day_year(b: &[u8]) -> Parsed {
             (y, 2) if n == 3 => two_digit_year(y),
             _ => return None,
         };
+        let (mut hour, mut min, mut sec, mut nsec) = (0, 0, 0, 0);
+        // A time follows the year after a space, or, if a comma follows
+        // the day, after a comma and a space too.
+        if !c.done() && (comma && c.eat_str(b", ") || c.eat(b' ')) {
+            (hour, min, sec, nsec) = c.clock()?;
+        }
         if !c.done() {
             return None;
         }
-        Some(civil(year, month, day, 0, 0, 0, 0, 0))
+        Some(civil(year, month, day, hour, min, sec, nsec, 0))
     };
     parse(&mut c).unwrap_or(Parsed::Unsupported)
 }
@@ -562,6 +619,32 @@ mod tests {
         assert_eq!(t("JUNE 01, 2025"), Parsed::Time(1748736000000000000));
         assert_eq!(t("September 30, 2025"), Parsed::Time(1759190400000000000));
         assert_eq!(t("December 31, 1969"), Parsed::Time(-86400000000000));
+        // Times after a month-first date, as Go gives them (the first
+        // two are the book's cast.md and bucket.md examples).
+        let at = |s: &str, date: &str| {
+            assert_eq!(
+                t(s),
+                Parsed::Time(match t(date) {
+                    Parsed::Time(ns) => ns,
+                    p => panic!("{date}: {p:?}"),
+                }),
+                "{s}"
+            )
+        };
+        at("May 8, 2009 5:57:51 PM", "2009-05-08T17:57:51Z");
+        at("5/26/2020 3:27pm", "2020-05-26T15:27:00Z");
+        at("Jun 1, 2025 10:00", "2025-06-01T10:00:00Z");
+        at("May 8 2009 5:57:51PM", "2009-05-08T17:57:51Z");
+        at("May 8, 2009, 3:27 pm", "2009-05-08T15:27:00Z");
+        at("May 8 09 9:5:7", "2009-05-08T09:05:07Z");
+        at("June 1, 2025 12:05 AM", "2025-06-01T00:05:00Z");
+        at("oct 7, 1970 12:05AM", "1970-10-07T00:05:00Z");
+        at("5/26/20 12:05am", "2020-05-26T12:05:00Z");
+        at("5/26/20 12:05 am", "2020-05-26T12:05:00Z");
+        at("5/26/20 13:00 PM", "2020-05-26T13:00:00Z");
+        at("5/26/20 0:05 PM", "2020-05-26T12:05:00Z");
+        at("5/26/2020 5:57:51.123 PM", "2020-05-26T17:57:51.123Z");
+        at("05/26/2020 15:27:01", "2020-05-26T15:27:01Z");
         assert_eq!(t("20060102150405"), Parsed::Time(1136214245000000000));
         assert_eq!(t("1332151919"), Parsed::Time(1332151919000000000));
         assert_eq!(t("1332151919000"), Parsed::Time(1332151919000000000));
@@ -589,6 +672,9 @@ mod tests {
             "2006-01-02T25:04:05Z",
             "1,5",
             "Feb 29, 2023",
+            "May 8, 2009 24:00",
+            "5/26/20 23:60",
+            "5/26/20 12:00:60",
             "Jun 0, 2025",
         ] {
             assert_eq!(t(s), Parsed::Fail, "{s}");
@@ -605,11 +691,20 @@ mod tests {
         for s in [
             "1.5",
             "1:2",
-            "Jun 1, 2025 10:00",
             "Jun 001, 2025",
             "Juni 1, 2025",
             "Sept 1, 2025",
             "Mon Jan 2 15:04:05 2006",
+            "May 8, 2009 9:05 P",
+            "May 8, 2009 9:05 Pm",
+            "May 8, 2009 9:05  PM",
+            "May 8, 2009 9:05 PM ",
+            "May 8, 2009 9:05.5",
+            "May 8, 2009 10:11:59 UTC",
+            "5/26/20 10:11:59 +0100",
+            "May 8 2009, 5:57",
+            "May 8 17:57:51 2009",
+            "June 1, 2025 9:05Am",
             "2006-01-02T15:04:05Z07:00",
             "2006-01-02T15:04:05 PST",
             "2006-01-02 15",

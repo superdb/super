@@ -365,6 +365,16 @@ differences.
   and `formatMap`, where `formatUnion` resets it because a known union
   type doesn't give a member's type.  Rust resets it there too and
   writes `{shapes:[1.5::Shape_Circle]::[Shape]}::Thing`.
+  The same flag also drops a union member record's none optional
+  fields, which a known record type would fill back in but a union
+  member's can't: `values cast([{a:1,b?:none::string},1],"y")` (y is
+  `[int64|{a:int64,b?:string}]`) is `[{a:1},1]::y` in Go, which neither
+  reader takes ("{a:int64}" is not in union type ...), and
+  `[{a:1,b?:none::string},1]::y` in Rust.  Go keeps the field at the
+  top level, nested without a named type, and when the named type
+  implies the record's type (`{x:{a:1}}::v`), as Rust does.
+  (`union_member_records_keep_none_optional_fields` in
+  `crates/superdb/src/sup/mod.rs`.)
 - Where: `crates/superdb/src/sup/formatter.rs` (`ElemHelper::known`);
   Go's `sup/formatter.go`.  The SUP harness
   (`crates/xtask/tests/sup.rs`) lists the case as a known difference.
@@ -379,6 +389,9 @@ differences.
   `decorate` with `empty` false, so the type is taken to be implied by
   the value.  Rust passes whether the container is empty, as
   `formatValue` does.
+  The book's functions/parsing/regexp.md example shows Go's `[]` for
+  `regexp("bar", "foo")`, whose type is `[string]`; Rust gives
+  `[]::[string]` (the book example fails in `cargo xtask mdtest`).
 - Where: `crates/superdb/src/sup/formatter.rs`
   (`Fmt::value_and_decorate`); Go's `sup/formatter.go`.  The SUP harness
   computes Go's output from Rust's for these.  Not yet fixed in Go.
@@ -1961,6 +1974,14 @@ differences.
   - Records, arrays, sets and maps go through Go's structural match
     first, so `{a:"1.2.3.4"}::({a:int64}|{a:ip})` still picks
     `{a:int64}` and gives a nested error.
+  - With the strict option, as when a value is inserted into a table,
+    a record, array, set or map fits only a member of one of those
+    types, never a primitive member such as string.  Otherwise a value
+    the table's type rejects would get in as its SUP text: the book's
+    create-super-table.md inserts `{a:1,b:2}` into a super table of
+    type `{a:int64}|string` and shows the error "value {a:1,b:2}
+    cannot be cast to table type string|{a:int64}", as Go gives.
+    (`union_best_fit_strict` in `cast/tests.rs`.)
 - Why: Steve's ruling, per the book.  The cast is per value, so a
   column of strings cast to `int64|ip` gives a union of both.
 - Where: `ComplexCaster::to_union_fit` in
@@ -2194,6 +2215,10 @@ differences.
   No other aggregate or operator keys on such bytes: count(distinct),
   the distinct operator, union, collect_map, group-by and join keys use
   per-type tables or self-delimiting keys, in Go and in the port.
+  Since the hashed bytes differ, so do estimates: the book's
+  aggregates/dcount.md example `seq 10000 | super -s -c 'dcount(this)' -`
+  shows Go's 10004, and Rust gives 9912 (the book example fails in
+  `cargo xtask mdtest`).
 - Where: `crates/superdb-runtime/src/expr/agg/dcount.rs`; Go's
   `runtime/expr/agg/dcount.go`.  Not yet fixed in Go.
 
@@ -3829,7 +3854,8 @@ differences.
 - What: infer tries strings as times with `dateparse.ParseAny`, whose
   Rust port covers the common layouts (see
   `crates/superdb-runtime/src/expr/cast/dateparse.rs`, which now also
-  has `Jan 2, 2006`, `Jan 2 2006` and `January 2, 2006`).  When none of
+  has `Jan 2, 2006`, `Jan 2 2006` and `January 2, 2006`, and times
+  with AM and PM after them and after `1/2/2006`).  When none of
   a field's strings certainly fails to parse but one is in a layout not
   ported (e.g., an IPv4 address among networks, which `ParseAny` reads
   as a date of dotted numbers, or not), the query fails as not yet

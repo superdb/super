@@ -593,6 +593,48 @@ fn has_error_recursive_type() {
 /// A cast to a union type picks the member the value fits: the member
 /// itself, or the one member to which the value's cast succeeds
 /// (port/DIVERGENCES.md, "cast: best fit in a union").
+/// With the strict option, as for a table's type, a record, array, set
+/// or map fits no member but one of a complex type, so it isn't taken
+/// as a string (port/DIVERGENCES.md, "cast: best fit in a union").
+#[test]
+fn union_best_fit_strict() {
+    let strict = super::Options {
+        missing_to_null: false,
+        strict: true,
+    };
+    let cases = [
+        // The book's create-super-table example: the record has a field
+        // the record member doesn't, and isn't a string.
+        (
+            "{a:1,b:2}",
+            "{a:int64}|string",
+            "error({message:\"cannot cast to string|{a:int64}\",on:{a:1,b:2}})",
+        ),
+        (
+            "[1]",
+            "string|ip",
+            "error({message:\"cannot cast to string|ip\",on:[1]})",
+        ),
+        (
+            "map{1:2}",
+            "string|ip",
+            "error({message:\"cannot cast to string|ip\",on:map{1:2}})",
+        ),
+        // A record that fits the record member, and primitives, still fit.
+        ("{a:\"1\"}", "{a:int64}|string", "{a:1}::(string|{a:int64})"),
+        ("\"5\"", "int64|ip", "5::(int64|ip)"),
+        ("5", "ip|string", "\"5\"::(string|ip)"),
+    ];
+    for (val, typ, want) in cases {
+        let rctx = rctx();
+        let t = parse_type(&rctx.sctx, typ).unwrap();
+        let got = super::cast_with_options(&rctx, &singleton(&rctx, val), &t, strict);
+        assert_eq!(format_at(&got, 0), want, "{val}::({typ}), strict");
+    }
+    // Without the strict option, [1] fits string.
+    assert_eq!(cast1("[1]", "string|ip"), "\"[1]\"::(string|ip)");
+}
+
 #[test]
 fn union_best_fit() {
     let cases = [

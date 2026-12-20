@@ -16,7 +16,7 @@ BINDIR ?= $(HOME)/.cargo/bin
 MDBOOK ?= mdbook
 
 .PHONY: build install install-superust fmt fmt-check lint test test-full \
-	ztest test-ci bench import-tests book markdown-lint clean
+	ztest mdtest test-ci bench import-tests book markdown-lint clean
 
 # Release build of super at target/release/super.
 build:
@@ -60,8 +60,13 @@ test-full: bin/rustfs
 ztest: bin/rustfs
 	SUPER=$(SUPER) cargo xtask ztest --check
 
+# The book examples in book/, run with the Rust super and checked against
+# port/mdtest.pass, mdtest.skip and mdtest.pending.
+mdtest:
+	cargo xtask mdtest --check
+
 # What CI runs.
-test-ci: fmt-check lint test ztest
+test-ci: fmt-check lint test ztest mdtest
 
 # Time and memory of target/release/super against Go's on the benchmark
 # set (port/notes/memory.md), with the peak live heap from a build with
