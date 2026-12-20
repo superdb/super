@@ -559,9 +559,19 @@ impl ComplexCaster<'_> {
             rctx: &probe,
             opts: self.opts,
         };
+        // With the strict option (a table's type), a record, array, set
+        // or map fits only a member of a complex type: formatting it as a
+        // string would get around the strictness that rejects, say, a
+        // record with a field the table's type doesn't have ("cast: best
+        // fit in a union" in port/DIVERGENCES.md).
+        let strict_complex = self.opts.strict && is_container(vec.typ().under());
         let casts: Vec<Option<Any>> = types
             .iter()
-            .map(|typ| (!matches!(typ.under(), Type::Error(_))).then(|| prober.cast(vec, typ)))
+            .map(|typ| {
+                let fits = !matches!(typ.under(), Type::Error(_))
+                    && !(strict_complex && !is_container(typ.under()));
+                fits.then(|| prober.cast(vec, typ))
+            })
             .collect();
         self.rctx.unsupported_in(&probe);
         // fit[i] is the tag of the member value i fits, if exactly one.
@@ -1496,4 +1506,12 @@ fn count_leaves(typ: &Type, depth: usize) -> i64 {
             .unwrap_or(0),
         _ => 1,
     })
+}
+
+/// Whether `typ` is a record, array, set or map type.
+fn is_container(typ: &Type) -> bool {
+    matches!(
+        typ,
+        Type::Record(_) | Type::Array(_) | Type::Set(_) | Type::Map(_)
+    )
 }

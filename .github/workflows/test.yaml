@@ -321,6 +321,15 @@ jobs:
       working-directory: super-rs
       run: make ztest SUPER="$GITHUB_WORKSPACE/super/dist/super"
 
+    # The book's examples run with the Rust super; the Go tree checked out
+    # above is where go vet checks its Go examples.
+    - name: Run the book examples
+      if: success() || failure()
+      working-directory: super-rs
+      run: make mdtest
+      env:
+        SUPER_SRC: ${{ github.workspace }}/super
+
     - name: Inform Slack users of test failures
       uses: tiloio/slack-webhook-action@v1.1.2
       if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
@@ -329,11 +338,11 @@ jobs:
         slack_json: |
           {
             "username": "super-rs",
-            "text": "super-rs ztests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            "text": "super-rs ztests or book examples failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
 
-  # The book builds with mdbook (its examples run in the mdtest job when
-  # cargo xtask mdtest lands).
+  # The book builds with mdbook (its examples run in the ztest job, with
+  # cargo xtask mdtest).
   book:
     runs-on: ubuntu-24.04
     steps:

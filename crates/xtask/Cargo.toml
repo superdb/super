@@ -3,7 +3,7 @@ name = "xtask"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Developer tasks for the super port: the ztest runner"
+description = "Developer tasks for the super port: the ztest and mdtest runners"
 license-file.workspace = true
 repository.workspace = true
 
@@ -16,6 +16,7 @@ parquet = { version = "60.2.0", default-features = false, features = ["arrow", "
 clap = { version = "4", features = ["derive"] }
 crossbeam-channel = "0.5"
 nix = { version = "0.30", features = ["signal"] }
+pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 saphyr-parser = "0.4"
 sha2 = "0.10"

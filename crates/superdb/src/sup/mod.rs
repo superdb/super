@@ -429,6 +429,48 @@ mod tests {
         assert_eq!(parse_value(&c, &text).unwrap(), Value::String(want));
     }
 
+    /// A record that's a union member in a container of a named type
+    /// keeps its none optional fields, so the record's type, which picks
+    /// the member, reads back.  Go writes `[{a:1},1]::y`, which neither
+    /// reader takes ("{a:int64}" is not in union type ...): see "SUP:
+    /// union elements in a container of a known type" in
+    /// port/DIVERGENCES.md.
+    #[test]
+    fn union_member_records_keep_none_optional_fields() {
+        let c = Context::new();
+        for (name, typ) in [
+            ("y", "[int64|{a:int64,b?:string}]"),
+            ("z", "{x:[int64|{a:int64,b?:string}]}"),
+            ("s", "set[int64|{a:int64,b?:string}]"),
+            ("v", "{x:{a:int64,b?:string}}"),
+        ] {
+            c.lookup_type_named(name, &parse_type(&c, typ).unwrap())
+                .unwrap();
+        }
+        for (text, want) in [
+            (
+                "[{a:1,b?:none::string},1]::y",
+                "[{a:1,b?:none::string},1]::y",
+            ),
+            (
+                "{x:[{a:1,b?:none::string},1]}::z",
+                "{x:[{a:1,b?:none::string},1]}::z",
+            ),
+            (
+                "set[1,{a:1,b?:none::string}]::s",
+                "set[1,{a:1,b?:none::string}]::s",
+            ),
+            // Not a union member: the named type implies the record's type,
+            // so the none field is left out, as Go does.
+            ("{x:{a:1,b?:none::string}}::v", "{x:{a:1}}::v"),
+        ] {
+            let v = parse_value(&c, text).unwrap();
+            let got = format_value(&v);
+            assert_eq!(got, want, "{text}");
+            assert_eq!(parse_value(&c, &got).unwrap(), v, "{got} reads back");
+        }
+    }
+
     #[test]
     fn container_decorations_match_go() {
         // Expected output from `super -s` at e57d93de1.

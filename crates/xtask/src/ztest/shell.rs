@@ -93,14 +93,41 @@ pub fn env_for_home_dir_and_path(dir: &Path, path: &str) -> Vec<(String, String)
 /// kills the process group.  Either way, it then kills whatever is left
 /// in the group, so no test leaves processes behind.
 pub fn run_command(
-    mut cmd: Command,
+    cmd: Command,
     stdin: Option<Stdin>,
     timeout: Duration,
 ) -> Result<ShellOutput, String> {
+    run(cmd, stdin, timeout, false)
+}
+
+/// [`run_command`], but with standard output and standard error written
+/// to one pipe, as Go's `cmd.CombinedOutput` does, so their output stays
+/// interleaved as written.  The output is in [`ShellOutput::stdout`].
+pub fn run_command_combined(
+    cmd: Command,
+    stdin: Option<Stdin>,
+    timeout: Duration,
+) -> Result<ShellOutput, String> {
+    run(cmd, stdin, timeout, true)
+}
+
+fn run(
+    mut cmd: Command,
+    stdin: Option<Stdin>,
+    timeout: Duration,
+    combined: bool,
+) -> Result<ShellOutput, String> {
     let deadline = Instant::now() + timeout;
-    cmd.process_group(0)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.process_group(0);
+    let mut combined_reader = None;
+    if combined {
+        let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;
+        let w2 = w.try_clone().map_err(|e| e.to_string())?;
+        cmd.stdout(w).stderr(w2);
+        combined_reader = Some(r);
+    } else {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
     let mut stdin_bytes = None;
     match stdin {
         None => {
@@ -115,6 +142,9 @@ pub fn run_command(
         }
     }
     let mut child = crate::cleanup::spawn_group(&mut cmd)?;
+    // Drop the command, which holds the write ends of a combined pipe,
+    // so the pipe closes when the child's copies do.
+    drop(cmd);
     let pgid = Pid::from_raw(child.id() as i32);
     if let Some(b) = stdin_bytes {
         let mut w = child.stdin.take().expect("piped stdin");
@@ -124,23 +154,32 @@ pub fn run_command(
         });
     }
     let (tx, rx) = mpsc::channel();
-    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
-    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
-    let tx2 = tx.clone();
-    thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut b);
-        let _ = tx.send((1, b));
-    });
-    thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut b);
-        let _ = tx2.send((2, b));
-    });
+    let mut pipes_open = 2;
+    if let Some(mut r) = combined_reader {
+        pipes_open = 1;
+        thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = r.read_to_end(&mut b);
+            let _ = tx.send((1, b));
+        });
+    } else {
+        let mut stdout_pipe = child.stdout.take().expect("piped stdout");
+        let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+        let tx2 = tx.clone();
+        thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = stdout_pipe.read_to_end(&mut b);
+            let _ = tx.send((1, b));
+        });
+        thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = stderr_pipe.read_to_end(&mut b);
+            let _ = tx2.send((2, b));
+        });
+    }
 
     let mut out = ShellOutput::default();
     let mut status: Option<ExitStatus> = None;
-    let mut pipes_open = 2;
     loop {
         if status.is_none() {
             status = child.try_wait().map_err(|e| e.to_string())?;

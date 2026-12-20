@@ -384,6 +384,19 @@ impl PassList {
         SetResult::Added
     }
 
+    /// Removes the entries whose ids fail `keep`, and returns their ids.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut removed = Vec::new();
+        self.lines.retain(|line| match line {
+            PassLine::Entry { id, .. } if !keep(id) => {
+                removed.push(id.clone());
+                false
+            }
+            _ => true,
+        });
+        removed
+    }
+
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         for line in &self.lines {
