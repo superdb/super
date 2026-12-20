@@ -67,8 +67,14 @@ fn run(bin: &Path, args: &[&str], input: &Path) -> Vec<u8> {
         .expect("run super");
     let mut b = out.stdout;
     if !out.status.success() || !out.stderr.is_empty() {
+        // Unix's wording of an exit, which ExitStatus's Display has only
+        // on Unix (Windows' is "exit code: 1").
+        let status = match out.status.code() {
+            Some(c) => format!("exit status: {c}"),
+            None => out.status.to_string(),
+        };
         b.extend_from_slice(b"\n--- stderr (");
-        b.extend_from_slice(out.status.to_string().as_bytes());
+        b.extend_from_slice(status.as_bytes());
         b.extend_from_slice(b")\n");
         b.extend_from_slice(&out.stderr);
     }
@@ -81,6 +87,26 @@ fn read_bsup(bin: &Path, b: &[u8]) -> Vec<u8> {
     let file = dir.path().join("out.bsup");
     std::fs::write(&file, b).unwrap();
     run(bin, &["-i", "bsup", "-s"], &file)
+}
+
+/// The first line where `got` differs from `want`, with both lines
+/// (escaped, so a "\r" or other unprintable byte shows).
+fn first_difference(want: &[u8], got: &[u8]) -> String {
+    let (mut w, mut g) = (want.split(|&b| b == b'\n'), got.split(|&b| b == b'\n'));
+    for n in 1.. {
+        let (a, b) = (w.next(), g.next());
+        if a != b {
+            let show = |l: Option<&[u8]>| match l {
+                Some(l) => format!("{:?}", String::from_utf8_lossy(l)),
+                None => "(end)".to_string(),
+            };
+            return format!("\n  line {n}:\n    want {}\n    got  {}", show(a), show(b));
+        }
+        if a.is_none() {
+            break;
+        }
+    }
+    String::new()
 }
 
 #[test]
@@ -115,10 +141,15 @@ fn golden() {
                 };
                 if !same {
                     failed.push(format!(
-                        "{}: super {} {}",
+                        "{}: super {} {}{}",
                         file.display(),
                         args.join(" "),
-                        input
+                        input,
+                        if fname.starts_with("bsup") {
+                            String::new()
+                        } else {
+                            first_difference(&want, &got)
+                        }
                     ));
                 }
             }

@@ -49,6 +49,7 @@ fn main() {
     // (see dbserve.rs), so a client's reset fails a write.
     // SAFETY: setting a signal's disposition to its default is
     // async-signal-safe and done before any other thread starts.
+    #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }

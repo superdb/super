@@ -213,6 +213,9 @@ fn script_holds_back_ends_of_channels() {
 /// Local files can't be read by a query against a database (Go's remote
 /// storage engine), but can be by a plain query.
 #[test]
+// The path is quoted in a query, where a Windows path's backslashes are
+// escapes.
+#[cfg(unix)]
 fn remote_engine_refuses_local_files() {
     let dir = std::env::temp_dir().join(format!("superdb-exec-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

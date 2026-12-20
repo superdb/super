@@ -60,6 +60,10 @@ http = ["dep:ureq"]
 # thread instead, buffering what a branch that isn't pulled yet is sent.
 single-thread = []
 
+# Whether standard input is a file (exec.rs's stdin_input).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 # The scale of the randomized tests (SUPER_TEST_SCALE).
 superdb-testutil = { path = "../superdb-testutil" }

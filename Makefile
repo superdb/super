@@ -16,8 +16,8 @@ BINDIR ?= $(HOME)/.cargo/bin
 MDBOOK ?= mdbook
 
 .PHONY: build install install-superust fmt fmt-check lint test test-full \
-	ztest mdtest test-ci bench import-tests book wasm test-wasm test-single-thread \
-	markdown-lint clean
+	ztest mdtest test-ci test-release bench import-tests book wasm test-wasm \
+	test-single-thread markdown-lint clean
 
 # Release build of super at target/release/super.
 build:
@@ -91,6 +91,18 @@ mdtest:
 
 # What CI runs.
 test-ci: fmt-check lint test ztest mdtest
+
+# Half of the release's gate (.github/workflows/release.yaml): test-ci's
+# fmt, lint and tests without Go's super, so with SUPER unset the
+# comparisons with Go don't run.  The gate's other half runs `make ztest`
+# and `make mdtest` with the Go tree and super at port/SUPER_PIN, which
+# the ztests still need to compile their queries and mdtest to go-vet the
+# book's Go examples (SUPER_SRC).
+test-release: fmt-check lint
+	env -u SUPER cargo test --workspace
+	cargo test $(PATCH_IANA) --target-dir target
+	cargo test $(PATCH_ZSTD) --target-dir target
+	env -u SUPER cargo test -p superdb-runtime --no-default-features --features single-thread
 
 # Time and memory of target/release/super against Go's on the benchmark
 # set (port/notes/memory.md), with the peak live heap from a build with

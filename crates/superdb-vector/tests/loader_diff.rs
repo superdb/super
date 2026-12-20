@@ -286,6 +286,7 @@ fn run_go(sup: &Path, dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
+        .env("USERPROFILE", dir)
         .output()
         .expect("running super");
     if !out.status.success() {

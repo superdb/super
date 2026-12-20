@@ -8,6 +8,12 @@
 //! above it.  Failures are ignored, as in Go.
 
 /// Go's `os` init: raises the soft limit on open files to the hard limit.
+/// (Windows has no such limit.)
+#[cfg(not(unix))]
+pub fn raise_open_files() {}
+
+/// Go's `os` init: raises the soft limit on open files to the hard limit.
+#[cfg(unix)]
 pub fn raise_open_files() {
     // SAFETY: getrlimit and setrlimit only read and write the struct
     // passed to them.
@@ -49,12 +55,12 @@ fn max_files_per_proc() -> Option<libc::rlim_t> {
     (rc == 0 && n > 0).then_some(n as libc::rlim_t)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn max_files_per_proc() -> Option<libc::rlim_t> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

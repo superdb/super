@@ -71,6 +71,7 @@ impl Lake {
         let mut child = Command::new(&self.go)
             .args(args)
             .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
             .env_remove("SUPER_DB")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

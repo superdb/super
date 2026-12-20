@@ -130,6 +130,8 @@ fn crafted_bsup_footer_sizes_on_stdin() {
 /// non-interactive shell does).  Go also prints "context canceled";
 /// Rust's super exits quietly.
 #[test]
+// Unix-only: sends signals with kill(2).
+#[cfg(unix)]
 fn sigint_cancels_the_query() {
     let bin = env!("CARGO_BIN_EXE_super");
     for (sig, ignore) in [

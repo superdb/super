@@ -402,3 +402,95 @@ jobs:
             "username": "super-rs",
             "text": "super-rs wasm failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
+
+  # Every crate built and tested on macOS (Apple silicon), without Go's
+  # super (SUPER unset), so the tests of super's own behavior
+  # run and the comparisons with Go don't.
+  macos:
+    runs-on: macos-15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build the tests
+      run: |
+        cargo --version
+        cargo test --workspace --no-run
+
+    - name: Test
+      run: cargo test --workspace --no-fail-fast
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs tests (macOS) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # Every crate but xtask built and tested on Windows, without Go's super.
+  # xtask, the ztest runner, runs the ztests' shell scripts and is
+  # Unix-only (the superdb-sio tests that read ztests through it are left
+  # out on Windows too).  Tests that send Unix signals, make symlinks or
+  # use fifos are compiled only on Unix (each says why).  Tests still
+  # failing on Windows are skipped here by name, each with its reason, in
+  # .github/windows-test-skips.txt.
+  windows:
+    runs-on: windows-2025
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
+      # aws-lc-sys's prebuilt assembly, which otherwise needs NASM.
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build
+      run: |
+        cargo --version
+        cargo build --workspace --exclude xtask --all-targets
+
+    - name: Test
+      run: |
+        skips=()
+        while read -r name _; do
+          skips+=(--skip "$name")
+        done < <(grep -v '^#' .github/windows-test-skips.txt | grep .)
+        cargo test --workspace --exclude xtask --no-fail-fast -- "${skips[@]}"
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super-rs",
+            "text": "super-rs tests (Windows) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }

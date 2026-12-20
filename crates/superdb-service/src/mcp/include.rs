@@ -220,13 +220,13 @@ fn resolve_in_root(root: &Path, name: &str) -> std::io::Result<PathBuf> {
     const MAX_RESTARTS: usize = 8;
     // Go's rootMaxSymlinks.
     const MAX_SYMLINKS: usize = 8;
-    let not_dir = || std::io::Error::from_raw_os_error(libc::ENOTDIR);
+    let not_dir = || superdb_sio::goerr::errno(libc::ENOTDIR);
     let (mut parts, mut ends_in_slash) = split_path_in_root(name, &[], &[])?;
     let (mut i, mut steps, mut restarts, mut symlinks) = (0, 0, 0, 0);
     loop {
         steps += 1;
         if steps > MAX_STEPS && restarts > MAX_RESTARTS {
-            return Err(std::io::Error::from_raw_os_error(libc::ENAMETOOLONG));
+            return Err(superdb_sio::goerr::errno(libc::ENAMETOOLONG));
         }
         if parts[i] == ".." {
             // Delete the components the ".." components remove and start
@@ -254,7 +254,7 @@ fn resolve_in_root(root: &Path, name: &str) -> std::io::Result<PathBuf> {
         if meta.file_type().is_symlink() {
             symlinks += 1;
             if symlinks > MAX_SYMLINKS {
-                return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
+                return Err(superdb_sio::goerr::errno(libc::ELOOP));
             }
             let target = std::fs::read_link(&path)?;
             let target = target.to_string_lossy();

@@ -238,7 +238,7 @@ fn builder(bucket: &str, config: &S3Config) -> AmazonS3Builder {
     let profile = env("AWS_PROFILE")
         .or_else(|| env("AWS_DEFAULT_PROFILE"))
         .unwrap_or_else(|| "default".to_string());
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let home = superdb_sio::home_dir;
     if env("AWS_ACCESS_KEY_ID").is_none() && env("AWS_ACCESS_KEY").is_none() {
         let file = env("AWS_SHARED_CREDENTIALS_FILE")
             .map(PathBuf::from)

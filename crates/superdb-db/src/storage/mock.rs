@@ -88,9 +88,18 @@ impl MockEngine {
     }
 }
 
-/// `key` as a directory prefix: with one trailing slash.
-fn dir_prefix(key: &str) -> String {
-    format!("{}/", key.trim_end_matches('/'))
+/// `uri` as a directory prefix: with one trailing separator, the one
+/// [`Uri::join`] puts between it and a name (a backslash for a Windows
+/// path).
+fn dir_prefix(uri: &Uri) -> String {
+    let mut s = uri.join("x").to_string();
+    s.pop();
+    s
+}
+
+/// Whether `c` separates a key's path elements.
+fn is_sep(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
 }
 
 impl Engine for MockEngine {
@@ -160,7 +169,7 @@ impl Engine for MockEngine {
     fn delete_by_prefix(&self, uri: &Uri) -> Result<()> {
         self.call(Op::DeleteByPrefix, uri)?;
         let key = uri.to_string();
-        let prefix = dir_prefix(&key);
+        let prefix = dir_prefix(uri);
         self.inner
             .objects
             .lock()
@@ -193,13 +202,13 @@ impl Engine for MockEngine {
     /// is for the file engine.
     fn list(&self, uri: &Uri) -> Result<Vec<Info>> {
         self.call(Op::List, uri)?;
-        let prefix = dir_prefix(&uri.to_string());
+        let prefix = dir_prefix(uri);
         let mut infos: BTreeMap<String, u64> = BTreeMap::new();
         for (k, v) in self.inner.objects.lock().unwrap().iter() {
             let Some(rest) = k.strip_prefix(&prefix) else {
                 continue;
             };
-            match rest.split_once('/') {
+            match rest.split_once(is_sep) {
                 Some((dir, _)) => infos.entry(dir.to_string()).or_insert(0),
                 None => infos.entry(rest.to_string()).or_insert(v.len() as u64),
             };
@@ -330,6 +339,8 @@ mod tests {
     }
 
     #[test]
+    // Unix paths (/j/HEAD is c:\\j\\HEAD on Windows).
+    #[cfg(unix)]
     fn fails_on_request() {
         let m = MockEngine::new();
         m.fail_when(|op, uri| {

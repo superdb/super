@@ -726,6 +726,20 @@ fn stdin_input() -> Input {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
+        // A duplicate of the standard input handle shares its file
+        // object, so its position, from which the reader starts.  Go's
+        // os.File seeks unless GetFileType says a pipe (ESPIPE).
+        if let Ok(h) = std::io::stdin().as_handle().try_clone_to_owned() {
+            // SAFETY: the handle is open, owned by `h`.
+            if unsafe { GetFileType(h.as_raw_handle()) } == FILE_TYPE_DISK {
+                return Input::from_seekable(std::fs::File::from(h));
+            }
+        }
+    }
     Input::from_reader(std::io::stdin())
 }
 

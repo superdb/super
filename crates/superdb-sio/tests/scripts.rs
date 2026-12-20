@@ -24,6 +24,9 @@
 //! `formats.rs` does, and is skipped without `SUPER`.  Run with
 //! `--nocapture` to see the prediction for each test.
 
+// xtask (the ztest reader) is Unix-only; see Cargo.toml.
+#![cfg(unix)]
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};

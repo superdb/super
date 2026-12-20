@@ -34,6 +34,7 @@ fn run(go: &Path, tmp: &Path, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(go)
         .args(args)
         .env("HOME", &home)
+        .env("USERPROFILE", &home)
         .env_remove("SUPER_DB")
         .output()
         .unwrap();
@@ -76,6 +77,7 @@ fn errors_match_go() {
     std::fs::create_dir(&dir).unwrap();
     let unreadable = t.join("unreadable");
     std::fs::write(&unreadable, "{a:1}\n").unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut paths = vec![t.join("missing.sup"), dir];
     #[cfg(unix)]
     {

@@ -1,0 +1,5 @@
+# Check out every file as it's committed, whatever a clone's core.autocrlf
+# says (Windows' git, as on GitHub's Windows runners, defaults it to true).
+# Test data and expected outputs are byte-exact: super writes "\n" on every
+# platform, as Go's does, and BSUP, Parquet and other inputs are binary.
+* -text

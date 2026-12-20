@@ -616,6 +616,9 @@ fn run(bin: &Path, c: &Case) -> Outcome {
     fs::create_dir_all(dir.path().join("sub/real")).expect("make sub/real");
     fs::write(dir.path().join("sub/a.sup"), "{sub:1}\n").expect("write sub/a.sup");
     fs::write(dir.path().join("sub/q.spq"), "values 'sub'").expect("write sub/q.spq");
+    // (Windows allows symlinks only with Developer Mode or as
+    // administrator, so the cases with lnk differ there.)
+    #[cfg(unix)]
     std::os::unix::fs::symlink("sub/real", dir.path().join("lnk")).expect("make lnk");
     let mut child = Command::new(bin)
         .args(c.args)

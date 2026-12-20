@@ -57,6 +57,7 @@ impl Go {
             .arg(&self.lake)
             .args(args)
             .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
             .env_remove("SUPER_DB")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -87,6 +88,7 @@ impl Go {
             .args(["db", "init", "-q"])
             .arg(&self.lake)
             .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
             .output()
             .unwrap();
         assert!(

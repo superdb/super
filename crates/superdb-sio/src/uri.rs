@@ -23,9 +23,8 @@
 //!
 //! Go's Windows forms of `ParseURI` and `URI.Filepath` (drive letters and
 //! UNC paths) are in [`windows`], as functions of plain strings, so their
-//! tests run on every platform.  [`Uri::parse`] doesn't call them yet:
-//! the workspace builds only on Unix, and whether Windows paths stay in
-//! scope is an open P4 decision (port/P4-PLAN.md, section 6).
+//! tests run on every platform.  On Windows, [`go_abs`] (and so a bare
+//! path), a `file:` URI's path and [`Uri::join`] of a local file use them.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -112,7 +111,7 @@ impl Uri {
         };
         let url = Url::parse(path)?;
         Ok(match scheme {
-            "file" => Uri::File(bytes_path(url.path().to_vec())),
+            "file" => Uri::File(file_path(url.path().to_vec())),
             "stdio" => Uri::stdio(&url),
             _ => Uri::Remote(Remote {
                 scheme,
@@ -135,6 +134,10 @@ impl Uri {
         match self {
             Uri::File(p) => {
                 let p = p.to_string_lossy();
+                #[cfg(windows)]
+                if !p.is_empty() {
+                    return Uri::File(windows::clean(&format!("{p}\\{name}")).into());
+                }
                 Uri::File(clean(&join2(&p, name)).into())
             }
             // `uri` is Go's string of a parsed URL, which parses back.
@@ -208,13 +211,27 @@ pub fn go_string(path: &str) -> String {
         return go_abs(path);
     }
     match Url::parse(path) {
-        Ok(u) if u.is_local_file() => String::from_utf8_lossy(u.path()).into_owned(),
+        Ok(u) if u.is_local_file() => file_path(u.path().to_vec()).display().to_string(),
         Ok(u) => u.to_string(),
         Err(_) => path.to_string(),
     }
 }
 
+/// The file path of a `file:` URI's (decoded) path: the path itself on
+/// Unix, and on Windows Go's `URI.Filepath` of it (`/c:/x` is `c:\x`).
+fn file_path(b: Vec<u8>) -> PathBuf {
+    #[cfg(windows)]
+    {
+        windows::filepath(&String::from_utf8_lossy(&b)).into()
+    }
+    #[cfg(not(windows))]
+    {
+        bytes_path(b)
+    }
+}
+
 /// Bytes as a path (on Unix, any bytes but NUL name a file).
+#[cfg_attr(windows, allow(dead_code))]
 fn bytes_path(b: Vec<u8>) -> PathBuf {
     #[cfg(unix)]
     {
@@ -258,8 +275,18 @@ fn pwd_if_cwd() -> Option<String> {
     (pwd.starts_with('/') && m.dev() == dot.dev() && m.ino() == dot.ino()).then_some(pwd)
 }
 
+/// Go's `filepath.Abs` on Windows (see [`windows::abs`]).
+#[cfg(windows)]
+pub fn go_abs(path: &str) -> String {
+    match go_getwd() {
+        Some(dir) => windows::abs(path, &dir),
+        None => windows::clean(path),
+    }
+}
+
 /// Go's `filepath.Abs`: `path` joined to the working directory if it's
 /// relative, then cleaned.
+#[cfg(not(windows))]
 pub fn go_abs(path: &str) -> String {
     if path.starts_with('/') {
         return clean(path);
@@ -527,6 +554,7 @@ mod tests {
         assert_eq!(s_of("relative/path"), want.display().to_string());
     }
 
+    #[cfg(unix)]
     fn s_of(p: &str) -> String {
         Uri::parse(p).unwrap().to_string()
     }

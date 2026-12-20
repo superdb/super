@@ -58,6 +58,7 @@ impl Service {
             .arg(format!("-portfile={}", portfile.display()))
             .arg(&lake)
             .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .env_remove("SUPER_DB")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -95,6 +96,7 @@ impl Service {
             .args(["db", "-attach", &self.url])
             .args(args)
             .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
             .env_remove("SUPER_DB")
             .output()
             .unwrap();
@@ -527,6 +529,7 @@ pub fn database_calls(go: &Path, serve: &Path) {
         let mut c = Command::new(go);
         c.args(["db", "-attach", &svc.url, "load", "-use", "t1@nob", "-"])
             .env("HOME", &svc.home)
+            .env("USERPROFILE", &svc.home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

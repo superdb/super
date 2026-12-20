@@ -411,6 +411,8 @@ mod tests {
         );
     }
 
+    // Unix's error texts (Go's on Windows are the system's).
+    #[cfg(unix)]
     #[test]
     fn file_errors_name_the_file() {
         let dir = std::env::temp_dir().join(format!("srcfiles-{}", std::process::id()));

@@ -4,7 +4,6 @@
 
 use std::ffi::OsStr;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// Go's text for an errno (its `syscall.Errno.Error`), which is the C
@@ -25,6 +24,10 @@ pub fn errno_text(e: &io::Error) -> String {
         Some(i) => &s[..i],
         None => &s,
     };
+    // On Windows, Go's text is the system's (FormatMessage), as Rust's is.
+    if cfg!(windows) {
+        return s.to_string();
+    }
     lower_first(s)
 }
 
@@ -57,24 +60,30 @@ pub fn mkdir_all(path: &Path) -> Result<(), String> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => return Ok(()),
         Ok(_) => {
+            // Go's syscall.ENOTDIR, which on Windows is Go's own errno
+            // with the Unix text.
             return Err(path_error(
                 "mkdir",
                 path,
-                &io::Error::from_raw_os_error(libc::ENOTDIR),
+                &superdb_sio::goerr::errno(libc::ENOTDIR),
             ));
         }
         Err(_) => {}
     }
     // Go strips trailing separators, then makes the parent first.
-    let bytes = path.as_os_str().as_bytes();
+    let is_sep = |c: u8| c == b'/' || (cfg!(windows) && c == b'\\');
+    let bytes = path.as_os_str().as_encoded_bytes();
     let mut end = bytes.len();
-    while end > 0 && bytes[end - 1] == b'/' {
+    while end > 0 && is_sep(bytes[end - 1]) {
         end -= 1;
     }
-    if let Some(i) = bytes[..end].iter().rposition(|&c| c == b'/')
+    if let Some(i) = bytes[..end].iter().rposition(|&c| is_sep(c))
         && i > 0
     {
-        mkdir_all(Path::new(OsStr::from_bytes(&bytes[..i])))?;
+        // SAFETY: the bytes are a prefix of an OsStr's encoded bytes that
+        // ends just before an ASCII separator.
+        let parent = unsafe { OsStr::from_encoded_bytes_unchecked(&bytes[..i]) };
+        mkdir_all(Path::new(parent))?;
     }
     match std::fs::create_dir(path) {
         Ok(()) => Ok(()),
