@@ -27,8 +27,9 @@ mod vector;
 pub(crate) mod writer;
 
 pub use arraywriter::ArrayWriter;
+pub use builder::{to_string, value_type};
 pub use mappaths::{MAX_MAP_KEY_FRACTION, MIN_MAP_KEYS, MIN_MAP_OBJECTS, MapPaths};
-pub use reader::{DEFAULT_BYTE_CAP, DEFAULT_INPUT_CAP, Reader, ReaderOpts};
+pub use reader::{DEFAULT_BYTE_CAP, DEFAULT_INPUT_CAP, Reader, ReaderOpts, preorder_err};
 pub use stream::{Batch, BytesTable, Stream};
 pub use valreader::ValReader;
 pub use vector::VectorBuilder;
@@ -52,7 +53,7 @@ impl From<ParsingError> for Error {
 /// characters, the spaces other than U+0020, and the format characters
 /// listed below, and takes other runes as printable.  It differs from Go
 /// only for unassigned code points and rare format characters.
-pub(crate) fn go_quote(b: &[u8]) -> String {
+pub fn go_quote(b: &[u8]) -> String {
     let mut out = String::from("\"");
     let mut rest = b;
     while !rest.is_empty() {

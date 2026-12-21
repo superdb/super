@@ -30,6 +30,16 @@ pub trait Visitor {
     fn skip(&self) -> bool {
         false
     }
+
+    /// Called before [`on_object_begin`](Self::on_object_begin) or
+    /// [`on_array_begin`](Self::on_array_begin) with the input from the
+    /// object's `{` or the array's `[` on, so that a visitor can look
+    /// ahead at the container (e.g., parse it with a visitor of its own)
+    /// before it's traversed.
+    #[inline]
+    fn on_container(&mut self, _src: &[u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// Traverses the first JSON value in `s` in preorder, calling `visitor`.
@@ -71,8 +81,14 @@ impl<V: Visitor> Traverser<'_, V> {
             Json::Integer(v) => self.visitor.on_int64(v),
             // Arrays and objects nest up to MAX_RECURSE deep, more than a
             // thread's stack may hold.
-            Json::Array => stacker::maybe_grow(128 * 1024, 2 << 20, || self.decode_array()),
-            Json::Object => stacker::maybe_grow(128 * 1024, 2 << 20, || self.decode_object()),
+            Json::Array => {
+                self.visitor.on_container(&self.s[self.p - 1..])?;
+                stacker::maybe_grow(128 * 1024, 2 << 20, || self.decode_array())
+            }
+            Json::Object => {
+                self.visitor.on_container(&self.s[self.p - 1..])?;
+                stacker::maybe_grow(128 * 1024, 2 << 20, || self.decode_object())
+            }
             Json::Error(code) => Err(ParsingError::from_code(code).into()),
         }
     }

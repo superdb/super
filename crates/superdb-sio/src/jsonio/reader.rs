@@ -162,7 +162,7 @@ impl<R: Read> Reader<R> {
 /// of the value.  `start` is the line number of the start of `table`.  (Go's
 /// `preorderErr` can count the newlines before the batch's first value
 /// twice; see port/DIVERGENCES.md.)
-pub(crate) fn preorder_err(idx: usize, start: usize, table: &BytesTable, err: Error) -> Error {
+pub fn preorder_err(idx: usize, start: usize, table: &BytesTable, err: Error) -> Error {
     let b = &table.bytes;
     let off = table.offsets[idx];
     let value = off + first_non_whitespace_character(&b[off..]).unwrap_or(0);

@@ -51,6 +51,7 @@ pub mod op;
 pub mod projection;
 pub mod rungen;
 pub mod search;
+pub mod typedjson;
 pub mod vhash;
 pub mod vio;
 

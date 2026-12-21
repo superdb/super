@@ -267,6 +267,15 @@ impl Visitor for Builder<'_> {
     }
 }
 
+/// The type of the first JSON value in `json` as the value reader reads it
+/// (without map paths), in `sctx`.
+pub fn value_type(sctx: &Context, json: &[u8]) -> Result<Type, Error> {
+    let mut b = Builder::new(sctx, None);
+    crate::sonic::visitor::preorder(json, &mut b)?;
+    let v = b.values.pop().expect("a value");
+    Ok(v.typ(sctx))
+}
+
 /// Returns the element type of an array or map with values `vals` (the
 /// union of their types, or `none` for no values) and the values as
 /// elements of that type (in union values if it's a union).
@@ -310,7 +319,7 @@ fn normalize_map(entries: &mut [(String, Value)]) {
 /// in strings, but a `superdb::Value` string can't hold it, so each byte of
 /// an invalid sequence becomes U+FFFD, as Go's formatters show it (see
 /// port/DIVERGENCES.md).
-pub(crate) fn to_string(b: &[u8]) -> String {
+pub fn to_string(b: &[u8]) -> String {
     match std::str::from_utf8(b) {
         Ok(s) => s.to_string(),
         Err(_) => {

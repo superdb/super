@@ -43,7 +43,9 @@ use superdb_vector::{
 use crate::context::Context;
 use crate::expr::{apply_all, unsupported};
 
-pub use complex::{Options, admits_null, cast, cast_with_options, has_error};
+pub use complex::{
+    Options, UnionChoice, admits_null, cast, cast_with_options, has_error, union_choice,
+};
 pub(crate) use number::adjust_float_precision;
 
 /// Go's `To`: casts `vec`, whose values are of a single type, to `typ`,
