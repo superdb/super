@@ -494,7 +494,12 @@ fn random_types() {
         let (_, stats) = check_type(&rctx, &json, &t, cap);
         add(&mut total, stats);
     }
-    eprintln!("random types: {nrejected} of {cases} rejected, {total:?}");
+    eprintln!(
+        "random types: {nrejected} of {cases} rejected, {total:?}, {} not compared with the \
+         matcher, {} rejected by the fuse-and-cast reader only",
+        super::tests::SKIPPED.load(std::sync::atomic::Ordering::Relaxed),
+        super::tests::FUSED_REJECTED.load(std::sync::atomic::Ordering::Relaxed)
+    );
     assert!(nrejected * 2 < cases, "most types are rejected");
     // Most values fit their types, so most are built directly.
     assert!(

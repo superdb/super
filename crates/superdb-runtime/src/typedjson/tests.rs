@@ -1,6 +1,9 @@
-//! Unit tests of the typed JSON reader.  Each case checks the reader's
-//! values against the slow path's (the fused reader, defuse and cast) and
-//! checks how many values were built directly.
+//! Unit tests of the typed JSON readers.  Each case checks that the
+//! matcher's reader ([`TypedBuilder`]) and the fuse-and-cast reader
+//! ([`FuseCastBuilder`]) agree, and, for a type the cast's best fit agrees
+//! with (see `check::agree`), that their values are the slow path's (the
+//! fused reader, defuse and cast).  It checks how many values were built
+//! directly.
 
 use std::sync::Arc;
 
@@ -9,7 +12,7 @@ use superdb_sio::jsonio::{Batch, Stream};
 use superdb_vector::scode::Builder;
 use superdb_vector::{Any, to_value, value_at};
 
-use super::{Reader, Stats, TypedBuilder, read_slow};
+use super::{FuseCastBuilder, Reader, Stats, TypedBuilder, cast_agrees, read_slow};
 use crate::context::Context;
 
 pub(super) fn rctx() -> Arc<Context> {
@@ -89,9 +92,33 @@ pub(super) fn check_type(
     // The slow path runs in a context of its own (whose types compare
     // with the other's by their encodings), to see what it reports.
     let slow_rctx = Context::new(rctx.sctx.clone());
+    let fused_rctx = Context::new(rctx.sctx.clone());
     let mut tb = TypedBuilder::new(rctx, t).unwrap_or_else(|e| panic!("type {t}: {e}"));
     let typed = collect(bs.iter().map(|b| tb.build(b)));
-    assert_eq!(tb.stats().ambiguous, 0, "type {t}, input:\n{json}");
+    // The matcher's candidates differ by kind, so where two members of a
+    // union differ only in their strings' forms (e.g., an `ip` field and a
+    // `duration` field), it leaves the value to the slow path, as
+    // ambiguous.
+    // The fuse-and-cast reader rejects a type with a map and a record at
+    // one path.
+    let fb = FuseCastBuilder::new(&fused_rctx, t);
+    if let Err(e) = &fb {
+        assert!(
+            e.to_string()
+                .contains("a map and a record at the same path"),
+            "{e}"
+        );
+        FUSED_REJECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Ok(mut fb) = fb {
+        let fused = collect(bs.iter().map(|b| fb.build(b)));
+        assert_eq!(fb.stats().ambiguous, 0, "fused, type {t}, input:\n{json}");
+        compare_fused(rctx, &fused_rctx, t, json, &typed, &tb, &fused, &fb);
+    }
+    if !cast_agrees(rctx, t) {
+        // The cast's best fit may differ from the readers' fit.
+        return (typed, tb.stats());
+    }
     let mut vb = superdb_sio::jsonio::VectorBuilder::new(&rctx.sctx);
     let slow = collect(bs.iter().map(|b| read_slow(&slow_rctx, &mut vb, b, t)));
     if slow_rctx.check_unsupported().is_err() {
@@ -117,6 +144,62 @@ pub(super) fn check_type(
     (typed, tb.stats())
 }
 
+/// The types the fuse-and-cast reader rejects (for a map and a record at
+/// one path) that the matcher reads.
+pub(super) static FUSED_REJECTED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The checks of the fuse-and-cast reader's values against the matcher's
+/// skipped since the matcher left values that fit to the slow path.
+pub(super) static SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Checks the fuse-and-cast reader's output `fused` against the matcher's,
+/// `typed`.
+#[allow(clippy::too_many_arguments)]
+fn compare_fused(
+    rctx: &Arc<Context>,
+    fused_rctx: &Arc<Context>,
+    t: &superdb::Type,
+    json: &str,
+    typed: &Out,
+    tb: &TypedBuilder,
+    fused: &Out,
+    fb: &FuseCastBuilder,
+) {
+    let unsupported = rctx.check_unsupported().is_err();
+    assert_eq!(
+        unsupported,
+        fused_rctx.check_unsupported().is_err(),
+        "unsupported in one of the readers, type {t}, input:\n{json}"
+    );
+    // The fused reader types the values the matcher does, and those the
+    // matcher leaves to the slow path when two members of a union take a
+    // string (e.g., `duration|ip`): the matcher's candidates differ by
+    // kind, so it tries the first such member, or calls the value
+    // ambiguous.
+    assert!(
+        fb.stats().typed >= tb.stats().typed,
+        "values typed by fused {} < matcher {}, type {t}, input:\n{json}",
+        fb.stats().typed,
+        tb.stats().typed,
+    );
+    if unsupported || fb.stats().typed > tb.stats().typed {
+        // The values the matcher left to the slow path are the cast's,
+        // which may not be the fit's.
+        SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    assert_eq!(
+        fused.sup, typed.sup,
+        "fused vs matcher, type {t}, input:\n{json}"
+    );
+    assert_eq!(
+        fused.vals, typed.vals,
+        "fused vs matcher (types and bodies), type {t}, input:\n{json}"
+    );
+    assert_eq!(fused.err, typed.err, "errors, type {t}, input:\n{json}");
+}
+
 /// Defines the named type `name` as `inner`, which may refer to it.
 pub(super) fn named(rctx: &Context, name: &str, inner: &str) {
     let sctx = &rctx.sctx;
@@ -128,7 +211,15 @@ pub(super) fn named(rctx: &Context, name: &str, inner: &str) {
 /// The error that rejects `typ` (in `rctx`).
 pub(super) fn rejection(rctx: &Arc<Context>, typ: &str) -> Option<String> {
     let t = parse_type(&rctx.sctx, typ).unwrap();
-    TypedBuilder::new(rctx, &t).err().map(|e| e.to_string())
+    let err = TypedBuilder::new(rctx, &t).err().map(|e| e.to_string());
+    let err2 = FuseCastBuilder::new(rctx, &t).err().map(|e| e.to_string());
+    if !err2
+        .as_ref()
+        .is_some_and(|e| e.contains("a map and a record at the same path"))
+    {
+        assert_eq!(err, err2, "the readers' rejections of {typ}");
+    }
+    err
 }
 
 /// Checks that `typ` is rejected with an error that has `want` in it.
@@ -282,9 +373,11 @@ fn enums_and_named() {
     assert_eq!(stats.typed, 2);
     let (_, stats) = check_cap(&rctx, r#"1 "a" null 70000"#, "port|null", 100);
     assert_eq!(stats.typed, 2);
-    // The cast takes an integer to bool too, so it wouldn't pick port.
-    let err = rejection(&rctx, "port|bool|null").unwrap();
-    assert!(err.contains("also casts it to bool"), "{err}");
+    // The cast takes an integer to bool too, so it wouldn't pick port, but
+    // the readers do.
+    let (out, stats) = check_cap(&rctx, r#"1 true null 70000"#, "port|bool|null", 100);
+    assert_eq!(stats.typed, 3);
+    assert_eq!(out.sup[0], "1::port::(port|bool|null)");
 }
 
 #[test]
@@ -490,28 +583,6 @@ fn rejections() {
         err.contains(r#"the JSON value {"v":0,"next":null} fits both"#),
         "{err}"
     );
-    // Types where the cast's best fit may not pick the member a value
-    // fits.
-    rejects(
-        "int32|float64",
-        "the cast's best fit also casts it to float64",
-    );
-    rejects(
-        "int32|string",
-        "the cast's best fit also casts it to string",
-    );
-    rejects(
-        "timestamp|int64",
-        "the cast's best fit also casts it to int64",
-    );
-    rejects(
-        "{a:int32}|{a:string}",
-        "the cast's best fit also matches it to {a:string}",
-    );
-    rejects(
-        "{a:int64,b?:string}|{a:string,c?:int64}",
-        "the cast's best fit also matches it",
-    );
     // Accepted: members that values of different kinds or keys fit.
     for typ in [
         "int64|float64|string|bool|null",
@@ -524,7 +595,47 @@ fn rejections() {
         "{a?:int64}|[string]",
         "timestamp|null",
         "ip|bool",
+        // Types where the cast's best fit may not pick the member a value
+        // fits, which the readers' fit does.
+        "int32|float64",
+        "int32|string",
+        "timestamp|int64",
+        "{a:int32}|{a:string}",
+        "{a:int64,b?:string}|{a:string,c?:int64}",
     ] {
         assert_eq!(rejection(&rctx, typ), None, "{typ}");
     }
+}
+
+/// Where the cast's best fit differs from the readers' fit, the readers'
+/// values are the fit's (and the two readers agree, which `check` checks).
+#[test]
+fn fit_not_cast() {
+    let rctx = rctx();
+    let (out, stats) = check_cap(&rctx, r#"1 "1" 1.5"#, "int32|string", 100);
+    assert_eq!(stats.typed, 2);
+    assert_eq!(
+        out.sup[..2],
+        ["1::int32::(int32|string)", "\"1\"::(int32|string)"]
+    );
+    let (out, stats) = check_cap(&rctx, r#"1 1.5 "x""#, "int32|float64", 100);
+    assert_eq!(stats.typed, 2);
+    assert_eq!(
+        out.sup[..2],
+        ["1::int32::(int32|float64)", "1.5::(int32|float64)"]
+    );
+    let (out, stats) = check_cap(
+        &rctx,
+        r#"{"a":1} {"a":"1"} {"a":true}"#,
+        "{a:int32}|{a:string}",
+        100,
+    );
+    assert_eq!(stats.typed, 2);
+    assert_eq!(
+        out.sup[..2],
+        [
+            "{a:1::int32}::({a:int32}|{a:string})",
+            "{a:\"1\"}::({a:int32}|{a:string})"
+        ]
+    );
 }
