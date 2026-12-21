@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	Version     = 8
+	Version     = 9
 	TablesTag   = "tables"
 	MagicFile   = "superdb.bsup"
 	MagicString = "SUPERDB"
