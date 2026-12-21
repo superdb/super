@@ -169,8 +169,11 @@ func equiJoinKeyExprs(e dag.Expr, leftAlias, rightAlias string) (left, right dag
 // firstThisPathComponent returns the first component common to every dag.This.Path
 // in e and a Boolean indicating whether such a common first component exists.
 func firstThisPathComponent(e dag.Expr) (prefix string, ok bool) {
+	var bare bool
 	walkT(reflect.ValueOf(e), func(t dag.ThisExpr) dag.ThisExpr {
-		if prefix == "" {
+		if len(t.Chain) == 0 {
+			bare = true
+		} else if prefix == "" {
 			prefix = t.Chain[0].ID
 			ok = true
 		} else if prefix != t.Chain[0].ID {
@@ -178,6 +181,9 @@ func firstThisPathComponent(e dag.Expr) (prefix string, ok bool) {
 		}
 		return t
 	})
+	if bare {
+		return "", false
+	}
 	return prefix, ok
 }
 

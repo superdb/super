@@ -1,0 +1,7 @@
+script: |
+  super -s -c "let a = (values [{id:1,x:'a'}] | unnest this) let b = (values [{id:1,y:'b'}] | unnest this) SELECT a.x, b.y FROM a JOIN b ON b.id = a.id"
+
+outputs:
+  - name: stdout
+    data: |
+      {x:"a",y:"b"}
