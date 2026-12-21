@@ -10,7 +10,7 @@ use crate::journal::{self, Fields};
 use crate::storage::{self, Engine, Uri};
 
 /// The version of the lake's layout (Go's `db.Version`).
-pub const VERSION: i64 = 8;
+pub const VERSION: i64 = 9;
 
 /// The name of the magic file in the lake's root (Go's `db.MagicFile`).
 pub const MAGIC_FILE: &str = "superdb.bsup";
@@ -128,7 +128,7 @@ mod tests {
         write_magic(&engine, &root).unwrap();
         let b = storage::get(&engine, &root.join(MAGIC_FILE)).unwrap();
         let v = &journal::from_bsup(&b).unwrap()[0];
-        assert_eq!(format!("{v}"), "{magic:\"SUPERDB\",version:8}::db.Magic");
+        assert_eq!(format!("{v}"), "{magic:\"SUPERDB\",version:9}::db.Magic");
         assert_eq!(read_magic(&engine, &root).unwrap().version, VERSION);
         assert_eq!(
             write_magic(&engine, &root).unwrap_err().to_string(),
@@ -152,19 +152,19 @@ mod tests {
         for (b, want) in [
             (Vec::new(), "corrupt database version file: no value"),
             (
-                sup("{magic:\"SUPERDB\",version:8}{x:1}"),
+                sup("{magic:\"SUPERDB\",version:9}{x:1}"),
                 "corrupt database version file: more than one value at {x:1}",
             ),
             (
-                sup("{magic:\"SUPERDX\",version:8}"),
+                sup("{magic:\"SUPERDX\",version:9}"),
                 "corrupt database version file: magic \"SUPERDX\" should be \"SUPERDB\"",
             ),
             (
                 sup("{magic:\"SUPERDB\",version:7}"),
-                "unsupported database version: found version 7 while expecting 8",
+                "unsupported database version: found version 7 while expecting 9",
             ),
             (
-                sup("{version:8}"),
+                sup("{version:9}"),
                 "corrupt database version file: magic \"\" should be \"SUPERDB\"",
             ),
             (
@@ -178,7 +178,7 @@ mod tests {
         storage::put(
             &engine,
             &root.join(MAGIC_FILE),
-            &sup("{magic:\"SUPERDB\",version:8}"),
+            &sup("{magic:\"SUPERDB\",version:9}"),
         )
         .unwrap();
         read_magic(&engine, &root).unwrap();

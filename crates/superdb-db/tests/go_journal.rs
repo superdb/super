@@ -222,7 +222,7 @@ fn rust_reads_go_journals() {
         magic::read_magic(&*engine(), &uri(&lake)).unwrap(),
         magic::Magic {
             magic: "SUPERDB".into(),
-            version: 8
+            version: 9
         }
     );
     let store = rust_tables(&lake);

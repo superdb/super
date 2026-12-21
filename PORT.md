@@ -446,14 +446,18 @@ off until then, so the port can match Go exactly:
      `go.mod` module path to the new repo first.
   3. In superdb/super, on a cutover branch: move each Go file that
      `make import-tests` copies to `ztests/` to its path there
-     (`destination()` in crates/xtask/src/import.rs; `book/` already
-     matches), and delete the rest of the Go tree.  Then merge this
-     repo's main with `--allow-unrelated-histories --no-commit -s ours`
-     and `git read-tree -u --reset` to it, so the result is exactly
-     this repo's tree.  The Rust history and `git blame` survive, and
-     so does the Go history of the book and ztests: deleted and added
-     back instead, every line of them would blame the commit that
-     copied them here (mostly super-rs#86).  The ztests and the book
+     (`destination()` in crates/xtask/src/import.rs), keep every other
+     Go file this repo also has at the same path (`book/`, and
+     top-level files such as LICENSE.md and CHANGELOG.md), and delete
+     the rest of the Go tree.  Then merge this repo's main with
+     `--allow-unrelated-histories --no-commit -s ours` and
+     `git read-tree -u --reset` to it, so the result is exactly this
+     repo's tree.  The Rust history and `git blame` survive, and so
+     does the Go history of the book, the ztests and those top-level
+     files: deleted and added back instead, every line of them would
+     blame the commit that copied them here (super-rs#86 for most,
+     super-rs#102 for CHANGELOG.md, CONTRIBUTING.md,
+     code_of_conduct.md and AGENTS.md).  The ztests and the book
      already live in this repo (`ztests/`, `book/`, with the book's
      markdown-lint workflow), so super keeps the tests and docs that
      define it: before the merge, run `make import-tests

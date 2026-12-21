@@ -3,10 +3,10 @@
 The BSUP files here were written by SuperDB's `super` command so the tests
 check that this crate reads what SuperDB writes and writes what SuperDB
 reads.  `types.sup` writes a super value as `super(...)`
-(superdb/super#7743), and the crate reads BSUP 0.33 (superdb/super#7827),
-so they need a `super` built from `main` at or after #7827.  To regenerate
-them with `super` on your path (or `SUPER=/path/to/super`), run `gen.sh`.
-It works from any directory, e.g., from the crate directory:
+(superdb/super#7743), and the crate reads BSUP 3.0, so they need `super`
+v0.6.0 or later.  To regenerate them with `super` on your path (or
+`SUPER=/path/to/super`), run `gen.sh`.  It works from any directory, e.g.,
+from the crate directory:
 
 ```sh
 sh tests/data/gen.sh

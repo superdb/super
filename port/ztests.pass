@@ -32,7 +32,7 @@ bsup/ztests/array.yaml  2ec10be4
 bsup/ztests/cat-files.yaml  daa06133
 bsup/ztests/cat.yaml/1  2e6b4cc9
 bsup/ztests/cat.yaml/2  8ef25441
-bsup/ztests/const.yaml  addc71ef
+bsup/ztests/const.yaml  7ba51c71
 bsup/ztests/create.yaml  1f3e5905
 bsup/ztests/dict.yaml  adf07a09
 bsup/ztests/dynamic-same-type.yaml  3a2bd70e
@@ -698,7 +698,7 @@ db/ztests/commit.yaml  9f088042
 db/ztests/compact.yaml  8bad652e
 db/ztests/create-uuid-name.yaml  d3eee9ed
 db/ztests/cross-pool-join.yaml  b7a954f2
-db/ztests/db-version.yaml  4e0fd314
+db/ztests/db-version.yaml  cfa3cb90
 db/ztests/debug.yaml  b76726ba
 db/ztests/delete-where-empty.yaml  eb87fa85
 db/ztests/delete-where-invalid.yaml  60696fe3
