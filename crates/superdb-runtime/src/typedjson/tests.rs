@@ -89,8 +89,9 @@ pub(super) fn check_type(
     // The slow path runs in a context of its own (whose types compare
     // with the other's by their encodings), to see what it reports.
     let slow_rctx = Context::new(rctx.sctx.clone());
-    let mut tb = TypedBuilder::new(rctx, t);
+    let mut tb = TypedBuilder::new(rctx, t).unwrap_or_else(|e| panic!("type {t}: {e}"));
     let typed = collect(bs.iter().map(|b| tb.build(b)));
+    assert_eq!(tb.stats().ambiguous, 0, "type {t}, input:\n{json}");
     let mut vb = superdb_sio::jsonio::VectorBuilder::new(&rctx.sctx);
     let slow = collect(bs.iter().map(|b| read_slow(&slow_rctx, &mut vb, b, t)));
     if slow_rctx.check_unsupported().is_err() {
@@ -124,6 +125,18 @@ pub(super) fn named(rctx: &Context, name: &str, inner: &str) {
     sctx.bind_type_named(patch.unwrap(), &inner).unwrap();
 }
 
+/// The error that rejects `typ` (in `rctx`).
+pub(super) fn rejection(rctx: &Arc<Context>, typ: &str) -> Option<String> {
+    let t = parse_type(&rctx.sctx, typ).unwrap();
+    TypedBuilder::new(rctx, &t).err().map(|e| e.to_string())
+}
+
+/// Checks that `typ` is rejected with an error that has `want` in it.
+pub(super) fn rejects(typ: &str, want: &str) {
+    let err = rejection(&rctx(), typ).unwrap_or_else(|| panic!("{typ} is accepted"));
+    assert!(err.contains(want), "{typ}: {err}");
+}
+
 pub(super) fn check(json: &str, typ: &str) -> (Out, Stats) {
     check_cap(&rctx(), json, typ, 1000)
 }
@@ -141,10 +154,12 @@ fn expect(json: &str, typ: &str, typed: u64, sup: &[&str]) {
 
 #[test]
 fn records() {
+    // A record with a key that isn't a field doesn't fit, and the cast
+    // drops the field.
     expect(
         r#"{"a":1,"b":"x"} {"b":"y","a":2} {"a":3,"b":"z","c":[1,{"d":null}]}"#,
         "{a:int64,b:string}",
-        3,
+        2,
         &["{a:1,b:\"x\"}", "{a:2,b:\"y\"}", "{a:3,b:\"z\"}"],
     );
     // An absent field that isn't optional is an error, from the slow path.
@@ -221,8 +236,10 @@ fn numbers() {
     }
     let (_, stats) = check("1 2 3", "int64");
     assert_eq!(stats.typed, 3);
+    // Kinds don't cross: an integer doesn't fit a float type (the slow
+    // path casts it).
     let (_, stats) = check("1 1.5 -2", "float64");
-    assert_eq!(stats.typed, 3);
+    assert_eq!(stats.typed, 1);
     // 128 doesn't fit an int8.
     let (_, stats) = check("1 128 -1", "int8");
     assert_eq!(stats.typed, 2);
@@ -263,9 +280,11 @@ fn enums_and_named() {
     assert_eq!(stats.typed, 2);
     let (_, stats) = check_cap(&rctx, r#"{"a":1} {"a":2}"#, "{a:port}", 100);
     assert_eq!(stats.typed, 2);
-    // An int64 in a union with a named uint16 is cast value by value.
-    let (_, stats) = check_cap(&rctx, r#"1 "a" null"#, "port|string|null", 100);
+    let (_, stats) = check_cap(&rctx, r#"1 "a" null 70000"#, "port|null", 100);
     assert_eq!(stats.typed, 2);
+    // The cast takes an integer to bool too, so it wouldn't pick port.
+    let err = rejection(&rctx, "port|bool|null").unwrap();
+    assert!(err.contains("also casts it to bool"), "{err}");
 }
 
 #[test]
@@ -303,7 +322,7 @@ fn maps() {
         r#"{"a":{"x":1}} {"b":{"x":2,"y":"z"}}"#,
         "map{string:{x:int64}}",
     );
-    assert_eq!(stats.typed, 2);
+    assert_eq!(stats.typed, 1);
     // Keys that aren't strings.
     check(r#"{"1":2}"#, "map{int64:int64}");
 }
@@ -383,6 +402,8 @@ fn errors() {
     assert!(out.err.unwrap().contains("duplicate field"));
     check("{\"a\":1}\n{\"a\":2,\"a\":3}", "{a:int64}");
     check("{\"a\":1}\n{\"a\":2,\"a\":3}", "{a:int64}|{b:int64}");
+    // A duplicate after an object with the same key.
+    check("{\"a\":{\"a\":1},\"a\":2}", "{a:{a:int64}|int64}");
     // Syntax errors.
     check("{\"a\":1}\n{\"a\":}", "{a:int64}");
     check("{\"a\":1}\n{\"a\":2} x", "{a:int64}");
@@ -420,13 +441,90 @@ fn batches_and_reader() {
     let rctx = rctx();
     let (out, stats) = check_cap(&rctx, &json, "{a:int32}", 100);
     assert_eq!(out.sup.len(), 2500);
-    // Strings of digits cast to int32.
-    assert_eq!(stats.typed, 2500);
+    // Strings of digits are cast to int32 by the slow path.
+    assert_eq!(stats.typed, 2142);
     let t = parse_type(&rctx.sctx, "{a:int32}").unwrap();
-    let mut r = Reader::new(&rctx, json.as_bytes(), &t);
+    let mut r = Reader::new(&rctx, json.as_bytes(), &t).unwrap();
     let mut n = 0;
     while let Some(vec) = r.read().unwrap() {
         n += vec.len();
     }
     assert_eq!(n, 2500);
+}
+
+#[test]
+fn rejections() {
+    // Unions with missing: write an optional field.
+    rejects("{a:int64|missing}", "optional field");
+    rejects("{a:{b:string|int64|missing}}", "optional field");
+    // Ambiguous types, with a value that fits both members.
+    rejects("int8|int64", "the JSON value 0 fits both int8 and int64");
+    rejects("[int64]|[string]", "the JSON value [] fits both");
+    rejects("set[int64]|[int64]", "the JSON value [] fits both");
+    rejects("{a?:int64}|{b?:string}", "the JSON value {} fits both");
+    rejects(
+        "{a:int64,b?:string}|{a:int64,c?:string}",
+        r#"the JSON value {"a":0} fits both"#,
+    );
+    rejects(
+        "{a:int64}|map{string:int64}",
+        r#"the JSON value {"a":0} fits both"#,
+    );
+    rejects(
+        "map{string:int64}|map{string:string}",
+        "the JSON value {} fits",
+    );
+    rejects("string|ip", r#"the JSON value "1.2.3.4" fits both"#);
+    rejects("bytes|timestamp", "the JSON value \"2024-01-02T03:04:05Z\"");
+    rejects("enum(a,b)|enum(b,c)", r#"the JSON value "b" fits both"#);
+    rejects("timestamp|duration", r#"the JSON value "0" fits both"#);
+    rejects("timestamp|ip", "a string that may be both");
+    rejects(
+        "{a:[{b:int64}|{b:int32}]}",
+        r#"the JSON value {"b":0} fits both"#,
+    );
+    let rctx = rctx();
+    named(&rctx, "list", "{v:int64,next:list|null}");
+    let err = rejection(&rctx, "list|{v:int64,next?:null}").unwrap();
+    assert!(
+        err.contains(r#"the JSON value {"v":0,"next":null} fits both"#),
+        "{err}"
+    );
+    // Types where the cast's best fit may not pick the member a value
+    // fits.
+    rejects(
+        "int32|float64",
+        "the cast's best fit also casts it to float64",
+    );
+    rejects(
+        "int32|string",
+        "the cast's best fit also casts it to string",
+    );
+    rejects(
+        "timestamp|int64",
+        "the cast's best fit also casts it to int64",
+    );
+    rejects(
+        "{a:int32}|{a:string}",
+        "the cast's best fit also matches it to {a:string}",
+    );
+    rejects(
+        "{a:int64,b?:string}|{a:string,c?:int64}",
+        "the cast's best fit also matches it",
+    );
+    // Accepted: members that values of different kinds or keys fit.
+    for typ in [
+        "int64|float64|string|bool|null",
+        "int64|string|[int64]|{a:int64}",
+        "int32|null",
+        "{a:int64}|{a:string}",
+        "{a:int64,b?:string}|{c:int64}",
+        "{a:int64,b?:string}|{a:int64,c:string}",
+        "[int64|string]",
+        "{a?:int64}|[string]",
+        "timestamp|null",
+        "ip|bool",
+    ] {
+        assert_eq!(rejection(&rctx, typ), None, "{typ}");
+    }
 }

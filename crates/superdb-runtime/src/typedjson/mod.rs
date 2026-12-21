@@ -8,46 +8,47 @@
 //! defuse, and cast to `T`.  A [`TypedBuilder`] does it in one, building
 //! each batch of values straight into vectors of `T`.
 //!
-//! What it gives is defined as that cast: for each JSON value `v`, its
-//! value is `cast(defuse(read(v)), T)`, with the cast of
-//! [`crate::expr::cast::cast`] (so the `cast` function's, and the book's
-//! cast.md rules).  That decides absent and extra fields, options and
-//! nulls, numbers cast to narrower types, strings cast to timestamps, IPs
-//! and the like, and the member of a union a value goes in.
+//! What it gives is the cast's: for each JSON value `v`, its value is
+//! `cast(defuse(read(v)), T)`, with the cast of [`crate::expr::cast::cast`]
+//! (so the `cast` function's, and the book's cast.md rules).  `T` is
+//! checked first (see [`check`]): it may not have a union with `missing`
+//! (an absent field is an optional field), nor be ambiguous (a JSON value
+//! may fit `T` in only one way), nor have a union where the cast's best
+//! fit might not pick the member a value fits.
 //!
-//! Most values cast to a value of `T` itself, and the builder builds those
-//! directly (see [`build`]): a record's fields go in the columns of `T`'s
-//! fields (extra fields are checked and dropped, absent optional fields are
-//! nones), a union's values go in one builder per member, and a scalar is
-//! kept as read and cast with the runtime's cast when the batch is done, a
-//! column at a time.  A value whose cast isn't a value of `T` (it has an
-//! error in it, or a type that isn't `T`'s, as when a field the type
-//! requires is absent) is read the slow way, by the fused reader, defuse
-//! and cast, and put in the batch's vector in its place.  So the result is
-//! always the cast's, and only the values that don't fit `T` cost what the
-//! cast costs.
+//! `T` is compiled into a matcher over its positions (see [`matcher`]),
+//! which follows the parser's events (keys, scalars, and the starts and
+//! ends of objects and arrays) from state to state, a union being an
+//! alternation of its members, with each transition computed once and
+//! then looked up.  A value that fits `T` is built straight into vectors
+//! of `T` (see [`build`]): a record's fields go in the columns of `T`'s
+//! fields, a union's values in one builder per member, and a scalar is
+//! kept as read and cast when the batch is done, a column at a time.
+//! Where the matcher can't tell yet which member of a union an object or
+//! array is (e.g., a GitHub event, until a key of its payload says which
+//! kind it is), the builder records its events and replays them into the
+//! member's builders once it can.
 //!
-//! A union's member is the one the cast picks, which depends on the whole
-//! type of the value.  For a scalar, that's known from its kind.  For a
-//! record or array (unless the union is `T|null`, where it's always `T`),
-//! the builder hashes the value's type with a parse that builds nothing
-//! (see [`shape`]) and looks up the member chosen for that type before,
-//! asking the cast only for a type it hasn't seen.  In the common case of
-//! one record type per event kind, each value goes straight to its
-//! member's builders.
+//! A value that doesn't fit `T` (which JSON values fit which types is in
+//! [`plan`]), or whose scalars' casts fail, is read the slow way, by the
+//! fused reader, defuse and cast, and put in the batch's vector in its
+//! place.  So the result is always the cast's, and only the values that
+//! don't fit `T` cost what the cast costs.
 //!
 //! The modules:
 //!
-//! | Module    | What it does |
-//! |-----------|--------------|
-//! | this one  | [`TypedBuilder`], which builds a batch and handles the values that don't fit, and [`Reader`], which reads a stream |
-//! | [`plan`]  | compiles `T` into what each position does with a value |
-//! | [`build`] | the builders, the parser's callbacks that fill them, and the vectors they make |
-//! | [`shape`] | the hash of a value's type, for picking union members |
+//! | Module      | What it does |
+//! |-------------|--------------|
+//! | this one    | [`TypedBuilder`], which builds a batch and handles the values that don't fit, and [`Reader`], which reads a stream |
+//! | [`plan`]    | compiles `T` into its positions, and says which JSON values fit them |
+//! | [`check`]   | rejects a `T` with `missing` in a union, an ambiguous `T`, and a `T` the cast's best fit disagrees with |
+//! | [`matcher`] | the states and cached transitions that match values against `T` |
+//! | [`build`]   | the builders, the parser's callbacks that match and fill them, and the vectors they make |
 
 mod build;
+mod check;
+mod matcher;
 mod plan;
-mod shape;
 
 #[cfg(test)]
 mod difftest;
@@ -79,20 +80,25 @@ pub struct Stats {
     /// The passes over batches: a batch with values read the slow way is
     /// built again without them.
     pub passes: u64,
-    /// The types of records and arrays looked up for a union's member, and
-    /// how many of them weren't seen before.
-    pub shape_lookups: u64,
-    pub shape_misses: u64,
+    /// The recordings of objects and arrays whose union member wasn't
+    /// known at their start, replayed once it was.
+    pub replays: u64,
+    /// The values the matcher found to fit in two ways (which the check of
+    /// the type rules out), read the slow way.
+    pub ambiguous: u64,
+    /// The matcher's states.
+    pub states: u64,
 }
 
 /// Builds batches of JSON values into vectors of a type.  A builder keeps
-/// the union members it has chosen from batch to batch, so each parallel
-/// reader has its own.
+/// its matcher's states from batch to batch, so each parallel reader has
+/// its own.
 pub struct TypedBuilder {
     rctx: Arc<Context>,
     typ: Type,
     plans: plan::Plans,
-    choices: build::Choices,
+    matcher: matcher::Matcher,
+    counts: build::Counts,
     tree: build::Tree,
     /// The builder of the values read the slow way.
     slow: VectorBuilder,
@@ -100,19 +106,24 @@ pub struct TypedBuilder {
 }
 
 impl TypedBuilder {
-    /// A builder of vectors of `typ`, a type in `rctx`'s type context.  As
-    /// with the `cast` function, `all` in the type is `super(all)`.
-    pub fn new(rctx: &Arc<Context>, typ: &Type) -> TypedBuilder {
+    /// A builder of vectors of `typ`, a type in `rctx`'s type context, or
+    /// the error that says why the type isn't one the reader reads (see
+    /// [`check`]).  As with the `cast` function, `all` in the type is
+    /// `super(all)`.
+    pub fn new(rctx: &Arc<Context>, typ: &Type) -> Result<TypedBuilder, Error> {
         let typ = rctx.sctx.any_to_super(typ);
-        TypedBuilder {
-            plans: plan::Plans::new(&typ),
+        let plans = plan::Plans::new(&typ);
+        check::check(rctx, &plans).map_err(|r| Error::new(r.msg))?;
+        Ok(TypedBuilder {
+            plans,
             rctx: rctx.clone(),
             typ,
-            choices: build::Choices::new(),
+            matcher: matcher::Matcher::new(),
+            counts: build::Counts::default(),
             tree: build::Tree::default(),
             slow: VectorBuilder::new(&rctx.sctx),
             stats: Stats::default(),
-        }
+        })
     }
 
     /// The type the builder builds.
@@ -122,8 +133,9 @@ impl TypedBuilder {
 
     pub fn stats(&self) -> Stats {
         Stats {
-            shape_lookups: self.choices.lookups,
-            shape_misses: self.choices.misses,
+            replays: self.counts.replays,
+            ambiguous: self.counts.ambiguous,
+            states: self.matcher.states.len() as u64,
             ..self.stats
         }
     }
@@ -142,9 +154,9 @@ impl TypedBuilder {
             self.tree.reset(&self.plans);
             let mut p = build::Parse::new(
                 &self.plans,
+                &mut self.matcher,
                 &mut self.tree,
-                &mut self.choices,
-                &self.rctx.sctx,
+                &mut self.counts,
             );
             let mut more = false;
             let mut failed = None;
@@ -153,8 +165,10 @@ impl TypedBuilder {
                     continue;
                 }
                 match p.row(i as u32, table.get(i)) {
-                    Ok(true) => {}
-                    Ok(false) => {
+                    Ok(build::Row::Typed) => {}
+                    // A row that built nothing needn't be built again.
+                    Ok(build::Row::Bad) => *b = true,
+                    Ok(build::Row::BadBuilt) => {
                         *b = true;
                         more = true;
                     }
@@ -222,6 +236,13 @@ impl TypedBuilder {
     }
 }
 
+/// Checks `typ` as [`TypedBuilder::new`] does.
+#[cfg(test)]
+fn check_type(rctx: &Arc<Context>, typ: &Type) -> Result<(), check::Rejection> {
+    let typ = rctx.sctx.any_to_super(typ);
+    check::check(rctx, &plan::Plans::new(&typ))
+}
+
 /// The slow path's defuse and cast of `vec`, a vector from the fused
 /// reader, to `typ` (as `cast(this, T)` after the JSON reader).
 fn slow_cast(rctx: &Arc<Context>, vec: &Any, typ: &Type) -> Any {
@@ -255,14 +276,15 @@ pub struct Reader<R> {
 
 impl<R: Read> Reader<R> {
     /// A reader of `r` into vectors of `typ`, a type in `rctx`'s type
-    /// context, in batches of the JSON reader's default size.
-    pub fn new(rctx: &Arc<Context>, r: R, typ: &Type) -> Reader<R> {
-        Reader {
+    /// context, in batches of the JSON reader's default size, or the error
+    /// that says why the type isn't one the reader reads.
+    pub fn new(rctx: &Arc<Context>, r: R, typ: &Type) -> Result<Reader<R>, Error> {
+        Ok(Reader {
             stream: Stream::new(r, DEFAULT_INPUT_CAP, DEFAULT_BYTE_CAP),
-            builder: TypedBuilder::new(rctx, typ),
+            builder: TypedBuilder::new(rctx, typ)?,
             err: None,
             done: false,
-        }
+        })
     }
 
     /// The next batch's vector, or `None` at the end of the input.

@@ -23,8 +23,10 @@ use std::fmt::Write as _;
 use superdb::sup::parse_type;
 use superdb_sio::jsonio::value_type;
 
-use super::Stats;
-use super::tests::{check, check_cap, check_type, named, rctx};
+use superdb::{Field, Fuser, Type};
+
+use super::tests::{batches, check, check_cap, check_type, named, rctx};
+use super::{Stats, TypedBuilder};
 
 /// A small xorshift generator, so the cases are reproducible.
 struct Rng(u64);
@@ -424,12 +426,40 @@ impl Values<'_> {
 fn add(total: &mut Stats, s: Stats) {
     total.typed += s.typed;
     total.slow += s.slow;
+    total.replays += s.replays;
+}
+
+/// True if `typ` is rejected.  The example of a value that fits two
+/// members of an ambiguous type must fit each of them.
+fn rejected(rctx: &std::sync::Arc<crate::context::Context>, typ: &Type) -> bool {
+    let Err(r) = super::check_type(rctx, typ) else {
+        return false;
+    };
+    if let Some((a, b, Some(ex))) = r.ambiguous {
+        for m in [a, b] {
+            // A member that is itself rejected can't read it.
+            let Ok(mut tb) = TypedBuilder::new(rctx, &m) else {
+                continue;
+            };
+            for batch in batches(&ex, 10) {
+                tb.build(&batch);
+            }
+            assert_eq!(
+                tb.stats().typed,
+                1,
+                "the example {ex} of {typ} doesn't fit {m}: {}",
+                r.msg
+            );
+        }
+    }
+    true
 }
 
 #[test]
 fn random_types() {
     let cases = superdb_testutil::scaled(400, 10_000);
     let mut total = Stats::default();
+    let mut nrejected = 0;
     for seed in 0..cases {
         let mut rng = Rng::new(seed);
         let rctx = rctx();
@@ -457,9 +487,15 @@ fn random_types() {
         }
         let cap = 1 + rng.below(40);
         let t = parse_type(&rctx.sctx, &typ).unwrap_or_else(|e| panic!("{typ}: {e}"));
+        if rejected(&rctx, &t) {
+            nrejected += 1;
+            continue;
+        }
         let (_, stats) = check_type(&rctx, &json, &t, cap);
         add(&mut total, stats);
     }
+    eprintln!("random types: {nrejected} of {cases} rejected, {total:?}");
+    assert!(nrejected * 2 < cases, "most types are rejected");
     // Most values fit their types, so most are built directly.
     assert!(
         total.typed > 3 * total.slow,
@@ -519,14 +555,70 @@ fn event(rng: &mut Rng, id: usize) -> String {
     )
 }
 
-/// The union of the types of the values of `json` (as a type subquery
-/// computes the sum type of the data).
-fn sum_type(rctx: &crate::context::Context, json: &str) -> superdb::Type {
-    let mut types = Vec::new();
+/// The sum of the types of the events in `json`, one fused type per kind
+/// (as the type subquery `aggregate t:=fuse(this) by type | values t`
+/// computes it), with fields some events of a kind don't have as optional
+/// fields.
+fn sum_type(rctx: &crate::context::Context, json: &str) -> Type {
+    let sctx = &rctx.sctx;
+    let mut kinds: Vec<(String, Fuser)> = Vec::new();
     for line in json.lines() {
-        types.push(value_type(&rctx.sctx, line.as_bytes()).unwrap());
+        let kind = line.split("\"type\":\"").nth(1).unwrap();
+        let kind = kind[..kind.find('"').unwrap()].to_string();
+        let t = value_type(sctx, line.as_bytes()).unwrap();
+        let i = match kinds.iter().position(|(k, _)| *k == kind) {
+            Some(i) => i,
+            None => {
+                kinds.push((kind, Fuser::new(sctx)));
+                kinds.len() - 1
+            }
+        };
+        kinds[i].1.fuse(&t).unwrap();
     }
-    rctx.sctx.unique_union(types).unwrap()
+    let types = kinds
+        .iter_mut()
+        .map(|(_, f)| optional_fields(sctx, &f.super_type().unwrap()));
+    sctx.unique_union(types).unwrap()
+}
+
+/// `typ` with each record field whose type is a union with `missing` (as
+/// fuse types a field some values don't have) as an optional field of the
+/// union of the other members.
+pub(super) fn optional_fields(sctx: &superdb::Context, typ: &Type) -> Type {
+    match typ {
+        Type::Record(fields) => {
+            let fields = fields
+                .iter()
+                .map(|f| {
+                    let ty = match &f.ty {
+                        Type::Union(ms) if ms.contains(&Type::MISSING) => {
+                            let rest: Vec<Type> = ms
+                                .iter()
+                                .filter(|m| **m != Type::MISSING)
+                                .map(|m| optional_fields(sctx, m))
+                                .collect();
+                            let inner = if rest.len() == 1 {
+                                rest[0].clone()
+                            } else {
+                                sctx.unique_union(rest).unwrap()
+                            };
+                            sctx.lookup_type_option(&inner)
+                        }
+                        t => optional_fields(sctx, t),
+                    };
+                    Field::new(f.name.clone(), ty)
+                })
+                .collect();
+            sctx.must_lookup_type_record(fields)
+        }
+        Type::Array(t) => sctx.lookup_type_array(&optional_fields(sctx, t)),
+        Type::Set(t) => sctx.lookup_type_set(&optional_fields(sctx, t)),
+        Type::Union(ms) => {
+            let ms: Vec<Type> = ms.iter().map(|m| optional_fields(sctx, m)).collect();
+            sctx.unique_union(ms).unwrap()
+        }
+        t => t.clone(),
+    }
 }
 
 #[test]
@@ -540,12 +632,10 @@ fn sum_types() {
         let t = sum_type(&rctx, &json);
         let cap = 1 + rng.below(100);
         let (out, stats) = check_type(&rctx, &json, &t, cap);
-        // Each event's type is a member of the sum, so every event goes in
-        // its member as it is.
+        // Each event fits its kind's member of the sum.
         assert_eq!(stats.typed as usize, n, "{stats:?}");
         assert_eq!(out.sup.len(), n);
-        // Events the sum doesn't have exactly (another sum's members) go
-        // in the member they best match, or the slow path.
+        // Events of another sample fit too, or are read by the slow path.
         let mut rng2 = Rng::new(5000 + seed);
         let other: String = (0..50).map(|i| event(&mut rng2, i) + "\n").collect();
         check_type(&rctx, &other, &t, cap);
@@ -586,7 +676,11 @@ fn wide_records() {
                 json.push(',');
             }
             first = false;
-            let v = match fields[i].ty.to_string().as_str() {
+            let ty = match &fields[i].ty {
+                superdb::Type::Option(inner) => inner,
+                t => t,
+            };
+            let v = match ty.to_string().as_str() {
                 "int64" => rng.below(100).to_string(),
                 "string" => "\"s\"".to_string(),
                 "float64" => "1.5".to_string(),
@@ -671,8 +765,22 @@ fn edge_cases() {
         // Empty containers.
         (r#"{} [] {"a":[]} {"a":{}}"#, "{a?:[int64]}|[string]"),
     ];
+    // The ambiguous types, which the reader rejects (with a value that
+    // fits two members, checked by `rejected`).
+    let ambiguous = [
+        "{a:int64}|map{string:int64}",
+        "[[int64|string]|[null]]",
+        "[int64]|[string]",
+    ];
     for (json, typ) in cases {
+        let rctx = rctx();
+        let t = parse_type(&rctx.sctx, typ).unwrap();
+        if rejected(&rctx, &t) {
+            assert!(ambiguous.contains(typ), "{typ} is rejected");
+            continue;
+        }
+        assert!(!ambiguous.contains(typ), "{typ} is accepted");
         check(json, typ);
-        check_cap(&rctx(), json, typ, 1);
+        check_cap(&rctx, json, typ, 1);
     }
 }

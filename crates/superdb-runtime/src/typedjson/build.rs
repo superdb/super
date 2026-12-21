@@ -1,47 +1,51 @@
-//! The builders of a batch, the parser's callbacks that fill them, and the
-//! vectors they make.
+//! The builders of a batch, the parser's callbacks that match each value
+//! against `T` and fill them, and the vectors they make.
 //!
 //! As in the fused reader (`superdb_sio::jsonio::VectorBuilder`), the
 //! builders are nodes in a vector that refer to each other by index, and
 //! each is made when the first value arrives at its position.  Unlike the
 //! fused reader's, a node's type is fixed by its plan: a record node has a
 //! column for each field of its type, a union node a builder for each of
-//! its members, and a leaf node the scalars that arrive, kept by kind and
-//! cast to its type when the batch is done.
+//! its members, and a leaf node the scalars that arrive, cast to its type
+//! when the batch is done.
 //!
-//! A value whose cast wouldn't come out as a value of its position's type
-//! (a type mismatch, an absent field that isn't optional, a null where the
-//! type doesn't admit one, a union member that only a value-by-value cast
-//! can pick, or a scalar whose cast fails) makes its row *bad*: the rest of
-//! the row is parsed only to check it (as the fused reader would, for the
-//! same errors), and the batch is built again without the row, which is
-//! read by the slow path (see [`super::TypedBuilder`]).
+//! The callbacks run the matcher (see [`super::matcher`]) on each event.
+//! While each open object and array has one candidate, the value's
+//! position is known, and the callbacks write straight into its builders.
+//! When an object or array begins with several candidates (an object in a
+//! union of records), the callbacks record the events of its subtree on a
+//! tape and keep matching; once one candidate is left, they go back to its
+//! start, which then has the one candidate, and replay the tape into the
+//! builders (matching again, which takes the cached transitions of
+//! single-candidate states).  So an event of GitHub's events is recorded
+//! from its start until a key of its payload says which kind it is.
+//!
+//! A value that doesn't fit `T` (no candidate is left, or a scalar's cast
+//! fails) makes its row *bad*: the rest of the row is parsed only to check
+//! it (as the fused reader would, for the same errors), and the row is
+//! read by the slow path (see [`super::TypedBuilder`]), and, if it wrote
+//! to the builders before it failed, the batch is built again without it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use superdb::Type;
 use superdb_sio::Error;
-use superdb_sio::jsonio::{go_quote, to_string, value_type};
+use superdb_sio::jsonio::{go_quote, to_string};
 use superdb_sio::sonic::visitor::Visitor;
 use superdb_vector::bitvec::Bits;
 use superdb_vector::types::{OPTION_NONE_TAG, OPTION_SOME_TAG};
 use superdb_vector::{
-    Any, Array, Bool, BytesTable, Dynamic, Empty, Float, Int, Map, Named, NoneVec, Null, OptionVec,
-    Record, StringVec, Union, merge_same_types, normalize_set, pick, scode, type_at,
+    Any, Array, Bool, BytesTable, Empty, Float, Int, Map, Named, NoneVec, Null, OptionVec, Record,
+    StringVec, Union, normalize_set, pick, scode, type_at,
 };
 
-use super::plan::{
-    K_BOOL, K_FLOAT, K_INT, K_NULL, K_STRING, Plan, PlanId, Plans, SCALARS, member_for,
-};
-use super::shape::{Hasher, Keys, Shape};
+use super::matcher::{Cand, DEAD, MAP_ENTRY, Matcher, ROOT, StateId, Step};
+use super::plan::{E_ARR, E_BOOL, E_FLOAT, E_INT, E_NULL, E_OBJ, E_STR, NONE, Plan, PlanId, Plans};
 use crate::context::Context;
 use crate::expr::cast::cast;
 
 /// No node.
 const NO: u32 = u32::MAX;
-
-/// No kind (of a leaf with no values).
-const NO_KIND: u8 = u8::MAX;
 
 /// The builders of a batch.
 #[derive(Default)]
@@ -68,120 +72,26 @@ enum B {
     Done(Any),
 }
 
-/// The scalars of a leaf, by kind, in the order they arrived (`tags`, once
-/// a second kind arrives).
+/// The scalars of a leaf, of the one kind that fits its type.
 struct Leaf {
     len: u32,
-    nulls: u32,
     bools: Bits,
     ints: Vec<i64>,
     floats: Vec<f64>,
     strs: BytesTable,
-    /// The row of each value of a kind that must be cast, so that a value
-    /// whose cast fails makes its row bad.
-    rows: [Vec<u32>; SCALARS],
-    first: u8,
-    tags: Option<Vec<u8>>,
-}
-
-impl Leaf {
-    fn new() -> Leaf {
-        Leaf {
-            len: 0,
-            nulls: 0,
-            bools: Bits::default(),
-            ints: Vec::new(),
-            floats: Vec::new(),
-            strs: BytesTable::new_empty(0),
-            rows: Default::default(),
-            first: NO_KIND,
-            tags: None,
-        }
-    }
-
-    #[inline]
-    fn tag(&mut self, k: usize) {
-        let k = k as u8;
-        match &mut self.tags {
-            Some(tags) => tags.push(k),
-            None if self.first == k => {}
-            None if self.first == NO_KIND => self.first = k,
-            None => {
-                let mut tags = vec![self.first; self.len as usize];
-                tags.push(k);
-                self.tags = Some(tags);
-            }
-        }
-        self.len += 1;
-    }
+    /// The row of each value, if they're cast (so a value whose cast fails
+    /// makes its row bad).
+    rows: Vec<u32>,
 }
 
 /// A record builder: a column (node) for each field of its type.
 struct Rec {
     fields: Vec<u32>,
-    /// The row each field was last seen in, to find duplicates and absent
-    /// fields, and how many the current row has.
+    /// The row each field was last seen in, to find absent fields, and how
+    /// many the current row has.
     seen: Vec<u32>,
     nseen: u32,
     rows: u32,
-    /// The field that followed each field last time and the first field
-    /// last time, which predict a row's keys without hashing.
-    succ: Vec<u32>,
-    first: u32,
-    last: u32,
-    /// The keys of the current row that aren't fields, to find
-    /// duplicates.
-    extra: Keys2,
-}
-
-impl Rec {
-    fn new(n: usize) -> Rec {
-        Rec {
-            fields: vec![NO; n],
-            seen: vec![0; n],
-            nseen: 0,
-            rows: 0,
-            succ: vec![NO; n],
-            first: NO,
-            last: NO,
-            extra: Keys2::default(),
-        }
-    }
-}
-
-/// The names of an object's keys, to find duplicates (as the fused reader
-/// finds them: after conversion, so keys that differ only in invalid UTF-8
-/// are the same).
-#[derive(Default)]
-struct Keys2 {
-    list: Vec<String>,
-    set: Option<HashSet<String>>,
-}
-
-/// The number of keys an object has before its duplicate check hashes
-/// them (as the fused reader's).
-const SEEN_MIN: usize = 16;
-
-impl Keys2 {
-    fn clear(&mut self) {
-        self.list.clear();
-        self.set = None;
-    }
-
-    /// Adds `name`; false if it's there already.
-    fn insert(&mut self, name: String) -> bool {
-        if let Some(set) = &mut self.set {
-            return set.insert(name);
-        }
-        if self.list.contains(&name) {
-            return false;
-        }
-        self.list.push(name);
-        if self.list.len() >= SEEN_MIN {
-            self.set = Some(self.list.drain(..).collect());
-        }
-        true
-    }
 }
 
 struct Arr {
@@ -196,7 +106,6 @@ struct MapB {
     key: u32,
     val: u32,
     entries: u32,
-    keys: Keys2,
     /// The current object's entries' keys (encoded) and indexes.
     scratch: Vec<(Vec<u8>, u32)>,
     /// The entries in sorted order, and whether that isn't their order.
@@ -215,6 +124,16 @@ struct Uni {
     members: Vec<u32>,
 }
 
+/// A scalar value.
+#[derive(Clone, Copy)]
+enum Scalar<'a> {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(&'a [u8]),
+}
+
 impl Tree {
     /// Empties the tree, leaving the root, a node of plan 0.
     pub(super) fn reset(&mut self, plans: &Plans) {
@@ -224,9 +143,21 @@ impl Tree {
 
     fn add(&mut self, plans: &Plans, plan: PlanId) -> u32 {
         let b = match plans.get(plan) {
-            Plan::Leaf { .. } => B::Leaf(Box::new(Leaf::new())),
+            Plan::Leaf { .. } => B::Leaf(Box::new(Leaf {
+                len: 0,
+                bools: Bits::default(),
+                ints: Vec::new(),
+                floats: Vec::new(),
+                strs: BytesTable::new_empty(0),
+                rows: Vec::new(),
+            })),
             Plan::Named { .. } => B::Named(NO),
-            Plan::Record { fields, .. } => B::Record(Box::new(Rec::new(fields.len()))),
+            Plan::Record { fields, .. } => B::Record(Box::new(Rec {
+                fields: vec![NO; fields.len()],
+                seen: vec![0; fields.len()],
+                nseen: 0,
+                rows: 0,
+            })),
             Plan::Array { .. } => B::Array(Box::new(Arr {
                 offsets: vec![0],
                 elem: NO,
@@ -236,7 +167,6 @@ impl Tree {
                 key: NO,
                 val: NO,
                 entries: 0,
-                keys: Keys2::default(),
                 scratch: Vec::new(),
                 perm: Vec::new(),
                 permuted: false,
@@ -295,514 +225,209 @@ impl Tree {
             };
         }
     }
-}
 
-/// The union choices for records and arrays, by union plan and shape,
-/// which last from batch to batch.
-pub(super) struct Choices {
-    map: HashMap<(PlanId, Shape), Option<u32>>,
-    hasher: Hasher,
-    /// How many shapes were looked up and how many weren't there.
-    pub lookups: u64,
-    pub misses: u64,
-}
-
-/// The most choices [`Choices`] keeps: on input whose shapes keep
-/// changing, it would otherwise grow without bound.
-const MAX_CHOICES: usize = 1 << 16;
-
-impl Choices {
-    pub(super) fn new() -> Choices {
-        Choices {
-            map: HashMap::new(),
-            hasher: Hasher::new(Keys::new()),
-            lookups: 0,
-            misses: 0,
-        }
-    }
-}
-
-/// Where a value goes.
-#[derive(Clone, Copy)]
-enum Target {
-    Node(u32),
-    /// Nowhere: it's only checked.
-    Sink,
-}
-
-/// An open object or array.
-enum Frame {
-    Rec(u32),
-    Arr {
-        arr: u32,
-        elem: u32,
-    },
-    Map(u32),
-    /// An object that isn't built, whose keys are checked for duplicates.
-    Sink(Keys2),
-    /// An array that isn't built.
-    SinkArr,
-}
-
-/// The parser's callbacks, which build one row (one JSON value) at a time.
-pub(super) struct Parse<'a> {
-    plans: &'a Plans,
-    tree: &'a mut Tree,
-    choices: &'a mut Choices,
-    sctx: &'a superdb::Context,
-    /// The current row's index in the batch, and whether it's bad.
-    row: u32,
-    bad: bool,
-    frames: Vec<Frame>,
-    /// Where the value of the key just read goes.
-    pending: Target,
-    /// Where the object or array about to begin goes (see
-    /// [`Visitor::on_container`]).
-    resolved: Target,
-    /// A string's conversion.
-    buf: String,
-    /// A key's tagged encoding.
-    enc: Vec<u8>,
-}
-
-/// Where [`Parse::resolve`] puts a value.
-enum Place {
-    /// In this record, array, map or leaf node.
-    Node(u32),
-    /// It was a none, which is placed already.
-    Done,
-    /// Nowhere: the row is bad.
-    Bad,
-}
-
-impl<'a> Parse<'a> {
-    pub(super) fn new(
-        plans: &'a Plans,
-        tree: &'a mut Tree,
-        choices: &'a mut Choices,
-        sctx: &'a superdb::Context,
-    ) -> Parse<'a> {
-        Parse {
-            plans,
-            tree,
-            choices,
-            sctx,
-            row: 0,
-            bad: false,
-            frames: Vec::new(),
-            pending: Target::Sink,
-            resolved: Target::Sink,
-            buf: String::new(),
-            enc: Vec::new(),
-        }
-    }
-
-    /// Builds row `row`, the JSON value `json`.  Returns false if the row
-    /// is bad (and partly built), or the error in it.
-    pub(super) fn row(&mut self, row: u32, json: &[u8]) -> Result<bool, Error> {
-        self.row = row;
-        self.bad = false;
-        self.frames.clear();
-        self.pending = Target::Sink;
-        superdb_sio::sonic::visitor::preorder(json, self)?;
-        Ok(!self.bad)
-    }
-
-    fn fail(&mut self) {
-        self.bad = true;
-    }
-
-    /// Where the next value goes.
-    #[inline]
-    fn target(&self) -> Target {
-        if self.bad {
-            return Target::Sink;
-        }
-        match self.frames.last() {
-            None => Target::Node(0),
-            Some(Frame::Arr { elem, .. }) => Target::Node(*elem),
-            Some(_) => self.pending,
-        }
-    }
-
-    /// Follows a value of kind `kind` (a scalar kind, or `None` for a
-    /// record or array whose JSON is `src`) from node `id` through named,
-    /// option and union nodes to the node that builds it, adding the tags
-    /// on the way.
-    fn resolve(&mut self, mut id: u32, kind: Option<usize>, src: &[u8]) -> Place {
-        loop {
-            let plan_id = self.tree.nodes[id as usize].plan;
-            match self.plans.get(plan_id) {
-                Plan::Named { inner, .. } => {
-                    if kind == Some(K_NULL) {
-                        return Place::Bad;
-                    }
-                    id = self.tree.child(self.plans, id, *inner, |b| match b {
+    /// Follows `steps` from node `id`, adding the tags on the way, to the
+    /// node the value goes in, or [`NO`] if it was an option's none.
+    fn apply(&mut self, plans: &Plans, mut id: u32, steps: &[Step]) -> u32 {
+        for step in steps {
+            let plan = plans.get(self.nodes[id as usize].plan);
+            id = match (*step, plan) {
+                (Step::Named, Plan::Named { inner, .. }) => {
+                    self.child(plans, id, *inner, |b| match b {
                         B::Named(c) => c,
                         _ => unreachable!(),
-                    });
+                    })
                 }
-                Plan::Option {
-                    inner,
-                    null_is_none,
-                    ..
-                } => {
-                    let B::Option(o) = &mut self.tree.nodes[id as usize].b else {
+                (Step::Some, Plan::Option { inner, .. }) => {
+                    let B::Option(o) = &mut self.nodes[id as usize].b else {
                         unreachable!()
                     };
-                    if kind == Some(K_NULL) && *null_is_none {
-                        o.tags.push(OPTION_NONE_TAG);
-                        o.nones += 1;
-                        return Place::Done;
-                    }
                     o.tags.push(OPTION_SOME_TAG);
-                    id = self.tree.child(self.plans, id, *inner, |b| match b {
+                    self.child(plans, id, *inner, |b| match b {
                         B::Option(o) => &mut o.inner,
                         _ => unreachable!(),
-                    });
+                    })
                 }
-                Plan::Union {
-                    members,
-                    scalars,
-                    container,
-                    ..
-                } => {
-                    let m = match kind {
-                        Some(k) => scalars[k],
-                        None => container.or_else(|| self.decide(plan_id, src)),
-                    };
-                    let Some(m) = m else {
-                        return Place::Bad;
-                    };
-                    let B::Union(u) = &mut self.tree.nodes[id as usize].b else {
+                (Step::None, Plan::Option { .. }) => {
+                    self.push_none(id);
+                    return NO;
+                }
+                (Step::Member(t), Plan::Union { members, .. }) => {
+                    let B::Union(u) = &mut self.nodes[id as usize].b else {
                         unreachable!()
                     };
-                    u.tags.push(m);
-                    let plan = members[m as usize];
-                    id = self.tree.child(self.plans, id, plan, |b| match b {
-                        B::Union(u) => &mut u.members[m as usize],
+                    u.tags.push(t);
+                    self.child(plans, id, members[t as usize], |b| match b {
+                        B::Union(u) => &mut u.members[t as usize],
                         _ => unreachable!(),
-                    });
+                    })
                 }
-                _ => return Place::Node(id),
-            }
+                _ => unreachable!("a path that isn't the plan's"),
+            };
         }
+        id
     }
 
-    /// The member of the union of plan `plan` that the record or array in
-    /// `src` is cast to (`None` if the cast picks it value by value).
-    fn decide(&mut self, plan: PlanId, src: &[u8]) -> Option<u32> {
-        let c = &mut *self.choices;
-        // An invalid value is left to the parse to find.
-        let shape = c.hasher.shape(src)?;
-        c.lookups += 1;
-        if let Some(&m) = c.map.get(&(plan, shape)) {
-            return m;
-        }
-        c.misses += 1;
-        let typ = value_type(self.sctx, src).ok()?;
-        let m = member_for(&typ, self.plans.get(plan).typ());
-        if c.map.len() >= MAX_CHOICES {
-            c.map.clear();
-        }
-        c.map.insert((plan, shape), m);
-        m
-    }
-
-    /// Adds a scalar of kind `k` to where it goes, with `add`.
-    #[inline]
-    fn scalar(&mut self, target: Target, k: usize, add: impl FnOnce(&mut Leaf)) {
-        let Target::Node(id) = target else {
-            return;
+    fn push_none(&mut self, id: u32) {
+        let B::Option(o) = &mut self.nodes[id as usize].b else {
+            unreachable!()
         };
-        let id = match self.resolve(id, Some(k), &[]) {
-            Place::Node(id) => id,
-            Place::Done => return,
-            Place::Bad => return self.fail(),
-        };
-        let node = &mut self.tree.nodes[id as usize];
-        let (
-            B::Leaf(l),
-            Plan::Leaf {
-                ident, null_bad, ..
-            },
-        ) = (&mut node.b, self.plans.get(node.plan))
-        else {
-            // A scalar where a record, array or map goes.
-            return self.fail();
-        };
-        if k == K_NULL && *null_bad {
-            return self.fail();
-        }
-        l.tag(k);
-        add(l);
-        if !ident[k] {
-            l.rows[k].push(self.row);
-        }
+        o.tags.push(OPTION_NONE_TAG);
+        o.nones += 1;
     }
 
     /// A none for an absent field of node `id`, whose type is an option
     /// (or a named one).
-    fn push_none(&mut self, mut id: u32) {
+    fn absent(&mut self, plans: &Plans, mut id: u32) {
         loop {
-            let plan_id = self.tree.nodes[id as usize].plan;
-            match self.plans.get(plan_id) {
+            match plans.get(self.nodes[id as usize].plan) {
                 Plan::Named { inner, .. } => {
-                    id = self.tree.child(self.plans, id, *inner, |b| match b {
+                    id = self.child(plans, id, *inner, |b| match b {
                         B::Named(c) => c,
                         _ => unreachable!(),
                     });
                 }
-                Plan::Option { .. } => {
-                    let B::Option(o) = &mut self.tree.nodes[id as usize].b else {
-                        unreachable!()
-                    };
-                    o.tags.push(OPTION_NONE_TAG);
-                    o.nones += 1;
-                    return;
-                }
+                Plan::Option { .. } => return self.push_none(id),
                 _ => unreachable!("a none for a type that isn't an option"),
             }
         }
     }
 
-    /// Ends the record of node `id`: an absent field is a none if its type
-    /// is an option, else the row is bad.
-    fn end_record(&mut self, id: u32) {
-        let Plan::Record {
-            fields, optional, ..
-        } = self.plans.get(self.tree.nodes[id as usize].plan)
-        else {
+    /// Adds scalar `v` to leaf `id` (in row `row`).
+    fn scalar(&mut self, plans: &Plans, id: u32, v: Scalar, row: u32, buf: &mut String) {
+        let Plan::Leaf { ident, .. } = plans.get(self.nodes[id as usize].plan) else {
+            unreachable!("a scalar in a container")
+        };
+        let ident = *ident;
+        let B::Leaf(l) = &mut self.nodes[id as usize].b else {
             unreachable!()
         };
-        let B::Record(r) = &self.tree.nodes[id as usize].b else {
+        match v {
+            Scalar::Null => {}
+            Scalar::Bool(b) => l.bools.append(b),
+            Scalar::Int(i) => l.ints.push(i),
+            Scalar::Float(f) => l.floats.push(f),
+            Scalar::Str(s) => {
+                // Strings (but not keys) are in Unicode NFC, as the fused
+                // reader puts them.
+                if s.is_ascii() {
+                    l.strs.append(s);
+                } else {
+                    *buf = superdb::nfc(&to_string(s)).into_owned();
+                    l.strs.append(buf.as_bytes());
+                }
+            }
+        }
+        l.len += 1;
+        if !ident {
+            l.rows.push(row);
+        }
+    }
+
+    fn begin(&mut self, plans: &Plans, id: u32) -> u32 {
+        match &mut self.nodes[id as usize].b {
+            B::Record(r) => {
+                r.rows += 1;
+                r.nseen = 0;
+                NO
+            }
+            B::Map(m) => {
+                m.scratch.clear();
+                NO
+            }
+            B::Array(_) => {
+                let Plan::Array { elem, .. } = plans.get(self.nodes[id as usize].plan) else {
+                    unreachable!()
+                };
+                self.child(plans, id, *elem, |b| match b {
+                    B::Array(a) => &mut a.elem,
+                    _ => unreachable!(),
+                })
+            }
+            _ => unreachable!("an object or array of a scalar type"),
+        }
+    }
+
+    /// The node of field `f` of record `id` in this row.
+    fn field(&mut self, plans: &Plans, id: u32, f: u32) -> u32 {
+        let Plan::Record { fields, .. } = plans.get(self.nodes[id as usize].plan) else {
             unreachable!()
         };
-        if self.bad || r.nseen as usize == fields.len() {
-            return;
-        }
-        for i in 0..fields.len() {
-            let B::Record(r) = &self.tree.nodes[id as usize].b else {
-                unreachable!()
-            };
-            if r.seen[i] == r.rows {
-                continue;
-            }
-            if !optional[i] {
-                return self.fail();
-            }
-            let f = self.tree.child(self.plans, id, fields[i], |b| match b {
-                B::Record(r) => &mut r.fields[i],
-                _ => unreachable!(),
-            });
-            self.push_none(f);
-        }
-    }
-
-    fn dup(raw: &[u8]) -> Error {
-        Error::new(format!("duplicate field {}", go_quote(raw)))
-    }
-}
-
-impl Visitor for Parse<'_> {
-    type Error = Error;
-
-    fn on_null(&mut self) -> Result<(), Error> {
-        let t = self.target();
-        self.scalar(t, K_NULL, |l| l.nulls += 1);
-        Ok(())
-    }
-
-    fn on_bool(&mut self, v: bool) -> Result<(), Error> {
-        let t = self.target();
-        self.scalar(t, K_BOOL, |l| l.bools.append(v));
-        Ok(())
-    }
-
-    fn on_string(&mut self, v: &[u8]) -> Result<(), Error> {
-        let t = self.target();
-        if let Target::Sink = t {
-            return Ok(());
-        }
-        // Strings (but not keys) are in Unicode NFC, as the fused reader
-        // puts them.
-        let mut buf = std::mem::take(&mut self.buf);
-        let s = if v.is_ascii() {
-            v
-        } else {
-            buf = superdb::nfc(&to_string(v)).into_owned();
-            buf.as_bytes()
+        let plan = fields[f as usize];
+        let B::Record(r) = &mut self.nodes[id as usize].b else {
+            unreachable!()
         };
-        self.scalar(t, K_STRING, |l| l.strs.append(s));
-        self.buf = buf;
-        Ok(())
+        r.seen[f as usize] = r.rows;
+        r.nseen += 1;
+        self.child(plans, id, plan, |b| match b {
+            B::Record(r) => &mut r.fields[f as usize],
+            _ => unreachable!(),
+        })
     }
 
-    fn on_int64(&mut self, v: i64) -> Result<(), Error> {
-        let t = self.target();
-        self.scalar(t, K_INT, |l| l.ints.push(v));
-        Ok(())
+    /// Adds the key `raw` to map `id` and returns the node of its value.
+    fn entry(&mut self, plans: &Plans, id: u32, raw: &[u8], row: u32, enc: &mut Vec<u8>) -> u32 {
+        let name = to_string(raw);
+        let Plan::Map { key, val, .. } = plans.get(self.nodes[id as usize].plan) else {
+            unreachable!()
+        };
+        let (key, val) = (*key, *val);
+        let B::Map(m) = &mut self.nodes[id as usize].b else {
+            unreachable!()
+        };
+        // The cast sorts a map's entries by their keys' tagged encodings.
+        enc.clear();
+        scode::append(enc, name.as_bytes());
+        m.scratch.push((enc.clone(), m.entries));
+        m.entries += 1;
+        let k = self.child(plans, id, key, |b| match b {
+            B::Map(m) => &mut m.key,
+            _ => unreachable!(),
+        });
+        // Keys are names, which aren't put in NFC.
+        let B::Leaf(l) = &mut self.nodes[k as usize].b else {
+            unreachable!()
+        };
+        l.strs.append(name.as_bytes());
+        l.len += 1;
+        let Plan::Leaf { ident, .. } = plans.get(key) else {
+            unreachable!()
+        };
+        if !ident {
+            l.rows.push(row);
+        }
+        self.child(plans, id, val, |b| match b {
+            B::Map(m) => &mut m.val,
+            _ => unreachable!(),
+        })
     }
 
-    fn on_float64(&mut self, v: f64) -> Result<(), Error> {
-        let t = self.target();
-        self.scalar(t, K_FLOAT, |l| l.floats.push(v));
-        Ok(())
-    }
-
-    fn on_container(&mut self, src: &[u8]) -> Result<(), Error> {
-        self.resolved = match self.target() {
-            Target::Sink => Target::Sink,
-            Target::Node(id) => match self.resolve(id, None, src) {
-                Place::Node(id) => Target::Node(id),
-                Place::Done => unreachable!("a none for a container"),
-                Place::Bad => {
-                    self.fail();
-                    Target::Sink
+    fn end(&mut self, plans: &Plans, id: u32) {
+        match &mut self.nodes[id as usize].b {
+            B::Record(r) => {
+                if r.nseen as usize == r.fields.len() {
+                    return;
                 }
-            },
-        };
-        Ok(())
-    }
-
-    fn on_object_begin(&mut self) -> Result<(), Error> {
-        let frame = match std::mem::replace(&mut self.resolved, Target::Sink) {
-            Target::Node(id) if !self.bad => {
-                let node = &mut self.tree.nodes[id as usize];
-                match (&mut node.b, self.plans.get(node.plan)) {
-                    (B::Record(r), _) => {
-                        r.rows += 1;
-                        r.nseen = 0;
-                        r.last = NO;
-                        r.extra.clear();
-                        Frame::Rec(id)
-                    }
-                    (B::Map(m), Plan::Map { string_keys, .. }) if *string_keys => {
-                        m.keys.clear();
-                        m.scratch.clear();
-                        Frame::Map(id)
-                    }
-                    _ => {
-                        self.fail();
-                        Frame::Sink(Keys2::default())
-                    }
-                }
-            }
-            _ => Frame::Sink(Keys2::default()),
-        };
-        self.frames.push(frame);
-        Ok(())
-    }
-
-    fn on_object_key(&mut self, raw: &[u8]) -> Result<(), Error> {
-        let bad = self.bad;
-        match self.frames.last_mut().expect("a key in an object") {
-            Frame::Rec(id) => {
-                let id = *id;
-                let Plan::Record {
-                    fields, names, lut, ..
-                } = self.plans.get(self.tree.nodes[id as usize].plan)
-                else {
+                let Plan::Record { fields, .. } = plans.get(self.nodes[id as usize].plan) else {
                     unreachable!()
                 };
-                let B::Record(r) = &mut self.tree.nodes[id as usize].b else {
-                    unreachable!()
-                };
-                let guess = if r.last == NO {
-                    r.first
-                } else {
-                    r.succ[r.last as usize]
-                };
-                let col = if guess != NO && *names[guess as usize] == *raw {
-                    Some(guess)
-                } else if std::str::from_utf8(raw).is_ok() {
-                    lut.get(raw).copied()
-                } else {
-                    lut.get(to_string(raw).as_bytes()).copied()
-                };
-                let Some(col) = col else {
-                    if !r.extra.insert(to_string(raw)) {
-                        return Err(Self::dup(raw));
+                for (i, &plan) in fields.iter().enumerate() {
+                    let B::Record(r) = &self.nodes[id as usize].b else {
+                        unreachable!()
+                    };
+                    if r.seen[i] == r.rows {
+                        continue;
                     }
-                    self.pending = Target::Sink;
-                    return Ok(());
-                };
-                let c = col as usize;
-                if r.seen[c] == r.rows {
-                    return Err(Self::dup(raw));
-                }
-                r.seen[c] = r.rows;
-                r.nseen += 1;
-                if r.last == NO {
-                    r.first = col;
-                } else {
-                    r.succ[r.last as usize] = col;
-                }
-                r.last = col;
-                self.pending = if bad {
-                    Target::Sink
-                } else {
-                    Target::Node(self.tree.child(self.plans, id, fields[c], |b| match b {
-                        B::Record(r) => &mut r.fields[c],
+                    // The matcher left only records with their required
+                    // fields, so the field is optional.
+                    let f = self.child(plans, id, plan, |b| match b {
+                        B::Record(r) => &mut r.fields[i],
                         _ => unreachable!(),
-                    }))
-                };
-            }
-            Frame::Map(id) => {
-                let id = *id;
-                let name = to_string(raw);
-                let B::Map(m) = &mut self.tree.nodes[id as usize].b else {
-                    unreachable!()
-                };
-                if !m.keys.insert(name.clone()) {
-                    return Err(Self::dup(raw));
+                    });
+                    self.absent(plans, f);
                 }
-                if bad {
-                    self.pending = Target::Sink;
-                    return Ok(());
-                }
-                // The cast sorts a map's entries by their keys' tagged
-                // encodings.
-                self.enc.clear();
-                scode::append(&mut self.enc, name.as_bytes());
-                m.scratch.push((self.enc.clone(), m.entries));
-                m.entries += 1;
-                let Plan::Map { key, val, .. } = self.plans.get(self.tree.nodes[id as usize].plan)
-                else {
-                    unreachable!()
-                };
-                let (key, val) = (*key, *val);
-                let k = self.tree.child(self.plans, id, key, |b| match b {
-                    B::Map(m) => &mut m.key,
-                    _ => unreachable!(),
-                });
-                // Keys are names, which aren't put in NFC.
-                self.scalar(Target::Node(k), K_STRING, |l| {
-                    l.strs.append(name.as_bytes())
-                });
-                self.pending = Target::Node(self.tree.child(self.plans, id, val, |b| match b {
-                    B::Map(m) => &mut m.val,
-                    _ => unreachable!(),
-                }));
             }
-            Frame::Sink(keys) => {
-                if !keys.insert(to_string(raw)) {
-                    return Err(Self::dup(raw));
-                }
-                self.pending = Target::Sink;
-            }
-            Frame::Arr { .. } | Frame::SinkArr => unreachable!("a key in an array"),
-        }
-        Ok(())
-    }
-
-    fn on_object_end(&mut self) -> Result<(), Error> {
-        match self.frames.pop().expect("an object end in an object") {
-            Frame::Rec(id) => self.end_record(id),
-            Frame::Map(id) => {
-                let B::Map(m) = &mut self.tree.nodes[id as usize].b else {
-                    unreachable!()
-                };
+            B::Map(m) => {
                 m.offsets.push(m.entries);
                 let start = m.perm.len() as u32;
                 if m.scratch.len() > 1 {
@@ -815,47 +440,519 @@ impl Visitor for Parse<'_> {
                     m.perm.push(*i);
                 }
             }
-            Frame::Sink(_) => {}
-            Frame::Arr { .. } | Frame::SinkArr => unreachable!("an object end in an array"),
+            B::Array(a) => {
+                let elem = a.elem;
+                let n = self.len(elem);
+                let B::Array(a) = &mut self.nodes[id as usize].b else {
+                    unreachable!()
+                };
+                a.offsets.push(n);
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// An event of the parser, on a tape (strings and keys are ranges of the
+/// tape's bytes).
+#[derive(Clone, Copy)]
+enum Tok {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(u32, u32),
+    /// A key's symbol and bytes.
+    Key(u32, u32, u32),
+    /// The start of an object (or array).
+    Begin(bool),
+    End,
+}
+
+#[derive(Default)]
+struct Tape {
+    toks: Vec<Tok>,
+    bytes: Vec<u8>,
+}
+
+impl Tape {
+    fn clear(&mut self) {
+        self.toks.clear();
+        self.bytes.clear();
+    }
+
+    fn range(&mut self, b: &[u8]) -> (u32, u32) {
+        let start = self.bytes.len() as u32;
+        self.bytes.extend_from_slice(b);
+        (start, self.bytes.len() as u32)
+    }
+}
+
+/// An open object or array (or the root).
+#[derive(Clone, Copy)]
+struct Frame {
+    /// Its candidates, and the transition of the key just read, if any.
+    state: StateId,
+    key: u32,
+    /// Its builder node, and the node its next value goes in, when its
+    /// position is known.
+    node: u32,
+    slot: u32,
+}
+
+/// The recording of an object or array begun with several candidates.
+struct Recording {
+    /// Its frame's index, and the enclosing frame as it was before.
+    depth: usize,
+    saved: Frame,
+}
+
+/// The keys of an open object, to find duplicates.
+struct Keys {
+    stamp: u32,
+    /// The keys that aren't field names.
+    others: Vec<String>,
+    set: Option<HashSet<String>>,
+}
+
+/// The number of keys an object has before its duplicate check hashes
+/// them (as the fused reader's).
+const SEEN_MIN: usize = 16;
+
+impl Keys {
+    /// Adds `name`; false if it's there already.
+    fn insert(&mut self, name: String) -> bool {
+        if let Some(set) = &mut self.set {
+            return set.insert(name);
+        }
+        if self.others.contains(&name) {
+            return false;
+        }
+        self.others.push(name);
+        if self.others.len() >= SEEN_MIN {
+            self.set = Some(self.others.drain(..).collect());
+        }
+        true
+    }
+}
+
+/// What [`Parse::row`] found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Row {
+    /// The row is built.
+    Typed,
+    /// The row doesn't fit, and nothing of it was built.
+    Bad,
+    /// The row doesn't fit, and some of it was built.
+    BadBuilt,
+}
+
+/// What the matching has done, for [`super::Stats`].
+#[derive(Default)]
+pub(super) struct Counts {
+    pub replays: u64,
+    pub ambiguous: u64,
+}
+
+/// The parser's callbacks, which build one row (one JSON value) at a time.
+pub(super) struct Parse<'a> {
+    plans: &'a Plans,
+    m: &'a mut Matcher,
+    tree: &'a mut Tree,
+    counts: &'a mut Counts,
+    /// The current row's index in the batch, and whether it's bad or has
+    /// written to the builders.
+    row: u32,
+    bad: bool,
+    wrote: bool,
+    frames: Vec<Frame>,
+    rec: Option<Recording>,
+    tape: Tape,
+    tapes: Vec<Tape>,
+    /// The candidate of the object or array about to begin in a replay.
+    forced: Option<Cand>,
+    /// The open objects' keys, the stamp of each symbol's last object at
+    /// each depth (so an object's keys don't hide its parent's), and the
+    /// last stamp.
+    keys: Vec<Keys>,
+    stamps: Vec<Vec<u32>>,
+    stamp: u32,
+    buf: String,
+    enc: Vec<u8>,
+}
+
+impl<'a> Parse<'a> {
+    pub(super) fn new(
+        plans: &'a Plans,
+        m: &'a mut Matcher,
+        tree: &'a mut Tree,
+        counts: &'a mut Counts,
+    ) -> Parse<'a> {
+        Parse {
+            stamps: Vec::new(),
+            plans,
+            m,
+            tree,
+            counts,
+            row: 0,
+            bad: false,
+            wrote: false,
+            frames: Vec::new(),
+            rec: None,
+            tape: Tape::default(),
+            tapes: Vec::new(),
+            forced: None,
+            keys: Vec::new(),
+            stamp: 0,
+            buf: String::new(),
+            enc: Vec::new(),
+        }
+    }
+
+    /// Builds row `row`, the JSON value `json`, or returns the error in it.
+    pub(super) fn row(&mut self, row: u32, json: &[u8]) -> Result<Row, Error> {
+        self.m.trim();
+        self.row = row;
+        self.bad = false;
+        self.wrote = false;
+        self.frames.clear();
+        self.frames.push(Frame {
+            state: ROOT,
+            key: NONE,
+            node: NO,
+            slot: 0,
+        });
+        self.rec = None;
+        self.tape.clear();
+        self.forced = None;
+        self.keys.clear();
+        superdb_sio::sonic::visitor::preorder(json, self)?;
+        Ok(match (self.bad, self.wrote) {
+            (false, _) => Row::Typed,
+            (true, false) => Row::Bad,
+            (true, true) => Row::BadBuilt,
+        })
+    }
+
+    fn fail(&mut self) {
+        self.bad = true;
+        self.rec = None;
+    }
+
+    #[inline]
+    fn top(&mut self) -> &mut Frame {
+        self.frames.last_mut().expect("a frame")
+    }
+
+    fn record(&mut self, tok: Tok) {
+        self.tape.toks.push(tok);
+    }
+
+    /// If the recording's object or array has one candidate left, replays
+    /// the recording with that candidate.
+    fn resolve_if_one(&mut self) {
+        let Some(rec) = &self.rec else {
+            return;
+        };
+        let top = self.frames.len() - 1;
+        if self.m.get(self.frames[top].state).cands.len() != 1 {
+            return;
+        }
+        // The candidate of the recording's frame that the one candidate
+        // of the innermost frame descends from.
+        let mut c = self.m.get(self.frames[top].state).cands[0];
+        for d in (rec.depth + 1..=top).rev() {
+            c = self.m.get(self.frames[d - 1].state).cands[c.parent as usize];
+        }
+        self.replay(c);
+    }
+
+    /// Replays the recording, whose object or array is of candidate
+    /// `winner`.
+    fn replay(&mut self, winner: Cand) {
+        let rec = self.rec.take().expect("a recording");
+        let tape = std::mem::replace(&mut self.tape, self.tapes.pop().unwrap_or_default());
+        self.frames.truncate(rec.depth);
+        *self.top() = rec.saved;
+        self.forced = Some(winner);
+        self.counts.replays += 1;
+        for &tok in &tape.toks {
+            if self.bad {
+                break;
+            }
+            match tok {
+                Tok::Null => self.scalar(E_NULL, Scalar::Null),
+                Tok::Bool(b) => self.scalar(E_BOOL, Scalar::Bool(b)),
+                Tok::Int(i) => self.scalar(E_INT, Scalar::Int(i)),
+                Tok::Float(f) => self.scalar(E_FLOAT, Scalar::Float(f)),
+                Tok::Str(a, b) => {
+                    self.scalar(E_STR, Scalar::Str(&tape.bytes[a as usize..b as usize]))
+                }
+                Tok::Key(sym, a, b) => {
+                    let s = self.top().state;
+                    let k = self.m.key(self.plans, s, sym);
+                    self.key(sym, k, &tape.bytes[a as usize..b as usize]);
+                }
+                Tok::Begin(obj) => self.begin(obj),
+                Tok::End => self.end(),
+            }
+        }
+        let mut tape = std::mem::replace(&mut self.tape, tape);
+        tape.clear();
+        self.tapes.push(tape);
+        self.tape.clear();
+    }
+
+    /// A scalar, the value of the key just read or an array's element (or
+    /// the root).
+    fn scalar(&mut self, e: u8, v: Scalar) {
+        let f = *self.top();
+        let valt = if f.key != NONE {
+            self.m.val_after_key(self.plans, f.key, e)
+        } else {
+            self.m.val_in(self.plans, f.state, e)
+        };
+        if valt == DEAD {
+            return self.fail();
+        }
+        let vt = self.m.valt(valt);
+        let next = vt.next;
+        let (path, leaf) = vt.acts[0];
+        let top = self.top();
+        top.state = next;
+        top.key = NONE;
+        if self.rec.is_some() {
+            let tok = match v {
+                Scalar::Null => Tok::Null,
+                Scalar::Bool(b) => Tok::Bool(b),
+                Scalar::Int(i) => Tok::Int(i),
+                Scalar::Float(x) => Tok::Float(x),
+                Scalar::Str(s) => {
+                    let (a, b) = self.tape.range(s);
+                    Tok::Str(a, b)
+                }
+            };
+            self.record(tok);
+            return self.resolve_if_one();
+        }
+        self.wrote = true;
+        let id = self
+            .tree
+            .apply(self.plans, f.slot, &self.m.paths[path as usize]);
+        if leaf != NONE {
+            self.tree.scalar(self.plans, id, v, self.row, &mut self.buf);
+        }
+    }
+
+    /// The key `raw` of symbol `sym`, whose transition is `k`.
+    fn key(&mut self, sym: u32, k: u32, raw: &[u8]) {
+        if k == DEAD {
+            return self.fail();
+        }
+        let kt = self.m.keyt(k);
+        let (next, field) = (kt.next, kt.fields[0]);
+        let top = self.top();
+        top.state = next;
+        top.key = k;
+        if self.rec.is_some() {
+            let (a, b) = self.tape.range(raw);
+            self.record(Tok::Key(sym, a, b));
+            return self.resolve_if_one();
+        }
+        self.wrote = true;
+        let node = self.top().node;
+        let slot = if field == MAP_ENTRY {
+            self.tree
+                .entry(self.plans, node, raw, self.row, &mut self.enc)
+        } else {
+            self.tree.field(self.plans, node, field)
+        };
+        self.top().slot = slot;
+    }
+
+    /// The start of an object (`obj`) or array.
+    fn begin(&mut self, obj: bool) {
+        let e = if obj { E_OBJ } else { E_ARR };
+        let f = *self.top();
+        let valt = if f.key != NONE {
+            self.m.val_after_key(self.plans, f.key, e)
+        } else {
+            self.m.val_in(self.plans, f.state, e)
+        };
+        if valt == DEAD {
+            return self.fail();
+        }
+        let vt = self.m.valt(valt);
+        let next = vt.next;
+        let child = match self.forced.take() {
+            Some(c) => self.m.single(obj, c.pos, c.path),
+            None => vt.child,
+        };
+        let top = self.top();
+        top.state = next;
+        top.key = NONE;
+        let mut frame = Frame {
+            state: child,
+            key: NONE,
+            node: NO,
+            slot: NO,
+        };
+        if self.rec.is_none() && self.m.get(child).cands.len() > 1 {
+            self.rec = Some(Recording {
+                depth: self.frames.len(),
+                saved: f,
+            });
+        }
+        if self.rec.is_some() {
+            self.record(Tok::Begin(obj));
+            self.frames.push(frame);
+            return self.resolve_if_one();
+        }
+        self.wrote = true;
+        let c = self.m.get(child).cands[0];
+        let node = self
+            .tree
+            .apply(self.plans, f.slot, &self.m.paths[c.path as usize]);
+        frame.node = node;
+        frame.slot = self.tree.begin(self.plans, node);
+        self.frames.push(frame);
+    }
+
+    /// The end of the innermost object or array.
+    fn end(&mut self) {
+        let f = self.frames.pop().expect("an open object or array");
+        let end = self.m.end(self.plans, f.state);
+        if end == DEAD {
+            return self.fail();
+        }
+        let parent = self.top().state;
+        let next = self.m.mask(parent, end);
+        self.top().state = next;
+        if let Some(depth) = self.rec.as_ref().map(|r| r.depth) {
+            self.record(Tok::End);
+            if self.frames.len() == depth {
+                // The recording's object or array ended: it has one
+                // candidate left, or the type is ambiguous after all
+                // (which the check of the type rules out).
+                let cands = &self.m.get(end).cands;
+                if cands.len() != 1 {
+                    self.counts.ambiguous += 1;
+                    return self.fail();
+                }
+                let c = cands[0];
+                return self.replay(c);
+            }
+            return self.resolve_if_one();
+        }
+        self.tree.end(self.plans, f.node);
+    }
+
+    fn dup(raw: &[u8]) -> Error {
+        Error::new(format!("duplicate field {}", go_quote(raw)))
+    }
+}
+
+impl Visitor for Parse<'_> {
+    type Error = Error;
+
+    fn on_null(&mut self) -> Result<(), Error> {
+        if !self.bad {
+            self.scalar(E_NULL, Scalar::Null);
+        }
+        Ok(())
+    }
+
+    fn on_bool(&mut self, v: bool) -> Result<(), Error> {
+        if !self.bad {
+            self.scalar(E_BOOL, Scalar::Bool(v));
+        }
+        Ok(())
+    }
+
+    fn on_string(&mut self, v: &[u8]) -> Result<(), Error> {
+        if !self.bad {
+            self.scalar(E_STR, Scalar::Str(v));
+        }
+        Ok(())
+    }
+
+    fn on_int64(&mut self, v: i64) -> Result<(), Error> {
+        if !self.bad {
+            self.scalar(E_INT, Scalar::Int(v));
+        }
+        Ok(())
+    }
+
+    fn on_float64(&mut self, v: f64) -> Result<(), Error> {
+        if !self.bad {
+            self.scalar(E_FLOAT, Scalar::Float(v));
+        }
+        Ok(())
+    }
+
+    fn on_object_begin(&mut self) -> Result<(), Error> {
+        if self.stamp == u32::MAX {
+            self.stamps.iter_mut().flatten().for_each(|s| *s = 0);
+            self.stamp = 0;
+        }
+        if self.stamps.len() <= self.keys.len() {
+            self.stamps.push(vec![0; self.plans.names.len()]);
+        }
+        self.stamp += 1;
+        self.keys.push(Keys {
+            stamp: self.stamp,
+            others: Vec::new(),
+            set: None,
+        });
+        if !self.bad {
+            self.begin(true);
+        }
+        Ok(())
+    }
+
+    fn on_object_key(&mut self, raw: &[u8]) -> Result<(), Error> {
+        let sym = if self.bad {
+            self.plans.sym(raw)
+        } else {
+            let s = self.top().state;
+            let (sym, k) = self.m.key_raw(self.plans, s, raw);
+            self.key(sym, k, raw);
+            sym
+        };
+        let depth = self.keys.len() - 1;
+        let keys = self.keys.last_mut().expect("a key in an object");
+        if sym == NONE {
+            if !keys.insert(to_string(raw)) {
+                return Err(Self::dup(raw));
+            }
+        } else {
+            let s = &mut self.stamps[depth][sym as usize];
+            if *s == keys.stamp {
+                return Err(Self::dup(raw));
+            }
+            *s = keys.stamp;
+        }
+        Ok(())
+    }
+
+    fn on_object_end(&mut self) -> Result<(), Error> {
+        self.keys.pop();
+        if !self.bad {
+            self.end();
         }
         Ok(())
     }
 
     fn on_array_begin(&mut self) -> Result<(), Error> {
-        let frame = match std::mem::replace(&mut self.resolved, Target::Sink) {
-            Target::Node(id) if !self.bad => {
-                let plan = self.plans.get(self.tree.nodes[id as usize].plan);
-                match plan {
-                    Plan::Array { elem, .. } => {
-                        let elem = self.tree.child(self.plans, id, *elem, |b| match b {
-                            B::Array(a) => &mut a.elem,
-                            _ => unreachable!(),
-                        });
-                        Frame::Arr { arr: id, elem }
-                    }
-                    _ => {
-                        self.fail();
-                        Frame::SinkArr
-                    }
-                }
-            }
-            _ => Frame::SinkArr,
-        };
-        self.frames.push(frame);
+        if !self.bad {
+            self.begin(false);
+        }
         Ok(())
     }
 
     fn on_array_end(&mut self) -> Result<(), Error> {
-        match self.frames.pop().expect("an array end in an array") {
-            Frame::Arr { arr, elem } => {
-                let n = self.tree.len(elem);
-                let B::Array(a) = &mut self.tree.nodes[arr as usize].b else {
-                    unreachable!()
-                };
-                a.offsets.push(n);
-            }
-            Frame::SinkArr => {}
-            _ => unreachable!("an array end in an object"),
+        if !self.bad {
+            self.end();
         }
         Ok(())
     }
@@ -872,13 +969,16 @@ pub(super) fn materialize(rctx: &Context, plans: &Plans, tree: &mut Tree) -> Res
     let mut failed = Vec::new();
     for node in tree.nodes.iter_mut() {
         if let B::Leaf(_) = node.b {
-            let Plan::Leaf { typ, ident, .. } = plans.get(node.plan) else {
+            let Plan::Leaf {
+                typ, kind, ident, ..
+            } = plans.get(node.plan)
+            else {
                 unreachable!()
             };
             let B::Leaf(l) = std::mem::replace(&mut node.b, B::Named(NO)) else {
                 unreachable!()
             };
-            node.b = B::Done(leaf(&probe, *l, typ, ident, &mut failed));
+            node.b = B::Done(leaf(&probe, *l, typ, *kind, *ident, &mut failed));
         }
     }
     if !failed.is_empty() {
@@ -893,62 +993,40 @@ pub(super) fn materialize(rctx: &Context, plans: &Plans, tree: &mut Tree) -> Res
 /// casts fail are added to `failed`.
 fn leaf(
     rctx: &Context,
-    mut l: Leaf,
+    l: Leaf,
     typ: &Type,
-    ident: &[bool; SCALARS],
+    kind: Option<u8>,
+    ident: bool,
     failed: &mut Vec<u32>,
 ) -> Any {
     if l.len == 0 {
         return Empty::new(typ.clone()).into();
     }
-    let mut pieces = Vec::new();
-    let mut piece_of = [0u32; SCALARS];
-    let nfailed = failed.len();
-    for k in 0..SCALARS {
-        let src: Any = match k {
-            K_NULL if l.nulls > 0 => Null::new(l.nulls).into(),
-            K_BOOL if !l.bools.is_empty() => Bool::new(std::mem::take(&mut l.bools)).into(),
-            K_INT if !l.ints.is_empty() => {
-                Int::new(Type::INT64, std::mem::take(&mut l.ints)).into()
-            }
-            K_FLOAT if !l.floats.is_empty() => {
-                Float::new(Type::FLOAT64, std::mem::take(&mut l.floats)).into()
-            }
-            K_STRING if !l.strs.is_empty() => {
-                StringVec::new(std::mem::replace(&mut l.strs, BytesTable::new_empty(0))).into()
-            }
-            _ => continue,
-        };
-        let piece = if ident[k] {
-            src
-        } else {
-            let out = cast(rctx, &src, typ);
-            if matches!(out, Any::Dynamic(_)) || out.typ() != *typ {
-                for i in 0..out.len() {
-                    if type_at(&out, i) != *typ {
-                        failed.push(l.rows[k][i as usize]);
-                    }
-                }
-            }
-            out
-        };
-        piece_of[k] = pieces.len() as u32;
-        pieces.push(piece);
+    let src: Any = match kind {
+        Some(E_NULL) => Null::new(l.len).into(),
+        Some(E_BOOL) => Bool::new(l.bools).into(),
+        Some(E_INT) => Int::new(Type::INT64, l.ints).into(),
+        Some(E_FLOAT) => Float::new(Type::FLOAT64, l.floats).into(),
+        Some(E_STR) => StringVec::new(l.strs).into(),
+        _ => unreachable!("a value in a leaf no kind fits"),
+    };
+    if ident {
+        return src;
     }
-    if failed.len() > nfailed {
-        // The batch is built again without the rows that failed.
-        return Empty::new(typ.clone()).into();
+    let out = cast(rctx, &src, typ);
+    if matches!(out, Any::Dynamic(_)) || out.typ() != *typ {
+        let n = failed.len();
+        for i in 0..out.len() {
+            if type_at(&out, i) != *typ {
+                failed.push(l.rows[i as usize]);
+            }
+        }
+        if failed.len() > n {
+            // The batch is built again without the rows that failed.
+            return Empty::new(typ.clone()).into();
+        }
     }
-    if pieces.len() == 1 {
-        return pieces.pop().unwrap();
-    }
-    let tags = l
-        .tags
-        .expect("a leaf of several kinds has tags")
-        .into_iter()
-        .map(|k| piece_of[k as usize])
-        .collect();
-    merge_same_types(&Dynamic::new(tags, pieces).into())
+    out
 }
 
 /// The vector of node `id` (whose leaves are cast already).

@@ -2,7 +2,7 @@
 //! (the fused reader, defuse and cast), on one thread each.
 //!
 //! ```text
-//! typedjson_bench <typed|slow|check> <types> <json> [optional]
+//! typedjson_bench <typed|slow|fused|check> <types> <json>
 //! ```
 //!
 //! `types` holds type values, one per line in SUP (as `super -s` writes
@@ -13,10 +13,11 @@
 //! super -s -c "from events.json | aggregate t:=fuse(this) by type | values t"
 //! ```
 //!
-//! The type read is the union of them.  With `optional`, a record field of
-//! type `missing|T` (as fuse types a field some values don't have) is read
-//! as the optional field `T?`, since the cast makes an absent field of type
-//! `missing|T` an error.  `typed` and `slow` read `json` as the type and
+//! The type read is the union of them, with each record field whose type is
+//! a union with `missing` (as fuse types a field some values don't have)
+//! written as an optional field (`f?:T`), since the typed reader reads
+//! algebraic data and rejects `missing|T`.  `typed` and `slow` read `json`
+//! as the type and
 //! print the time and the values read; run them under `/usr/bin/time -v`
 //! for peak memory.  `check` reads with both and compares the values.
 
@@ -35,11 +36,10 @@ use superdb_vector::value_at;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
-        eprintln!("usage: typedjson_bench <typed|slow|check> <types> <json> [optional]");
+        eprintln!("usage: typedjson_bench <typed|slow|fused|check> <types> <json>");
         std::process::exit(2);
     }
     let (mode, types, json) = (&args[1], &args[2], &args[3]);
-    let optional = args.get(4).is_some_and(|a| a == "optional");
     let rctx = Context::new(superdb::Context::new());
     let sctx = &rctx.sctx;
     let mut members = Vec::new();
@@ -51,11 +51,7 @@ fn main() {
         let Value::Type(t) = &parse_value(sctx, &line).unwrap() else {
             panic!("not a type value: {line}");
         };
-        members.push(if optional {
-            optional_fields(sctx, t)
-        } else {
-            t.clone()
-        });
+        members.push(optional_fields(sctx, t));
     }
     let nmembers = members.len();
     let typ = sctx.unique_union(members).unwrap();
@@ -63,7 +59,7 @@ fn main() {
     let start = Instant::now();
     let rows = match mode.as_str() {
         "typed" => {
-            let mut r = Reader::new(&rctx, File::open(json).unwrap(), &typ);
+            let mut r = Reader::new(&rctx, File::open(json).unwrap(), &typ).unwrap();
             let mut n = 0;
             while let Some(vec) = r.read().unwrap() {
                 n += u64::from(vec.len());
@@ -86,6 +82,22 @@ fn main() {
             }
             n
         }
+        "fused" => {
+            // The fused reader alone: the slow path's first step.
+            let stream = Stream::new(
+                File::open(json).unwrap(),
+                DEFAULT_INPUT_CAP,
+                DEFAULT_BYTE_CAP,
+            );
+            let mut vb = VectorBuilder::new(sctx);
+            let mut n = 0;
+            for batch in stream {
+                let (vec, err) = vb.build(&batch, None);
+                assert!(err.is_none(), "{err:?}");
+                n += u64::from(vec.map_or(0, |v| v.len()));
+            }
+            n
+        }
         "check" => {
             let stream = Stream::new(
                 File::open(json).unwrap(),
@@ -93,7 +105,7 @@ fn main() {
                 DEFAULT_BYTE_CAP,
             );
             let mut vb = VectorBuilder::new(sctx);
-            let mut tb = TypedBuilder::new(&rctx, &typ);
+            let mut tb = TypedBuilder::new(&rctx, &typ).unwrap();
             let (mut n, mut diffs) = (0, 0);
             let (mut b1, mut b2) = (Builder::new(), Builder::new());
             for batch in stream {
@@ -113,14 +125,14 @@ fn main() {
             assert_eq!(diffs, 0, "values that differ");
             n
         }
-        _ => panic!("mode {mode}: want typed, slow or check"),
+        _ => panic!("mode {mode}: want typed, slow, fused or check"),
     };
     let secs = start.elapsed().as_secs_f64();
     println!("{mode}: {rows} values in {secs:.3}s");
 }
 
-/// `typ` with each record field of type `missing|T` as the optional field
-/// `T?`.
+/// `typ` with each record field whose type is a union with `missing` as an
+/// optional field of the union of the other members.
 fn optional_fields(sctx: &superdb::Context, typ: &Type) -> Type {
     match typ {
         Type::Record(fields) => {
@@ -128,9 +140,18 @@ fn optional_fields(sctx: &superdb::Context, typ: &Type) -> Type {
                 .iter()
                 .map(|f| {
                     let ty = match &f.ty {
-                        Type::Union(ms) if ms.len() == 2 && ms.contains(&Type::MISSING) => {
-                            let inner = ms.iter().find(|m| **m != Type::MISSING).unwrap();
-                            sctx.lookup_type_option(&optional_fields(sctx, inner))
+                        Type::Union(ms) if ms.contains(&Type::MISSING) => {
+                            let rest: Vec<Type> = ms
+                                .iter()
+                                .filter(|m| **m != Type::MISSING)
+                                .map(|m| optional_fields(sctx, m))
+                                .collect();
+                            let inner = if rest.len() == 1 {
+                                rest[0].clone()
+                            } else {
+                                sctx.unique_union(rest).unwrap()
+                            };
+                            sctx.lookup_type_option(&inner)
                         }
                         t => optional_fields(sctx, t),
                     };
@@ -140,6 +161,7 @@ fn optional_fields(sctx: &superdb::Context, typ: &Type) -> Type {
             sctx.must_lookup_type_record(fields)
         }
         Type::Array(t) => sctx.lookup_type_array(&optional_fields(sctx, t)),
+        Type::Set(t) => sctx.lookup_type_set(&optional_fields(sctx, t)),
         Type::Union(ms) => {
             let ms: Vec<Type> = ms.iter().map(|m| optional_fields(sctx, m)).collect();
             sctx.unique_union(ms).unwrap()
