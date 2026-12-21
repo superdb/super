@@ -1,0 +1,14 @@
+const k = 1
+fn f(x): x + k
+op o a: (put y:=a)
+type t = {a:int64,b:[string|null]}
+values {a:1,x:5,s:[1,"a"],...this}, [1,...b], set[2], map{"k":1}, f"v{a}"
+| join (values {b:1,y:7}) as {l,r} on l.a=r.b and l.x > r.y
+| switch a case 1 ( pass ) default ( head )
+| sort -r a desc nulls first, b
+| aggregate count() filter (x > 1), sum(x) by a
+| unnest [1,2] into ( values this )
+| where a.(int64) is not null and b in [1,2] and c between 1 and 2
+| values case when a then b else c end, match a when int64 then 1 else 2 end, a[1:], cast(a, <t>), 1::uuid
+| fork ( from "x.json" ) ( select a as b, * from t where c group by d having e order by f limit 1 offset 2 )
+| cut a:=b | rename c:=d | drop e | fuse | uniq -c | tail | skip 1 | shapes | infer | debug f"x" | output o
