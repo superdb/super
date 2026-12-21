@@ -50,6 +50,8 @@ mod plan;
 mod shape;
 
 #[cfg(test)]
+mod difftest;
+#[cfg(test)]
 mod tests;
 
 use std::io::Read;

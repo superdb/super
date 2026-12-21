@@ -31,11 +31,11 @@ use superdb_vector::{
 };
 
 use super::plan::{
-    K_BOOL, K_FLOAT, K_INT, K_NULL, K_STRING, Plan, PlanId, Plans, SCALARS, member_of,
+    K_BOOL, K_FLOAT, K_INT, K_NULL, K_STRING, Plan, PlanId, Plans, SCALARS, member_for,
 };
 use super::shape::{Hasher, Keys, Shape};
 use crate::context::Context;
-use crate::expr::cast::{cast, union_choice};
+use crate::expr::cast::cast;
 
 /// No node.
 const NO: u32 = u32::MAX;
@@ -434,6 +434,9 @@ impl<'a> Parse<'a> {
             let plan_id = self.tree.nodes[id as usize].plan;
             match self.plans.get(plan_id) {
                 Plan::Named { inner, .. } => {
+                    if kind == Some(K_NULL) {
+                        return Place::Bad;
+                    }
                     id = self.tree.child(self.plans, id, *inner, |b| match b {
                         B::Named(c) => c,
                         _ => unreachable!(),
@@ -498,7 +501,7 @@ impl<'a> Parse<'a> {
         }
         c.misses += 1;
         let typ = value_type(self.sctx, src).ok()?;
-        let m = member_of(union_choice(&typ, self.plans.get(plan).typ()));
+        let m = member_for(&typ, self.plans.get(plan).typ());
         if c.map.len() >= MAX_CHOICES {
             c.map.clear();
         }

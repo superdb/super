@@ -53,7 +53,10 @@ pub(super) enum Plan {
         null_bad: bool,
     },
     /// A named type whose underlying type is a container (or a union or
-    /// option): the value cast to the inner type, named.
+    /// option): the value cast to the inner type, named.  The cast takes a
+    /// null to a named type `N` to a null of `N|null` (see
+    /// `ComplexCaster::cast_one`), even if `N` admits null, so a null here
+    /// isn't a value of `N`.
     Named { typ: Type, inner: PlanId },
     /// A record type: each field's value is cast to its type, a field the
     /// value doesn't have is a none if its type is an option (else the
@@ -120,11 +123,25 @@ pub(super) struct Plans {
     memo: HashMap<Type, PlanId>,
 }
 
-/// The member a union's cast puts a value in (`None` if it tries each
-/// member value by value).
-pub(super) fn member_of(choice: UnionChoice) -> Option<u32> {
-    match choice {
-        UnionChoice::Member(t) | UnionChoice::Cast(t) | UnionChoice::Singleton(t) => Some(t as u32),
+/// The member of the union `union` a value of type `from` goes in, as the
+/// cast picks it (`None` if the builder leaves the value to the slow path:
+/// the cast tries each member value by value, or see below).
+pub(super) fn member_for(from: &Type, union: &Type) -> Option<u32> {
+    match union_choice(from, union) {
+        UnionChoice::Member(t) | UnionChoice::Cast(t) => Some(t as u32),
+        UnionChoice::Singleton(t) => {
+            // In a union of one type and null, a value cast to a member
+            // whose underlying type is a union loses the member: the cast
+            // splits its result by union member (APPLY_RIP_UNIONS), which
+            // goes through the member's name, and a split piece's type is
+            // no member of the union, so it's left out of it (e.g., 82 cast
+            // to t0|null where t0 is uint8|null is 82::uint8).  The slow
+            // path gives what the cast does.
+            let TypeView::Union(members) = view(union) else {
+                unreachable!("not a union")
+            };
+            (!matches!(view(members[t].under()), TypeView::Union(_))).then_some(t as u32)
+        }
         UnionChoice::Fit => None,
     }
 }
@@ -218,7 +235,14 @@ impl Plans {
             }
             TypeView::Union(members) => {
                 let members = members.to_vec();
-                let scalars = KIND_TYPES.map(|k| member_of(union_choice(&k, &typ)));
+                let mut scalars = KIND_TYPES.map(|k| member_for(&k, &typ));
+                // The cast takes a null to the union with null added (see
+                // `ComplexCaster::cast_one`), which is the union only if
+                // null is a member, and then the null is that member.
+                scalars[K_NULL] = members
+                    .iter()
+                    .position(|m| *m == Type::NULL)
+                    .map(|t| t as u32);
                 let container = fixed_container_member(&members);
                 let plans = members.iter().map(|m| self.plan(m)).collect();
                 Plan::Union {
