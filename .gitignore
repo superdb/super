@@ -1,6 +1,6 @@
-/bin/
-/dist/
+/target
+/vendor
+/bin
 node_modules/
-
-.idea
-.DS_Store
+/port/patches/*/Cargo.lock
+/crates/superdb-wasm/Cargo.lock

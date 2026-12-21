@@ -1,0 +1,7 @@
+# Book examples the Rust port deliberately doesn't pass, one per line as
+#   <test id> # <reason>
+# Each shows output of a Go bug that Rust fixes; the reason names its
+# port/DIVERGENCES.md entry.  The team approves every entry.  The
+# examples still run: `cargo xtask mdtest --check` fails if one passes.
+book/src/super-sql/aggregates/dcount.md:47 # Rust estimates 9912 where the book shows Go's 10004, since Rust hashes a value's type ID as a uvarint (port/DIVERGENCES.md, "aggregate: dcount counts values of different types as one")
+book/src/super-sql/functions/parsing/regexp.md:38 # Rust formats the empty [string] array as []::[string] where the book shows Go's [] (port/DIVERGENCES.md, "SUP: an empty container at the top level loses its type")
