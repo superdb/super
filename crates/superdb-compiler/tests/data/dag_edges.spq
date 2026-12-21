@@ -1,0 +1,407 @@
+# Queries for dag_corpus.rs that the ztest and book corpus doesn't have:
+# the cases where Go's semantic pass panics (see port/DIVERGENCES.md) and
+# other edges.  One query per line.
+drop this
+select a from (values {a:1}) group by 99999999999999999999
+select a from (values {a:1}) order by 99999999999999999999
+select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)
+select (values 1 | pass) as x from (values {a:1}) group by (values 1 | pass)
+select map{1:2,3:4} as x from (values {a:1}) group by map{1:2}
+select map{1:2} as x from (values {a:1}) group by map{1:2,3:4}
+values (&upper)
+fn f(g): g values f(&upper)
+fn f(g): [g] values f(&upper)
+select (values 1 | put x:=1) as y from (values {a:1})
+select (values 1 | cut x:=1) as y from (values {a:1})
+select (values {a:1} | rename b:=a) as y from (values {a:1})
+select (values 1 | count() by k:=this) as y from (values {a:1})
+select * from (values {a:1}) where exists (values 1 | put x:=1)
+select * from (values {a:1}) order by (values 1 | put x:=1)
+select [values 1 | put x:=1] as y from (values {a:1})
+fn f(x,x): x values f(1,2)
+values (lambda x,x: x)(1,2)
+op f x, x: (values x) f 1, 2
+select * from (values 1) order by 1
+select t.* from (values {a:1,b:2}) order by 1
+const x = (values 1 | pass) values x
+head (values 1 | pass)
+values (a like (a like (a like 'x')))
+const x = null == null values x
+const x = null != null values x
+const x = false and error("x") values x
+const x = error("x") and false values x
+const x = true or error("x") values x
+const x = error("x") or true values x
+const x = missing ?? 1 values x
+const x = null ?? 1 values x
+const x = -(-9223372036854775807-1) values x
+const x = (0.0/0.0)==(0.0/0.0) values x
+const x = [0.0/0.0]==[0.0/0.0] values x
+const x = {a:0.0/0.0}=={a:0.0/0.0} values x
+const x = lower("ΑΣ") values x
+const x = upper("ß") values x
+const x = upper("ﬁ") values x
+const x = cast(1.0,<string>) values x
+const x = cast(100.0,<string>) values x
+const x = cast(0.0,<string>) values x
+const x = 0x0102::string values x
+const x = error("x")::string values x
+const x = cast(null,<string>) values x
+const x = {a:missing} values x
+from f"{1.0}.json"
+from f"{trim(' a ')}.json"
+values grep(trim(" a "), this)
+values {a:1} | values this[trim(" a ")]
+values a | from f"{trim(' a ')}.json"
+values this["a"+"b"]
+select (select 1)
+select exists (select 1)
+values {(values 1)}
+type t = t values <t>
+type t = {a:t,b:u} values <t>
+values -0.0
+fn f(x,x): 1 values 1
+fn f(g,g): g(1) values f(&upper,&lower)
+values map([1], lambda x,x: x)
+select [values 1]
+select 1 in (select 1)
+values {(values 1 | put x:=1)}
+select (select t.a, count(*) as c from (values {a:1}) as t join (values {a:1}) as u on t.a=u.a where t.a>0 group by t.a having count(*)>0 order by t.a limit 1)
+select (select (select (select 1)))
+values {(values 1 | fork (pass) (pass) | sort this | aggregate count() by k:=this | head 1)}
+values {(unnest [1,2] | switch this case 1 (pass) default (pass) | where this>0 | count())}
+values {(fn f(x): (x+1) values f(1))}
+values {[unnest [1] into (values this)]}
+select (with c as (select 1) select * from c union all select 2)
+values {(values 1 | skip 1)}
+values {(values 1 | assert this==1)}
+values {(values 1 | shapes)}
+values {(values 1 | infer)}
+values {(values 1 | count)}
+values {(values 1 | cross join (values 2))}
+values {(from :branches)}
+values {"x\u0000"}
+values {a:1} | put "x\u0000"
+where grep(is_error(this) ? 'a' : 'b', this)
+values {a:1} | values this[is_error(this) ? 'a' : 'b']
+values this[is_error(this) ? 'a' : 'b']
+values 1 | from f"{is_error(this) ? 'a.json' : 'b.json'}"
+from f"{is_error(this) ? 'a.json' : 'b.json'}"
+from f"{is_error(this) ? 'http://a.com/x' : 'http://b.com/y'}"
+from f"{this}.json"
+from f"{coalesce(this.x,'a')}.json"
+from f"{typeof(this)}.json"
+from f"http://a.com/{coalesce(this.x,'a')}"
+from "http://a.com/x" (method f"{is_error(this) ? 'GET' : 'POST'}")
+(type t = t values 1) | (type t = int64 values <t>)
+(type t = t values 1) | (type t = missing values <t>)
+(type t = t, u = int64 values 1) | (type u = string values <u>)
+const x = 1 == "a" values x
+const x = 1 ? 1 : 2 values x
+from f"{'a'+'b'}.json"
+values 'a' | values (this=='a') ? (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'
+values 'a' | values (this=='a') ? (values 1,2 | head len(f"{1.5}{is_error({a:1}.b)}")) : 'z'
+values 'a' | values (this=='a') ? (const x = f"{1.5}{is_error({a:1}.b)}" values x) : 'z'
+values 'a' | where true ? grep(f"{1.5}{is_error({a:1}.b)}", this) : false
+values {a:1} | values (this.a==1) ? this[f"{1.5}{is_error({a:1}.b)}"] : 1
+values (a like (a like (a like 'x')))
+values (from /a/)
+values [from /a/]
+where exists (from /a/)
+values {(from /a/)}
+values {(values {a:1} | cut a)}
+values {(values f"x\ny")}
+with t as (select 1 as a) select * from t join t as u on t.a=u.a
+with t as (select 1 as a), u as (select * from t), v as (select * from u join t on true) select * from v, u
+with t as materialized (select 1 as a) select (select a from t) as x, exists (select * from t) as y
+with t as (values 1 | fork (values 2) (values 3)) select * from t
+with t as (select 1 as a) values (from t), (from t)
+with c as (select * from bad with ordinality) select * from c | select * from (values 1)
+with c as (select * from bad with ordinality) select * from c | select * from 'a.json'
+with c as (select * from bad with ordinality) select * from c | from :branches
+# Optimizer edges (see the "optimizer:" sections of port/DIVERGENCES.md).
+from 'x.json' | sort a | tail 2000000
+from 'x.json' | sort a | tail 5
+from 'x.json' | sort a | head 1048577
+from 'x.json' | skip 3 | count()
+values 1 | fork (values 2) (values 3) | sort this | head 1 | values 5
+values 1 | fork (values 2) (values 3) | sort this | head 1
+values 1 | fork (values 2) (values 3) | sort this | tail 1
+fork ( values 1 | fork (values 2) (values 3) | sort this | head 1 ) (values 4)
+values (values 1 | fork (values 2) (values 3) | sort this | head 1)
+fork (values 1) (values 2) | top 1 this | values this+1
+let q = materialized (fork (values 3) (values 1) | sort this | head 1) from q
+from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y
+from 'a.json' | join (from 'b.json') on left.x=right.y | where right.x==right.y
+from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==left.y
+from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where right.x==right.y and left.a>1
+from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where this==this
+from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==right.x
+from 'a.json' | values this | join (from 'b.json' | values this) on left=right.y | where left==1
+from 'a.json' | left join (from 'b.json' | values this) on left.x=right.y | where right.x==1
+from 'a.json' | anti join (from 'b.json' | values this) on left.x=right.y | where left.x==1
+from 'a.json' | join (from 'b.json') on left.x=right.y and left.z=right.w | where left.a==right.b
+from 'a.json' | where a ~ '^(?:a|a)b'
+from 'a.json' | where a ~ '^(foo|bar)'
+from 'a.json' | where a ~ 'foo|bar'
+from 'a.json' | where a ~ '^(?:ab)(?:cd)$'
+from 'a.json' | where a ~ '\\Afoo'
+from 'a.json' | where a ~ '^foo\\z'
+from 'a.json' | where a ~ '^(?U)foo$'
+from 'a.json' | where a ~ '^(?m)foo$'
+from 'a.json' | where a ~ '(?i)^foo$'
+from 'a.json' | where a ~ '(?i)^k'
+from 'a.json' | where a ~ '(?i)^s'
+from 'a.json' | where a ~ '^(?i:a)b'
+from 'a.json' | where a ~ '^ab(?i)c'
+from 'a.json' | where a ~ '^[a-a]$'
+from 'a.json' | where a ~ '^[Kk]'
+from 'a.json' | where a ~ '^a{0}b'
+from 'a.json' | where a ~ '^a{1}b'
+from 'a.json' | where a ~ '^a{0,}b'
+from 'a.json' | where a ~ '^(a*)*$'
+from 'a.json' | where a ~ '^\\x{10FFFF}'
+from 'a.json' | where a ~ '^\\pL'
+from 'a.json' | where a ~ '^\\d'
+from 'a.json' | where a ~ '^é'
+from 'a.json' | where a ~ '(?i)^é'
+from 'a.json' | where a ~ '(?s)^.*foo.*$'
+from 'a.json' | where a ~ '(?s).*foo.*'
+from 'a.json' | where a ~ '^.*foo.*$'
+from 'a.json' | where a ~ '(?s)^a.*b.*c$'
+from 'a.json' | where a ~ ''
+from 'a.json' | where a ~ '^$'
+from 'a.json' | where a like 'foo%' and b like '%bar%' and c like 'baz'
+from 'a.json' | where a like 'f_o%'
+from 'a.json' | where a not like 'foo%'
+from 'a.json' | where a > 'x' and a < 'z'
+from 'a.json' | where a in [1,2,3] or b in |[4,5]|
+from 'a.json' | where a == 1 or b == 2
+from 'a.json' | where !(a == 1)
+from 'a.json' | where 1 < a and a <= 10 and b != 3
+from 'a.json' | where a.b.c >= 1.5 and x == null
+from 'a.json' | where grep('foo', a)
+from 'a.json' | search foo and a==1
+from 'a.json' | where is(a, <int64>) | values a
+from 'a.json' | where typeof(a) == <int64> | values a
+from 'a.json' | values {a:a.b, c:typeof(d)} | values a, c
+from 'a.json' | sort a | values b
+from 'a.json' | values a | sort this
+from 'a.json' | count() by a
+from 'a.json' | sum(x) by a | sort a
+from 'a.json' | cut a, b.c | where b.c > 1
+from 'a.json' | put z:=x | drop x | values z
+from 'a.json' | rename y:=x | values y
+from 'a.json' | values {...this, z:1} | values z
+from 'a.json' | values {a:1, ...{b:2, c:3}, d:4}
+from 'a.json' | values {...{a:1}, ...{a:2}}
+from 'a.json' | where a==1 | where b==2 | where c==3
+from 'a.json' | values {a:1} | values {b:this.a}
+from 'a.json' | values {a:x, b:y} | where a == 1
+from 'a.json' | fork (where a==1) (where b==2) | values c
+from 'a.json' | switch a case 1 (values b) case 2 (values c) default (values d)
+from 'a.json' | unnest a into (values this)
+from 'a.json' | head 3 | values a
+from 'a.json' | top 3 a | values a
+from 'a.json' | uniq | values a
+from 'a.json' | fuse | values a
+from 'a.json' | tail | values a
+from 'a.json' | sort -r a, b nulls first | values a
+from 'a.json' | select a, b where c > 1 order by a limit 10
+from 'a.json' | select count(*) as n group by a having n > 1
+from 'a.json' | values this | sort a | head 5
+from 'a.json' | pass | pass | values a
+from ('a.json' 'b.json') | values a
+from 'a.parquet' | where a == 1 | values b
+from 'a.csup' | where a == 1 and b like 'x%' | count()
+from 'a.csup' | count()
+from 'a.csup' | count() by s
+from 'a.csup' | values a
+from 'a.csup' | values {a, b}
+from 'a.csup' | where a ~ '^foo' | values b
+from 'a.csup' | assert a > 1 | values b
+from 'a.json' | assert a > 1 | values b
+from 'a.json' | values a::int64 | values this + 1
+from 'a.json' | values [a, b][0]
+from 'a.json' | values a[1:3]
+from 'a.json' | values map(a, x => x.y)
+from 'a.json' | values (values a | count())
+from 'a.json' | values (from 'b.json' | where c == this.a | count())
+from 'a.json' | where a in (from 'b.json' | values c)
+from 'a.json' | debug a | values b
+from 'a.json' | output x | values b
+from 'a.json' | sort a | load foo
+from 'a.json' | sort a | values b | sort c | head 1
+values 1, 2, 3 | values this + 1 | values this * 2
+values {a:1} | values {b:a} | values {c:b}
+values 1 | sort this | tail 2000000
+from 'a.json' | where a ~ '^(?:abc|abd|aef|bcx|bcy)'
+from 'a.json' | where a ~ '^(?:abc|abd)'
+from 'a.json' | where a ~ '^(?:a|b|c)x'
+from 'a.json' | where a ~ '^(?:[ab]x|[ab]y)'
+from 'a.json' | where a ~ '^(?:ax|ay)z$'
+from 'a.json' | where a ~ '^(?i)(?:ab|ac)'
+from 'a.json' | where a ~ '^(?:(?i)ab|ac)'
+from 'a.json' | where a ~ '^(?:a(?i)b|ac)'
+from 'a.json' | where a ~ '^(?:a{2}x|a{2}y)'
+from 'a.json' | where a ~ '^(?:\d|x)'
+from 'a.json' | where a ~ '^(?:\pL|x)'
+from 'a.json' | where a ~ '^(?:)'
+from 'a.json' | where a ~ '^(?:|a)'
+from 'a.json' | where a ~ '^(?:a|)'
+from 'a.json' | where a ~ '^x(?:|)y'
+from 'a.json' | where a ~ '^(?:.|\n)'
+from 'a.json' | where a ~ '^(?s:.|\n)foo'
+from 'a.json' | where a ~ '^[^\n]foo'
+from 'a.json' | where a ~ '^[\x00-\x{10FFFF}]foo'
+from 'a.json' | where a ~ '^(?i)[k]'
+from 'a.json' | where a ~ '^(?i)[1]x'
+from 'a.json' | where a ~ '^(?i)a'
+from 'a.json' | where a ~ '^[Aa]bc'
+from 'a.json' | where a ~ '^[Δδ]x'
+from 'a.json' | where a ~ '^[aA]'
+from 'a.json' | where a ~ '^(?i)ſ'
+from 'a.json' | where a ~ '^\Qa.b\E'
+from 'a.json' | where a ~ '^\Qa.b'
+from 'a.json' | where a ~ '^\x41\x{42}\103'
+from 'a.json' | where a ~ '^\0'
+from 'a.json' | where a ~ '^\a\f\t'
+from 'a.json' | where a ~ '^[[:alpha:]]'
+from 'a.json' | where a ~ '^[[:^alpha:]]'
+from 'a.json' | where a ~ '^[\d]'
+from 'a.json' | where a ~ '^[^a]'
+from 'a.json' | where a ~ '^[a-]'
+from 'a.json' | where a ~ '^[-a]'
+from 'a.json' | where a ~ '^[]a]'
+from 'a.json' | where a ~ '^a{2,}'
+from 'a.json' | where a ~ '^a{2,3}'
+from 'a.json' | where a ~ '^a{1,1}b'
+from 'a.json' | where a ~ '^a{0,1}'
+from 'a.json' | where a ~ '^(?:ab){1}c'
+from 'a.json' | where a ~ '^(ab)'
+from 'a.json' | where a ~ '^(?P<n>ab)c'
+from 'a.json' | where a ~ '^(?<n>ab)c'
+from 'a.json' | where a ~ '^ab*'
+from 'a.json' | where a ~ '^ab+'
+from 'a.json' | where a ~ '^ab?'
+from 'a.json' | where a ~ '^a.*$'
+from 'a.json' | where a ~ '^a.*?$'
+from 'a.json' | where a ~ '(?U)^a.*$'
+from 'a.json' | where a ~ '(?s)^a.*?$'
+from 'a.json' | where a ~ '\Aab\z'
+from 'a.json' | where a ~ 'ab\z'
+from 'a.json' | where a ~ '^ab$'
+from 'a.json' | where a ~ '^ab\b'
+from 'a.json' | where a ~ '(?m)^ab'
+from 'a.json' | where a ~ '(?m)ab$'
+from 'a.json' | where a ~ '(?-s:.)*ab'
+from 'a.json' | where a ~ '(?i:a)(?-i)^b'
+from 'a.json' | where a ~ '^ab(?:c|c)d'
+from 'a.json' | where a ~ '^(?:ab|ab)*'
+from 'a.json' | where a ~ '^(?:ab|ab)+c'
+from 'a.json' | where a ~ '^a|^a'
+from 'a.json' | where a ~ '^ab|^ab'
+from 'a.json' | where a ~ '^(?:foo|foobar|foobaz)'
+from 'a.json' | where a ~ 'foo|foo'
+from 'a.json' | where a ~ '(?:foo|foo)'
+from 'a.json' | where a ~ '^(?:a|b)(?:c|d)'
+from 'a.json' | where a ~ '^\pN'
+from 'a.json' | where a ~ '^\p{Greek}'
+from 'a.json' | where a ~ '^\PL'
+from 'a.json' | where a ~ '^\p{^L}'
+from 'a.json' | where a ~ '^\p{Zl}x'
+from 'a.json' | where a ~ '^\p{Any}'
+from 'a.json' | where a ~ '^[\p{Zl}]x'
+from 'a.json' | where a ~ '^(?i)\p{Lu}'
+from 'a.json' | where a ~ '^é(?:e|é)'
+from 'a.json' | where a ~ '^\x{1F600}ab'
+from 'a.json' | where a ~ '^(?:\x{1F600}a|\x{1F600}b)'
+from 'a.json' | where a ~ '^[a-c]{2}x'
+from 'a.json' | where a ~ '^(?:[ab]{2}x|[ab]{2}y)'
+from 'a.json' | where a ~ '^(?:fo|fa)'
+from 'a.json' | where a ~ '^(?:foo|foobar)'
+from 'a.json' | where a ~ '^(?:x|x)$'
+from 'a.json' | where a ~ '^(?:foo|foo)bar'
+from 'a.json' | where a ~ '^fo(?:o|o)'
+from 'a.json' | where a ~ '^(?:a|[a])b'
+from 'a.json' | where a ~ '^(?:ab|ab|ab)'
+from 'a.json' | where a ~ '^(?:a*|a*)'
+from 'a.json' | where a ~ '^(?:.|.)foo'
+from 'a.json' | where a ~ '(?s)^(?:.|.)foo'
+from 'a.json' | where a ~ '^(?:a|a|b)'
+from 'a.json' | where a ~ '(?:^foo|^foo)'
+from 'a.json' | where a ~ '^foo(?:|)'
+from 'a.json' | where a ~ '^(?:)foo'
+# Go 1.27's Regexp.Equal compares case folding, so these get no pruner.
+from 'a.csup' | where a ~ '^(?:A|(?i:a)x)'
+from 'a.csup' | where a ~ '^(?:A.|(?i:a)b)'
+from 'a.csup' | where a ~ '^(?:A.|(?i:a)b)$'
+from 'a.csup' | where a ~ '^(?:A|(?i:a)x)' or b == 1
+from 'a.csup' | where a ~ '^(?:(?i:a)x|A)'
+from 'a.csup' | where a ~ '^(?:A|a)x'
+# Regexp validation: Go's regexp/syntax accepts or rejects, with its codes.
+values 'a' ~ 'a**'
+values 'a' ~ 'a++'
+values 'a' ~ 'a*?*'
+values 'a' ~ 'a{1001}'
+values 'a' ~ 'a{2}{3}'
+values 'a' ~ '[[:foo:]]'
+values 'a' ~ '(?x)a b'
+values grep('a**', this)
+values 'a' ~ '\\Qa.b\\E'
+values 'a' ~ 'a{,2}'
+values 'a' ~ '(?i-i)a'
+values 'a' ~ '(?P<n>a)(?P<n>b)'
+values 'a' ~ '\\0'
+values 'a' ~ '\\pX'
+values 'a' ~ '\\8'
+values 'a' ~ '\\x{110000}'
+values 'a' ~ '[a-\\d]'
+values 'a' ~ '\\p{greek}'
+values 'a' ~ '\\p{Alphabetic}'
+values 'a' ~ '\\p{Old_Italic}'
+values 'a' ~ '(a'
+values 'a' ~ 'a)'
+values 'a' ~ '[a'
+values 'a' ~ 'a\\'
+values 'a' ~ '*'
+values 'a' ~ '(?P<>a)'
+values 'a' ~ '(?z)'
+values 'a' ~ '\\C'
+values 'a' ~ '\\z'
+values 'a' ~ '[z-a]'
+values 'a' ~ 'a{1000}{1000}'
+values grep('(?i)ß', this)
+values 'a' ~ '(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))'
+values 'a' ~ '(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))'
+# After an error, Go's semantic pass says "applied to null".
+from 'a.parquet' | yield a | values {p:d, q:b}
+# Mutants: a tail's reversed sort, U+FFFD in a pruned pattern, count in a
+# parallel path.
+from 'a.json' | sort | tail 3
+values 1 | sort | tail 1
+from 'a.csup' | where a ~ '^\\x{FFFD}'
+from 'a.csup' | where a ~ 'b\\x{FFFD}c'
+from 'a.json' | where b==1 | count {a} | count() by a
+# An equality across the sides of an outer or anti join stays a filter.
+from 'a.json' | left join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+from 'a.json' | right join (from 'b.json') on left.a=right.b | where coalesce(left.c, 1)==right.d
+from 'a.json' | anti join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+from 'a.json' | join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+# $ and \z differ in Go's Regexp.Equal.
+from 'a.csup' | where a ~ '^(?:a$|a\\z)'
+from 'a.csup' | where a ~ '^a(?:$|\\z)b'
+# An aggregate already split into partials (after the inner fork) isn't
+# split again.
+values 1 | fork (fork (values 1) (values 2)) (values 3) | aggregate s:=sum(this)
+from 'a.json' | fork (values 1) (values 2) | aggregate s:=sum(this)
+from 'a.json' | fork (where a==1) (where b==1) | aggregate s:=sum(x) by k
+from 'a.csup' | where a ~ '[x\\pC]'
+from 'a.csup' | where a ~ '^ab[c\\pC]'
+from 'a.csup' | where a ~ '^abc(?:\\P{C}|x)*$'
+from 'a.csup' | where a ~ '^ab[c\\p{Sidetic}]'
+from 'a.csup' | where a ~ '^ab[c\\p{Tai_Yo}\\p{Cs}]'
+from 'a.csup' | where a ~ '(?i)[ꟓ]'
+from 'a.csup' | where a ~ 'x(?i)ꟓ'
+from 'a.csup' | where a ~ '^ab(?i)\\p{Lc}'
+from 'a.csup' | where a ~ '^ab[(?i)\\p{Lc}]'

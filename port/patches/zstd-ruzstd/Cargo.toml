@@ -1,0 +1,21 @@
+# A stand-in for the zstd crate in the WebAssembly build
+# (crates/superdb-wasm, whose workspace patches crates.io's zstd with it).
+# The real crate binds zstd's C library, which needs a C compiler with a
+# wasm32 target (clang) to build.  This one decodes with ruzstd, in pure
+# Rust, and has only what parquet and arrow-ipc call: bulk compression and
+# decompression, a streaming decoder, and two of zstd_safe's functions.
+# It refuses to compress, since nothing in the WebAssembly build writes
+# zstd (the Parquet and Arrow writers don't compress).  The native build
+# uses the real crate.
+[package]
+name = "zstd"
+version = "0.14.5"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+
+# Its own workspace: built only as a patch of superdb-wasm's.
+[workspace]

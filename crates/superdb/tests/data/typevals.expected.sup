@@ -1,0 +1,6 @@
+{d:<int64>,c:<ip>,p:[<string>,<{a:int64}>],s:1}
+{d:<string>,c:<ip>,p:[<[int64]>],s:"x"}
+{d:<int64>,c:<ip>,p:[],s:2}
+{d:<{a:int64}>,c:<ip>,p:[<int64>,<int64>,<int64>],s:"y"}
+type named=uint8
+{d:<string>,c:<ip>,p:[<named>],s:3}
