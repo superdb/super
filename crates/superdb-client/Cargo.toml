@@ -1,0 +1,36 @@
+[package]
+name = "superdb-client"
+version = "0.1.0"
+edition = "2024"
+description = "SuperDB's HTTP API types and client (port of Go's api, api/client, api/queryio and sio/dbio)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# JSON bodies: API errors, query requests and auth0's OAuth calls.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Cancellation (the runtime context's done channel).
+crossbeam-channel = "0.5"
+superdb = { path = "../superdb" }
+# The query source text (srcfiles), for queries and their errors.
+superdb-compiler = { path = "../superdb-compiler" }
+# UUIDs and sort keys.
+superdb-dag = { path = "../superdb-dag" }
+# The Database trait the client implements.
+superdb-db = { path = "../superdb-db" }
+# The query context and the Puller protocol.
+superdb-runtime = { path = "../superdb-runtime" }
+# Output writers (queryio) and Go's net/url (auth0, the token store).
+superdb-sio = { path = "../superdb-sio" }
+superdb-vector = { path = "../superdb-vector" }
+# HTTP (P4-PLAN.md, decision 2): synchronous, no async runtime.
+# Without gzip (ureq's default): Go's client sends Accept-Encoding: gzip
+# and its transport decodes the reply, where this client asks for no
+# compression and gets the reply as is, which reads the same.  rustls for
+# https (Auth0, a service behind TLS).
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3"

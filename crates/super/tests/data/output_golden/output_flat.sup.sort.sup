@@ -1,0 +1,131 @@
+{
+  a: 2,
+  s: "",
+  q: "x",
+  n: "y",
+  d: "z",
+  sp: "w",
+  f: NaN,
+  f2: -0.5,
+  f32: 10000000000.::float32,
+  b: false,
+  u8: 0::uint8,
+  i16: 32767::int16,
+  u64: 0::uint64,
+  t: 1970-01-01T00:00:00Z,
+  du: -1ns,
+  ip: ::1,
+  net: ::/0,
+  by: 0xff,
+  eb: 0x,
+  uu: 00000000-0000-0000-0000-000000000000,
+  ty: <{
+    a: [string]
+  }>,
+  r: {
+    x: 2,
+    y: {
+      z: ""
+    }
+  },
+  arr: []::[int64],
+  set: set[]::set[string],
+  m: map{
+  }::map{string:int64},
+  u: "s"::(int64|string),
+  e: "B"::enum(A,B),
+  err: error({
+    c: 1
+  }),
+  nu: null,
+  o?: none::int64
+}
+{
+  a: -9223372036854775808,
+  s: "\\.",
+  q: "\\.",
+  n: "\t",
+  d: "é",
+  sp: "",
+  f: +Inf,
+  f2: -Inf,
+  f32: -0.::float32,
+  b: true,
+  u8: 255::uint8,
+  i16: -32768::int16,
+  u64: 9::uint64,
+  t: 2262-04-11T23:47:16.854775807Z,
+  du: 0s,
+  ip: 0.0.0.0,
+  net: 1.2.3.4/32,
+  by: 0x00,
+  eb: 0x,
+  uu: ffffffff-ffff-ffff-ffff-ffffffffffff,
+  ty: <type>,
+  r: {
+    x: 3,
+    y: {
+      z: "z"
+    }
+  },
+  arr: [
+    1
+  ],
+  set: set[
+    "x"
+  ],
+  m: map{
+    "a": 2,
+    "b": 3
+  },
+  u: 2::(int64|string),
+  e: "A"::enum(A,B),
+  err: error(null),
+  nu: null,
+  o?: 6
+}
+{
+  a: 1,
+  s: "plain",
+  q: "has,comma",
+  n: "line\nbreak",
+  d: "quote\"d",
+  sp: " lead",
+  f: 1.5,
+  f2: 2.,
+  f32: 0.1::float32,
+  b: true,
+  u8: 7::uint8,
+  i16: -3::int16,
+  u64: 18446744073709551615::uint64,
+  t: 2025-01-02T03:04:05Z,
+  du: 1h30m,
+  ip: 10.0.0.1,
+  net: 10.0.0.0/8,
+  by: 0x0102,
+  eb: 0x,
+  uu: 01234567-89ab-cdef-0123-456789abcdef,
+  ty: <int64>,
+  r: {
+    x: 1,
+    y: {
+      z: "deep"
+    }
+  },
+  arr: [
+    1,
+    2
+  ],
+  set: set[
+    "a",
+    "b"
+  ],
+  m: map{
+    "k": 1
+  },
+  u: 1::(int64|string),
+  e: "A"::enum(A,B),
+  err: error("bad"),
+  nu: null,
+  o?: 5
+}

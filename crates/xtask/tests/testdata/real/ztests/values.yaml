@@ -1,0 +1,20 @@
+spq: values 1
+
+output: |
+  1
+
+---
+
+# Negative control: deliberately wrong expected output.
+spq: values 1
+
+output: |
+  2
+
+---
+
+# Negative control: deliberately wrong expected error.
+spq: values 1+
+
+error: |
+  deliberately wrong error

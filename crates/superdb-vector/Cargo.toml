@@ -1,0 +1,16 @@
+[package]
+name = "superdb-vector"
+version = "0.1.0"
+edition = "2024"
+description = "Vectors of super-structured data for the SuperDB runtime (port of Go's vector package)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+stacker = "0.1"
+superdb = { path = "../superdb" }
+
+[dev-dependencies]
+superdb-testutil = { path = "../superdb-testutil" }
+tempfile = "3"

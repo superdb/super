@@ -1,0 +1,43 @@
+[package]
+name = "superdb-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "SuperDB's query engine compiled to WebAssembly for browsers: the book's playground and SuperLens"
+license-file = "../../LICENSE.md"
+repository = "https://github.com/superdb/super-rs"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "0.3"
+serde_json = "1"
+# Exactly the version of wasm-bindgen-cli that build.sh runs (it checks).
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+superdb = { path = "../superdb" }
+superdb-compiler = { path = "../superdb-compiler" }
+superdb-dag = { path = "../superdb-dag" }
+# Without HTTP inputs (its default feature): see its Cargo.toml.
+superdb-runtime = { path = "../superdb-runtime", default-features = false, features = ["single-thread"] }
+superdb-sio = { path = "../superdb-sio" }
+superdb-vector = { path = "../superdb-vector" }
+
+[dependencies.web-sys]
+version = "0.3"
+features = ["ReadableStream", "ReadableStreamDefaultReader", "TextEncoder"]
+
+# Its own workspace, apart from the rest of super-rs's, so that its patch
+# of zstd (a pure-Rust stand-in: building zstd's C for wasm32 needs clang)
+# applies to this build only.
+[workspace]
+
+[patch.crates-io]
+iana-time-zone = { path = "../../port/patches/iana-time-zone" }
+zstd = { path = "../../port/patches/zstd-ruzstd" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

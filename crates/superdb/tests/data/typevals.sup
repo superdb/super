@@ -1,0 +1,6 @@
+type named=uint8
+{d:<int64>,c:<ip>,p:[<string>,<{a:int64}>],s:super(1::(int64|string),<int64>)}
+{d:<string>,c:<ip>,p:[<[int64]>],s:super("x"::(int64|string),<string>)}
+{d:<int64>,c:<ip>,p:[],s:super(2::(int64|string),<int64>)}
+{d:<{a:int64}>,c:<ip>,p:[<int64>,<int64>,<int64>],s:super("y"::(int64|string),<string>)}
+{d:<string>,c:<ip>,p:[<named>],s:super(3::(int64|string),<int64>)}

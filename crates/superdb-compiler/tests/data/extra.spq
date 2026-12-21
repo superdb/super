@@ -1,0 +1,28 @@
+# Queries whose ASTs have node kinds and fields that the ztest and book
+# queries don't produce.  tests/ast_corpus.rs round-trips each line (one
+# query per line; lines starting with '#' are comments) with the ztest and
+# book queries and the lines of super's compiler/parser/valid.spq.
+#
+# ArgExpr and ArgText
+from http://x/ (method post headers {a:"b"} body "x")
+from foo@main:objects (format json)
+# DBMeta
+from :pools
+# TypeTableRef
+values cast(1, <ref(3f1a3e3c-0d39-4c47-8c19-3f4c0d0e0a6b, int64)>)
+# SQLFromItem with ordinality (FromItem and SQLPipe inputs)
+select * from t with ordinality as u(a)
+select * from (values (1)) with ordinality
+# Script, QueryStmt
+select 1; values 2
+# CreateTableStmt and ColumnDef
+create table t (a int)
+create table if not exists t (a int not null, b varchar(10) null, c {x:int64}) order by a desc
+# InsertStmt
+insert into t values (1)
+insert into t (a, b) values (1, 2)
+# DropTableStmt
+drop table t
+drop table if exists t
+# Decls with statements
+type foo={a:int64} create super table t foo|string; insert into t (a) values (1); drop table if exists t
