@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn probe_bsup_checks_headers() {
-        let v = superdb::bsup::VERSION_MINOR;
+        let v = (u16::from(superdb::bsup::VERSION_MAJOR) << 10) | superdb::bsup::VERSION_MINOR;
         assert_eq!(probe_bsup(b""), Ok(()));
         assert_eq!(probe_bsup(b"SUP"), Err("short file".into()));
         assert_eq!(
