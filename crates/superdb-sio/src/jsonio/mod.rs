@@ -28,7 +28,7 @@ pub(crate) mod writer;
 
 pub use arraywriter::ArrayWriter;
 pub use builder::{to_string, value_type};
-pub use mappaths::{MAX_MAP_KEY_FRACTION, MIN_MAP_KEYS, MIN_MAP_OBJECTS, MapPaths};
+pub use mappaths::{MAX_MAP_KEY_FRACTION, MIN_MAP_KEYS, MIN_MAP_OBJECTS, MapPaths, PathElem};
 pub use reader::{DEFAULT_BYTE_CAP, DEFAULT_INPUT_CAP, Reader, ReaderOpts, preorder_err};
 pub use stream::{Batch, BytesTable, Stream};
 pub use valreader::ValReader;

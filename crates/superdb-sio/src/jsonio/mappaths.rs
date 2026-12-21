@@ -55,7 +55,7 @@ impl PathNode {
 
 /// An element of a path: a key, an array's elements, or a map's values.
 #[derive(Clone, Debug)]
-enum PathElem {
+pub enum PathElem {
     Key(Vec<u8>),
     Elem,
     Val,
@@ -71,7 +71,8 @@ impl MapPaths {
         self.len() == 0
     }
 
-    fn add(&mut self, path: &[PathElem]) {
+    /// Adds `path` as a path whose objects are maps.
+    pub fn add(&mut self, path: &[PathElem]) {
         let mut n = self.root.get_or_insert_with(PathNode::default);
         for e in path {
             n = match e {

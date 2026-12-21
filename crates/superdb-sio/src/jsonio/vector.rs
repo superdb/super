@@ -1343,6 +1343,8 @@ struct Mat<'a> {
     /// (only for unions of subtypes) by `type_of`.
     scratch: Option<Context>,
     types: Vec<Option<Type>>,
+    /// Makes plain fused vectors (see [`VectorBuilder::set_plain`]).
+    plain: bool,
 }
 
 impl Mat<'_> {
@@ -1375,6 +1377,9 @@ impl Mat<'_> {
     }
 
     fn union(&mut self, u: Uni) -> (Any, Ids) {
+        if self.plain {
+            return (self.plain_union(u), None);
+        }
         let mut members = vec![NO; u.n as usize];
         for k in 0..KINDS {
             if u.lut[k] != NO {
@@ -1422,6 +1427,32 @@ impl Mat<'_> {
         let subtypes = Arc::new(subtypes);
         let vec = Union::new(utyp.clone(), u.tags, vecs);
         (self.fuse(&utyp, vec.into(), &subtypes), Some(subtypes))
+    }
+
+    /// A union of a plain fused vector: its members' vectors, and
+    /// `missing` if it has a none.
+    fn plain_union(&mut self, u: Uni) -> Any {
+        let mut members = vec![NO; u.n as usize];
+        for k in 0..KINDS {
+            if u.lut[k] != NO {
+                members[u.lut[k] as usize] = u.kids[k];
+            }
+        }
+        let mut types = Vec::with_capacity(members.len() + 1);
+        let mut vecs = Vec::with_capacity(members.len() + 1);
+        for m in members {
+            let (vec, _) = self.value(m);
+            types.push(vec.typ());
+            vecs.push(vec);
+        }
+        if u.none {
+            types.push(Type::MISSING);
+            vecs.push(Empty::new(Type::MISSING).into());
+        }
+        let utyp = self
+            .sctx
+            .must_lookup_type_union(&superdb::unique_types(types));
+        Union::new(utyp, u.tags, vecs).into()
     }
 
     fn array(&mut self, a: Arr) -> (Any, Ids) {
@@ -1595,6 +1626,9 @@ impl Mat<'_> {
     }
 
     fn record(&mut self, r: Rec) -> (Any, Ids) {
+        if self.plain {
+            return (self.plain_record(r), None);
+        }
         // Unless each row's fields are in the order of the fused record's,
         // the record is a super value whose subtypes have each row's order.
         let fuse_here = !r.perms.iter().all(|p| p.windows(2).all(|w| w[0] < w[1]));
@@ -1643,6 +1677,28 @@ impl Mat<'_> {
             Some(s) if !fuse_here => (vec, Some(s)),
             Some(s) => (self.fuse(&typ, vec, &s), Some(s)),
         }
+    }
+
+    /// A record of a plain fused vector: a field that some rows don't have
+    /// is a union with `missing`, which is missing in those rows.
+    fn plain_record(&mut self, r: Rec) -> Any {
+        let n = r.tags.len() as u32;
+        let mut vecs = Vec::with_capacity(r.fields.len());
+        let mut fields = Vec::with_capacity(r.fields.len());
+        for (i, (rle, &node)) in r.rles.into_iter().zip(&r.fields).enumerate() {
+            let runs = rle.end(n);
+            let (mut vec, _) = self.value(node);
+            if !runs.is_empty() {
+                vec = Union::none_rle(self.sctx, vec, n, &runs)
+                    .expect("runs of a record's field")
+                    .into();
+            }
+            let name = &*self.names.names[r.names[i] as usize];
+            fields.push(Field::new(name, vec.typ()));
+            vecs.push(vec);
+        }
+        let typ = self.sctx.must_lookup_type_record(fields);
+        Record::new(typ, vecs, n).into()
     }
 
     /// Go's `missing`: a field that some rows don't have (per `runs`) as
@@ -1776,6 +1832,11 @@ pub struct VectorBuilder {
     names: Names,
     tree: Tree,
     stack: Vec<u32>,
+    /// Builds plain fused vectors (see [`set_plain`](Self::set_plain)).
+    plain: bool,
+    /// Finds more map paths than those given to [`build`](Self::build)
+    /// (see [`set_detect_maps`](Self::set_detect_maps)).
+    detect_maps: bool,
     /// The subtypes of the last vector built, for tests.
     #[cfg(test)]
     last: Option<(Arc<Shared>, Arc<Vec<u32>>)>,
@@ -1804,9 +1865,30 @@ impl VectorBuilder {
             names: Names::default(),
             tree: Tree::default(),
             stack: Vec::new(),
+            plain: false,
+            detect_maps: true,
             #[cfg(test)]
             last: None,
         }
+    }
+
+    /// Builds plain fused vectors: vectors of the fused type of the
+    /// values, without what makes them super vectors, i.e., the values'
+    /// own types (their subtypes), the typedefs table they refer to, and
+    /// each row's order of its record's fields.  A field that some rows
+    /// don't have is still a union with `missing`, and values of several
+    /// kinds are still a union, so which rows have a field and the kind of
+    /// each value are kept.  An empty array's element type is the fused
+    /// element type of the arrays.
+    pub fn set_plain(&mut self, plain: bool) {
+        self.plain = plain;
+    }
+
+    /// Whether [`build`](Self::build) finds more map paths than it's given
+    /// (by default it does): without, the objects at the given paths are
+    /// maps, and all others are records.
+    pub fn set_detect_maps(&mut self, detect: bool) {
+        self.detect_maps = detect;
     }
 
     /// Builds the values of `batch` and returns their vector (`None` if
@@ -1839,7 +1921,10 @@ impl VectorBuilder {
         let mut n = table.len();
         let mut err = None;
         loop {
-            let mut stats = maps.as_ref().map(|_| Stats::new());
+            let mut stats = maps
+                .as_ref()
+                .filter(|_| self.detect_maps)
+                .map(|_| Stats::new());
             self.tree.reset();
             let failed = {
                 let root = maps.as_deref().and_then(|m| m.root.as_ref());
@@ -1923,6 +2008,7 @@ impl VectorBuilder {
             shared: shared.clone(),
             scratch: None,
             types: Vec::new(),
+            plain: self.plain,
         };
         let (vec, _ids) = m.value(0);
         let defs = std::mem::take(&mut m.defs);
@@ -2627,5 +2713,32 @@ mod tests {
         for seed in 1..20 {
             check(seed, input.as_bytes());
         }
+    }
+
+    /// A plain fused vector has the fused type, without super values, and
+    /// keeps which rows have each field and each value's kind.
+    #[test]
+    fn plain() {
+        let sctx = Context::new();
+        let input = br#"{"a":1,"c":[]} {"b":"x","a":null} {"a":2,"c":[1,"y"]}"#;
+        let mut b = VectorBuilder::new(&sctx);
+        b.set_plain(true);
+        let batch = Stream::new(&input[..], 100, 1 << 20).next().unwrap();
+        let vec = b.build(&batch, None).0.unwrap();
+        assert_eq!(
+            vec.typ().to_string(),
+            "{a:int64|null,c:missing|[int64|string|missing],b:string|missing}"
+        );
+        let Any::Record(r) = &vec else {
+            panic!("not a record")
+        };
+        let Any::Union(c) = &r.fields[1] else {
+            panic!("not a union")
+        };
+        assert_eq!(c.tags(), [0, 1, 0]);
+        let Any::Union(a) = &r.fields[0] else {
+            panic!("not a union")
+        };
+        assert_eq!(a.len(), 3);
     }
 }
