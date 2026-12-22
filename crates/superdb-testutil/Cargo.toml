@@ -1,0 +1,8 @@
+[package]
+name = "superdb-testutil"
+version = "0.1.0"
+edition = "2024"
+description = "Helpers shared by the port's tests: the scale of the randomized differential tests"
+license-file.workspace = true
+repository.workspace = true
+publish = false

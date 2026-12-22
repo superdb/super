@@ -1,0 +1,71 @@
+[package]
+name = "super"
+version = "0.1.0"
+edition = "2024"
+description = "The super command (port of Go's cmd/super and cli)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "super"
+path = "src/main.rs"
+
+# Go's cmd/gentoken, for the service's auth ztests.  Its modules are
+# super's (and tested there).
+[[bin]]
+name = "gentoken"
+path = "src/bin/gentoken.rs"
+test = false
+
+# Go's cmd/mockzui, which starts the service as Zui does, for
+# service/ztests/orphaned-by-zui.yaml.
+[[bin]]
+name = "mockzui"
+path = "src/bin/mockzui.rs"
+test = false
+
+[features]
+# For measurement only (see src/alloc.rs and `cargo xtask bench`).
+heap-stats = []
+alloc-system = []
+alloc-no-thp = ["dep:libmimalloc-sys"]
+alloc-jemalloc = ["dep:tikv-jemallocator"]
+
+[dependencies]
+crossbeam-channel = "0.5"
+libc = "0.2"
+# The global allocator and its settings (see alloc.rs).
+libmimalloc-sys = { version = "0.1.49", optional = true, default-features = false, features = ["extended"] }
+mimalloc = { version = "0.1", default-features = false }
+serde_json = "1"
+tikv-jemallocator = { version = "0.6", optional = true, features = ["background_threads"] }
+superdb = { path = "../superdb" }
+superdb-client = { path = "../superdb-client" }
+superdb-compiler = { path = "../superdb-compiler" }
+superdb-dag = { path = "../superdb-dag" }
+superdb-db = { path = "../superdb-db" }
+superdb-runtime = { path = "../superdb-runtime" }
+superdb-service = { path = "../superdb-service" }
+superdb-sio = { path = "../superdb-sio" }
+superdb-vector = { path = "../superdb-vector" }
+# super db manage's YAML configuration.
+yaml-rust2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+# The console (terminal.rs, signals.rs), the memory size (runtimeflags.rs)
+# and the host name (db/flags.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+# Reading the schemas of Arrow files in tests/arrow_fused.rs.
+arrow-ipc = { version = "60.2.0", default-features = false, features = ["lz4", "zstd"] }
+arrow-schema = "60.2.0"
+# Gzipped responses of the HTTP test server (tests/robot_http.rs).
+flate2 = "1"
+# The HTTPS test server of tests/robot_http.rs.
+rustls = "0.23"
+libc = "0.2"
+superdb-testutil = { path = "../superdb-testutil" }
+tempfile = "3"

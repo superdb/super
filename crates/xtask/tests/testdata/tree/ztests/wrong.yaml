@@ -1,0 +1,8 @@
+# Negative control: the expected output is deliberately wrong, so the
+# runner must report this test as failing.
+script: echo actual
+
+outputs:
+  - name: stdout
+    data: |
+      deliberately wrong

@@ -1,0 +1,6 @@
+# Book examples that fail until work in flight on another branch lands,
+# one per line as
+#   <test id> # <owner>: <reason>
+# where <owner> is the branch or session doing the work.  The examples
+# still run: `cargo xtask mdtest --check` fails if one passes, and
+# `cargo xtask mdtest --update` moves those that pass to mdtest.pass.

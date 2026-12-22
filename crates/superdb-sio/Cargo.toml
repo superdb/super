@@ -1,0 +1,47 @@
+[package]
+name = "superdb-sio"
+version = "0.1.0"
+edition = "2024"
+description = "Readers and writers of SuperDB's I/O formats (port of Go's sio packages)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+arrow-array = "60.2.0"
+arrow-buffer = "60.2.0"
+arrow-data = "60.2.0"
+# Compressed IPC bodies (zstd and LZ4 frame), which Go reads.
+arrow-ipc = { version = "60.2.0", default-features = false, features = ["lz4", "zstd"] }
+arrow-schema = "60.2.0"
+arrow-select = "60.2.0"
+bytes = "1.12.2"
+# Gzipped inputs (Go's compress/gzip), decompressed with the pure-Rust
+# miniz_oxide backend.
+flate2 = "1"
+half = "2"
+# Go's errno names (goerr).
+libc = "0.2"
+# Substring search for the JSON reader's guard checks.
+memchr = "2"
+# Go's Parquet codecs (snappy, gzip, brotli, lz4, zstd) and nothing more;
+# the canonical extension types mark JSON (read as bytes) and UUID columns.
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "arrow_canonical_extension_types", "brotli", "flate2-rust_backend", "lz4", "snap", "zstd"] }
+stacker = "0.1"
+superdb = { path = "../superdb" }
+# Go's unicode tables (IsPrint, IsSpace) for Zeek and CSV.
+superdb-regexp = { path = "../superdb-regexp" }
+# Writers take vectors (Go's writers are vio.Pushers).
+superdb-vector = { path = "../superdb-vector" }
+
+[dev-dependencies]
+# The scale of the randomized tests (SUPER_TEST_SCALE).
+superdb-testutil = { path = "../superdb-testutil" }
+tempfile = "3"
+
+# For the ztest extraction of the tests against Go (tests/interop.rs,
+# formats.rs and scripts.rs).  xtask runs the ztests' shell scripts and is
+# Unix-only, so on Windows those tests aren't built (interop.rs, scripts.rs)
+# or go without the ztest inputs (formats.rs).
+[target.'cfg(unix)'.dev-dependencies]
+xtask = { path = "../xtask" }

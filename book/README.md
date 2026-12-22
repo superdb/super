@@ -28,9 +28,12 @@ mdbook build
 This way the service doesn't do things like recreating a file that you have
 removed when you are trying to rearrange things.
 
-After editing any JavaScript or Go files run `make` in this directory.
+After editing any JavaScript or Rust files run `make` in this directory.
 This will update the Wasm file so playground examples use a version of
-SuperDB built from Go source files in the local repository.
+SuperDB built from the Rust source files in the local repository
+(`crates/superdb-wasm`, compiled to WebAssembly).  It needs Rust's
+`wasm32-unknown-unknown` target and `wasm-bindgen-cli`; see
+`../crates/superdb-wasm/build.sh`.  Go isn't needed.
 
 The docs are spell checked with [codespell](https://github.com/codespell-project/codespell).
 Install it with Homebrew:

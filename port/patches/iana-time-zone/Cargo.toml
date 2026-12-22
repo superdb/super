@@ -1,0 +1,19 @@
+# A stand-in for the iana-time-zone crate (P4-11), which chrono's `clock`
+# feature brings in and object_store needs.  On macOS the real crate links
+# CoreFoundation, which dyld then loads at every start of `super`
+# (≈1.7 ms), though nothing in super asks for the local time zone.  This
+# one reads the name from the /etc/localtime link, as the real crate does
+# on Linux, and links nothing.  See port/DIVERGENCES.md.
+[package]
+name = "iana-time-zone"
+version = "0.1.65"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+# chrono asks for it.
+fallback = []
+
+# Its own workspace: built only as a patch of super-rs's.
+[workspace]
