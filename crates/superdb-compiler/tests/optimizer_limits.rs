@@ -3,7 +3,6 @@
 //! time must grow no faster than the query (see semantic_limits.rs for
 //! the semantic pass alone).
 
-mod cputime;
 mod depth;
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -11,7 +10,7 @@ use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use cputime::thread_cpu_time;
+use superdb_testutil::cputime::thread_cpu_time;
 
 use superdb_compiler::{compiler, parser};
 

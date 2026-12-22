@@ -2,13 +2,12 @@
 //! not overflow the stack on a thread with a 2 MB stack, and the DAG it
 //! returns must clone, compare, marshal and drop there too.
 
-mod cputime;
 mod depth;
 
 use std::sync::mpsc;
 use std::time::Duration;
 
-use cputime::thread_cpu_time;
+use superdb_testutil::cputime::thread_cpu_time;
 
 use superdb_compiler::{compiler, parser};
 
