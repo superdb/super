@@ -22,11 +22,24 @@ use crate::error::Result;
 pub trait Puller: Send {
     /// Returns the next vector, `None` at end of stream, or an error.
     fn pull(&mut self, done: bool) -> Result<Option<Any>>;
+
+    /// Does one step of a leaf that the mux pumps, and returns whether
+    /// there may be more.  Single-threaded, the mux calls this rather than
+    /// `pull`, which for an output operator returns only at end of stream.
+    #[cfg(feature = "single-thread")]
+    fn pump(&mut self) -> Result<bool> {
+        Ok(self.pull(false)?.is_some())
+    }
 }
 
 impl<P: Puller + ?Sized> Puller for Box<P> {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
         (**self).pull(done)
+    }
+
+    #[cfg(feature = "single-thread")]
+    fn pump(&mut self) -> Result<bool> {
+        (**self).pump()
     }
 }
 
