@@ -284,9 +284,10 @@ fn optimizer_time_is_linear() {
 /// derefs is the same shape without the scan: about 13x on an M-series
 /// laptop, but a steady 22-23x on CI's runners since 2026-12-16.  Scan
 /// calls takes about 21x on CI's Windows runners (2.6 ms for 1000 levels,
-/// 55 ms for 8000) and about 8x elsewhere.
+/// 55 ms for 8000) and about 8x elsewhere.  Forks often takes 17-24x on
+/// those Windows runners and also takes about 8x elsewhere.
 const MEMORY_BOUND: &[&str] = if cfg!(windows) {
-    &["scan derefs", "derefs", "scan calls"]
+    &["scan derefs", "derefs", "scan calls", "forks"]
 } else {
     &["scan derefs", "derefs"]
 };
