@@ -66,8 +66,8 @@ book/src/dev/integrations/zeek/shaping.md:30  c1e42878
 book/src/dev/integrations/zeek/types.md:129  c860cc20
 book/src/dev/integrations/zeek/types.md:255  bb50f0e2
 book/src/dev/integrations/zeek/types.md:87  4f11eb5a
-book/src/dev/libraries/go.md:31  ac89bec8
-book/src/dev/libraries/go.md:99  6e47ece2
+book/src/dev/libraries/go.md:102  b57e1675
+book/src/dev/libraries/go.md:34  ac89bec8
 book/src/getting-started/playground.md:102  8322459f
 book/src/getting-started/playground.md:114  bc1c020c
 book/src/getting-started/playground.md:13  6ba12a4b
@@ -102,6 +102,7 @@ book/src/super-sql/aggregates/count.md:70  37012ff0
 book/src/super-sql/aggregates/count.md:84  c88227c7
 book/src/super-sql/aggregates/dcount.md:22  a9ea8e64
 book/src/super-sql/aggregates/dcount.md:35  e8083089
+book/src/super-sql/aggregates/dcount.md:47  98e8b0e5
 book/src/super-sql/aggregates/dcount.md:56  642dbf8a
 book/src/super-sql/aggregates/fuse.md:35  57eb50b9
 book/src/super-sql/aggregates/fuse.md:46  1093367e
@@ -347,6 +348,7 @@ book/src/super-sql/functions/parsing/parse_uri.md:59  d494b9d9
 book/src/super-sql/functions/parsing/parse_uri.md:72  a15fa315
 book/src/super-sql/functions/parsing/parse_uri.md:87  0d54209c
 book/src/super-sql/functions/parsing/regexp.md:25  d6ccd172
+book/src/super-sql/functions/parsing/regexp.md:38  26820fa1
 book/src/super-sql/functions/parsing/regexp_replace.md:36  ca6713bc
 book/src/super-sql/functions/parsing/regexp_replace.md:49  39b52f9d
 book/src/super-sql/functions/parsing/regexp_replace.md:64  24a2710c
