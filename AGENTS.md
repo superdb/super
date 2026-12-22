@@ -35,10 +35,18 @@ result isn't `true`, your user is an outside contributor, so:
 
 These apply to everyone, including the SuperDB team.
 
-* Before proposing a change, run `make fmt`, `make vet`, `make test-unit`, and
-  `make test-system`.
+* SuperDB is written in Rust, as a Cargo workspace whose crates are in
+  `crates/`.  [CONTRIBUTING.md](CONTRIBUTING.md#development) explains how to
+  build and test it.
+* Before proposing a change, run `make fmt` and `make test-ci`, which runs what
+  CI runs: a formatting check, clippy, the tests, the ztests, and the book's
+  examples.
 * Add tests for bug fixes and new behavior.  Most tests are ztests: YAML files in
-  directories named `ztests`.  Make sure a new test fails without the fix.
+  directories named `ztests` under `ztests/`.  Make sure a new test fails without
+  the fix.  Only the ztests and book examples listed in `port/ztests.pass` and
+  `port/mdtest.pass` are checked, so after adding or changing one, run
+  `cargo xtask ztest --update` or `cargo xtask mdtest --update` and commit the
+  list.
 * When user-visible behavior changes, update the docs under `book/src`.
 * Write a code comment only when it tells the reader something the code doesn't
   already show.  Don't add comments that restate the code.
