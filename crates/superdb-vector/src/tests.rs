@@ -1156,6 +1156,17 @@ fn record_builder() {
 }
 
 #[test]
+fn merge_type_only() {
+    let int = |n| Any::from(TypeOnly::new(Type::INT64, n));
+    let data = Const::new_int(Type::INT64, 5, 3).into();
+    let merged = crate::merge(&[0, 1, 1, 0, 1], &[int(2), data]);
+    assert_eq!(
+        (merged.go_type(), merged.len(), merged.typ()),
+        ("TypeOnly", 5, Type::INT64)
+    );
+}
+
+#[test]
 fn empty_typeonly_named_labeled() {
     let sctx = Context::new();
     let rt = sctx.must_lookup_type_record(vec![Field::new("a", Type::INT64)]);

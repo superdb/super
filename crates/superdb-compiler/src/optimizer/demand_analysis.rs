@@ -100,6 +100,11 @@ impl DemandAnalyzer {
                 | Op::MergeOp(_)
                 | Op::SortOp(_)
                 | Op::TopOp(_) => self.materializing = true,
+                // These defuse their whole input and change values inside
+                // unions and options.
+                Op::DropOp(_) | Op::PutOp(_) | Op::RenameOp(_) => {
+                    out = out.into_iter().map(dm::without_shallow).collect();
+                }
                 _ => {}
             }
             if self.materializing {
@@ -345,8 +350,9 @@ impl DemandAnalyzer {
         grow(|| match expr {
             Expr::AggExpr(e) => {
                 if e.name == "fuse" || e.name == "superfuse" {
-                    // These depend only on the types of their argument.
-                    if let Some(d) = type_demand(e.expr.as_ref()) {
+                    // These depend only on what typeof gives for their
+                    // argument.
+                    if let Some(d) = type_demand(e.expr.as_ref(), true) {
                         return dm::union2(d, self.demand_for_expr(e.filter.as_ref()));
                     }
                 }
@@ -360,9 +366,17 @@ impl DemandAnalyzer {
             }
             Expr::CallExpr(e) => {
                 if is_type_func(e)
-                    && let Some(d) = type_demand(e.args.first())
+                    && let Some(d) = type_demand(e.args.first(), true)
                 {
                     return d;
+                }
+                if e.tag == "is"
+                    && let [val, typ] = &e.args[..]
+                    && let Some(d) = type_demand(Some(val), false)
+                {
+                    // Like a type assertion, is looks inside the unions and
+                    // options of its first argument.
+                    return dm::union2(d, self.demand_for_expr(Some(typ)));
                 }
                 let mut d = dm::none();
                 for arg in &e.args {
@@ -542,13 +556,22 @@ fn chain_demand(chain: &[superdb_dag::ChainElem], inner: Demand) -> Demand {
 /// Returns the demand for the type of `expr` if the type depends only on
 /// the types of paths of this (and on the tags of their unions and options,
 /// which a type-only projection loads), e.g., a path, under applied to a
-/// path, or a field of either.
-fn type_demand(expr: Option<&Expr>) -> Option<Demand> {
+/// path, or a field of either.  If `shallow`, only the type of the value of
+/// `expr` itself is needed, so for a path, the tags aren't (see
+/// [`Demand::Shallow`]), but under and a field of a value need them.
+fn type_demand(expr: Option<&Expr>, mut shallow: bool) -> Option<Demand> {
     let mut expr = expr?;
     // Go recurses through the calls and dots; this loops.
     loop {
         match expr {
-            Expr::ThisExpr(e) => return Some(chain_demand(&e.chain, dm::types_only())),
+            Expr::ThisExpr(e) => {
+                let d = if shallow {
+                    dm::shallow()
+                } else {
+                    dm::types_only()
+                };
+                return Some(chain_demand(&e.chain, d));
+            }
             Expr::CallExpr(e) if e.tag == "under" && e.args.len() == 1 => expr = &e.args[0],
             // The type of a field of a value depends only on the type of
             // the value, e.g., typeof(under(this).a), since a type-only
@@ -556,6 +579,7 @@ fn type_demand(expr: Option<&Expr>) -> Option<Demand> {
             Expr::DotExpr(e) => expr = e.lhs.as_ref()?,
             _ => return None,
         }
+        shallow = false;
     }
 }
 

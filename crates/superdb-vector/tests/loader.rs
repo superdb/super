@@ -411,6 +411,85 @@ fn type_only_projection_super() {
 }
 
 #[test]
+fn shallow_type_projection() {
+    let sctx = Context::new();
+    let deep = Projection::maybe(true, &[], &[vec![]], Projection::all());
+    let mut shallow = deep.clone();
+    shallow.mark_shallow(&[]);
+    let sups = [
+        r#"{u:1::(int64|string),o?:1,m:map{"k":1},r:{u:1::(int64|string)}}"#,
+        r#"{u:"s"::(int64|string),o?:none::int64,m:map{"j":2},r:{u:"s"::(int64|string)}}"#,
+    ];
+    let vec = load_types(&sctx, &shallow, &sups);
+    assert_eq!(
+        format_type(&vec.typ()),
+        "{u:int64|string,o?:int64,m:map{string:int64},r:{u:int64|string}}"
+    );
+    let fields = record_fields(&vec);
+    for f in &fields[..3] {
+        require_type_only(f);
+        assert_eq!(f.len(), 2);
+    }
+    // The type of a record is made of the types of its fields.
+    require_type_only(&record_fields(&fields[3])[0]);
+    // The whole type needs the tags and the keys of maps.
+    let vec = load_types(&sctx, &deep, &sups);
+    let fields = record_fields(&vec);
+    assert!(matches!(fields[0], Any::Union(_)));
+    assert!(matches!(fields[1], Any::Option(_)));
+    assert!(matches!(fields[2], Any::Map(_)));
+}
+
+#[test]
+fn shallow_type_projection_needing_tags() {
+    let sctx = Context::new();
+    let mut shallow = Projection::maybe(true, &[], &[vec![]], Projection::all());
+    shallow.mark_shallow(&[]);
+    // Typeof gives the type of a member that's a super value, and a path to
+    // a union with missing gives its missing values as missing.
+    let vec = load_types(
+        &sctx,
+        &shallow,
+        &[
+            "{s:super(1::(int64|string),<int64>)::(super(int64|string)|null),m:1::(int64|missing)}",
+            "{s:null::(super(int64|string)|null),m:missing::(int64|missing)}",
+        ],
+    );
+    for f in record_fields(&vec) {
+        assert!(matches!(f, Any::Union(_)), "tags of a union not loaded");
+    }
+}
+
+#[test]
+fn type_projections_of_super_values() {
+    let sctx = Context::new();
+    let deep = Projection::maybe(true, &[], &[vec![]], Projection::all());
+    let mut shallow = deep.clone();
+    shallow.mark_shallow(&[]);
+    let sups = [
+        "{l:super([1]::[int64|string],<[int64]>)}",
+        "{l:super([\"a\"]::[int64|string],<[string]>)}",
+    ];
+    let values = |projection| {
+        let vec = load_types(&sctx, projection, &sups);
+        match &record_fields(&vec)[0] {
+            Any::Super(s) => {
+                assert_eq!(format_type(&s.subtypes.value(0)), "[int64]");
+                s.values.clone()
+            }
+            _ => panic!("not a super vector"),
+        }
+    };
+    // Typeof needs only the subtypes.
+    require_type_only(&values(&shallow));
+    // Downcasting an array to its subtype needs its elements.
+    assert_eq!(
+        superdb::sup::format_value(&to_value(&values(&deep), 0).unwrap()),
+        "[1]::[int64|string]"
+    );
+}
+
+#[test]
 fn assert_projection() {
     let sctx = Context::new();
     let a = superdb::sup::parse_type(&sctx, "{id:int64,s:string}").unwrap();

@@ -48,17 +48,20 @@ fn set_pushdown_projections(p: &mut Pushdown, downstream: &Demand) {
                 has_projection: false,
                 projection: Vec::new(),
                 type_projection: Vec::new(),
+                shallow_type_projection: Vec::new(),
                 expr: df.expr.clone(),
             });
         } else {
             df.has_projection = true;
             df.projection = dm::fields(&expr_demand);
             df.type_projection = dm::type_fields(&expr_demand);
+            df.shallow_type_projection = dm::shallow_type_fields(&expr_demand);
         }
     }
     p.has_projection = !dm::is_all(downstream);
     p.projection = dm::fields(downstream);
     p.type_projection = dm::type_fields(downstream);
+    p.shallow_type_projection = dm::shallow_type_fields(downstream);
     p.assert_projection = flatten_asserts(dm::assert_projection(downstream).as_deref());
     p.guard_projection = dm::guard_paths(downstream)
         .into_iter()

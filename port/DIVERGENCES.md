@@ -1524,16 +1524,71 @@ lists them as expected differences.
   tested by `projected_named_union_member` in
   `crates/super/tests/put_demand.rs`.  Not fixed in Go.
 
-## demand: a type-only projection of a map has no keys (Go bug, not fixed)
+## demand: a type-only projection of a map has no keys (Go bug, fixed in Rust)
 
-- What: a map projected for its type only has no data, so a key lookup
+- What: Go projects a map for its type only with no data, so a key lookup
   in it fails: `{b:map{"b":5}}` with `put a:=typeof(this) | values
   typeof(b.b)` gives `<error(string)>` where through `values this` it
   gives `<int64>` (`typeof(this)` makes the scan's projection type-only).
-  Go gives the same.
-- Why not fixed: loading maps whole under every type-only projection
-  would cost every `typeof(this)` over maps; the demand would need to
-  know a path goes through a map.
+- Why: a type-only projection loads a map whole except where only a
+  shallow type is needed (see the next entry), as for `typeof(this)`
+  alone, so that query still loads no maps.
+- Where: `TypeNeed` in `crates/superdb-vector/src/projection.rs` and
+  `Shadow::Map` in `project_shadow` in `crates/superdb-vector/src/loader.rs`;
+  tested by `types_through_a_map` in `crates/super/tests/type_demand.rs`.
+
+## optimizer: typeof, kind and is load only the types they need
+
+- What: `typeof(a)`, `kind(a)` and `supertypeof(a)` need only the shallow
+  type of `a`, for which a scan doesn't load the tags of unions and
+  options, and `is(a, <T>)` needs only types.  Go has this in
+  superdb/super#7852 (commit ba5d7c51d), which `port/SUPER_PIN` doesn't
+  include, so the pinned Go's scan for `is` loads all of the data.
+  `super compile -C -O` shows a shallow type as `shallowtypeof(a)`.
+- The Rust differs from ba5d7c51d:
+  - The DAG lists a shallow path in `type_projection` as before.  That
+    it's shallow is in `shallow_type_projection`, which is Rust only and
+    isn't marshaled, where Go lists the path only in a marshaled field
+    of that name.  A DAG that loses the mark loads more than is needed.
+  - `fuse(a)` and `superfuse(a)` need only the shallow type too, since
+    they use what `typeof` gives.
+- Bugs in ba5d7c51d that aren't in Rust.  In each case the result over
+  BSUP is wrong where through `values this` it's right:
+  - A union or an option with a super type in it: `typeof` gives the type
+    of the defused member, so the tags are needed.  `values typeof(u)`
+    over `{u:super(1::(int64|string),<int64>)::(super(int64|string)|null)}`
+    panics ("vector.Any is *vector.TypeOnly, not *vector.Union").
+  - A union with missing, as fuse makes for a field some records lack: a
+    path to it gives the missing values as missing.  Over the output of
+    `fuse` for `{a:1} {a:1,d:{c:1}}`, `values typeof(d)` gives
+    `<missing|{c:int64}>` for the first record rather than
+    `<error(string)>`.
+  - `is` over an array, set or map in a super value, whose elements are
+    downcast: `values is(s,<[int64]>)` over
+    `{s:super([1]::[int64|string],<[int64]>)}` gives false.  Before
+    ba5d7c51d only `typeof(under(s))` had this bug.
+  - `is` over an `any` value, which is decoded: `values is(x,<int64>)`
+    over `{x:1::any}` panics.  So did `typeof(under(x))` before, and
+    `kind(x)` where another value of `x` is a type value.
+  - `is` through a map: see the entry above.
+  - Drop, put and rename defuse the values they pass through, so they
+    need whole types: `put a:=1 | values typeof(b)` over `{a:1,b:1::any}`
+    panics.  It did before ba5d7c51d too, as it did in Rust.
+- Drop may leave the members of a union the same type, whose vectors are
+  then merged, which panicked in Rust where the scan had loaded only
+  their types (`drop a.b | values typeof(a)` over
+  `{a:{b:1,c:"p"}::({b:int64,c:string}|{c:string})}` and a record of the
+  other member).  Merging them now gives a type-only vector.
+- Where: `Demand::Shallow` in
+  `crates/superdb-compiler/src/optimizer/demand.rs`, `type_demand` in
+  `demand_analysis.rs`, `TypeNeed` in
+  `crates/superdb-vector/src/projection.rs`, `project_shadow` in
+  `crates/superdb-vector/src/loader.rs`, and `TypedBuilder` in
+  `crates/superdb-vector/src/vbuild.rs`.  Tested by
+  `crates/super/tests/type_demand.rs`, which compares each query with the
+  query through `values this` on fixed and random cases, and by
+  `compiler/ztests/pushdown-types.yaml` and
+  `bsup/loader/ztests/type-only-shallow.yaml`.
 
 ## compiler and runtime: regexps are parsed by a port of Go's `regexp/syntax`
 

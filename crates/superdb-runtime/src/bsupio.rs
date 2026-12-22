@@ -615,7 +615,7 @@ fn covered_projection(
         }
         let mut nodes = Vec::new();
         for n in p.nodes() {
-            if n.types || n.assert {
+            if n.types.is_some() || n.assert {
                 // A test of the bounds' types: kept only if everything
                 // here is covered.
                 return bounds_cover(path).then(|| p.clone());
@@ -641,7 +641,7 @@ fn covered_projection(
     let mut nodes = Vec::new();
     for n in projection.nodes() {
         match n.name.as_str() {
-            "min" | "max" if !n.types && !n.assert => {
+            "min" | "max" if n.types.is_none() && !n.assert => {
                 if let Some(proj) = restrict(&n.proj, fused, &mut Vec::new(), in_paths) {
                     nodes.push(ProjectionNode::field(n.name.clone(), proj));
                 }

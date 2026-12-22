@@ -448,6 +448,10 @@ go_struct! {
         /// paths, outer ones first.  They're not part of Go's DAG, so a
         /// DAG read from Go has none.
         pub guard_projection: Vec<GuardPath>,
+        /// The paths in `type_projection` where only the shallow type is
+        /// needed (see `TypeNeed` in superdb-vector).  A DAG without them
+        /// loads more than is needed.
+        pub shallow_type_projection: Vec<Path>,
     }
 }
 
@@ -457,5 +461,9 @@ go_struct! {
         pub projection: Vec<Path> => "projection",
         pub type_projection: Vec<Path> => "type_projection",
         pub expr: Option<Expr> => "expr",
+    }
+    rust_only {
+        /// See [`Pushdown::shallow_type_projection`].
+        pub shallow_type_projection: Vec<Path>,
     }
 }

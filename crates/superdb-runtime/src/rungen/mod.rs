@@ -764,16 +764,23 @@ impl Builder {
             &p.type_projection,
             Projection::unflatten_asserts(&asserts),
         );
+        for path in &p.shallow_type_projection {
+            projection.mark_shallow(path);
+        }
         for g in &p.guard_projection {
             projection = projection.insert_guard(&g.path, g.non_record, g.has.clone());
         }
         let filter_projection = |f: &superdb_dag::op::ScanFilter| {
-            Projection::maybe(
+            let mut projection = Projection::maybe(
                 f.has_projection,
                 &f.projection,
                 &f.type_projection,
                 Projection::all(),
-            )
+            );
+            for path in &f.shallow_type_projection {
+                projection.mark_shallow(path);
+            }
+            projection
         };
         // Go's concurrent pullers each compile the filter; here each of
         // the readers' threads may evaluate one at once.
