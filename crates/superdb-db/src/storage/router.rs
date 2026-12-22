@@ -79,6 +79,10 @@ impl Engine for Router {
         self.lookup(uri)?.get_all(uri)
     }
 
+    fn get_replaced(&self, uri: &Uri) -> Result<Vec<u8>> {
+        self.lookup(uri)?.get_replaced(uri)
+    }
+
     fn put(&self, uri: &Uri) -> Result<Box<dyn Writer>> {
         self.lookup(uri)?.put(uri)
     }

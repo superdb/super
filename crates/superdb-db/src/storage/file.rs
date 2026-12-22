@@ -3,6 +3,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use superdb_sio::goerr;
 
@@ -15,6 +16,11 @@ const FILE_MODE: u32 = 0o666;
 
 /// The mode Go's file engine creates directories with (less the umask).
 const DIR_MODE: u32 = 0o755;
+
+/// How long [`FileSystem::get_replaced`] waits on Windows for a missing
+/// file: about ten times the longest it was seen missing on CI's runners
+/// while it was replaced.
+const REPLACE_WAIT: Duration = Duration::from_secs(1);
 
 /// The engine for local files: a URI's file path is the file.
 ///
@@ -199,18 +205,24 @@ impl Engine for FileSystem {
         }))
     }
 
-    /// Unlike Go's, which truncates the file and writes it in place, this
-    /// writes a regular file atomically: a temporary file renamed over it
-    /// on close, so a failed or interrupted put leaves the old content
-    /// (see port/DIVERGENCES.md).  Where a rename can't stand in for
-    /// Go's write, it writes in place as Go does: a target that exists and
-    /// isn't a regular file (a symbolic link, which is written through,
-    /// or a device or FIFO), a file with several hard links (whose shared
-    /// content Go writes), a writable file in a directory where no
-    /// temporary file can be made, and a file whose owner or group a new
-    /// file can't be given (another user's file), or whose rename is
-    /// refused (as in a sticky directory).  A replaced file keeps the old
-    /// one's permission bits, owner and group, as Go's write keeps them.
+    fn get_replaced(&self, uri: &Uri) -> Result<Vec<u8>> {
+        let path = path_of(uri)?;
+        let open = || open_read(path);
+        let file = if cfg!(windows) {
+            super::replace::retry_missing(REPLACE_WAIT, open)
+        } else {
+            open()
+        }
+        .map_err(|e| file_error("open", path, &e))?;
+        let mut r = FileReader {
+            file,
+            path: path.to_path_buf(),
+        };
+        let mut b = Vec::new();
+        r.read_to_end(&mut b).map_err(super::io_error)?;
+        Ok(b)
+    }
+
     fn put(&self, uri: &Uri) -> Result<Box<dyn Writer>> {
         let path = path_of(uri)?;
         if path.as_os_str().is_empty() {
@@ -780,11 +792,12 @@ mod tests {
         assert_eq!(get(&fs, &u).unwrap(), b"bye");
     }
 
-    /// Readers opening a file while puts rename new versions over it
-    /// always open it and read a whole version.  On Windows an open can be
-    /// refused for a moment while the old file is replaced (as a reader of
-    /// a journal's TAIL was during move_tail), and so can the rename while
-    /// a reader has the old file open, which retry_refused waits out.
+    /// Readers of a file that puts rename new versions over always read a
+    /// whole version with get_replaced.  On Windows an open can be refused
+    /// or find no file for a moment while the old file is replaced (as a
+    /// reader of a journal's TAIL was during move_tail), and the rename can
+    /// be refused while a reader has the old file open, which
+    /// retry_missing and retry_refused wait out.
     #[test]
     fn reads_during_replaces() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -801,7 +814,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let mut reads = 0;
                     while !done.load(Ordering::SeqCst) {
-                        let b = get(&*fs, &u).unwrap_or_else(|e| panic!("{e}"));
+                        let b = fs.get_replaced(&u).unwrap_or_else(|e| panic!("{e}"));
                         assert!(
                             b.len() == version(0).len() && b.starts_with(b"version "),
                             "{:?}",

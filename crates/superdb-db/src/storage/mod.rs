@@ -82,6 +82,16 @@ pub trait Engine: Send + Sync {
         Ok(b)
     }
 
+    /// Reads all of the object at `uri`, which exists and which writers
+    /// replace, such as a journal's `HEAD`.  On Windows, a file can be
+    /// missing for a moment while it's replaced, so the file engine waits
+    /// there for it to come back; elsewhere, this is [`Engine::get_all`].
+    /// It isn't for an object that may well not exist: finding that out
+    /// takes the whole wait.
+    fn get_replaced(&self, uri: &Uri) -> Result<Vec<u8>> {
+        self.get_all(uri)
+    }
+
     /// Starts writing the object at `uri`, creating any directories it
     /// needs.  The object appears, replacing any old one, only when the
     /// writer is closed (see [`Writer`]).
@@ -101,7 +111,7 @@ pub trait Engine: Send + Sync {
     /// [`Engine::replace_if`].  By default, the version is a hash of the
     /// content.
     fn get_versioned(&self, uri: &Uri) -> Result<(Vec<u8>, Version)> {
-        let b = self.get_all(uri)?;
+        let b = self.get_replaced(uri)?;
         let v = Version::of(&b);
         Ok((b, v))
     }
