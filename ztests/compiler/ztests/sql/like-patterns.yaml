@@ -1,0 +1,30 @@
+# Each LIKE pattern shape: exact, prefix, suffix, contains, several
+# literals, escapes, and _ (which matches one character, not one byte).
+spq: |
+  values {
+    s,
+    exact: s LIKE 'abc',
+    prefix: s LIKE 'ab%',
+    suffix: s LIKE '%bc',
+    contains: s LIKE '%b%',
+    multi: s LIKE 'a%b%c',
+    overlap: s LIKE '%ab%bc%',
+    any: s LIKE '%',
+    escaped: s LIKE 'a\\%%',
+    under: s LIKE 'a_c',
+    under_contains: s LIKE '%a_c%'
+  }
+
+input: |
+  {s:"abc"}
+  {s:"abbc"}
+  {s:"a%bc"}
+  {s:"aéc"}
+  {s:""}
+
+output: |
+  {s:"abc",exact:true,prefix:true,suffix:true,contains:true,multi:true,overlap:false,any:true,escaped:false,under:true,under_contains:true}
+  {s:"abbc",exact:false,prefix:true,suffix:true,contains:true,multi:true,overlap:true,any:true,escaped:false,under:false,under_contains:false}
+  {s:"a%bc",exact:false,prefix:false,suffix:true,contains:true,multi:true,overlap:false,any:true,escaped:true,under:false,under_contains:false}
+  {s:"aéc",exact:false,prefix:false,suffix:false,contains:false,multi:false,overlap:false,any:true,escaped:false,under:true,under_contains:true}
+  {s:"",exact:false,prefix:false,suffix:false,contains:false,multi:false,overlap:false,any:true,escaped:false,under:false,under_contains:false}

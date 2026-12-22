@@ -33,7 +33,9 @@ when it completes.  A script is not a transaction.
 
 When a script comprises more than one statement or includes a command,
 each statement is followed by a _status record_ in the output, after
-any values the statement itself produces.  A status record has the form
+any values the statement itself produces, except for a `CREATE TABLE`
+or `DROP TABLE` statement that succeeds, which produces no output.
+A status record has the form
 ```
 {
   kind: string,
@@ -45,7 +47,7 @@ any values the statement itself produces.  A status record has the form
 }
 ```
 where
-* `kind` is `create_table`, `drop_table`, `insert`, or `query`,
+* `kind` is `create_table` or `drop_table` (for a failed `CREATE TABLE` or `DROP TABLE`), `insert`, or `query`,
 * `stmt` is the text of the statement,
 * `start` and `end` are the times the statement started and finished,
 * `info` is a record describing what the statement did, or null if it failed, and
@@ -55,8 +57,6 @@ The fields of `info` depend on the kind of statement:
 
 | kind | info |
 |------|------|
-| `create_table` | `table` name, table `id`, and `created`, which is false if the table already existed and `IF NOT EXISTS` was given |
-| `drop_table` | `table` name, table `id`, and `dropped`, which is false if the table did not exist and `IF EXISTS` was given |
 | `insert` | `table` name, number of `values` inserted, and the ID of the `commit` |
 | `query` | number of `values` produced |
 
@@ -89,7 +89,6 @@ super db -s -c "
 " | super -s -c 'drop start,end,info.id,info.commit' -
 ```
 ```mdtest-output
-{kind:"create_table",stmt:"create table people (name string not null, age int64)",info:{table:"people",created:true},error:null}
 {kind:"insert",stmt:"insert into people values ('alice', 33), ('bob', 41)",info:{table:"people",values:2::uint64},error:null}
 {name:"bob"}
 {kind:"query",stmt:"select name from people where age > 35",info:{values:1::uint64},error:null}

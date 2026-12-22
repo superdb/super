@@ -60,11 +60,22 @@ is a plain `none` (e.g., `ok(x)` when `x` is missing) disappears from its
 output record, so the values whose key is `none` form a group whose record
 has no field for that key.
 
+Grouping keys are compared as [`==`](../expressions/comparisons.md) compares
+an option with a value that isn't an option: an option is in the group of a
+value equal to its payload, the group's key is the payload, and an option's
+`none` is in the `none` group.  Numbers of different types are still
+different keys, e.g., `1` and `1::int32`.
+
 When the result of `aggregate` is a single value (e.g., a single aggregate
 function without grouping expressions or a single grouping expression without aggregates)
 and there is no field name specified, then
 the output is that single value rather than a single-field record
 containing that value.
+
+With the `aggregate` keyword, an output may also be any expression over
+aggregate functions, e.g., `r:=sum(x)/count()`.  Such an expression is
+computed from the results of its aggregate functions and may otherwise
+refer only to the grouping keys by their output field names.
 
 If the cardinality of grouping expressions causes the memory footprint to exceed
 a limit, then each aggregate's partial results are spilled to temporary storage
@@ -239,4 +250,35 @@ by k | sort
 "bar"
 "baz"
 "foo"
+```
+
+---
+
+_An optional field is grouped by its payload_
+```mdtest-spq
+# spq
+count() by k | sort this
+# input
+{k?:"foo"}
+{k:"foo"}
+{k?:none::string}
+# expected output
+{count:1}
+{k:"foo",count:2}
+```
+
+---
+
+_Expressions over aggregate functions_
+```mdtest-spq
+# spq
+aggregate total:=sum(v), mean:=sum(v)/count(), spread:=max(v)-min(v) by k
+| sort k
+# input
+{k:"foo",v:1}
+{k:"bar",v:2}
+{k:"foo",v:5}
+# expected output
+{k:"bar",total:2,mean:2,spread:0}
+{k:"foo",total:6,mean:3,spread:4}
 ```

@@ -28,9 +28,12 @@ mdbook build
 This way the service doesn't do things like recreating a file that you have
 removed when you are trying to rearrange things.
 
-After editing any JavaScript or Go files run `make` in this directory.
+After editing any JavaScript or Rust files run `make` in this directory.
 This will update the Wasm file so playground examples use a version of
-SuperDB built from Go source files in the local repository.
+SuperDB built from the Rust source files in the local repository
+(`crates/superdb-wasm`, compiled to WebAssembly).  It needs Rust's
+`wasm32-unknown-unknown` target and `wasm-bindgen-cli`; see
+`../crates/superdb-wasm/build.sh`.  Go isn't needed.
 
 The docs are spell checked with [codespell](https://github.com/codespell-project/codespell).
 Install it with Homebrew:
@@ -175,6 +178,31 @@ back-to-back examples such as found at the bottom of pages for Operators,
 Functions, etc.
 
 ![Large Block Examples](large-block-examples.png)
+
+### Flags for mdtest-spq examples
+
+Playground examples run as if their input were piped to
+`super -static -s -c <query> -`, both when mdtest tests them and when the
+playground runs them in a reader's browser.  To run an example with other
+`super` flags, add the flags to the info string of its fenced code block,
+e.g.,
+
+````
+```mdtest-spq -dynamic
+````
+
+The flags appear next to the example's **Result** label so readers can see
+how it ran, and the settings panel behind the example's gear button shows all
+of the flags it runs with and lets readers change them.
+
+The supported flags are `-dynamic`, `-S`, `-j`, `-J`, `-f=csv`, `-f=line`,
+`-f=tsv`, and `-superfused` (see `mdtest/spqflags`).  Write `-f=csv` rather
+than `-f csv`, since words in the info string are separated by spaces.
+mdtest rejects other flags and flags that match the defaults.
+
+Prefer examples that work with the default static type checking.  If an
+example needs `-dynamic`, consider whether it could be rewritten so it
+doesn't.
 
 ## llms.txt
 

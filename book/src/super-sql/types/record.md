@@ -48,7 +48,9 @@ identifier or string and `<expr>` is any [expression](../expressions/intro.md),
 [expression](../expressions/intro.md) that should evaluate to a record value.
 
 The spread form inserts all of the fields from the resulting record.
-If a spread expression results in a non-record type (e.g., errors), then that
+A [map](map.md) with string keys is spread as a record whose fields are the
+map's keys, e.g., `{...map{"a":1,"b":2}}` is `{a:1,b:2}`.
+If a spread expression results in any other type (e.g., errors), then that
 part of the record is simply elided.  Note that the field names for
 the spread come from the constituent record values.
 When the spread expression results in a [union](union.md) value, the value

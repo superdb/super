@@ -1,0 +1,14 @@
+spq: any(v) by k | sort k
+
+input: |
+  {k:"k1",v:null}
+  {k:"k1",v:1}
+  {k:"k2",v:null}
+  {k:"k3",v:error("missing")}
+  {k:"k4",v:super({a:1,b?:none::int64},<{a:int64}>)}
+
+output: |
+  {k:"k1",any:1}
+  {k:"k2",any:null}
+  {k:"k3",any:error("missing")}
+  {k:"k4",any:{a:1}}

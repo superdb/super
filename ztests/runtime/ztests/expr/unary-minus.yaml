@@ -1,0 +1,65 @@
+spq: values -this
+
+flags: -dynamic
+
+input: |
+  1::int8
+  -1::int8
+  1::uint8
+  -128::int8
+  1::int16
+  -1::int16
+  1::uint16
+  -32768::int16
+  1::int32
+  -1::int32
+  1::uint32
+  -2147483648::int32
+  1
+  -1
+  1::uint64
+  -9223372036854775808
+  1.::float16
+  1.::float32
+  1.
+  1::(int64|null)
+  "foo"
+  10.0.0.1
+  [1,2,3]
+  error(1)
+  error(1)::(null|error(int64))
+  null
+  null::(int64|null)
+  super(1::(int64|null),<int64>)
+  super(error(1)::(error(int64)|int64),<error(int64)>)
+
+output: |
+  -1::int8
+  1::int8
+  -1::int8
+  error({message:"unary '-' underflow",on:-128::int8})
+  -1::int16
+  1::int16
+  -1::int16
+  error({message:"unary '-' underflow",on:-32768::int16})
+  -1::int32
+  1::int32
+  -1::int32
+  error({message:"unary '-' underflow",on:-2147483648::int32})
+  -1
+  1
+  -1
+  error({message:"unary '-' underflow",on:-9223372036854775808})
+  -1.::float16
+  -1.::float32
+  -1.
+  -1
+  error({message:"type incompatible with unary '-' operator",on:"foo"})
+  error({message:"type incompatible with unary '-' operator",on:10.0.0.1})
+  error({message:"type incompatible with unary '-' operator",on:[1,2,3]})
+  error({message:"unary '-': error value encountered",on:error(1)})
+  error({message:"unary '-': error value encountered",on:error(1)})
+  null
+  null
+  -1
+  error({message:"unary '-': error value encountered",on:error(1)})

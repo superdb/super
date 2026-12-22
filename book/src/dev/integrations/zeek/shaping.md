@@ -431,6 +431,6 @@ screen.
 ## Contact us!
 
 If you're having difficulty, interested in shaping other data sources, or
-just have feedback, please join our [public Slack](https://www.brimdata.io/join-slack/)
+just have feedback, please join our [public Slack](https://superdb.org/join-slack)
 and speak up or [open an issue](https://github.com/superdb/super/issues/new/choose).
 Thanks!

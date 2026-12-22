@@ -120,6 +120,28 @@ type definition for JSON using the SuperSQL syntax as follows:
 type JSON = float64 | bool | string | null | [JSON] | map{string:JSON}
 ```
 This one very specific type is the type of every JSON value ever written.
+Since JSON numbers that are integers are read as `int64`, we can add `int64`
+to this type and then cast any JSON value to it, e.g.,
+```mdtest-spq {data-layout="stacked"}
+# spq
+type JSON = null|bool|int64|float64|string|[JSON]|map{string:JSON}
+values this::JSON
+# input
+{"id":1,"name":"alice","tags":["a","b"],"addr":{"city":"Berkeley","zip":null}}
+# expected output
+type JSON=int64|float64|bool|string|null|[JSON]|map{string:JSON}
+map{"id":1::JSON,"addr":map{"zip":null,"city":"Berkeley"::JSON},"name":"alice"::JSON,"tags":["a","b"]::[JSON]::JSON}
+```
+
+The Parquet Variant type is the same recursive sum type with
+more primitive types, roughly
+```
+type VARIANT = null | bool | int8 | int16 | int32 | int64 | float32 | float64
+  | date | time | timestamp | timestamp_ntz | bytes | string | uuid
+  | [VARIANT] | map{string:VARIANT}
+```
+plus decimal types.  So in the ADM, JSON and Variant are not special column
+types with their own semantics but ordinary types that can be written down.
 
 Making matters worse, many applications serialize their algebraically
 typed data into JSON, losing the original type detail of the host language's
@@ -183,9 +205,10 @@ work together:
 * nominal types with recursion to provide alignment with host programming languages,
 * type-safe untagged unions, where a value is used directly with no tag to
   name in a query, so that JSON drops in seamlessly,
-* fusion types to provide warehouse performance for JSON where algebraic types
-  have been lost through serialization,
-* first-class types to enable fusion types and flexible exploration and
+* super types to provide warehouse performance for JSON where algebraic types
+  have been lost through serialization, by fusing values of many types into
+  one type in a way that can be inverted so that no value loses its own type,
+* first-class types to enable super types and flexible exploration and
   processing of heterogeneous data, and
 * first-class errors to provide robust error handling, especially when
   encountering unanticipated types, e.g., due to upstream schema changes in APIs.
@@ -248,7 +271,7 @@ super -s -c 'from shapes.bsup | values typeof(this)'
 <{id:int64,type:string,dimensions:{radius:int64}}>
 <{id:int64,type:string,dimensions:[int64]}>
 ```
-Under the covers, SuperDB [fuses](super-sql/type-fusion.md) these types into
+Under the covers, SuperDB [fuses](type-fusion.md) these types into
 one type that describes the whole collection, which the type checker uses to
 check queries:
 ```mdtest-command
@@ -269,6 +292,14 @@ super -S -c 'from shapes.bsup | aggregate fuse(this)'
 Here `dimensions` is a sum type: either a record or an array of integers.
 And a field that only some shapes have is marked `missing` rather than
 filled with `NULL`, so "doesn't apply" and "unknown" are never confused.
+
+Fusing the shapes this way loses nothing.  SuperDB stores each value in the
+fused type as a [super value](super-sql/types/super.md) that remembers its
+original type, so the fusion is invertible.  The shapes are laid out in
+columns as one type for performance, and each one still comes back exactly
+as it went in, with its own precise type, as the `typeof` query above shows.
+Schema inference in a relational system has no such inverse: once a row is
+padded with `NULL`s to fit the inferred schema, its original shape is gone.
 
 ## ADM Operators
 
@@ -341,34 +372,47 @@ simply doesn't require every value in a table to have the same type.
 
 ### Unnest Instead of Lateral Joins
 
-To work with the elements of the vector in SQL, say with the wide-table
-version of the shapes, you would unnest the array with a lateral join, which
-joins each row with a table computed from that row:
+To work with the elements of the Vector shape's dimensions using SQL, you
+would unnest the array with a lateral join, which joins each row with a table
+computed from that row, after checking that the JSON value is an array at all.
+In DuckDB, which reads `shapes.json` with a `JSON` column for `dimensions`:
 ```sql
-SELECT s.id, v.d
-FROM shapes s CROSS JOIN LATERAL unnest(s.vector) AS v(d)
+SELECT s.id, v.elem
+FROM 'shapes.json' s CROSS JOIN LATERAL unnest(s.dimensions::BIGINT[]) AS v(elem)
+WHERE json_type(s.dimensions) = 'ARRAY'
 ```
+The cast to `BIGINT[]` is needed because, to SQL, `dimensions` is an opaque
+`JSON` value that `unnest` can't take apart, so you have to restate the type
+of what's inside, and nothing checks that you got it right until the query
+runs.  Without the `WHERE` clause, the cast fails on the first shape whose
+dimensions are an object, and even with it, an array element like `2.7`
+would be silently rounded to `3`.
 In SuperSQL, [unnest](super-sql/operators/unnest.md) is an operator of its own.
 A [type assertion](super-sql/expressions/type-assertions.md) picks out the
-dimensions that are arrays, the other shapes produce nothing, and
-`with` carries along the shape's `id`:
+dimensions that are arrays, so only shape 5 produces values, and
+`with` carries along the shape's `id`, which is 5 for every element:
 ```mdtest-command
 super -s -c '
   from shapes.bsup
-  | unnest d:=dimensions.([int64]) with id
+  | unnest elem:=dimensions.([int64]) with id
 '
 ```
 ```mdtest-output
-{d:1,id:5}
-{d:2,id:5}
-{d:3,id:5}
-{d:2,id:5}
-{d:1,id:5}
+{elem:1,id:5}
+{elem:2,id:5}
+{elem:3,id:5}
+{elem:2,id:5}
+{elem:1,id:5}
 ```
 And with `into`, a query runs on the elements of each array as a unit,
 just like a lateral subquery but without the join:
 ```mdtest-command
-super -s -c 'from shapes.bsup | unnest d:=dimensions.([int64]) with id into (aggregate total:=sum(d), peak:=max(d) by id)'
+super -s -c '
+  from shapes.bsup
+  | unnest elem:=dimensions.([int64]) with id into (
+      aggregate total:=sum(elem), peak:=max(elem) by id
+    )
+'
 ```
 ```mdtest-output
 {id:5,total:9,peak:3}
@@ -377,7 +421,7 @@ super -s -c 'from shapes.bsup | unnest d:=dimensions.([int64]) with id into (agg
 ### No NULL Surprises
 
 In SQL, comparing `NULL` to anything yields `NULL`, which `WHERE` treats as
-false.  So with the wide table above, the rows returned by
+false.  So with the JSON-column table above, the rows returned by
 `WHERE dimensions.radius > 5` and by `WHERE NOT (dimensions.radius > 5)` don't add up to the
 whole table: every shape that isn't a circle silently disappears from both.
 And a misspelled JSON path just returns `NULL`, so the query still runs
@@ -498,7 +542,7 @@ direct counterpart, shown here for SuperDB's ADM:
 | `struct` | object type | [record](super-sql/types/record.md) |
 | `enum` with data | discriminated union | [union](super-sql/types/union.md) of [named types](super-sql/types/named.md) |
 | `enum` without data | union of string literals | [enum](super-sql/types/enum.md) |
-| `Option<T>` | optional property | [option](formats/model.md#29-option) |
+| `Option<T>` | optional property | [option](super-sql/types/option.md) |
 | `Vec<T>` | `T[]` | [array](super-sql/types/array.md) |
 | `HashSet<T>` | `Set<T>` | [set](super-sql/types/set.md) |
 | `HashMap<K, V>` | `Map<K, V>` | [map](super-sql/types/map.md) |
@@ -543,7 +587,12 @@ a database of C++ or Smalltalk objects, with their
 pointers, identity, methods, and inheritance, is of little use to a program
 written in anything else.  Queries meant navigating from object to object
 rather than declaring a result, no standard took hold, and SQL was left
-behind along with every tool built on it.
+behind along with every tool built on it.  The model also differs from the
+ADM at its core.  Variation among objects was expressed with class
+hierarchies, which are open ended and resolved at run time, whereas a sum
+type is closed and can be checked before a query runs.  And every class had
+to be declared before any data could be stored, so an object database had
+no more to say about undeclared JSON than a relational one does.
 
 **XML databases** around 2000 offered yet another model, a tree of elements and
 attributes with its own schema language and its own query language.  It

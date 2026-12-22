@@ -66,7 +66,7 @@ an empty array there, and nearly every combination shows up somewhere.
 ## Fusing the Data
 
 To check a query, the compiler needs one type that describes all of this
-data, and [type fusion](../super-sql/type-fusion.md) computes it.  SuperDB
+data, and [type fusion](../type-fusion.md) computes it.  SuperDB
 does this for you under the covers, but you can ask for the fused type
 yourself.  It's big:
 ```

@@ -122,9 +122,11 @@ super db -s -c 'from misc'
 _`IF NOT EXISTS` leaves an existing table alone_
 
 ```mdtest-command
-super db -s -c "create table if not exists misc (x int64)" |
-  super -s -c 'values info.created' -
+super db -c "create table if not exists misc (x int64)"
+super db -s -c 'from misc'
 ```
 ```mdtest-output
-false
+1
+"two"
+{three:3}
 ```

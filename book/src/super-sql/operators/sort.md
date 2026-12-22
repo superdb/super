@@ -59,7 +59,9 @@ During sorting, values are compared via byte order.  Between values of type
 `string`, this is equivalent to
 [C/POSIX collation](https://www.postgresql.org/docs/current/collation.html#COLLATION-MANAGING-STANDARD)
 as found in other SQL databases such as Postgres.  As in Postgres, `NaN` is
-sorted after any other number, including `+Inf`.
+sorted after any other number, including `+Inf`.  As in
+[comparisons](../expressions/comparisons.md), values of type `ip` and `net` are
+sorted by address family (IPv4 before IPv6) first.
 
 Note that a total order is defined over the space of all values even
 between values of different types so sort order is always well-defined even

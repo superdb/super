@@ -619,7 +619,6 @@ curl -X POST \
 **Example Response**
 
 ```
-{kind:"create_table",stmt:"create table t (x int64)",start:2026-11-21T14:28:19.745488455Z,end:2026-11-21T14:28:19.746648429Z,info:{table:"t",id:01a1fe82-12a1-7ef0-8fc7-f1d4652c7ae2,created:true},error:null}
 {kind:"insert",stmt:"insert into t values (1)",start:2026-11-21T14:28:19.746684832Z,end:2026-11-21T14:28:19.747823178Z,info:{table:"t",values:1::uint64,commit:01a1fe82-12a3-76da-8a3a-fe5c09377b49},error:null}
 {x:1}
 {kind:"query",stmt:"select * from t",start:2026-11-21T14:28:19.747850829Z,end:2026-11-21T14:28:19.748818657Z,info:{values:1::uint64},error:null}

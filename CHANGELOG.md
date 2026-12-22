@@ -4,7 +4,142 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.0] - 2026-11-25
+## [0.6.0] - 2026-12-21
+
+### Highlights
+
+- **Faster queries:** For faster performance, `LIKE` and `~` with a literal pattern run as plain string matches (ClickBench's queries 20–23 are 7 to 16 times faster), hash joins are about 8 times faster, `top` and `sort | head` evaluate their sort keys a vector at a time, and filters after a join are pushed into its inputs.
+- **Tables as key-value stores:** `get()` and `put()` read and add rows of a table by key, and the new `ref` type, `deref()` and `resolve()` let values refer to rows of other tables.
+- **Aggregation:** New `median()` and `quantile()` aggregate functions, and `aggregate` outputs can be expressions over aggregate functions, as in `aggregate avg_size:=sum(size)/count() by k`.
+- **Optional fields in comparisons:** `==`, `in`, grouping and `distinct` treat an optional field's value as the value itself, so `where x == 1` works on an optional `x`.
+
+### **BREAKING CHANGES**
+
+Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+
+- BSUP files and databases written by earlier releases, or by builds of `main` since v0.5.0, can't be read by this release and fail with a `version mismatch` error. BSUP files now store each frame's minimum and maximum values (zone maps) as vectors, and the database version has advanced with the format ([#7749], [#7827], [#7857]).
+- Fusion types are now called super types: `fusion(T)` is now `super(T)` (and `fusion(all)` is `super(all)`), `fusion_type()` is now `super_type()`, and the `-fusion` output flag is now `-superfused` ([#7743]).
+- Static type checking is stricter. These are now compile errors: a field that may be missing passed to a function (e.g., `upper(a)` when some inputs have no `a`, which gave an error value at run time; narrow it first with `where has(this, "a")`, or use `ok()` or `?.`), an option used as a condition (e.g., `where x` for `x?:bool`, which silently dropped every row; use `??`, as in `where x ?? false`), and a case of an expressionless `switch` that isn't a Boolean (e.g., `switch case 1`) ([#7810], [#7835]).
+- `log()`, `sqrt()`, `pow()`, `ceil()`, `floor()` and `round()` now give a `not a number` error for durations and timestamps, and `abs()` for timestamps, where they treated them as counts of nanoseconds (e.g., `log(1h)` was `28.911954961390613` and `round(1500ms)` was `1.5s`). `abs()` of a duration is still a duration (e.g., `abs(-1h)` is `1h`) ([#7786], [#7787]).
+- `parse_uri()` now gives the components a URI doesn't have as absent optional fields rather than `null`, so every result has the same type. A test like `port is null` is now `false` for a URI with no port; use `is_ok(port)`, or `port ?? 443::uint16` for a default ([#7767]).
+
+### Added
+
+- Tables as key-value stores: `get(table, key)` returns a table's row with that key (its first sort key), `put(table, row)` adds a row if its key is new and returns a reference to it, and `deref()` and `resolve()` replace references with their rows. References have the new `ref` type, and the new `hash()` function returns a 16-byte hash of any value, e.g., to key a table of shared values ([#7816], [#7820]).
+- `median()` and `quantile()` aggregate functions (e.g., `quantile(dur, 0.95)`), which are exact and interpolate between the two nearest values. An unnamed `quantile()` output is named for its percentile (e.g., `p95`) ([#7800]).
+- `aggregate` outputs can be expressions over aggregate functions, e.g., `aggregate avg_size:=sum(size)/count() by k` ([#7801]).
+- Math functions `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `exp()` and `pi()` ([#7782]).
+- The `-json.maps` flag reads JSON objects that have many distinct keys, each in few of the objects (e.g., objects keyed by ID), as maps with string keys rather than records. `put`, `drop` and `rename` work on such maps' keys as on fields, and spreading one gives a record ([#7776]).
+- Tables can have secondary sort keys, e.g., `CREATE TABLE ... ORDER BY a, b DESC` or `super db create -orderby a,b:desc` ([#7784]).
+
+### Changed
+
+- `==`, `!=`, `in`, hash joins, grouping keys and `distinct` treat an option as its value, so `where x == 1` works on an optional field `x` (it was a compile error) and `some(1)` groups with `1`. An option's `none` equals only `none`. Ordering comparisons like `<` still need the option handled first, e.g., with `??` ([#7771], [#7780]).
+- A dot expression on a map with string keys now works as on a record: a missing key is a `no such field` error where it was `none`, and `?.` gives `none`, so `??` applies (e.g., `m?.b ?? 0`). Dot expressions on constant maps (e.g., `m.a + 1`) no longer panic ([#7775]).
+- Values of a named union type keep that type through `collect()`, array subqueries and `??`, and a cast to a union with a named union as a member finds the member (e.g., with `type U=int64|string` and `type V=U|bool`, `1::V` is `1::U::V`, where it was an error) ([#7766], [#7814]).
+- `compare()` and `sort` order nets as comparisons do, IPv4 before IPv6, rather than by their bytes ([#7828]).
+- Successful `CREATE TABLE` and `DROP TABLE` statements no longer output a status record. A failed one still outputs one with its error ([#7768]).
+
+### Fixed
+
+- Fix panics: on a union type that lists a type twice (e.g., `(int64|int64)`, now a `duplicate type in union` error); on `{x?:none}` and `none::missing`; on a type declared again in a nested scope; on `null::null`; on `upcast()` to `super(all)`; on an empty slice of an array of fused records (e.g., `a[:0]`); on a search over enum values; on a non-record value with `-f zeek`; and on Parquet `FIXED_LEN_BYTE_ARRAY` statistics (e.g., of UUID columns) ([#7746], [#7751], [#7770], [#7797], [#7798], [#7799], [#7812], [#7817], [#7829]).
+- Fix wrong results from the optimizer: a filter after a join that compared a constant with a field (e.g., `where 50 < left.x`) was applied with its operands swapped; `sort | head` right after a `fork` returned nothing; a subquery's later operators could have their fields turned into errors (e.g., `values {r:(unnest this.c | values texte)}`); and calls to `uuid()` and `now()` were copied to each place their result was used ([#7788], [#7818], [#7822], [#7837]).
+- Fix BSUP files and tables that hold `NaN` in a float column skipping frames and objects that hold matches, e.g., `where x < 2.` missed rows ([#7827]).
+- Fix `switch` cases matching by encoding: a `switch` with an expression now sends a value to the first case it equals, as `==` compares values, so `0`, `""` and `null` no longer all match `case 0`, `1::uint8` matches `case 1`, and union and fused values match their value's case ([#7769], [#7783]).
+- Fix `is(x, <int64>)` being `false` for an `int64` in a union or an option. It now agrees with the type assertion `x.(int64)`, so filters like `where is(x, <int64>)` keep those values ([#7815]).
+- Fix `map()`: a function that gives elements of different types the same type no longer makes a union that lists that type twice (e.g., `map([1,2.25], &sqrt)` is a `[float64]` again), `map()` over a set gives a set without duplicates and in order, and `map()` over a statically typed set compiles ([#7762], [#7764], [#7789]).
+- Fix `greatest()` and `least()` converting every argument to the first one's type (`greatest(1, 2.5)` was `2`). Arguments of one type now give a result of that type, so timestamps and durations keep theirs ([#7757]).
+- Fix `strftime()`'s `%U` and `%W` week numbers, which were one too high in some years, and `%a`, `%b` and `%h` followed by a lowercase letter, which gave January's name for every month. `strftime()` also supports `%G`, `%g`, and the `-` flag (e.g., `%-d`) ([#7763]).
+- Fix `date_part()` and `EXTRACT` part names being case-sensitive (e.g., `date_part("Year", ts)`) ([#7819]).
+- Fix a named `bool` type (e.g., `type B=bool`) not working as a condition in `where`, `switch` cases, join conditions and aggregate filters ([#7834]).
+- Fix field access through a union that has a named union as a member (e.g., a nullable `Dim|null`), so `ok(dim.radius)` compiles when a member of `Dim` has `radius` ([#7836]).
+- Fix casting `null` to a named type, which gave a malformed value (`null::foo` for `type foo=string` is now `null::(foo|null)`) ([#7813]).
+- Fix Parquet `DECIMAL` columns (e.g., from DuckDB): arithmetic and comparisons with numbers type-check again, filters on them no longer skip row groups holding matches, writing them as BSUP no longer panics, and they're typed `decimal_<precision>_<scale>` (e.g., `decimal_5_2` for `DECIMAL(5,2)`) ([#7821]).
+- Fix the CSV and TSV readers dropping leading whitespace inside a quoted field (e.g., `" x "` was read as `"x "`) ([#7742]).
+- Fix float literals with no decimal point, like `1e6`, being a parse error in queries ([#7741]).
+- Fix the SUP reader silently ignoring a bare identifier at the end of its input (e.g., `{a:1} garbage`), which is now a syntax error ([#7731]).
+- Fix the Zeek reader rejecting `zeek-cut` output for logs that are missing some of its fields ([#7739]).
+
+### Performance
+
+- `LIKE` and `~` with a literal pattern (e.g., `LIKE '%google%'`) run as plain string matches rather than regular expressions. ClickBench's queries 20–23 are 7 to 16 times faster ([#7806]).
+- Hash joins are about 8 times faster on integer and string keys and allocate far less memory ([#7792]).
+- `top`, and `sort | head`, which compiles to it, evaluate their sort keys a vector at a time, and their memory use is bounded by the limit rather than the input ([#7796]).
+- Filters after a join that refer to only one of its inputs are applied to that input before the join ([#7838]).
+- Database table scans read only the columns a query uses and skip frames that can't match, and merges of sorted table data compare a vector at a time ([#7778], [#7784]).
+- BSUP zone maps are smaller and are read only for the columns a filter uses ([#7749], [#7755]).
+- Faster queries on data with many types or wide records: `superfuse` is no longer quadratic in the number of types, fusing records with thousands of fields is much faster, and grouped aggregation over many types is about 3 times faster ([#7758], [#7777], [#7781]).
+- Set literals, casts to sets and `map()` over sets are about twice as fast ([#7793]).
+- `in` over an uncorrelated subquery builds a hash set of the list once rather than scanning it for each row ([#7823]).
+- `count() by` a string key with many groups is 1.5 to 2.2 times faster ([#7809]).
+
+[#7731]: https://github.com/superdb/super/pull/7731
+[#7739]: https://github.com/superdb/super/pull/7739
+[#7741]: https://github.com/superdb/super/pull/7741
+[#7742]: https://github.com/superdb/super/pull/7742
+[#7743]: https://github.com/superdb/super/pull/7743
+[#7746]: https://github.com/superdb/super/pull/7746
+[#7749]: https://github.com/superdb/super/pull/7749
+[#7751]: https://github.com/superdb/super/pull/7751
+[#7755]: https://github.com/superdb/super/pull/7755
+[#7757]: https://github.com/superdb/super/pull/7757
+[#7758]: https://github.com/superdb/super/pull/7758
+[#7762]: https://github.com/superdb/super/pull/7762
+[#7763]: https://github.com/superdb/super/pull/7763
+[#7764]: https://github.com/superdb/super/pull/7764
+[#7766]: https://github.com/superdb/super/pull/7766
+[#7767]: https://github.com/superdb/super/pull/7767
+[#7768]: https://github.com/superdb/super/pull/7768
+[#7769]: https://github.com/superdb/super/pull/7769
+[#7770]: https://github.com/superdb/super/pull/7770
+[#7771]: https://github.com/superdb/super/pull/7771
+[#7775]: https://github.com/superdb/super/pull/7775
+[#7776]: https://github.com/superdb/super/pull/7776
+[#7777]: https://github.com/superdb/super/pull/7777
+[#7778]: https://github.com/superdb/super/pull/7778
+[#7780]: https://github.com/superdb/super/pull/7780
+[#7781]: https://github.com/superdb/super/pull/7781
+[#7782]: https://github.com/superdb/super/pull/7782
+[#7783]: https://github.com/superdb/super/pull/7783
+[#7784]: https://github.com/superdb/super/pull/7784
+[#7786]: https://github.com/superdb/super/pull/7786
+[#7787]: https://github.com/superdb/super/pull/7787
+[#7788]: https://github.com/superdb/super/pull/7788
+[#7789]: https://github.com/superdb/super/pull/7789
+[#7792]: https://github.com/superdb/super/pull/7792
+[#7793]: https://github.com/superdb/super/pull/7793
+[#7796]: https://github.com/superdb/super/pull/7796
+[#7797]: https://github.com/superdb/super/pull/7797
+[#7798]: https://github.com/superdb/super/pull/7798
+[#7799]: https://github.com/superdb/super/pull/7799
+[#7800]: https://github.com/superdb/super/pull/7800
+[#7801]: https://github.com/superdb/super/pull/7801
+[#7806]: https://github.com/superdb/super/pull/7806
+[#7809]: https://github.com/superdb/super/pull/7809
+[#7810]: https://github.com/superdb/super/pull/7810
+[#7812]: https://github.com/superdb/super/pull/7812
+[#7813]: https://github.com/superdb/super/pull/7813
+[#7814]: https://github.com/superdb/super/pull/7814
+[#7815]: https://github.com/superdb/super/pull/7815
+[#7816]: https://github.com/superdb/super/pull/7816
+[#7817]: https://github.com/superdb/super/pull/7817
+[#7818]: https://github.com/superdb/super/pull/7818
+[#7819]: https://github.com/superdb/super/pull/7819
+[#7820]: https://github.com/superdb/super/pull/7820
+[#7821]: https://github.com/superdb/super/pull/7821
+[#7822]: https://github.com/superdb/super/pull/7822
+[#7823]: https://github.com/superdb/super/pull/7823
+[#7827]: https://github.com/superdb/super/pull/7827
+[#7828]: https://github.com/superdb/super/pull/7828
+[#7829]: https://github.com/superdb/super/pull/7829
+[#7834]: https://github.com/superdb/super/pull/7834
+[#7835]: https://github.com/superdb/super/pull/7835
+[#7836]: https://github.com/superdb/super/pull/7836
+[#7837]: https://github.com/superdb/super/pull/7837
+[#7838]: https://github.com/superdb/super/pull/7838
+[#7857]: https://github.com/superdb/super/pull/7857
+
+## [0.5.0] - 2026-11-26
 
 ### Highlights
 
@@ -16,7 +151,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### **BREAKING CHANGES**
 
-Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 - BSUP files and databases written by earlier releases, or by builds of `main` since v0.4.0, can't be read by this release and fail with a `version mismatch` error. The BSUP format has changed for faster type handling, and the database version has advanced with it ([#7605], [#7609], [#7619], [#7726], [#7727]).
 - Comparisons are no longer polymorphic. Comparing values of different types (e.g., `1 == "a"`, which was `false`) now converts the operands when possible and is otherwise an error, reported by the compiler when the types are known and as an error value at run time otherwise. The `in` operator now reports the same errors at run time as at compile time. `compare()` still compares values of any types ([#7663], [#7667]).
@@ -201,7 +336,7 @@ Users of earlier releases should expect to regenerate any saved binary files and
 
 ### **BREAKING CHANGES**
 
-Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+Users of earlier releases should expect to regenerate any saved binary files and databases from their original sources, and to update some queries. If you have valuable saved data you can't easily regenerate, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 - The binary formats have been unified. The column-oriented format formerly called CSUP is now called BSUP, and the row-oriented format formerly called BSUP lives on as row frames inside the new BSUP, which can mix row and column frames in one file. Binary output is now column-oriented by default (`-rows` writes row frames). `super` cannot read BSUP or CSUP files written by earlier releases, and the `csup` format name and the `-bsup.*` flags are gone ([#6844], [#6994], [#7050], [#7145], [#7181], [#7289], [#7361], [#7389], [#7394], [#7399], [#7434], [#7573]).
 - Databases created by earlier releases cannot be opened. Data objects and metadata are now stored in the new BSUP format, and object and commit IDs are now UUIDv7 rather than KSUID ([#7182], [#7401], [#7424], [#7425], [#7427], [#7430], [#7573]).
@@ -653,7 +788,7 @@ Users of earlier releases should expect to regenerate any saved binary files and
 
 ### **BREAKING CHANGE**
 
-With the advance of the BSUP format to v2, `super` will no longer read BSUP v1 format as input. There is currently no backward compatibility in `super` for reading BSUP v1 inputs. If you have valuable saved BSUP v1 files that you cannot easily regenerate into v2 from their original sources, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+With the advance of the BSUP format to v2, `super` will no longer read BSUP v1 format as input. There is currently no backward compatibility in `super` for reading BSUP v1 inputs. If you have valuable saved BSUP v1 files that you cannot easily regenerate into v2 from their original sources, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 ### Added
 
@@ -703,7 +838,7 @@ With the advance of the BSUP format to v2, `super` will no longer read BSUP v1 f
 
 ### **BREAKING CHANGE**
 
-With the advance of the BSUP format to v1, `super` will no longer read BSUP v0 format as input. There is currently no backward compatibility in `super` for reading BSUP v0 inputs. If you have valuable saved BSUP v0 files that you cannot easily regenerate into v1 from their original sources, please speak up on [community Slack](https://www.brimdata.io/join-slack/) or [open an issue](https://github.com/superdb/super/issues) for assistance.
+With the advance of the BSUP format to v1, `super` will no longer read BSUP v0 format as input. There is currently no backward compatibility in `super` for reading BSUP v0 inputs. If you have valuable saved BSUP v0 files that you cannot easily regenerate into v1 from their original sources, please speak up on [community Slack](https://superdb.org/join-slack) or [open an issue](https://github.com/superdb/super/issues) for assistance.
 
 ### Added
 
@@ -752,6 +887,8 @@ With the advance of the BSUP format to v1, `super` will no longer read BSUP v0 f
 
 - Initial release (see the [project documentation](https://superdb.org/intro.html)).
 
+[0.6.0]: https://github.com/superdb/super/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/superdb/super/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/superdb/super/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/superdb/super/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/superdb/super/compare/v0.1.0...v0.2.0

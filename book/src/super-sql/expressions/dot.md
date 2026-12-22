@@ -19,14 +19,18 @@ The result of a dot expression is
 * the type value of the indicated field for a type value.
 
 When navigating a type value, the dot operator looks through named,
-optional, fusion, and error types and into the element type of
+optional, super, and error types and into the element type of
 an array or set, e.g., `<[{a:int64}]>.a` is `<int64>`.  A map type has no
 fields since its keys aren't known.  For a union type, the result is the union of the field's
 types in the union's types that have the field, e.g.,
 `<{a:int64}|{a:string}|int64>.a` is `<int64|string>`.
 
-When a field or key is referenced in a dereferenceable type but that
-field or key is not present, then `error("missing")` is the result.
+When a field of a record or a key of a map with string keys is referenced
+but is not present, the result is an error, e.g., `error("no such field x")`
+for `this.x`, or a compile-time error for statically typed data whose type
+has no such field.  With `?.`, e.g., `this?.x`, the result is instead
+[none](../types/none.md), which disappears from records, arrays, and output
+values or can be replaced with a default using `??`, e.g., `this?.x ?? 0`.
 
 If a non-dereferenceable type is operated upon with the dot operator,
 then a compile-time error results for statically typed data and a
@@ -57,7 +61,7 @@ with an index-style reference, e.g., `this["field with spaces"]`.
 
 _Dereference a map, a record, and a record type_
 
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 values this.x.y
 # input
@@ -87,6 +91,23 @@ values this.a.b
 <ip>
 <int64|string>
 error({message:"no such field 'b'",on:<int64>})
+```
+
+---
+
+_Reference a field that may be missing_
+
+```mdtest-spq -dynamic
+# spq
+values a, this?.a ?? 0
+# input
+{a:1}
+{b:2}
+# expected output
+1
+1
+error("no such field a")
+0
 ```
 
 ---

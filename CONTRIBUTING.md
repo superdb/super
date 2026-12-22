@@ -8,7 +8,7 @@ watch the repo so you can follow and track our progress.
 ## Talk to us first
 
 The best way to start is a conversation.  Come talk to us on
-[Slack](https://www.brimdata.io/join-slack/) about what you're using SuperDB for
+[Slack](https://superdb.org/join-slack) about what you're using SuperDB for
 and what's getting in your way.  [Issues](https://github.com/superdb/super/issues)
 are also welcome for bug reports and feature requests.  Either way, the most
 helpful thing you can tell us is the real-world use case behind your request.
@@ -46,35 +46,40 @@ If you use an AI coding agent, it should follow [AGENTS.md](AGENTS.md).
 
 ## Development
 
-Compiling `super` requires Go 1.27 or later and uses [Go modules](https://github.com/golang/go/wiki/Modules).
-Compilation for 32-bit target environments is not currently supported
-(see [super/4044](https://github.com/superdb/super/issues/4044)).
-Dependencies are specified in the [`go.mod` file](./go.mod) and fetched
-automatically by commands like `go build` and `go test`.  No explicit
-fetch commands are necessary.  However, you must set the environment
-variable `GO111MODULE=on` if your repo is at
-`$GOPATH/src/github.com/superdb/super`.
+SuperDB is written in Rust.  This repository is a Cargo workspace whose crates
+are in `crates/`, and it builds with the current stable Rust, which
+[rustup](https://rustup.rs) installs.  The `superdb` library crate also
+supports Rust 1.75, as its `rust-version` says.  Dependency versions are pinned
+in `Cargo.lock`, so commit it along with any change to a `Cargo.toml`.
 
-When `go.mod` or its companion `go.sum` are modified during development, run
-`go mod tidy` and then commit the changes to both files.
-
-To use a local checkout of a dependency, use `go mod edit`:
-```
-go mod edit -replace=github.com/org/repo=../repo
-```
+The [Makefile](Makefile) names the cargo commands for common tasks, and its
+comments explain each one.  `make build` builds `super` at
+`target/release/super`, and `make install` installs it with `cargo install`.
 
 ### Testing
 
-Before any PRs are merged to main, all tests must pass.
+Before any PRs are merged to main, all tests must pass.  To run what CI runs,
+execute:
+```
+make test-ci
+```
 
-To run unit tests, execute:
+That checks formatting, runs clippy, and runs the tests in each crate, the
+ztests in `ztests/` (`make ztest`), and the book's examples (`make mdtest`).
+The S3 tests need [rustfs](https://github.com/rustfs/rustfs), which the
+Makefile downloads.
+
+Many tests compare their results with those of the Go implementation of
+`super`, built at the commit in `port/SUPER_PIN`, which is in this repository's
+history.  `make ztest` can't run without it, since it uses it to compile the
+ztests' queries.  Building it requires [Go](https://go.dev/dl/) 1.27 or later:
 ```
-make test-unit
+git worktree add ../super-pin $(cat port/SUPER_PIN)
+make -C ../super-pin build
+make test-ci SUPER=$PWD/../super-pin/dist/super SUPER_SRC=$PWD/../super-pin
 ```
 
-System tests require Python 3.3 or better and the
-[AWS CLI](https://aws.amazon.com/cli/).  To run them, execute:
-
-```
-make test-system
-```
+The Makefile's default `SUPER` is `~/repo/super-pin/dist/super`, so with the
+worktree there, `SUPER=` isn't needed.  Without Go's `super`, the crates' tests
+that compare with it pass without checking anything, and without `SUPER_SRC`,
+the book's Go examples aren't checked.

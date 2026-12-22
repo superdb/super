@@ -1,0 +1,23 @@
+spq: log(this)
+
+input: |
+  4::int16
+  4.0
+  2.718::(null|float64)
+  -1
+  null
+  null::(null|float64)
+  error("missing")
+  1h
+  2020-01-01T00:00:00Z
+
+output: |
+  1.3862943611198906
+  1.3862943611198906
+  0.999896315728952
+  error({message:"log: illegal argument",on:-1})
+  null
+  null
+  error({message:"log: error value encountered",on:error("missing")})
+  error({message:"log: not a number",on:1h})
+  error({message:"log: not a number",on:2020-01-01T00:00:00Z})

@@ -1,0 +1,25 @@
+spq: sqrt(this)
+
+input: |
+  4
+  2.
+  1e10
+  -1
+  null
+  4.::(float64|null)
+  null::(float64|null)
+  "9"
+  1h
+  2020-01-01T00:00:00Z
+
+output: |
+  2.
+  1.4142135623730951
+  100000.
+  NaN
+  null
+  2.
+  null
+  error({message:"sqrt: not a number",on:"9"})
+  error({message:"sqrt: not a number",on:1h})
+  error({message:"sqrt: not a number",on:2020-01-01T00:00:00Z})

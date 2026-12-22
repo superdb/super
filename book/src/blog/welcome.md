@@ -43,7 +43,7 @@ tables and JSON as special cases.
 A better model isn't much use, though, if you have to start over to adopt
 it.  The world's data lives in JSON files and SQL tables, and it isn't
 going anywhere.  The piece that finally brought it all together, and the
-one we rallied around, is [type fusion](../super-sql/type-fusion.md).
+one we rallied around, is [type fusion](../type-fusion.md).
 Fusion takes values of many different types and combines their types into
 a single type that describes all of them, while keeping track of the
 original type of each value.  That makes it the bridge from messy JSON to

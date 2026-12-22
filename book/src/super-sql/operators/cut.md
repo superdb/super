@@ -32,8 +32,22 @@ simple field references, the _cut_ operation resembles the Unix shell command, e
 ... | cut a,c | ...
 ```
 
-If an input value to cut is not a record, then cut still operates as defined
-resulting in `error("missing")` for expressions that reference fields of `this`.
+If an input value to cut is not a record, then cut still operates as defined,
+resulting in errors for expressions that reference fields of `this`.
+
+A field that is absent from some of the input is a type error, or for
+[dynamically typed](../intro.md#type-checking) input, an error value
+in the output, as with any other reference to an absent field.
+When a field is expected to be absent from some of the input,
+read it with [ok](../functions/generics/ok.md) or `?.`, which produce
+[none](../types/none.md) where the field is absent, and `none` disappears
+from the output record, so the field is simply omitted.
+
+There is no syntax for assigning an
+[optional field](../types/option.md#optional-fields).  Instead, assign
+a value that is an option, e.g., `cut x:=some(y)` or
+`cut x:=y.ok()::option(int64)`
+(see [Assigning Optional Fields](../types/option.md#assigning-optional-fields)).
 
 Note that when the field references are all top level,
 `cut` is a special case of
@@ -60,7 +74,7 @@ cut a,c
 ---
 
 _Missing fields show up as errors_
-```mdtest-spq
+```mdtest-spq -dynamic
 # spq
 cut a,d
 # input
@@ -71,8 +85,34 @@ cut a,d
 
 ---
 
+_Absent fields can be omitted with `ok()`_
+```mdtest-spq
+# spq
+cut a:=a.ok(),d:=d.ok()
+# input
+{a:1,b:2,c:3}
+{b:4,d:5}
+# expected output
+{a:1}
+{d:5}
+```
+
+---
+
+_Create an optional field_
+```mdtest-spq
+# spq
+cut a, b:=some(b)
+# input
+{a:1,b:"foo"}
+# expected output
+{a:1,b?:"foo"}
+```
+
+---
+
 _Non-record values generate errors for fields not present in a non-record `this`_
-```mdtest-spq {data-layout="stacked"}
+```mdtest-spq -dynamic {data-layout="stacked"}
 # spq
 cut a,b
 # input

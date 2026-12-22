@@ -76,7 +76,7 @@ major version in its upper 6 bits and a minor version in its lower 10 bits.
 Implementations may read data with the same major version as their own,
 though an implementation might not understand types added by a later minor
 version.  Major version 0 is reserved for development and there is no
-compatibility between its minor versions.  The current version is 0.31.
+compatibility between its minor versions.  The current version is 3.0.
 
 Each frame header and super footer holds its own size, so a reader can
 traverse a file forward from its start, skipping over any frame
@@ -122,9 +122,10 @@ Each typedef is a 1-byte typedef code followed by its type-specific encoding:
 |   5  |  enum        |
 |   6  |  error       |
 |   7  |  named type  |
-|   8  |  fusion      |
+|   8  |  super       |
 |   9  |  option      |
 |  10  |  decimal     |
+|  11  |  ref         |
 
 Within a typedef, a reference to another type is that type's ID encoded as a
 `uvarint`, except for the inner type of a named type (see below).
@@ -209,12 +210,12 @@ type ID later.)
 A name may be bound to only one type in a typedefs table.  It is an error
 to name a type with the name of a primitive type.
 
-### 4.9 Fusion Typedef
+### 4.9 Super Typedef
 
 ```
 |0x08|<type-id>|
 ```
-where `<type-id>` is the fusion's supertype.
+where `<type-id>` is the super type's fused type.
 
 ### 4.10 Option Typedef
 
@@ -231,6 +232,14 @@ underlying type may not be an option, `missing`, or `none`.
 ```
 where `<precision>` and `<scale>` are `uvarint`s.  Decimal values are
 reserved and not yet defined.
+
+### 4.12 Ref Typedef
+
+```
+|0x0b|<table-id>|<type-id>|
+```
+where `<table-id>` is the 16 bytes of the table's UUID and `<type-id>` is
+the ref type's key type.
 
 ## 5. Primitive Types
 
@@ -279,7 +288,7 @@ _body_ of a value of each type (see [Values](#73-values)).
 | `null`             | 37 | empty                                                      |
 | `missing`          | 38 | empty                                                      |
 | `none`             | 39 | empty                                                      |
-| `all`              | 40 | a value of any type (see [Fusion Values](#733-complex-values)) |
+| `all`              | 40 | a value of any type (see [Super Values](#733-complex-values)) |
 | `any`              | 41 | none: no value has type `any`, the top type of the type system |
 
 IDs 42 through 47 are reserved for future primitive types.  A type whose
@@ -301,7 +310,7 @@ the prefix length.
 ## 6. Type Values
 
 A type value (a value of type `type`, the fused type of a super frame, or the
-subtype of a fusion value) does not depend on any typedefs table, so it is the
+subtype of a super value) does not depend on any typedefs table, so it is the
 same in every frame.  The body of a type value is the type's encoding as
 follows.  A primitive type is its type ID encoded as a single byte.  A complex type is
 encoded recursively as a 1-byte code followed by:
@@ -317,9 +326,10 @@ encoded recursively as a 1-byte code followed by:
 |  54  | error        | value type value                                                     |
 |  55  | named (definition) | name, underlying type value                                    |
 |  56  | named (reference)  | name                                                           |
-|  57  | fusion       | supertype type value                                                 |
+|  57  | super        | fused type type value                                                |
 |  58  | option       | value type value                                                     |
 |  59  | decimal      | `uvarint` precision, `uvarint` scale                                 |
+|  60  | ref          | 16-byte table ID, key type value                                     |
 
 where names and symbols are counted strings.
 
@@ -399,8 +409,9 @@ The body of a value of a complex type is:
 | enum     | the position of its symbol as an unsigned integer                 |
 | error    | the body of its value                                             |
 | named    | the body of its value as its underlying type                      |
+| ref      | the body of its key                                               |
 | option   | container of 0 and its value if it has one, else container of 1  |
-| fusion   | container of its value and the [type value](#6-type-values) of its subtype |
+| super    | container of its value and the [type value](#6-type-values) of its subtype |
 
 The integers in these bodies (e.g., a union's tag) are encoded as
 in [Primitive Types](#5-primitive-types), so a union value of tag 0 begins
@@ -411,9 +422,9 @@ bytes and removing duplicates.  Likewise, a map's entries are normalized
 by sorting them by the length-prefixed bytes of their keys and removing entries
 with duplicate keys.
 
-A fusion value is its value encoded as a value of the fusion's supertype
-followed by the type value of the value's actual type.  A value of type
-`fusion(all)` holds the body of a value of any type, which is
+A super value is its value encoded as a value of the super type's fused type
+followed by the type value of its subtype, which inverts the encoding.  A value of type
+`super(all)` holds the body of a value of any type, which is
 interpreted according to the subtype.
 
 ### 7.4 Control Frames
@@ -466,7 +477,7 @@ The header is followed by four sections:
 * The _locators_ section holds the [locators](#83-locators) of the frame's
   vectors, which refer to types in the vector typedefs table.
 * The _type values_ section is a [typedefs table](#4-typedefs-tables) of
-  the types of the frame's type values and the subtypes of its fusion
+  the types of the frame's type values and the subtypes of its super
   values, and the frame's fused type.  These types are held apart from
   the vector types since a reader typically needs them only for the
   vectors it reads.
@@ -547,7 +558,8 @@ A _plain_ vector is encoded according to its type:
 | enum | `<count><values>`: a segment of 64-bit unsigned integers, each the position of a symbol |
 | error | `<values>` |
 | named | `<values>` |
-| fusion | `<values><subtypes>` |
+| ref | `<values>`: the vector of the keys |
+| super | `<values><subtypes>` |
 | option | `<count><tags><values>` |
 
 where:
@@ -564,8 +576,8 @@ where:
   empty if all values have tag 0;
 * `<values>` of an error or named vector is the locators of the vector of
   its values, which has its length;
-* `<values>` of a fusion vector is the locators of the vector of its values
-  as values of the fusion's supertype (or of type `all`, for `fusion(all)`),
+* `<values>` of a super vector is the locators of the vector of its values
+  as values of the super type's fused type (or of type `all`, for `super(all)`),
   which has its length, and `<subtypes>` is a segment of unsigned 32-bit
   integers, one for each value, that is the ID of its subtype in the type
   values table; and
@@ -638,31 +650,57 @@ and maximum values of the frame's _columns_, i.e., of its vectors of
 primitive values, which a reader can use to skip frames that can't contain
 values that match a query.
 
-The section is the concatenation of a
-[length-prefixed](#73-values) container
-for each column frame in order.  A frame's container holds the
-length-prefixed offset of the frame from the start of its super frame, as an
-8-byte integer, followed by a zone map for each of its columns, sorted by
-column path:
+The section is a [column frame](#8-column-frames) holding a _zone map
+record_ for each column frame of the super frame, in order.  A frame's zone
+map record is
 ```
-|<offset:8>|<zone-map-1><zone-map-2>...|
+{offset:uint64,min:<mins>,max:<maxs>}
 ```
-where each value is length-prefixed and each zone map is
-```
-|<path>|<min-type:2>|<min>|<max-type:2>|<max>|
-```
-where `<path>` is a container of the column's path, the
-names of the record fields that lead to the column from the root of the
-frame's values, as length-prefixed strings, and `<min-type:2>` and
-`<max-type:2>` are the 2-byte primitive type IDs of the bodies of
-the minimum value `<min>` and maximum value `<max>`.
+where `offset` is the offset of the frame from the start of its super frame
+and `<mins>` and `<maxs>` hold the minimum and maximum values of the frame's
+columns at the columns' paths, i.e., the names of the record fields that lead
+to each column from the root of the frame's values.  For example, the
+minimum and maximum of the column at path `x.y` are at `min.x.y` and
+`max.x.y`.  Since the data's field names are below `min` and `max`, they
+can't collide with the names of the zone map record.  A frame whose root
+values are not records summarizes them at the empty path, i.e., at `min` and
+`max` themselves.  A column without a zone map in a frame is missing from
+the frame's zone map record.  The zone map records of a super frame have a
+single type, so the section is a single record vector rather than a vector
+for each distinct set of frame columns: a minimum or maximum that some
+frames lack is a union of its type and `missing`, and a record that some
+frames lack has `missing` fields in those frames.
+
+Since the zone map records form a column frame, the field names of the
+columns are encoded once in the frame's typedefs rather than once per frame,
+and a reader can load just the zone maps it needs and evaluate a predicate
+over the zone maps of all the frames of a super frame at once.  A reader may
+skip a frame only when such a predicate is `false` for its zone map record,
+so a missing zone map never causes a frame to be skipped, and a writer may
+omit the zone map of any column.  The minimum and maximum in a frame's zone
+map record must be bounds of all of the frame's values at their path, i.e.,
+no value is less than the minimum or greater than the maximum, but need not
+be values in the frame.  For example, a writer may shorten a long string or
+bytes value: a prefix of a minimum is still a lower bound, and a prefix of a
+maximum with its last character or byte incremented is still an upper bound.
+This implementation keeps at most 32 bytes of a string or bytes minimum or
+maximum.
+
+A path can't hold both the minimum and maximum of a column and a record of
+the zone maps of the columns below it, so when a path is a column in some
+frame of a super frame and a record in the same or another frame (e.g.,
+where the values at the path are a union of an integer and a record), the
+zone map of the column is kept and the zone maps of the columns below it are
+omitted in all of the super frame's frames.  A predicate on a path below the
+column then evaluates to an error rather than `false`, so the frame isn't
+skipped.
 
 A column's zone map summarizes the values of all the vectors at its path,
 including the values of const and dict vectors.  Only values of integer,
 float, `duration`, `timestamp`, `bytes`, `string`, `uuid`, `ip`, and `net`
 types are summarized, along with enum values as the `uint64` positions of
-their symbols.  The values of named, error, option, union, and fusion vectors
-(other than `fusion(all)`) are summarized at the path of the vector, and the
+their symbols.  The values of named, ref, error, option, union, and super vectors
+(other than `super(all)`) are summarized at the path of the vector, and the
 values of other complex types (e.g., the elements of arrays) are not
 summarized.  Since the values at a path may have different types (e.g., the
 members of a union), a zone map's minimum and maximum may have different

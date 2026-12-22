@@ -15,7 +15,8 @@
     const button = document.createElement('button');
     button.setAttribute('class', 'copy-button');
     button.textContent = 'Copy';
-    pre.append(button);
+    // In a panel with other tools, the button goes after them.
+    (pre.querySelector(':scope > .tools') ?? pre).append(button);
 
     button.addEventListener('click', async () => {
       const content = getContent(pre);

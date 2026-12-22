@@ -12,6 +12,9 @@ where
 with the particular function, and
 * `<pred>` is an optional Boolean expression that filters inputs to the function.
 
+A few functions also take constant parameters following `<expr>`,
+e.g., the quantile in [`quantile(x, 0.95)`](quantile.md).
+
 Aggregate functions may appear in
 * the [aggregate](../operators/aggregate.md) operator,
 * an aggregate [shortcut](../operators/intro.md#shortcuts), or
@@ -25,7 +28,10 @@ unique combination of grouping expressions.
 
 If the case-insensitive `distinct` option is present, then the inputs
 to the aggregate function are filtered to unique values for each
-unique grouping.
+unique grouping.  Values are unique as
+[grouping keys](../operators/aggregate.md#description) are, e.g., an option is
+the same value as a value equal to its payload.  The set built by
+[union](union.md) keeps `1` and `some(1)` apart, with or without `distinct`.
 
 If the case-insensitive `all` option is present, then all values
 for each unique group are passed as input to the aggregate function.

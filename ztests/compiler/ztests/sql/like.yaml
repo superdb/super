@@ -1,0 +1,63 @@
+script: |
+  super -s -c "select a from s.json where a||b like '%os%'"
+  echo ===
+  super -s -c "select a from s.json where a||b not like '%os%'"
+  echo ===
+  super -s -c "from s.json | values a LIKE 'f%'"
+  echo ===
+  super -s -c "from s.json | values a NOT LIKE 'f%'"
+  echo ===
+  super -s -c "from s.json | values {exact:a LIKE 'foo', part:a LIKE 'oo', not_part:a NOT LIKE 'oo'}"
+
+inputs:
+  - name: s.json
+    data: |
+      {"a":"foo","b":"see"}
+      {"a":"bar","b":"go"}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:"foo"}
+      ===
+      {a:"bar"}
+      ===
+      true
+      false
+      ===
+      false
+      true
+      ===
+      {exact:true,part:false,not_part:true}
+      {exact:false,part:false,not_part:true}
+
+---
+
+# LIKE matches strings only: it doesn't look into records or arrays.
+spq: values x LIKE '%b%'
+
+input: |
+  {x:"abc"}
+  {x:{y:"abc"}}
+  {x:["abc"]}
+
+output: |
+  true
+  false
+  false
+
+---
+
+# LIKE and ~ test the string in an option.  (Static checking rejects an
+# option here, so this needs -dynamic.)
+spq: values [x LIKE 'ab%', x NOT LIKE 'ab%', x ~ 'ab']
+
+flags: -dynamic
+
+input: |
+  {x?:"abc"}
+  {x?:none::string}
+
+output: |
+  [true,false,true]
+  [false,true,false]

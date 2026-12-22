@@ -1,0 +1,150 @@
+spq: |
+  upcast(a,b)
+
+input: |
+  {a:{x:1}::({x:int64}|{x:string}),b:<{x:(int64|string)}>}
+
+output: |
+  {x:1::(int64|string)}
+
+---
+
+spq: |
+  upcast(this[0], this[1])
+
+flags: -superfused
+
+input: |
+  [[1,"a"],<[int8|string]>]
+  [[1::int8,"a"],<[int8|string]>]
+  [[1]::[int64|string],<[int64|string|null]>]
+  [map{1:map{2:3},4:map{5:null}},<super(map{int64:super(map{int64:super(int64|null)})})>]
+  ["x"::enum(x,y),<super(enum(x,y,z))>]
+  ["x"::enum(x,y),<super(enum(y,z))>]
+  [super(1::(int64|string),<int64>),<super(int64|string)>]
+  type n31=int64
+  [1::n31,<n31>]
+  type n41=int64
+  type n42={b:n41}
+  type n43={a:n42}
+  type n46=int64
+  type n45={b:n46}
+  type n44={a:n45}
+  [{a:{b:1}}::n44,<n44>]
+  type n51=int64
+  type n52=[n51]
+  type n53=[n52]
+  type n56=int64
+  type n55=[n56]
+  type n54=[n55]
+  [[[1]]::n54,<n54>]
+  type n61=int64
+  type n62=set[n61]
+  type n63=set[n62]
+  type n66=int64
+  type n65=set[n66]
+  type n64=set[n65]
+  [set[set[1]]::n64,<n64>]
+  type n71=int64
+  type n72=int64
+  type n73=map{n71:n72}
+  type n75=int64
+  type n76=int64
+  type n74=map{n75:n76}
+  [map{1:2}::n74,<n74>]
+  type n82=int64
+  type n81=n82
+  type n83=string
+  [1::n81,<n81|n83>]
+  type n91=enum(a,b)
+  ["a"::n91,<n91>]
+  type n101=int64
+  [1::n101,<super(n101|string)>]
+
+output: |
+  error({message:"upcast: value not a subtype of [int8|string]",on:[1,"a"]})
+  [1::int8,"a"]
+  [1]::[int64|string|null]
+  super(map{1:super(map{2:super(3::(int64|null),<int64>)},<map{int64:int64}>),4:super(map{5:super(null::(int64|null),<null>)},<map{int64:null}>)},<map{int64:map{int64:int64}|map{int64:null}}>)
+  super("x"::enum(x,y,z),<enum(x,y)>)
+  error({message:"upcast: value not a subtype of super(enum(y,z))",on:"x"::enum(x,y)})
+  super(1::(int64|string),<int64>)
+  type n31=int64
+  1::n31
+  type n46=int64
+  type n45={b:n46}
+  type n44={a:n45}
+  {a:{b:1}}::n44
+  type n56=int64
+  type n55=[n56]
+  type n54=[n55]
+  [[1]]::n54
+  type n66=int64
+  type n65=set[n66]
+  type n64=set[n65]
+  set[set[1]]::n64
+  type n75=int64
+  type n76=int64
+  type n74=map{n75:n76}
+  map{1:2}::n74
+  type n82=int64
+  type n81=n82
+  type n83=string
+  1::n81::(n81|n83)
+  type n91=enum(a,b)
+  "a"::n91
+  type n101=int64
+  super(1::n101::(n101|string),<n101>)
+
+---
+
+spq: upcast(this, <{y?:int64,z?:int64}>)
+
+input: |
+  {z?:none::int64}
+
+output: |
+  {y?:none::int64,z?:none::int64}
+
+---
+
+spq: upcast({x?:none::int64},<{x?:int64}>)
+
+output: |
+  {x?:none::int64}
+
+---
+
+# Upcasting to super(all) encodes each value with its own type (a fused
+# value with its subtype rather than its fused type).
+spq: |
+  values upcast(this, <super(all)>)
+  | values this, typeof(this)
+
+input: |
+  {a:1}
+  [1,"a"]
+  super({x:1,y:missing::(string|missing)},<{x:int64}>)
+
+output: |
+  {a:1}
+  <{a:int64}>
+  [1,"a"]
+  <[int64|string]>
+  {x:1}
+  <{x:int64}>
+
+---
+
+# A super(all) constant or field can be defused and dereferenced.
+spq: |
+  const c = upcast({a:1}, <any>)
+  values c, typeof(c)
+  | values {v:this, c, d:upcast({b:"x"}, <any>)}
+  | values c.a, d.b
+
+output: |
+  1
+  "x"
+  1
+  "x"

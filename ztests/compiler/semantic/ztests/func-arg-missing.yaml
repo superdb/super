@@ -1,0 +1,111 @@
+# A function argument that may be missing is an error, as for the operand of
+# an operator, so it must use ok() or ?.
+spq: values upper(a)
+
+input: |
+  {a:"x"}
+  {b:2}
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 14:
+  values upper(a)
+               ~
+
+---
+
+spq: values abs(a)
+
+input: |
+  {a:1}
+  {b:2}
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 12:
+  values abs(a)
+             ~
+
+---
+
+spq: values cast(a, <option(int64)>)
+
+input: |
+  {a:1}
+  {b:2}
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 13:
+  values cast(a, <option(int64)>)
+              ~
+
+---
+
+# A user-defined function's body is checked with the types of its arguments,
+# so the error is reported where the body uses the argument.
+spq: "fn f(x): x+1 values f(a)"
+
+input: |
+  {a:1}
+  {b:2}
+
+error: |
+  field may be missing (consider ok() or ?.) at line 1, column 10:
+  fn f(x): x+1 values f(a)
+           ~
+
+---
+
+# Functions that test or handle missing values take arguments that may be
+# missing.
+spq: values coalesce(a, 0), is(a, <int64>), kind(a), typeof(a)
+
+input: |
+  {a:1}
+  {b:2}
+
+output: |
+  1
+  true
+  "primitive"
+  <int64>
+  0
+  false
+  "error"
+  <error(string)>
+
+---
+
+spq: where grep("x", a) or cidr_match(10.0.0.0/8, b)
+
+input: |
+  {a:"x"}
+  {b:10.1.2.3}
+  {c:3}
+
+output: |
+  {a:"x"}
+  {b:10.1.2.3}
+
+---
+
+spq: where is_ok(a) | values a+1
+
+input: |
+  {a:1}
+  {b:2}
+
+output: |
+  2
+
+---
+
+spq: values ok(a+1) ?? 0, this?.a ?? 0
+
+input: |
+  {a:1}
+  {b:2}
+
+output: |
+  2
+  1
+  0
+  0

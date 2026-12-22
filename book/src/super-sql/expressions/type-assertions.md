@@ -25,7 +25,7 @@ A value has the asserted type when
   of its member types, in which case the value keeps its member type,
 * it is a value of a union type whose member has the asserted type,
 * it is an option value whose some value has the asserted type, or
-* it is a fusion value whose subtype is the asserted type.
+* it is a super value whose subtype is the asserted type.
 
 An option's `none` has an option type, so it's the value of an assertion of
 its option type, e.g., `x.(option(int64))`, and is otherwise `none`.
@@ -38,6 +38,10 @@ Unlike a [cast](cast.md), a type assertion never converts a value, so
 [error](../types/error.md) or `missing` value is passed through rather
 than becoming `none` (unless it has the asserted type) so that, e.g., a
 misspelled field name isn't hidden by a default value.
+
+The [is](../functions/types/is.md) function tests a value's type by the same
+rules, e.g., `where is(x, <int64>)` keeps the values for which `x.(int64)` is
+an `int64`.
 
 >[!NOTE]
 > A number literal must be parenthesized, e.g., `(1).(int64)`, since `1.` is

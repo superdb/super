@@ -1,0 +1,149 @@
+spq: uri := parse_uri(s)
+
+flags: -pretty 2
+
+input: |
+  {s:""}
+  {s:"scheme://user:password@host:12345/path?a=1&a=2&b=3&c=#fragment"}
+  {s:"scheme:opaque"}
+  {s:"/index.html?q=1"}
+  {s:"http://user:@host:0/"}
+  {s:"scheme:opaque"::(int64|string)}
+  {s:null}
+  {s:1}
+  {s:":no-scheme"}
+  {s:"scheme://bad-port:1234567"}
+
+output: |
+  {
+    s: "",
+    uri: {
+      scheme: "",
+      opaque?: none::string,
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: "scheme://user:password@host:12345/path?a=1&a=2&b=3&c=#fragment",
+    uri: {
+      scheme: "scheme",
+      opaque?: none::string,
+      user?: "user",
+      password?: "password",
+      host?: "host",
+      port?: 12345::uint16,
+      path: "/path",
+      query?: map{
+        "a": [
+          "1",
+          "2"
+        ],
+        "b": [
+          "3"
+        ],
+        "c": [
+          ""
+        ]
+      },
+      fragment?: "fragment"
+    }
+  }
+  {
+    s: "scheme:opaque",
+    uri: {
+      scheme: "scheme",
+      opaque?: "opaque",
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: "/index.html?q=1",
+    uri: {
+      scheme: "",
+      opaque?: none::string,
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "/index.html",
+      query?: map{
+        "q": [
+          "1"
+        ]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: "http://user:@host:0/",
+    uri: {
+      scheme: "http",
+      opaque?: none::string,
+      user?: "user",
+      password?: none::string,
+      host?: "host",
+      port?: 0::uint16,
+      path: "/",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: "scheme:opaque"::(int64|string),
+    uri: {
+      scheme: "scheme",
+      opaque?: "opaque",
+      user?: none::string,
+      password?: none::string,
+      host?: none::string,
+      port?: none::uint16,
+      path: "",
+      query?: none::map{
+        string: [string]
+      },
+      fragment?: none::string
+    }
+  }
+  {
+    s: null,
+    uri: null
+  }
+  {
+    s: 1,
+    uri: error({
+      message: "parse_uri: string arg required",
+      on: 1
+    })
+  }
+  {
+    s: ":no-scheme",
+    uri: error({
+      message: "parse_uri: parse \":no-scheme\": missing protocol scheme",
+      on: ":no-scheme"
+    })
+  }
+  {
+    s: "scheme://bad-port:1234567",
+    uri: error({
+      message: "parse_uri: invalid port \"1234567\"",
+      on: "scheme://bad-port:1234567"
+    })
+  }

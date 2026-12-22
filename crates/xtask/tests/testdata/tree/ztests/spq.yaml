@@ -1,0 +1,39 @@
+spq: pass
+
+input: |
+  a
+
+output: |
+  a
+
+---
+
+# Negative control: deliberately wrong expected output.
+spq: pass
+
+input: |
+  a
+
+output: |
+  b
+
+---
+
+skip: not today
+
+spq: pass
+
+---
+
+spq: fail
+
+error: |
+  query failed
+
+---
+
+# Negative control: deliberately wrong expected error.
+spq: fail
+
+error: |
+  deliberately wrong

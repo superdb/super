@@ -29,6 +29,8 @@ These directives are supported:
 | %d | Day of the month as a zero-padded decimal number | 01, 02, ..., 31 |
 | %e | Day of the month as a decimal number (1-31); single digits are preceded by a blank | 1, 2, ..., 31 |
 | %F | Equivalent to `%Y-%m-%d` | 2024-07-30 |
+| %G | ISO 8601 week-based year with century as a decimal number (the year that the `%V` week belongs to) | 2024 |
+| %g | ISO 8601 week-based year without century as a decimal number | 24 |
 | %H | Hour (24-hour clock) as a zero-padded decimal number | 00, 01, ..., 23 |
 | %h | Equivalent to `%b` | Jan, Feb, ..., Dec |
 | %I | Hour (12-hour clock) as a zero-padded decimal number | 01, 02, ..., 12 |
@@ -61,6 +63,10 @@ These directives are supported:
 The timestamp is always formatted in UTC, and `%c`, `%x`, and `%X` always
 use the formats shown, whatever the locale.  There is no directive for
 fractional seconds.
+
+A `-` between the `%` and a directive for a single number, such as
+`%d` or `%H`, removes its leading zeros or blank, e.g., `%-d` gives `5`
+rather than `05`.
 
 ## Examples
 
@@ -101,4 +107,30 @@ strftime("%I:%M %p", this)
 2024-07-30T20:05:15.118252Z
 # expected output
 "08:05 PM"
+```
+
+---
+
+_Print a date without leading zeros_
+
+```mdtest-spq
+# spq
+strftime("%-m/%-d/%Y", this)
+# input
+2024-07-05T20:05:15.118252Z
+# expected output
+"7/5/2024"
+```
+
+---
+
+_Print an ISO 8601 week date, whose year can differ from the calendar year_
+
+```mdtest-spq
+# spq
+strftime("%G-W%V-%u", this)
+# input
+2024-12-30T20:05:15.118252Z
+# expected output
+"2025-W01-1"
 ```

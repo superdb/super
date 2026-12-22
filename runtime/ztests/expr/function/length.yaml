@@ -1,9 +1,0 @@
-spq: SELECT LENGTH(s);
-
-input: |
-  {s:"W3Schools.com"}
-  {s:"emoji👀"}
-
-output: |
-  {LENGTH:13}
-  {LENGTH:6}

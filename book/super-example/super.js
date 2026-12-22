@@ -1,4 +1,8 @@
-import './golang.js'
+// The playground's engine: SuperDB's Rust query engine compiled to
+// WebAssembly (crates/superdb-wasm), loaded from /super.wasm with the
+// JavaScript glue that wasm-bindgen makes for it (pkg/superdb_wasm.js,
+// built by `make` in book/).
+import init, {parse, run} from './pkg/superdb_wasm.js';
 
 class Super {
   /**
@@ -7,28 +11,9 @@ class Super {
    * @param {string} url - The URL of the wasm file to instantiate.
    * @returns {Promise<Super>} A promise that resolves to a new `Super` instance.
    */
-  static instantiate(url) {
-    return fetch(url)
-      .then((resp) => this.createInstance(resp))
-      .then((instance) => new Super(instance));
-  }
-
-  /**
-   * @private
-   */
-  static async createInstance(response) {
-    const go = new Go();
-    const env = go.importObject;
-    const wasm = await WebAssembly.instantiateStreaming(response, env);
-    go.run(wasm.instance);
-    return __go_wasm__;
-  }
-
-  /**
-   * @private
-   */
-  constructor(instance) {
-    this.instance = instance;
+  static async instantiate(url) {
+    await init({module_or_path: url});
+    return new Super();
   }
 
   /**
@@ -39,24 +24,26 @@ class Super {
    * @param {string | ReadableStream} [opts.input] - The input data for the query.
    * @param {'auto' | 'arrows' | 'bsup' | 'csv' | 'json' | 'line' | 'parquet' | 'sup' | 'tsv' | 'zeek' | 'zjson'} [opts.inputFormat] - The format of the input data.
    * @param {'arrows' | 'bsup' | 'csv' | 'json' | 'line' | 'parquet' | 'sup' | 'tsv' | 'zeek' | 'zjson'} [opts.outputFormat] - The desired format of the output data.
-   * @returns {Promise<any[]>} A promise that resolves to the processed query result.
+   * @param {string[]} [opts.flags] - The super flags of a docs example (see mdtest/spqflags).  If given, the query runs with these flags and the defaults they don't override, and outputFormat is ignored.
+   * @returns {Promise<string | Uint8Array>} A promise that resolves to the query's output.
    */
   run(args) {
-    return this.instance.run({
+    return run({
       input: args.input,
       inputFormat: args.inputFormat,
       program: args.query,
       outputFormat: args.outputFormat,
+      flags: args.flags?.join(' '),
     });
   }
 
   /**
    * Parses the given query string and returns the result.
    * @param {string} query - The query string to parse.
-   * @returns {any} The parsed result.
+   * @returns {{ast: any, error: Error | null}} The parsed result.
    */
   parse(query) {
-    return this.instance.parse(query);
+    return parse(query);
   }
 }
 
@@ -80,7 +67,10 @@ export async function super_(...args) {
   try {
     return await db.run(...args);
   } catch (e) {
-    return e.toString();
+    // A WebAssembly trap (a panic) or the browser's stack overflow comes
+    // as an Error that says so, and the engine restarts itself (see
+    // crates/superdb-wasm/README.md).
+    // Show an error as the super command does, without an "Error: " prefix.
+    return e instanceof Error ? e.message : String(e);
   }
 }
-

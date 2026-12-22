@@ -205,7 +205,7 @@ and conform to the [ADM's](model.md) complex types:
 [enum](model.md#26-enum),
 [error](model.md#27-error),
 [option](model.md#29-option), and
-[fusion](model.md#28-fusion).
+[super](model.md#28-super).
 
 Complex values have an implied type when their constituent values all have
 implied types.
@@ -305,19 +305,19 @@ error(<value>)
 ```
 where `<value>` is any value.
 
-#### 2.4.8 Fusion Value
+#### 2.4.8 Super Value
 
-A fusion value has the form:
+A super value has the form:
 ```
-fusion(<value>, <type-value>)
+super(<value>, <type-value>)
 ```
-where `<value>` is a value of the fusion's supertype and `<type-value>`
+where `<value>` is a value of the super type's fused type and `<type-value>`
 is a [type value](#23-primitive-values) of its subtype, e.g.,
 ```
-fusion(1::(int64|string), <int64>)
+super(1::(int64|string), <int64>)
 ```
 
-A value of type `fusion(all)` has the form:
+A value of type `super(all)` has the form:
 ```
 <value>::any
 ```
@@ -401,7 +401,11 @@ A _union type_ has the form:
 <type> | <type> | ...
 ```
 where there are at least two types in the list and
-none is itself a union type.
+none is itself a union type, e.g., `(int64|string)|bool` is not a valid
+union type and the union of these types is written `int64|string|bool`.
+A [named type](#258-named-type) whose underlying type is a union
+is not a union type, so it may appear in the list, e.g., given
+`type num=int64|float64`, the type `num|string` is a union of two types.
 A union type may be enclosed in parentheses, which are needed
 where a union type would otherwise be ambiguous, e.g., when a decorator
 is a union type as in `1::(int64|string)`.
@@ -433,13 +437,13 @@ where `<type>` is the type of the underlying values wrapped as an error.
 A named type is referenced by its name, which is a [SUP name](#21-names),
 and is defined by a [type declaration](#27-type-declarations).
 
-#### 2.5.9 Fusion Type
+#### 2.5.9 Super Type
 
-A _fusion type_ has the form:
+A _super type_ has the form:
 ```
-fusion( <type> )
+super( <type> )
 ```
-where `<type>` is the fusion's supertype.
+where `<type>` is its _fused type_.
 
 #### 2.5.10 Option Type
 
@@ -449,7 +453,20 @@ option( <type> )
 ```
 where `<type>` is the type of the option's value.
 
-#### 2.5.11 Decimal Type
+#### 2.5.11 Ref Type
+
+A [_ref type_](model.md#4-ref-type) has the form:
+```
+ref( <table-id>, <type> )
+```
+where `<table-id>` is the UUID of a table and `<type>` is the type of the
+table's keys, e.g., `ref(01a2655e-0000-7000-8000-000000000000,bytes)`.
+A ref is written as its key decorated with its ref type, e.g.,
+```
+0x0102::ref(01a2655e-0000-7000-8000-000000000000,bytes)
+```
+
+#### 2.5.12 Decimal Type
 
 A _decimal type_ has the form:
 ```
@@ -601,7 +618,7 @@ that defines their type.
 <decorators> = "::" <type> | <decorators> "::" <type>
 
 <any> = <primitive> | <type-value> | <record> | <array> | <set> | <map> |
-        <error-value> | <fusion-value> | <some-value>
+        <error-value> | <super-value> | <some-value>
 
 <primitive> = primitive value as defined above
 
@@ -633,14 +650,14 @@ that defines their type.
 
 <error-value> = "error(" <value> ")"
 
-<fusion-value> = "fusion(" <value> "," <type-value> ")"
+<super-value> = "super(" <value> "," <type-value> ")"
 
 <some-value> = "some(" <value> ")"
 
 <type> = <primitive-type> | <record-type> | <array-type> | <set-type> |
          <map-type> | <union-type> | <enum-type> | <error-type> |
-         <fusion-type> | <option-type> | <decimal-type> | <name> |
-         "(" <type> ")"
+         <super-type> | <option-type> | <ref-type> | <decimal-type> |
+         <name> | "(" <type> ")"
 
 <primitive-type> = uint8 | uint16 | etc. as defined above
 
@@ -666,9 +683,11 @@ that defines their type.
 
 <error-type> = "error(" <type> ")"
 
-<fusion-type> = "fusion(" <type> ")"
+<super-type> = "super(" <type> ")"
 
 <option-type> = "option(" <type> ")"
+
+<ref-type> = "ref(" <uuid> "," <type> ")"
 
 <decimal-type> = "decimal(" <integer> ")" | "decimal(" <integer> "," <integer> ")"
 ```

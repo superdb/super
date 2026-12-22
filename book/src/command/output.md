@@ -146,7 +146,7 @@ a separate output file for each output type.
 ## Fused Data
 
 The [fuse](../super-sql/operators/fuse.md) operator uses
-[type fusion](../super-sql/type-fusion.md) to merge different record
+[type fusion](../type-fusion.md) to merge different record
 types into a fused type, e.g.,
 ```mdtest-command-skip
 echo '{x:1}{s:"hello"}' | super -o out.parquet -c fuse -

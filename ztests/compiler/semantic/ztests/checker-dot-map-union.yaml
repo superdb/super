@@ -1,0 +1,22 @@
+# A field access on a union with a map with string keys checks for a record
+# type without the field (as the map may have any key) but not otherwise.
+script: |
+  super -s -c 'values map{"a":1}, {b:2} | values this.a'
+  echo ===
+  ! super -s -c 'values {a:1}, {b:2} | values this.a'
+  ! super -s -c 'values map{"a":1}, {b:2}, 3 | values this.a'
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      error("no such field a")
+      ===
+  - name: stderr
+    data: |
+      field may be missing (consider ok() or ?.) at line 1, column 30:
+      values {a:1}, {b:2} | values this.a
+                                   ~~~~~~
+      no such field "a": . applied to int64 in int64|{b:int64}|map{string:int64} at line 1, column 43:
+      values map{"a":1}, {b:2}, 3 | values this.a
+                                                ~

@@ -1,0 +1,164 @@
+# Test downcast on records.
+spq: downcast(this[0], this[1])
+
+input: |
+  [{x:1},<{}>]
+  [{x?:1},<{x:int64}>]
+  [{x?:1},<null|{x:int64}>]
+  [{x?:2,y?:none::int64},<null|{x:int64}>]
+  [{x:1::(int64|string)},<{x:int64}>]
+  [{x:1,y:"foo"},<{y:string}>]
+  [{x:1::(int64|bool|string)},<{x:int64|string}>]
+  [{x:1},<{x?:int64}>]
+  // error cases
+  [{x?:none::int64},<{x:int64}>]
+
+output: |
+  {}
+  {x:1}
+  {x:1}::(null|{x:int64})
+  {x:2}::(null|{x:int64})
+  {x:1}
+  {y:"foo"}
+  {x:1::(int64|string)}
+  {x?:1}
+  error({message:"downcast: type mismatch to int64",on:none})
+
+---
+
+# Test downcast on unions.
+spq: downcast(this[0], this[1])
+
+input: |
+  [1::(int64|bool|string),<(int64|string)>]
+  [1,<(int64|string)>]
+  [1::(int64|string),<(int64|bool|string)>]
+  // error cases
+  [{x:1::(int64|string)}::({x:int64|string}|{y:int64|string}),<{x:int64}|{y:string}>]
+  [{x:1::(int64|string)}::({x:int64|string}|{y:int64|string}|{z:int64|string}),<{x:int64}|{y:string}>]
+
+output: |
+  1::(int64|string)
+  1::(int64|string)
+  1::(int64|bool|string)
+  error({message:"downcast: invalid subtype {x:int64}|{y:string}",on:{x:1::(int64|string)}})
+  error({message:"downcast: invalid subtype {x:int64}|{y:string}",on:{x:1::(int64|string)}})
+
+---
+
+spq: downcast(this[0], this[1])
+
+input: |
+  ["x"::enum(x,y,z),<enum(x,y)>]
+  ["x"::enum(w,x),<enum(y,z)>]
+
+output: |
+  "x"::enum(x,y)
+  error({message:"downcast: type mismatch to enum(y,z)",on:"x"::enum(w,x)})
+
+---
+
+# Test downcast on arrays.
+spq: downcast(this[0], this[1])
+
+input: |
+  [[1::(int64|bool|string),"foo"::(int64|bool|string)],<[int64|bool|string]>]
+  [[{x:1::(int64|string)},{y:"foo"::(int64|string)}],<[{x:int64}|{y:string}]>]
+
+output: |
+  [1,"foo"]::[int64|bool|string]
+  error({message:"downcast: invalid subtype {x:int64}|{y:string}",on:{x:1::(int64|string)}})
+---
+
+# Test downcast on maps.
+spq: downcast(this, <map{string:string}>)
+
+input: |
+  map{"a"::(int64|string):"b"::(int64|string)}
+  map{1::(int64|string):"c"::(int64|string)}
+  map{"d"::(int64|string):"e"::(int64|string)}
+  map{"f"::(int64|string):2::(int64|string)}
+  map{3::(int64|string):4::(int64|string)}
+
+output: |
+  map{"a":"b"}
+  error({message:"downcast: type mismatch to string",on:1})
+  map{"d":"e"}
+  error({message:"downcast: type mismatch to string",on:2})
+  error({message:"downcast: type mismatch to string",on:3})
+
+---
+
+# This should seemingly fail because int64|bool|string is not subtype of 
+# int64|string, but this condition is difficult to detect in general and
+# allowing such values doesn't hurt superfuse/superdefuse as superfuse would never create
+# such a value.  To see, why this is difficult consider the second case,
+# which is created by superfuse.  Because superfuse flattens unions but the data model
+# allows for unnested values, this can arise, e.g., fusing the values 
+# 1 with 2::(int64|(foo=(int64|string))).
+spq: downcast(this[0], this[1])
+
+input: |
+  type foo=(int64|string)
+  [1::(int64|string),<(int64|bool|string)>]
+  [2::(int64|string),<(int64|foo)>]
+
+output: |
+  1::(int64|bool|string)
+  type foo=int64|string
+  2::(foo|int64)
+
+---
+
+# Test downcast on super values.
+spq: downcast(this[0], this[1])
+
+input: |
+  [super({x?:1,y?:none::string},<{x:int64}>),<{x:int64}>]
+  [{a:super(2::(int64|null),<int64>)},<null|{a:int64}>]
+  [{a:super(3::option(int64|string),<option(int64)>)},<{a?:int64}>]
+  [super({x?:none::int64,y?:"foo"},<{y:string}>),<{y:int64|string}>]
+  // error cases
+  [super({x?:1,y?:none::string},<{x:int64}>),<{y?:string}>]
+
+output: |
+  {x:1}
+  {a:2}::(null|{a:int64})
+  {a?:3}
+  {y:"foo"::(int64|string)}
+  error({message:"downcast: invalid subtype {y?:string}",on:{x:1}})
+
+---
+
+# Test downcast on error values.
+spq: downcast(this, <error(string)>)
+
+input: |
+  error("foo"::(int64|string))
+  error(1::(int64|string))
+  error(1)
+
+output: |
+  error("foo")
+  error({message:"downcast: type mismatch to string",on:1})
+  error({message:"downcast: type mismatch to string",on:1})
+
+---
+
+# Test downcast on named values.
+spq: downcast(this[0], this[1]) 
+
+input: |
+  type foo=int64
+  type bar=int64
+  [1,<foo>]
+  [1::(int64|string),<foo>]
+  [1::foo,<bar>]
+  ["foo"::(int64|string),<foo>]
+
+output: |
+  error({message:"downcast: type mismatch to foo",on:1})
+  error({message:"downcast: type mismatch to foo",on:1})
+  type foo=int64
+  error({message:"downcast: type mismatch to bar",on:1::foo})
+  error({message:"downcast: type mismatch to foo",on:"foo"})

@@ -21,6 +21,13 @@ to the [input scope](intro.md#input-scope) and
 When an `<ordinal>` is specified, the grouping expression is taken from the
 projection's expressions with the leftmost column numbered 1 and so forth.
 
+Grouping expressions are compared as in the
+[aggregate](../operators/aggregate.md) operator, e.g., an option is in the
+group of a value equal to its payload, except that since SQL has no `none`,
+a `none` (such as an option's `none`) is in the group of `null`, and its
+grouping column is `null`.  `SELECT DISTINCT` and `UNION DISTINCT` likewise
+compare an option in a column as its payload and a `none` as `null`.
+
 ## Examples
 
 ---

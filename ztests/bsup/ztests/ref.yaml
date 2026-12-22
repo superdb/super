@@ -1,0 +1,19 @@
+# A vector of refs is encoded as the vector of their keys, with the table ID
+# and key type in the ref typedef, and is read back as refs.
+script: |
+  super -o out.bsup -
+  super dev bsup -locators -s out.bsup | grep '::Ref$'
+  super -s out.bsup
+
+inputs:
+  - name: stdin
+    data: |
+      {r:"a"::ref(01a2655e-0000-7000-8000-000000000000,string)}
+      {r:"b"::ref(01a2655e-0000-7000-8000-000000000000,string)}
+
+outputs:
+  - name: stdout
+    data: |
+      {Path:"r",Type:<ref(01a2655e-0000-7000-8000-000000000000,string)>,Length:2}::Ref
+      {r:"a"::ref(01a2655e-0000-7000-8000-000000000000,string)}
+      {r:"b"::ref(01a2655e-0000-7000-8000-000000000000,string)}

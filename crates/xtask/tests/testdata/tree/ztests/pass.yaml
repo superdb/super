@@ -1,0 +1,8 @@
+script: |
+  echo hello
+  super < /dev/null
+
+outputs:
+  - name: stdout
+    data: |
+      hello

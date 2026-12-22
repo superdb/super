@@ -1,0 +1,52 @@
+spq: this::bool
+
+input: |
+  true
+  false
+  1
+  0
+  24::uint8
+  0::uint8
+  1.5
+  0.
+  type named=string
+  "T"::named
+  "true"
+  "F"
+  "false"
+  super("false"::(string|null),<string>)
+  "blah"
+  null
+  null::({}|null)
+  "1"
+  error("bad")
+  {x:1}
+  [1,2]
+  set[1,2]
+  map{"x":1}
+  "e2"::enum(e1,e2)
+
+output: |
+  true
+  false
+  true
+  false
+  true
+  false
+  true
+  false
+  true
+  true
+  false
+  false
+  false
+  error({message:"cannot cast to bool",on:"blah"})
+  null::(bool|null)
+  null::(bool|null)
+  true
+  error("bad")
+  error({message:"cannot cast to bool",on:{x:1}})
+  error({message:"cannot cast to bool",on:[1,2]})
+  error({message:"cannot cast to bool",on:set[1,2]})
+  error({message:"cannot cast to bool",on:map{"x":1}})
+  error({message:"cannot cast to bool",on:"e2"::enum(e1,e2)})
