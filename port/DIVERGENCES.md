@@ -3631,11 +3631,12 @@ lists them as expected differences.
   directory), the write is in place, as Go's.  A replacement doesn't
   keep extended attributes or ACLs.
   On Windows the rename uses POSIX semantics (FileRenameInfoEx with
-  REPLACE_IF_EXISTS and POSIX_SEMANTICS), so the name goes from the old
-  file to the new at once, as on Unix: `std::fs::rename` deleted the old
-  file first there, and readers of a journal's `HEAD` and `TAIL` on CI
-  were refused (ERROR_ACCESS_DENIED, the old file pending delete) or
-  found no file in between.  Where the file system lacks POSIX semantics
+  REPLACE_IF_EXISTS and POSIX_SEMANTICS).  Unlike on Unix, a reader
+  opening the file meanwhile can still find it missing: rarely, but for
+  up to about 100 ms on CI's runners, with or without POSIX semantics.
+  So reads of a journal's `HEAD` and `TAIL` there wait up to a second for
+  a missing file to come back (`Engine::get_replaced`).
+  Where the file system lacks POSIX semantics
   (FAT, some shares; wine), it renames as `std::fs::rename` does, and the
   engine's opens of an existing file and its rename try again for about
   60 ms while refused with ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION

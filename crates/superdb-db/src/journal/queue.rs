@@ -691,7 +691,7 @@ fn read_id(engine: &dyn Engine, uri: &Uri) -> Result<(Id, Id)> {
     let mut retry = 0;
     let mut timeout = Duration::from_millis(1);
     loop {
-        let b = storage::get(engine, uri)?;
+        let b = engine.get_replaced(uri)?;
         if let Some(ids) = parse_ids(&b) {
             return Ok(ids);
         }

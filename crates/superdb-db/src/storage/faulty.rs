@@ -141,6 +141,12 @@ impl Engine for Faulty {
         }
         self.inner.get(uri)
     }
+    fn get_replaced(&self, uri: &Uri) -> Result<Vec<u8>> {
+        if let Some(e) = (self.get)(&*self.inner, uri) {
+            return Err(e);
+        }
+        self.inner.get_replaced(uri)
+    }
     fn put(&self, uri: &Uri) -> Result<Box<dyn Writer>> {
         if let Some(e) = (self.write)(uri) {
             return Err(e);
