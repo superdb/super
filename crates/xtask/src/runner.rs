@@ -88,10 +88,15 @@ pub fn find_ztest_files(root: &Path) -> io::Result<Vec<String>> {
     Ok(out)
 }
 
-/// Loads every test under `root`.
-pub fn load(root: &Path) -> io::Result<Vec<Case>> {
+/// Loads the tests under `root` whose ids match any of `filters` (see
+/// [`matches_filter`]), or every test if there are no filters.  It reads
+/// only the files that could hold a matching test.
+pub fn load(root: &Path, filters: &[String]) -> io::Result<Vec<Case>> {
     let mut cases = Vec::new();
     for rel in find_ztest_files(root)? {
+        if !filters.is_empty() && !filters.iter().any(|f| may_match_file(f, &rel)) {
+            continue;
+        }
         let path = root.join(&rel);
         match ztest::from_yaml_file(&path) {
             Err(e) => cases.push(Case {
@@ -118,6 +123,9 @@ pub fn load(root: &Path) -> io::Result<Vec<Case>> {
             }
         }
     }
+    if !filters.is_empty() {
+        cases.retain(|c| filters.iter().any(|f| matches_filter(f, &c.id)));
+    }
     Ok(cases)
 }
 
@@ -130,6 +138,22 @@ pub fn matches_filter(filter: &str, id: &str) -> bool {
     } else {
         id.contains(filter)
     }
+}
+
+/// Whether `filter` could match a test in the file `rel`, whose id is
+/// `rel`, or `rel/<n>` if the file holds several tests.
+fn may_match_file(filter: &str, rel: &str) -> bool {
+    let glob = if filter.contains(['*', '?']) {
+        filter.to_string()
+    } else {
+        format!("*{filter}*")
+    };
+    // If the glob matches `rel/<n>`, some prefix of it matches `rel`, and
+    // the rest holds only characters that can match in `/<n>`.
+    let min = glob
+        .trim_end_matches(|c: char| c.is_ascii_digit() || "/?*".contains(c))
+        .len();
+    (min..=glob.len()).any(|i| glob_match(&glob.as_bytes()[..i], rel.as_bytes()))
 }
 
 fn glob_match(p: &[u8], s: &[u8]) -> bool {
@@ -562,6 +586,75 @@ mod tests {
     }
 
     #[test]
+    fn filters_on_files() {
+        let rel = "a/ztests/b1.yaml";
+        // A file is read if a filter matches any id it could hold.
+        for filter in [
+            "",
+            "b1",
+            "b1.yaml",
+            "b1.yaml/",
+            "b1.yaml/12",
+            "/1",
+            "2",
+            "*",
+            "*b1*",
+            "a/*",
+            "*.yaml",
+            "*.yaml/?",
+            "*.yaml/*",
+            "*.yaml?12",
+            "*12",
+            "*b*2",
+            "a/ztests/b1.yaml/1?",
+        ] {
+            let ids = [rel.to_string(), format!("{rel}/1"), format!("{rel}/12")];
+            assert!(ids.iter().any(|id| matches_filter(filter, id)), "{filter}");
+            assert!(may_match_file(filter, rel), "{filter}");
+        }
+        for filter in [
+            "b2",
+            "ztests/b1/",
+            "a/ztests/1",
+            "b.yaml/1",
+            "b1.yaml/x",
+            "b/*",
+            "*/b?",
+            "*.yaml/x*",
+        ] {
+            assert!(!may_match_file(filter, rel), "{filter}");
+        }
+    }
+
+    #[test]
+    fn load_reads_only_matching_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let ztests = dir.path().join("ztests");
+        fs::create_dir(&ztests).unwrap();
+        let test = "spq: values 1\noutput: |\n  1\n";
+        fs::write(ztests.join("one.yaml"), test).unwrap();
+        fs::write(ztests.join("two.yaml"), format!("{test}---\n{test}")).unwrap();
+        // A file that doesn't load becomes a failing test, so it shows
+        // whether the file was read.
+        fs::write(ztests.join("bad.yaml"), "nonsense: 1\n").unwrap();
+        let ids = |filters: &[&str]| -> Vec<String> {
+            let filters: Vec<String> = filters.iter().map(|f| f.to_string()).collect();
+            let cases = load(dir.path(), &filters).unwrap();
+            cases.into_iter().map(|c| c.id).collect()
+        };
+        let all = [
+            "ztests/bad.yaml",
+            "ztests/one.yaml",
+            "ztests/two.yaml/1",
+            "ztests/two.yaml/2",
+        ];
+        assert_eq!(ids(&[]), all);
+        assert_eq!(ids(&["one", "two.yaml/2"]), [all[1], all[3]]);
+        assert_eq!(ids(&["*/?"]), [all[2], all[3]]);
+        assert!(ids(&["three"]).is_empty());
+    }
+
+    #[test]
     fn skip_list() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("skip");
@@ -617,7 +710,7 @@ mod tests {
         fs::create_dir(&zdir).unwrap();
         let hash = |yaml: &str| {
             fs::write(zdir.join("t.yaml"), yaml).unwrap();
-            let cases = load(dir.path()).unwrap();
+            let cases = load(dir.path(), &[]).unwrap();
             test_hash(&cases[0]).unwrap()
         };
         let base = hash("spq: a\ninput: x\noutput: y\n");
