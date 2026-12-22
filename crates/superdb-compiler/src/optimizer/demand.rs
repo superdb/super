@@ -360,8 +360,8 @@ pub fn union2(a: Demand, b: Demand) -> Demand {
 }
 
 /// Returns the union of `demands` if each demand is for assertions, only
-/// what of a type an assertion needs, or none (and at least one is for assertions), and otherwise
-/// returns `demands`.
+/// what of a type an assertion needs, or none (and at least one is for
+/// assertions), and otherwise returns `demands`.
 fn union_asserts(demands: Vec<Demand>) -> Result<Demand, Vec<Demand>> {
     let subsumed = |d: &Demand| {
         is_none(d) || matches!(d, Types(need, m) if *need <= TypeNeed::Tags && m.is_empty())

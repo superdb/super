@@ -1584,11 +1584,11 @@ lists them as expected differences.
   - Drop, put and rename defuse the values they pass through, so they
     need the data of any super value in them, including one that an
     operator upstream needs only for its type.  Over `{a:1,b:1::any}`,
-    `put a:=1 | values typeof(b)`, `distinct typeof(b) | put a:=2`,
-    `where kind(b)=="primitive" | drop a | count()` and `switch case
-    typeof(b)==<int64> ( put a:=2 ) default ( pass )` panic in the
-    pinned Go, as they did in Rust.  (In the `where`, the scan passed on
-    the vector it had loaded for the filter.)
+    `put a:=1 | values typeof(b)`, `distinct typeof(b) | put a:=2 |
+    values a`, `where kind(b)=="primitive" | drop a | count()` and `switch
+    case typeof(b)==<int64> ( put a:=2 ) default ( pass ) | values a`
+    panic in the pinned Go, as they did in Rust.  (In the `where`, the
+    scan passed on the vector it had loaded for the filter.)
 - What a type still needs data for:
   - Under, `is`, drop, put and rename downcast a super value, so its data
     is loaded, other than that of primitive values.  An empty array has

@@ -1334,22 +1334,17 @@ impl FrameLoader {
                         TypeOnly::new(typ, values.len()).into()
                     } else if *all {
                         self.project(values, &ALL)?
+                    } else if !shallow {
+                        self.project(values, &types_projection(TypeNeed::Downcast))?
                     } else {
-                        match (&**values, shallow, has_type_values) {
-                            (
-                                Shadow::Union {
-                                    node,
-                                    tags,
-                                    values,
-                                    cache,
-                                },
-                                true,
-                                false,
-                            ) => self.union_tags(*node, tags, values, cache)?,
-                            (_, true, _) => {
-                                self.project(values, &types_projection(TypeNeed::Tags))?
-                            }
-                            _ => self.project(values, &types_projection(TypeNeed::Downcast))?,
+                        match &**values {
+                            Shadow::Union {
+                                node,
+                                tags,
+                                values,
+                                cache,
+                            } if !has_type_values => self.union_tags(*node, tags, values, cache)?,
+                            _ => self.project(values, &types_projection(TypeNeed::Tags))?,
                         }
                     };
                     let typ = if *all {
