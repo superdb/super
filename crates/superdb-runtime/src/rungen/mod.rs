@@ -746,7 +746,12 @@ impl Builder {
         p: &superdb_dag::op::Pushdown,
     ) -> Result<crate::bsupio::Pushdown> {
         use std::sync::{Arc, Mutex};
-        use superdb_vector::projection::{AssertPath, Projection};
+        use superdb_vector::projection::{AssertPath, Projection, TypeNeed};
+        let type_need = |need| match need {
+            superdb_dag::TypeNeed::Shallow => TypeNeed::Shallow,
+            superdb_dag::TypeNeed::Tags => TypeNeed::Tags,
+            superdb_dag::TypeNeed::Deep => TypeNeed::Deep,
+        };
         let mut asserts = Vec::with_capacity(p.assert_projection.len());
         for a in &p.assert_projection {
             asserts.push(AssertPath {
@@ -764,8 +769,8 @@ impl Builder {
             &p.type_projection,
             Projection::unflatten_asserts(&asserts),
         );
-        for path in &p.shallow_type_projection {
-            projection.mark_shallow(path);
+        for t in &p.type_paths {
+            projection = projection.insert_type_need(&t.path, type_need(t.need));
         }
         for g in &p.guard_projection {
             projection = projection.insert_guard(&g.path, g.non_record, g.has.clone());
@@ -777,8 +782,8 @@ impl Builder {
                 &f.type_projection,
                 Projection::all(),
             );
-            for path in &f.shallow_type_projection {
-                projection.mark_shallow(path);
+            for t in &f.type_paths {
+                projection = projection.insert_type_need(&t.path, type_need(t.need));
             }
             projection
         };

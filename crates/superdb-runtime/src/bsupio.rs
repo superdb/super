@@ -537,12 +537,18 @@ impl Decoder {
             filtered = Some(vec);
         }
         let projection = &self.pushdown.projection;
-        if projection.is_empty() && !index.is_empty() {
-            // A new vector is cheaper than a pick.
-            return Ok(Some(Null::new(index.len() as u32).into()));
+        if projection.is_empty() {
+            // The values are only counted.  The filter's vector won't do:
+            // it may have only types, and an operator such as drop needs
+            // the data of the values it's given (to defuse them).
+            let n = match index.len() {
+                0 => len,
+                n => n as u32,
+            };
+            return Ok(Some(Null::new(n).into()));
         }
         let vec = match filtered {
-            Some(vec) if projection.is_empty() || self.filter_loads_all => vec,
+            Some(vec) if self.filter_loads_all => vec,
             _ => load(projection)?,
         };
         if index.is_empty() {

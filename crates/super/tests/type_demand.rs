@@ -6,25 +6,56 @@
 //! this`, which needs all of every value.  The results must be the same.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// A command takes a fraction of a second, but a query may hang after a
+/// thread of it panics.
+const TIME_LIMIT: Duration = Duration::from_secs(60);
 
 fn run(dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_super"))
+    fn reader(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            r.read_to_end(&mut b).expect("read output");
+            String::from_utf8_lossy(&b).into_owned()
+        })
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_super"))
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
         .env("USERPROFILE", dir)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("run super");
-    let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
-    s.push_str(&String::from_utf8_lossy(&out.stderr));
-    (out.status.success(), s)
+    let stdout = reader(child.stdout.take().unwrap());
+    let stderr = reader(child.stderr.take().unwrap());
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait for super") {
+            break Some(status);
+        }
+        if start.elapsed() > TIME_LIMIT {
+            child.kill().expect("kill super");
+            child.wait().expect("wait for super");
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let out = stdout.join().unwrap() + &stderr.join().unwrap();
+    let Some(status) = status else {
+        panic!("super {args:?} ran for {TIME_LIMIT:?}: {out}");
+    };
+    (status.success(), out)
 }
 
 /// The BSUP files an input is written as, each with the arguments and the
-/// query that write it.  The last three hold super values.
+/// query that write it.  The last four hold super values.
 const FILES: &[(&str, &[&str], &str)] = &[
     ("cols.bsup", &[], "pass"),
     ("small.bsup", &["-framecap", "2"], "pass"),
@@ -37,6 +68,11 @@ const FILES: &[(&str, &[&str], &str)] = &[
         "superfuse | values {a:this,b:[this],c:some(this),d:{a:this}}",
     ),
     ("any.bsup", &[], "values {a:this::any,b:{a:this::any}}"),
+    (
+        "anys.bsup",
+        &[],
+        "values {a:a::any,b:b::any,c:c::any,d:d::any}",
+    ),
 ];
 
 fn write(dir: &Path, input: &str) {
@@ -50,6 +86,21 @@ fn write(dir: &Path, input: &str) {
     }
 }
 
+/// Returns `out` without the names in errors about missing fields.  A drop
+/// that empties a projected record drops the record too, so the name may
+/// differ (port/DIVERGENCES.md, "demand: a drop that empties a projected
+/// record").
+fn without_field_names(out: &str) -> String {
+    const NO_FIELD: &str = "no such field ";
+    let mut parts = out.split(NO_FIELD);
+    let mut s = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        s += NO_FIELD;
+        s += p.trim_start_matches(|c: char| c.is_alphanumeric());
+    }
+    s
+}
+
 /// Runs `query` over each file in `dir`, projected and whole, and returns
 /// the differences.
 fn check(dir: &Path, query: &str) -> Vec<String> {
@@ -57,8 +108,19 @@ fn check(dir: &Path, query: &str) -> Vec<String> {
     for (file, ..) in FILES {
         let projected = format!("from {file} | {query}");
         let whole = format!("from {file} | values this | {query}");
-        let got = run(dir, &["-dynamic", "-s", "-c", &projected]);
-        let want = run(dir, &["-dynamic", "-s", "-c", &whole]);
+        let run = |q: &str| {
+            let (ok, out) = run(dir, &["-dynamic", "-s", "-c", q]);
+            let out = without_field_names(&out);
+            if !query.contains("switch") {
+                return (ok, out);
+            }
+            // The values of a switch's paths come in any order.
+            let mut lines: Vec<&str> = out.lines().collect();
+            lines.sort();
+            (ok, lines.join("\n"))
+        };
+        let got = run(&projected);
+        let want = run(&whole);
         if got != want {
             failures.push(format!(
                 "{projected}\n  projected: {got:?}\n  whole:     {want:?}"
@@ -172,6 +234,176 @@ fn types_of_unions_of_super_values() {
             "count() by typeof(this) | sort this",
         ],
     );
+}
+
+/// The kind of a type value is that of its type, which for a super value
+/// is data that typeof and kind otherwise don't need.
+#[test]
+fn kinds_of_type_values_in_super_values() {
+    assert_same(
+        "{x:<int64>,y:<int64>::any}\n{x:3,y:3::any}\n{x:<{a:int64}>,y:<[int64]>::any}\n{x:[1],y:[1]::any}\n",
+        &["values kind(x)", "values kind(y)", "values typeof(x)"],
+    );
+}
+
+/// The values that operators such as drop defuse include those that the
+/// operators upstream of them need only for their types.
+#[test]
+fn types_needed_upstream_of_defusing() {
+    let ops = [
+        "where kind(b)==\"primitive\"",
+        "where typeof(b)==<int64>",
+        "distinct typeof(b)",
+        "put t:=kind(b)",
+        "where kind(b)==\"primitive\" | distinct typeof(b)",
+    ];
+    let mut queries = Vec::new();
+    for op in ops {
+        for defuse in ["drop a", "put a:=2", "rename z:=a"] {
+            for end in ["count()", "values a", "values z", "values typeof(this)"] {
+                queries.push(format!("{op} | {defuse} | {end}"));
+                queries.push(format!("{op} | head 2 | {defuse} | {end}"));
+            }
+        }
+    }
+    for defuse in ["drop a", "put a:=2", "rename z:=a"] {
+        for end in ["count()", "values a"] {
+            queries.push(format!(
+                "switch case typeof(b)==<int64> ( {defuse} ) default ( pass ) | {end}"
+            ));
+        }
+    }
+    let failures = check_all(
+        "{a:1,b:1}\n{a:2,b:[1]}\n{a:3,b:\"x\"}\n{a:4,b:1::any}\n",
+        &queries,
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Drop, put and rename take a key of a map for a field.
+#[test]
+fn types_after_changing_a_map() {
+    assert_same(
+        "{m:map{\"a\":1,\"b\":2},n:{m:map{\"a\":1}}}\n{m:map{\"b\":3},n:{m:map{\"c\":1}}}\n",
+        &[
+            "drop m.a | values typeof(m)",
+            "drop m.a | values typeof(this)",
+            "drop n.m.a | values typeof(n)",
+            "drop m.a | values typeof(under(this).m.b)",
+            "put m.a:=1 | values typeof(m)",
+            "put m.a:=\"x\" | put t:=typeof(m) | count()",
+            "put n.m.a:=1 | values typeof(this)",
+            "rename m.z:=m.b | values typeof(m)",
+            "rename m.z:=m.b | values typeof(this)",
+            "values typeof(this),typeof(m.a)",
+            "values {t:typeof(this),n:typeof(n.m.a)}",
+            "values {t:typeof(n),i:is(n.m.a,<int64>)}",
+        ],
+    );
+}
+
+/// A path into an error gives the error, whose data is needed even where
+/// a rename's guard drops the paths that no record has.
+#[test]
+fn types_and_paths_into_errors() {
+    assert_same(
+        "{b:{c:1},c:{a:1}}\n{b:{c:1},c:error(1)}\n",
+        &[
+            "rename b.z:=b.c | values {x:typeof(c),y:c.d}",
+            "rename b.z:=b.c | values {x:is(c,<int64>),y:c.d}",
+            "rename b.z:=b.c | values {x:typeof(this),y:c.d}",
+            "put b.z:=1 | values {x:is(c,<int64>),y:c.d}",
+            "values {x:is(c,<int64>),y:c.d}",
+        ],
+    );
+}
+
+/// The bytes of data that queries load, which for these is only what the
+/// types need: not the containers of integers, which are most of it.
+#[test]
+fn data_loaded_for_types() {
+    let mut input = String::new();
+    let mut n = 1u64;
+    let mut int = || {
+        n = n
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        n >> 24
+    };
+    for i in 0..3000 {
+        // Some records lack r and v, and v is an array of super values.
+        let r = match i % 3 {
+            0 => String::new(),
+            1 => format!(",r:[{},{}],v:[{}]", int(), int(), int()),
+            _ => format!(",r:[{}],v:[\"{}\"]", int(), int()),
+        };
+        input += &format!(
+            "{{a:{i},m:map{{\"x\":{},\"y\":{}}},l:[{},{}]{r}}}\n",
+            int(),
+            int(),
+            int(),
+            int()
+        );
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    write(dir, &input);
+    let loaded = |file: &str, query: &str| -> u64 {
+        let q = format!("from {file} | {query}");
+        let (ok, out) = run(dir, &["-dynamic", "-s", "-stats", "-c", &q]);
+        assert!(ok, "{q}: {out}");
+        let (_, rest) = out.split_once("data_bytes_loaded:").expect("stats");
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap()
+    };
+    let mut failures = Vec::new();
+    for (file, queries) in [
+        (
+            "cols.bsup",
+            &[
+                "count() by typeof(this)",
+                "count() by typeof(this),a%2",
+                "count() by typeof(this),t:=typeof(a)",
+                "count() by is(this,<{a:int64}>)",
+                "count() by typeof(under(this))",
+                "drop m | count() by typeof(this)",
+                "drop a | count() by typeof(this)",
+                "put z:=1 | count() by typeof(this)",
+                "rename z:=a | count() by typeof(this)",
+                "where kind(m)==\"map\" | drop a | count()",
+                "count() by b:=this.({a:int64,m:map{string:int64},l:[int64]})?.a",
+            ][..],
+        ),
+        (
+            "super.bsup",
+            &[
+                "count() by typeof(this)",
+                "count() by typeof(m)",
+                "count() by typeof(r)",
+                "count() by kind(r)",
+                "count() by typeof(v)",
+                "count() by kind(v)",
+                "count() by kind(l)",
+            ][..],
+        ),
+        (
+            "any.bsup",
+            &[
+                "count() by typeof(this)",
+                "count() by typeof(this),1",
+                "count() by kind(a),typeof(a)",
+            ][..],
+        ),
+    ] {
+        let all = loaded(file, "values this");
+        for q in queries {
+            let n = loaded(file, q);
+            if n > all / 5 {
+                failures.push(format!("from {file} | {q}: loaded {n} of {all} bytes"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A path through a map names one of its keys, which are data.
@@ -371,22 +603,66 @@ fn random_test(r: &mut Rng, types: &[String]) -> String {
     }
 }
 
+/// A random condition on the type of a value.
+fn random_cond(r: &mut Rng, types: &[String]) -> String {
+    let p = random_path(r);
+    let t = &types[r.below(types.len())];
+    match r.below(3) {
+        0 => format!("is({p},<{t}>)"),
+        1 => format!("typeof({p})==<{t}>"),
+        _ => {
+            let kind = r.pick(&["primitive", "record", "union", "option", "map", "error"]);
+            format!("kind({p})==\"{kind}\"")
+        }
+    }
+}
+
+fn random_op(r: &mut Rng, types: &[String]) -> String {
+    match r.below(9) {
+        0 | 1 => format!("drop {}", random_field(r)),
+        2 => {
+            let f = r.pick(NAMES);
+            format!("rename {f}.z:={f}.{}", r.pick(NAMES))
+        }
+        3 => format!("put {}:=1", random_field(r)),
+        4 => format!("put z:={}", random_test(r, types)),
+        5 => format!("rename z:={}", r.pick(NAMES)),
+        6 => format!("distinct {}", random_test(r, types)),
+        _ => format!("where {}", random_cond(r, types)),
+    }
+}
+
 fn random_query(r: &mut Rng, types: &[String]) -> String {
     let mut q = String::new();
-    for _ in 0..r.below(3) {
-        q += &match r.below(6) {
-            0 | 1 => format!("drop {} | ", random_field(r)),
-            2 => {
-                let f = r.pick(NAMES);
-                format!("rename {f}.z:={f}.{} | ", r.pick(NAMES))
-            }
-            3 => format!("put {}:=1 | ", random_field(r)),
-            4 => format!("put z:={} | ", random_test(r, types)),
-            _ => format!(
-                "where is({},<{}>) | ",
-                random_path(r),
-                types[r.below(types.len())]
-            ),
+    for _ in 0..r.below(4) {
+        q += &random_op(r, types);
+        q += " | ";
+    }
+    if r.below(4) == 0 {
+        // A test of a field's type before an operator that defuses.
+        let test = random_cond(r, types);
+        let defuse = match r.below(3) {
+            0 => format!("drop {}", r.pick(NAMES)),
+            1 => format!("put {}:=1", r.pick(NAMES)),
+            _ => format!("rename z:={}", r.pick(NAMES)),
+        };
+        q += &match r.below(2) {
+            0 => format!("where {test} | {defuse} | "),
+            _ => format!("distinct {test} | {defuse} | "),
+        };
+    }
+    if r.below(6) == 0 {
+        q += &format!(
+            "switch case {} ( {} ) default ( {} ) | ",
+            random_cond(r, types),
+            random_op(r, types),
+            random_op(r, types)
+        );
+        // Fuse depends on the order of the values.
+        return q + &match r.below(3) {
+            0 => "count()".into(),
+            1 => format!("count() by t:={}", random_test(r, types)),
+            _ => format!("values {}", random_test(r, types)),
         };
     }
     q + &match r.below(6) {

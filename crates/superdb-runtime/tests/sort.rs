@@ -731,7 +731,7 @@ fn dag_of(op: dag::Op) -> dag::Main {
             type_projection: vec![],
             assert_projection: vec![],
             guard_projection: Vec::new(),
-            shallow_type_projection: Vec::new(),
+            type_paths: Vec::new(),
             data_filter: None,
             meta_filter: None,
             search_filter: None,

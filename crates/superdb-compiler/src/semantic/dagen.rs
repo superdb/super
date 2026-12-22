@@ -877,7 +877,7 @@ pub(crate) fn empty_pushdown() -> dag::Pushdown {
         type_projection: Vec::new(),
         assert_projection: Vec::new(),
         guard_projection: Vec::new(),
-        shallow_type_projection: Vec::new(),
+        type_paths: Vec::new(),
         data_filter: None,
         meta_filter: None,
         search_filter: None,

@@ -164,7 +164,7 @@ pub(super) fn new_meta_filter(pred: &Expr) -> Option<ScanFilter> {
         has_projection: false,
         projection: Vec::new(),
         type_projection: Vec::new(),
-        shallow_type_projection: Vec::new(),
+        type_paths: Vec::new(),
         expr: Some(e),
     })
 }

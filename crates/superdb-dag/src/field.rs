@@ -36,6 +36,27 @@ go_struct! {
     }
 }
 
+/// How much of a value's type is needed.  Each need includes the ones
+/// before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TypeNeed {
+    /// The type as typeof gives it.
+    Shallow,
+    /// Also the types of the values in its unions and options, as under
+    /// reveals them.
+    Tags,
+    /// Also whatever a field of the value may be, e.g., a key of a map.
+    Deep,
+}
+
+/// How much is needed of the type of the value at `path`, which Go doesn't
+/// have.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypePath {
+    pub path: Path,
+    pub need: TypeNeed,
+}
+
 /// A guard of a projection, which Go doesn't have: the value at `path`
 /// is needed in full if `non_record` is set and it isn't a record, or if
 /// it's a record that may have any of the paths in `has`.  Otherwise the

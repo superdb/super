@@ -12,7 +12,7 @@ use superdb::bsup::{
 };
 use superdb::{Context, Type, TypeDefs, TypeDefsEncoder, Value};
 use superdb_vector::loader::{FrameLoader, Node, Shadow, unmarshal};
-use superdb_vector::projection::{AssertPath, Path, Projection, dotted};
+use superdb_vector::projection::{AssertPath, Path, Projection, TypeNeed, dotted};
 use superdb_vector::{Any, to_value};
 
 /// The values of the SUP text `s`, in `sctx`.
@@ -414,8 +414,7 @@ fn type_only_projection_super() {
 fn shallow_type_projection() {
     let sctx = Context::new();
     let deep = Projection::maybe(true, &[], &[vec![]], Projection::all());
-    let mut shallow = deep.clone();
-    shallow.mark_shallow(&[]);
+    let shallow = deep.clone().insert_type_need(&[], TypeNeed::Shallow);
     let sups = [
         r#"{u:1::(int64|string),o?:1,m:map{"k":1},r:{u:1::(int64|string)}}"#,
         r#"{u:"s"::(int64|string),o?:none::int64,m:map{"j":2},r:{u:"s"::(int64|string)}}"#,
@@ -432,19 +431,30 @@ fn shallow_type_projection() {
     }
     // The type of a record is made of the types of its fields.
     require_type_only(&record_fields(&fields[3])[0]);
-    // The whole type needs the tags and the keys of maps.
-    let vec = load_types(&sctx, &deep, &sups);
-    let fields = record_fields(&vec);
-    assert!(matches!(fields[0], Any::Union(_)));
-    assert!(matches!(fields[1], Any::Option(_)));
+    let load = |projection| record_fields(&load_types(&sctx, projection, &sups)).to_vec();
+    // The types of the values in it need the tags too, and a path through
+    // it the keys of maps.
+    let tags = deep.clone().insert_type_need(&[], TypeNeed::Tags);
+    for (projection, keys) in [(&tags, false), (&deep, true)] {
+        let fields = load(projection);
+        assert!(matches!(fields[0], Any::Union(_)));
+        assert!(matches!(fields[1], Any::Option(_)));
+        assert_eq!(matches!(fields[2], Any::Map(_)), keys);
+    }
+    // Only what a path goes through needs more than the shallow type.
+    let path = shallow
+        .insert_type_need(&dotted("m"), TypeNeed::Shallow)
+        .insert_type_need(&dotted("m.k"), TypeNeed::Shallow);
+    let fields = load(&path);
+    require_type_only(&fields[0]);
+    require_type_only(&fields[1]);
     assert!(matches!(fields[2], Any::Map(_)));
 }
 
 #[test]
 fn shallow_type_projection_needing_tags() {
     let sctx = Context::new();
-    let mut shallow = Projection::maybe(true, &[], &[vec![]], Projection::all());
-    shallow.mark_shallow(&[]);
+    let shallow = Projection::none().insert_type_need(&[], TypeNeed::Shallow);
     // Typeof gives the type of a member that's a super value, and a path to
     // a union with missing gives its missing values as missing.
     let vec = load_types(
@@ -464,8 +474,7 @@ fn shallow_type_projection_needing_tags() {
 fn type_projections_of_super_values() {
     let sctx = Context::new();
     let deep = Projection::maybe(true, &[], &[vec![]], Projection::all());
-    let mut shallow = deep.clone();
-    shallow.mark_shallow(&[]);
+    let shallow = deep.clone().insert_type_need(&[], TypeNeed::Shallow);
     let sups = [
         "{l:super([1]::[int64|string],<[int64]>)}",
         "{l:super([\"a\"]::[int64|string],<[string]>)}",
@@ -487,6 +496,30 @@ fn type_projections_of_super_values() {
         superdb::sup::format_value(&to_value(&values(&deep), 0).unwrap()),
         "[1]::[int64|string]"
     );
+}
+
+/// A path to a super value needs the tags of its union with missing, but
+/// not the rest of its data.
+#[test]
+fn shallow_type_projection_of_a_super_value_with_missing() {
+    let sctx = Context::new();
+    let shallow = Projection::none().insert_type_need(&[], TypeNeed::Shallow);
+    let vec = load_types(
+        &sctx,
+        &shallow,
+        &[
+            "{l:super([1]::([int64]|missing),<[int64]>)}",
+            "{l:super(missing::([int64]|missing),<missing>)}",
+        ],
+    );
+    let Any::Super(s) = &record_fields(&vec)[0] else {
+        panic!("not a super vector")
+    };
+    let Any::Union(u) = &s.values else {
+        panic!("tags of a union not loaded")
+    };
+    let l = u.values().iter().find(|v| v.typ() != Type::MISSING);
+    require_type_only(l.unwrap());
 }
 
 #[test]

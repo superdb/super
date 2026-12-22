@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::Uuid;
 use crate::expr::{Expr, SortExpr};
-use crate::field::{AssertPath, GuardPath, Path};
+use crate::field::{AssertPath, GuardPath, Path, TypePath};
 use crate::marshal::{go_interface, go_struct};
 use crate::typedefs::TypeDefs;
 
@@ -448,10 +448,11 @@ go_struct! {
         /// paths, outer ones first.  They're not part of Go's DAG, so a
         /// DAG read from Go has none.
         pub guard_projection: Vec<GuardPath>,
-        /// The paths in `type_projection` where only the shallow type is
-        /// needed (see `TypeNeed` in superdb-vector).  A DAG without them
-        /// loads more than is needed.
-        pub shallow_type_projection: Vec<Path>,
+        /// How much of each type is needed, for the paths in
+        /// `type_projection` and for those that expressions reach through
+        /// them.  A DAG without them (e.g., Go's) loads more than is
+        /// needed.
+        pub type_paths: Vec<TypePath>,
     }
 }
 
@@ -463,7 +464,7 @@ go_struct! {
         pub expr: Option<Expr> => "expr",
     }
     rust_only {
-        /// See [`Pushdown::shallow_type_projection`].
-        pub shallow_type_projection: Vec<Path>,
+        /// See [`Pushdown::type_paths`].
+        pub type_paths: Vec<TypePath>,
     }
 }

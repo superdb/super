@@ -1,0 +1,23 @@
+# Drop, put and rename defuse the values they pass through, so they need the
+# data of a super value that an operator before them needs only for its type.
+script: |
+  super -o in.bsup in.sup
+  super -s -c 'where kind(b)=="primitive" | drop a | count()' in.bsup
+  super -s -c 'where typeof(b)==<int64> | drop a' in.bsup
+  super -s -c 'distinct typeof(b) | put a:=2 | values a' in.bsup
+  super -s -c 'distinct typeof(b) | rename c:=a | values c' in.bsup
+  super -s -c 'switch case typeof(b)==<int64> ( put a:=2 ) default ( pass ) | values a' in.bsup
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:1,b:1::any}
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      {b:1}
+      2
+      1
+      2
