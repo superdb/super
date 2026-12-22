@@ -2118,7 +2118,6 @@ dependencies = [
 name = "superdb-compiler"
 version = "0.1.0"
 dependencies = [
- "libc",
  "serde",
  "stacker",
  "superdb",
@@ -2127,9 +2126,9 @@ dependencies = [
  "superdb-regexp",
  "superdb-runtime",
  "superdb-sio",
+ "superdb-testutil",
  "superdb-vector",
  "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2261,6 +2260,10 @@ dependencies = [
 [[package]]
 name = "superdb-testutil"
 version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "superdb-vector"

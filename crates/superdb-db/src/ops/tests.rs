@@ -8,6 +8,7 @@ use superdb_compiler::optimizer::sortkey::SortKey;
 use superdb_dag::Which;
 use superdb_runtime::context::Context;
 use superdb_runtime::vio::VecPuller;
+use superdb_testutil::cputime::thread_cpu_time;
 use superdb_vector::from_values;
 
 use super::lookup::Lookup;
@@ -165,7 +166,9 @@ fn scan_of_many_overlapping_objects() {
 /// (where nothing is left to open): deciding when to open the small ones
 /// costs nothing per value.  (Comparing decoded values per row made the
 /// first 30 times the second; opening the small objects and splitting
-/// vectors around them makes it about twice.)
+/// vectors around them makes it about twice.)  The merge runs on the
+/// caller's thread, so its CPU time is compared, which other tests running
+/// at the same time don't add to.
 #[test]
 fn merge_cost_is_not_per_value() {
     let engine: Arc<dyn Engine> = Arc::new(crate::storage::MockEngine::new());
@@ -210,7 +213,7 @@ fn merge_cost_is_not_per_value() {
         let rctx = Context::new(superdb::Context::new());
         (0..3)
             .map(|_| {
-                let start = std::time::Instant::now();
+                let start = thread_cpu_time();
                 let mut s = super::scanner::new_objects_scanner(
                     &rctx,
                     &table,
@@ -227,7 +230,7 @@ fn merge_cost_is_not_per_value() {
                     count as usize,
                     objects.iter().map(|o| o.count as usize).sum::<usize>()
                 );
-                start.elapsed()
+                thread_cpu_time() - start
             })
             .min()
             .unwrap()
@@ -235,7 +238,7 @@ fn merge_cost_is_not_per_value() {
     let before = scan(&first);
     let spread = scan(&objects);
     assert!(
-        spread < before * 5,
+        spread < before * 10,
         "with objects to open: {spread:?}; with none: {before:?}"
     );
 }

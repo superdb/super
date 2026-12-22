@@ -5,12 +5,10 @@
 //! quadratically, with the nesting.  And an AST as deep as it returns
 //! must clone and drop on any thread.
 
-mod cputime;
-
 use std::sync::mpsc;
 use std::time::Duration;
 
-use cputime::thread_cpu_time;
+use superdb_testutil::cputime::thread_cpu_time;
 
 use superdb_compiler::parser;
 
