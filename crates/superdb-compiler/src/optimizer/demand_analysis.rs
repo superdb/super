@@ -205,7 +205,13 @@ impl DemandAnalyzer {
                 self.reaches = reaches;
                 vec![d]
             }
-            _ => vec![self.demand_for_simple_op(op, dm::union(downstreams))],
+            _ => {
+                let mut d = self.demand_for_simple_op(op, dm::union(downstreams));
+                for path in changed_paths(op) {
+                    d = dm::through(d, &path);
+                }
+                vec![d]
+            }
         }
     }
 
@@ -674,6 +680,17 @@ fn unrename(path: &[String], assignments: &[Assignment]) -> Option<Vec<Vec<Strin
         }
     }
     Some(vec![p])
+}
+
+/// The static paths of the values that `op` changes in place.
+fn changed_paths(op: &Op) -> Vec<Vec<String>> {
+    let exprs = match op {
+        Op::DropOp(o) => o.args.iter().map(Some).collect(),
+        Op::PutOp(o) => assignment_lvals(&o.args, false),
+        Op::RenameOp(o) => assignment_lvals(&o.args, true),
+        _ => return Vec::new(),
+    };
+    exprs.into_iter().filter_map(this_path).collect()
 }
 
 /// Returns the paths changed by `assignments`, which are the LHSs and, if

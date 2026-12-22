@@ -523,6 +523,33 @@ pub fn without_shallow(d: Demand) -> Demand {
     })
 }
 
+/// Returns `d` for an operator that changes the value at `path`: where `d`
+/// needs only the types of a value on the path, the path is needed too,
+/// since the value may be a map and the rest of the path one of its keys.
+pub fn through(d: Demand, path: &[String]) -> Demand {
+    grow(|| {
+        let Some((first, rest)) = path.split_first() else {
+            return d;
+        };
+        match parts(d) {
+            Parts::All => All,
+            Parts::Guarded(inner, g) => guarded(through(inner, path), g),
+            Parts::Asserts(a) => through(flatten(a), path),
+            Parts::Keys(mut m) => {
+                if let Some(v) = m.remove(first) {
+                    m.insert(first.clone(), through(v, rest));
+                }
+                Keys(m)
+            }
+            Parts::Types(need, mut m) => {
+                let v = m.remove(first).unwrap_or_else(|| types_only(need));
+                m.insert(first.clone(), through(v, rest));
+                Types(need, m)
+            }
+        }
+    })
+}
+
 /// Returns the projection of the data and types needed by `d`, or `None`
 /// if all of the data is needed.
 pub fn projection(d: &Demand) -> Option<Projection> {
@@ -927,5 +954,17 @@ mod tests {
         let d = union2(shallow.clone(), at("a", tags.clone()));
         assert_eq!(delete(d.clone(), &keys(&["a.b"])), d);
         assert_eq!(delete(d, &keys(&["a"])), shallow);
+    }
+
+    #[test]
+    fn through_types() {
+        let shallow = types_only(Shallow);
+        // A path is needed only through a value whose type is.
+        let p = path("a.b");
+        assert_eq!(through(none(), &p), none());
+        assert_eq!(through(keys(&["b", "a.c"]), &p), keys(&["b", "a.c"]));
+        let a = through(key("a", shallow.clone()), &p);
+        assert_eq!(a, key("a", Types(Shallow, [("b".into(), shallow)].into())));
+        assert_eq!(through(a.clone(), &p), a);
     }
 }

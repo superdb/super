@@ -1534,7 +1534,10 @@ lists them as expected differences.
   needed (here `b.b`), and the scan loads a map whole where a path goes
   through it.  So `typeof(this)` alone still loads no maps (except those
   with super types in their keys or values, whose types depend on the
-  data).
+  data).  Drop, put and rename are such paths too, since the type of a map
+  may depend on its data once a key is gone: e.g., `drop m.b | values
+  typeof(m)` over `{m:map{"a":<int64>::(type|int64)}}` and
+  `{m:map{"b":2::(type|int64)}}` gives `<map{string:type}>`.
 - Where: `TypeNeed` in `crates/superdb-vector/src/projection.rs` and
   `Shadow::Map` in `project_shadow` in `crates/superdb-vector/src/loader.rs`;
   tested by `types_through_a_map` and `types_after_changing_a_map` in
@@ -1588,8 +1591,10 @@ lists them as expected differences.
     the vector it had loaded for the filter.)
 - What a type still needs data for:
   - Under, `is`, drop, put and rename downcast a super value, so its data
-    is loaded.  (The type of an `any` value is known from its subtype,
-    but defusing decodes the value.)
+    is loaded, other than that of primitive values.  An empty array has
+    subtype `[none]`, so even the type of an `[int64]` depends on its
+    data.  The type of an `any` value is known from its subtype, but
+    defusing decodes the value.
   - An array, set or map with a super type in it needs its data even for
     `typeof`, unless it's in a super value.
   - `typeof` defuses an option of super values, so it loads their data.

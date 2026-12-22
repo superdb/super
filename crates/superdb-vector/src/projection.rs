@@ -71,7 +71,8 @@ pub enum TypeNeed {
     Deep,
     /// What downcasting the values of a super value to their subtypes
     /// needs.  Unlike for the others, the data of arrays and sets is needed
-    /// since the types of their elements may change.
+    /// since the types of their elements may change, even if there's only
+    /// one: an empty array may be downcast to one of none.
     Downcast,
 }
 
