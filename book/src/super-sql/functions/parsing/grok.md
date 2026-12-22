@@ -30,7 +30,7 @@ newlines (`\n`). The named patterns can then be referenced in argument `p`.
 
 The `grok` function by default includes a set of built-in named patterns
 that can be referenced in any pattern. The included named patterns can be seen
-[here](https://raw.githubusercontent.com/superdb/super/main/pkg/grok/base.go).
+[here](https://github.com/superdb/super/blob/main/crates/superdb-runtime/src/expr/function/grok.rs).
 
 ### Comparison to Other Implementations
 

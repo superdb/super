@@ -1,0 +1,17 @@
+[package]
+name = "superdb-dag"
+version = "0.1.0"
+edition = "2024"
+description = "Rust types for SuperDB's compiled query DAG (Go's compiler/dag), read from and written to BSUP"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+stacker = "0.1"
+superdb = { path = "../superdb" }
+
+[dev-dependencies]
+# Only for the corpus test's minimal ztest extractor (tests/ztest/mod.rs).
+yaml-rust2 = "0.13"

@@ -55,9 +55,9 @@ Options are created by
 * the [some](../functions/generics/some.md) function, which wraps a value in
   an option,
 * casting a value to an option type, e.g., `1::option(int64)` is `some(1)`,
-* casting [none](none.md) to a type `T` that isn't an option type or a union
-  with `none`, e.g., `none::int64`, which is shorthand for the none of
-  `option(int64)`,
+* casting [none](none.md) to a type `T` that isn't an option type, a union
+  with `none`, or `missing`, e.g., `none::int64`, which is shorthand for the
+  none of `option(int64)`,
 * casting a record to a record type with optional fields, where a field that
   is absent from the record becomes none, and
 * an optional field in a [record expression](record.md#record-expressions),
@@ -122,7 +122,9 @@ values a.b ?? 2
 Because an option might be none, the type checker requires that an option be
 unwrapped before it is used as an operand of arithmetic and most other
 operators, e.g., `a+1` is an error when `a` is an optional field but
-`(a ?? 0) + 1` is fine.
+`(a ?? 0) + 1` is fine.  The same goes for a condition, e.g., in a filter,
+`where a` is an error when `a` is an optional bool but `where a ?? false` is
+fine.
 
 A few operations work on options directly:
 * `==`, `!=`, and `in` compare an option with a value that isn't an option by

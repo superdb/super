@@ -1,0 +1,30 @@
+# Decimals are read as float64 values of a type named for their precision and
+# scale, and the type checker sees that type too.  Filters on them don't use
+# their Parquet statistics, which hold unscaled values (d) or fixed-length
+# byte arrays (w).  This input's BSUP boomerang check covers writing decimals
+# as BSUP.  The input was written by DuckDB with
+#
+#   COPY (SELECT * FROM (VALUES (1.25::DECIMAL(5,2), 1.25::DECIMAL(38,4), [2.5::DECIMAL(38,4)]), (NULL, NULL, [])) t(d, w, l)) TO 'decimal.parquet' (FORMAT parquet)
+
+spq: where d < 2 and w < 2 | values this, d + 1, l[0] * 2
+
+input: !!binary |
+  UEFSMRUAFVIVIiwVBBUAFQYVBgAAKRghAAAAQQEAdgEADH0AAAAVABVqFR4sFQQVABUGFQ
+  YAADUYIQAAAEEBAK4BAAQw1BUAFbYBFTAsFQQVABUGFQYAAFswAgAAAAQAQQAAAEEHAP4B
+  AC4BAARhqBUCGWw1ABgNZHVja2RiX3NjaGVtYRUGABUCJQIYAWQlChUEFQosXBUEFQoAAA
+  AVDhUgFQIYAXclChUIFUwsXBUIFUwAAAA1AhgBbBUCFQYANQQYBGxpc3QVAgAVDhUgFQIY
+  B2VsZW1lbnQlChUIFUwsXBUIFUwAAAAWBBkcGTwmABwVAhkVABkYAWQVAhYEFnQWRCYIPB
+  gEfQAAABgEfQAAABYCKAR9AAAAGAR9AAAAEREAGRwVABUAFQIAAAAmABwVDhkVABkYAXcV
+  AhYEFowBFkAmTDwYEAAAAAAAAAAAAAAAAAAAMNQYEAAAAAAAAAAAAAAAAAAAMNQWAigQAA
+  AAAAAAAAAAAAAAAAAw1BgQAAAAAAAAAAAAAAAAAAAw1BERABkcFQAVABUCAAAAJgAcFQ4Z
+  FQAZOAFsBGxpc3QHZWxlbWVudBUCFgQW2gEWVCaMATwYEAAAAAAAAAAAAAAAAAAAYagYEA
+  AAAAAAAAAAAAAAAAAAYagWAigQAAAAAAAAAAAAAAAAAABhqBgQAAAAAAAAAAAAAAAAAABh
+  qBERABkcFQAVABUCAAAAFtoDFgQmCBbYAQAoKER1Y2tEQiB2ZXJzaW9uIHYyLjAuMSAoYn
+  VpbGQgOGQ3ODExNGU5MCkZPBwAABwAABwAAADtAQAAUEFSMQ==
+
+output: |
+  type decimal_5_2=float64
+  type decimal_38_4=float64
+  {d:1.25::decimal_5_2::(decimal_5_2|null),w:1.25::decimal_38_4::(decimal_38_4|null),l:[2.5::decimal_38_4]::[decimal_38_4|null]::(null|[decimal_38_4|null])}
+  2.25
+  5.

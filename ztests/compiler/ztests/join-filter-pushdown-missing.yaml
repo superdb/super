@@ -1,0 +1,182 @@
+# A join puts each input value in a field, and a filter after the join reads
+# the field for a missing input value as a missing field (e.g., as null for a
+# SQL column reference), while the same filter pushed into the input reads
+# the missing value itself, so the two can differ (e.g., for IS NULL in SQL).
+# So a conjunct is pushed into an input only if the optimizer, evaluating it
+# both ways on a missing value, finds that a filter drops the value either
+# way, as for a comparison, LIKE, lower(), IS NOT NULL, or a negation of one,
+# but not for IS NULL in SQL, is_error, coalesce, or a read of the alias
+# with ?., which makes it none after the join.  Here, m.sup, ma.sup, mb.sup,
+# and ms.sup produce missing values, and with -dynamic, a search of a value
+# or a field of a missing value doesn't match the text of its error.
+script: |
+  super -s -c "SELECT t.x, u.y FROM 'm.sup' t CROSS JOIN 'n.sup' u WHERE t.x IS NULL ORDER BY u.y"
+  echo //
+  super -s -c "SELECT t.x, u.y FROM 'm.sup' t CROSS JOIN 'n.sup' u WHERE is_error(t.x)"
+  echo //
+  super -s -c "SELECT t.id, t.x, u.y FROM 'ma.sup' t JOIN 'mb.sup' u ON t.id=u.id WHERE t.x IS NULL ORDER BY t.id"
+  echo //
+  super -s -c "from 'ma.sup' | join (from 'mb.sup') as {a,b} on a.id=b.id | where is_error(a) | values this"
+  echo //
+  super -s -c "from 'm.sup' | cross join (from 'n.sup') as {a,b} | where typeof(a)==<error(string)> | sort b.y | values this"
+  echo //
+  super -dynamic -s -c "from 'm.sup' | cross join (from 'n.sup') as {a,b} | where this?.a!=1 | sort b.y | values this"
+  echo //
+  super -s -c "SELECT t.s, u.y FROM 'ms.sup' t CROSS JOIN 'n.sup' u WHERE t.s NOT LIKE 'b%' AND NOT (t.s ~ 'zzz') ORDER BY u.y"
+  echo //
+  super -dynamic -s -c "from 'ms.sup' | cross join (from 'n.sup') as {a,b} | where grep('miss', a) and not grep('zzz', a.s) | sort b.y | values {s:a.s,y:b.y}"
+  echo //
+  super -s -c "SELECT t.s, u.y FROM 'ms.sup' t CROSS JOIN 'n.sup' u WHERE lower(t.s) = 'bob' AND t.s IS NOT NULL ORDER BY u.y"
+  echo //
+  super -s -c "SELECT t.s, u.y FROM 'ms.sup' t CROSS JOIN 'n.sup' u WHERE COALESCE(t.s, 'bob') = 'bob' ORDER BY u.y, t.s"
+  echo ===
+  super compile -C -O -c "SELECT t.x, u.y FROM 'm.sup' t CROSS JOIN 'n.sup' u WHERE t.x IS NULL AND u.y IS NULL"
+  echo ===
+  super compile -C -O -c "SELECT t.x, u.y FROM 'm.sup' t CROSS JOIN 'n.sup' u WHERE t.x=1 OR t.x IN (2, 3)"
+  echo ===
+  super compile -C -O -c "SELECT t.s, u.y FROM 'ms.sup' t CROSS JOIN 'n.sup' u WHERE t.s NOT LIKE 'b%' AND NOT (t.s ~ 'zzz')"
+  echo ===
+  super compile -dynamic -C -O -c "from 'ms.sup' | cross join (from 'n.sup') as {a,b} | where grep('miss', a) and not grep('zzz', a.s)"
+  echo ===
+  super compile -C -O -c "SELECT t.s, u.y FROM 'ms.sup' t CROSS JOIN 'n.sup' u WHERE lower(t.s) = 'bob' AND t.s IS NOT NULL AND COALESCE(t.s, 'bob') = 'bob'"
+
+inputs:
+  - name: m.sup
+    data: |
+      {x:1}
+      missing
+      {x:null}
+  - name: n.sup
+    data: |
+      {y:1}
+      {y:2}
+  - name: ma.sup
+    data: |
+      {id:1,x:1}
+      missing
+      {id:3,x:null}
+  - name: mb.sup
+    data: |
+      {id:1,y:1}
+      missing
+      {id:3,y:3}
+  - name: ms.sup
+    data: |
+      {s:"bob"}
+      missing
+      {s:null}
+      {s:"missing"}
+
+outputs:
+  - name: stdout
+    data: |
+      {x:null,y:1}
+      {x:null,y:1}
+      {x:null,y:2}
+      {x:null,y:2}
+      //
+      //
+      {id:3,x:null,y:3}
+      {id:null,x:null,y:null}
+      //
+      {a:missing,b:missing}
+      //
+      {a:missing,b:{y:1}}
+      {a:missing,b:{y:2}}
+      //
+      {a:missing,b:{y:1}}
+      {a:missing,b:{y:2}}
+      //
+      {s:"missing",y:1}
+      {s:"missing",y:2}
+      //
+      {s:"missing",y:1}
+      {s:"missing",y:2}
+      //
+      {s:"bob",y:1}
+      {s:"bob",y:2}
+      //
+      {s:"bob",y:1}
+      {s:null,y:1}
+      {s:null,y:1}
+      {s:"bob",y:2}
+      {s:null,y:2}
+      {s:null,y:2}
+      ===
+      fork
+        (
+          file m.sup format sup type super(missing|{x:super(int64|null)}) unordered project [x]
+        )
+        (
+          file n.sup format sup type {y:int64} unordered project [y]
+        )
+      | cross join as {left,right}
+      | where this!.right!.y IS NULL and this!.left!.x IS NULL
+      | values {x:this!.left!.x,y:this!.right!.y}
+      | output main
+      ===
+      fork
+        (
+          file m.sup format sup type super(missing|{x:super(int64|null)}) unordered project [x]
+            meta-filter project [max.x,min.x] (
+              compare(1, min.x, true)>=0 and compare(1, max.x, true)<=0 or compare(2, min.x, true)>=0 and compare(2, max.x, true)<=0 or compare(3, min.x, true)>=0 and compare(3, max.x, true)<=0
+            )
+            data-filter project [x] (
+              this!.x==1 or this!.x in {column1:2,column2:3}
+            )
+          | where this!.x==1 or this!.x in {column1:2,column2:3}
+        )
+        (
+          file n.sup format sup type {y:int64} unordered project [y]
+        )
+      | cross join as {left,right}
+      | values {x:this!.left!.x,y:this!.right!.y}
+      | output main
+      ===
+      fork
+        (
+          file ms.sup format sup type super(missing|{s:super(string|null)}) unordered project [s]
+            data-filter project [s] (
+              !prefix(this!.s, "b") and !contains(this!.s, "zzz")
+            )
+          | where !prefix(this!.s, "b") and !contains(this!.s, "zzz")
+        )
+        (
+          file n.sup format sup type {y:int64} unordered project [y]
+        )
+      | cross join as {left,right}
+      | values {s:this!.left!.s,y:this!.right!.y}
+      | output main
+      ===
+      fork
+        (
+          file ms.sup format sup unordered
+            search-filter project [] (
+              regexp_search(r"miss", this) and !regexp_search(r"zzz", s)
+            )
+            data-filter project [] (
+              regexp_search(r"miss", this) and !regexp_search(r"zzz", s)
+            )
+          | where regexp_search(r"miss", this) and !regexp_search(r"zzz", s)
+        )
+        (
+          file n.sup format sup unordered
+        )
+      | cross join as {a,b}
+      | output main
+      ===
+      fork
+        (
+          file ms.sup format sup type super(missing|{s:super(string|null)}) unordered project [s]
+            data-filter project [s] (
+              lower(this!.s)=="bob" and this!.s IS NOT NULL
+            )
+          | where lower(this!.s)=="bob" and this!.s IS NOT NULL
+        )
+        (
+          file n.sup format sup type {y:int64} unordered project [y]
+        )
+      | cross join as {left,right}
+      | where coalesce(this!.left!.s, "bob")=="bob"
+      | values {s:this!.left!.s,y:this!.right!.y}
+      | output main

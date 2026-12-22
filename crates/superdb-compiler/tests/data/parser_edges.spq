@@ -1,0 +1,115 @@
+# Queries at the edges of tokens, for parser_corpus.rs: whitespace inside
+# and around operators, brackets and slices, where the grammar allows it
+# in some places and not others.  One query per line.
+values x[:1]
+values x[:1 ]
+values x[: 1]
+values x[ :1]
+values x[1:]
+values x[1: ]
+values x[1 :]
+values x[1:2]
+values x[1 : 2 ]
+values x[ 1 : 2]
+values x[1]
+values x[ 1 ]
+values x [1]
+values a.b
+values a. b
+values a .b
+values a.(int64)
+values a. (int64)
+values a.f(1)
+values a. f(1)
+values a <= b
+values a < = b
+values a >= b
+values a > = b
+values a == b
+values a = = b
+values a != b
+values a ! = b
+values a <> b
+values a < > b
+values a || b
+values a | | b
+values a ?? b
+values a ? ? b
+values a ? b : c
+values a::int64
+values a: :int64
+values a :: int64
+values a ~ b
+values a not like b
+values a not  in [1]
+values a is not null
+values a is  not  null
+values a isnot null
+values - 1
+values -1
+values - -1
+values !a
+values ! a
+values not a
+values f(x)
+values f (x)
+values f( x )
+values <int64>
+values < int64 >
+values <[int64]>
+values <[ int64 ]>
+values < [int64] >
+values |[1]|
+values | [1] |
+values |[ 1 ]|
+values |{"a":1}|
+values | {"a":1} |
+values {a:1}
+values { a : 1 }
+values {a :1}
+values [1,2]
+values [ 1 , 2 ]
+values [1,]
+values 1e5
+values 1e 5
+values 1 e5
+values 0x1f
+values 0x 1f
+values 1h
+values 1 h
+values 1h30m
+values 1h 30m
+values 10.0.0.1
+values 10.0.0. 1
+values 10.0.0.0/8
+values 10.0.0.0 /8
+values ::1
+values : :1
+values f"{1}"
+values f"{ 1 }"
+values f "{1}"
+values r"a"
+values r "a"
+values 'a' 'b'
+values x[1:2][3]
+values x[1:2] [3]
+sort -r x
+sort - r x
+sort -rx
+head -1
+head - 1
+values a|>count()
+values a | > count()
+from t |> values x
+aggregate count(dİstinct x)
+aggregate count(distinct x)
+aggregate count(DISTINCT x)
+select x from t where x between 1 and 2
+select x from t where x between 1and 2
+select x from t order by x desc nulls last
+select x from t order by x descnulls last
+values 1 | ( values 2 )
+values 1 |( values 2 )
+values (1, 2)
+values (1 ,2)
+values ( 1 , )
