@@ -1,0 +1,22 @@
+# typename looks up names while another leg of the query reads a file that
+# defines them.  Whether it finds a name depends on timing, so this checks
+# only that the query succeeds.
+
+script: |
+  for i in $(seq 0 299); do
+    echo "type N$i={next:N$(((i+1)%300))|null,v:int64}"
+  done > named.sup
+  echo '{next:null,v:1}::N0' >> named.sup
+  super -f bsup -o named.bsup named.sup
+  seq 20000 | super -f bsup -o nums.bsup -
+  super -s -c '
+    fork
+      ( from "nums.bsup" | values kind(typename(f"N{this%300}")) | count() | values {count:this} )
+      ( from "named.bsup" | values {name:nameof(this)} )
+    | sort this'
+
+outputs:
+  - name: stdout
+    data: |
+      {count:20000}
+      {name:"N0"}

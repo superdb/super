@@ -218,6 +218,74 @@ fn concurrent_decodes_of_a_named_type_succeed() {
 }
 
 #[test]
+fn lookup_by_name_waits_for_other_threads() {
+    // Whether the name's definition succeeds or fails, a lookup made while
+    // another thread is defining it returns nothing until the definition is
+    // done.
+    for bind in [true, false] {
+        let c = Context::new();
+        let (_, patch) = c.declare_type_named("foo").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c2 = c.clone();
+        let t = std::thread::spawn(move || {
+            tx.send(None).unwrap();
+            let foo = c2.lookup_by_name("foo");
+            tx.send(Some(foo.map(|t| format!("{t:?}")))).unwrap();
+        });
+        assert_eq!(rx.recv().unwrap(), None);
+        // The calling thread sees the name it declared.
+        assert!(c.lookup_by_name("foo").is_some());
+        assert!(rx
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+        let want = if bind {
+            c.bind_type_named(patch.unwrap(), &Type::INT64).unwrap();
+            Some("foo=int64".to_string())
+        } else {
+            drop(patch);
+            None
+        };
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("deadlock");
+        assert_eq!(got, Some(want));
+        t.join().unwrap();
+    }
+}
+
+#[test]
+fn concurrent_conflicting_decodes_have_one_winner() {
+    // Threads decode foo=int64 and foo=string at once: the first binding
+    // stands, and the other type value is a redefinition.
+    let tvs = [Type::INT64, Type::STRING].map(|t| [55, 3, b'f', b'o', b'o', t.type_id() as u8]);
+    for _ in 0..1000 {
+        let c = Context::new();
+        let barrier = std::sync::Barrier::new(4);
+        let got: Vec<_> = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..4)
+                .map(|k| {
+                    let (c, barrier, tv) = (&c, &barrier, &tvs[k % 2]);
+                    s.spawn(move || {
+                        barrier.wait();
+                        c.decode_type_value(tv).map(|(t, _)| t)
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let foo = c.lookup_by_name("foo").unwrap();
+        let winner = usize::from(foo.under() == &Type::STRING);
+        for (k, r) in got.into_iter().enumerate() {
+            match r {
+                Ok(t) if k % 2 == winner => assert_eq!(t, foo),
+                Err(Error::Redefined(name)) if k % 2 != winner => assert_eq!(name, "foo"),
+                r => panic!("thread {k}, winner {winner}: {r:?}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn conflicting_bindings_are_errors() {
     let c = Context::new();
     c.lookup_type_named("foo", &Type::INT64).unwrap();

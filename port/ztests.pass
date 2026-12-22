@@ -1113,6 +1113,7 @@ runtime/ztests/expr/function/type-constructors.yaml/6  7eb0d17e
 runtime/ztests/expr/function/type-constructors.yaml/7  699f970d
 runtime/ztests/expr/function/type-constructors.yaml/8  3f4c1dec
 runtime/ztests/expr/function/type-constructors.yaml/9  44da8035
+runtime/ztests/expr/function/typename-concurrent.yaml  d2eb4bca
 runtime/ztests/expr/function/typename.yaml  3fadab14
 runtime/ztests/expr/function/typeof.yaml  a6b1341d
 runtime/ztests/expr/function/under.yaml/1  06ee4c31
