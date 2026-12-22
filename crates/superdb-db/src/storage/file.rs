@@ -223,6 +223,18 @@ impl Engine for FileSystem {
         Ok(b)
     }
 
+    /// Unlike Go's, which truncates the file and writes it in place, this
+    /// writes a regular file atomically: a temporary file renamed over it
+    /// on close, so a failed or interrupted put leaves the old content
+    /// (see port/DIVERGENCES.md).  Where a rename can't stand in for
+    /// Go's write, it writes in place as Go does: a target that exists and
+    /// isn't a regular file (a symbolic link, which is written through,
+    /// or a device or FIFO), a file with several hard links (whose shared
+    /// content Go writes), a writable file in a directory where no
+    /// temporary file can be made, and a file whose owner or group a new
+    /// file can't be given (another user's file), or whose rename is
+    /// refused (as in a sticky directory).  A replaced file keeps the old
+    /// one's permission bits, owner and group, as Go's write keeps them.
     fn put(&self, uri: &Uri) -> Result<Box<dyn Writer>> {
         let path = path_of(uri)?;
         if path.as_os_str().is_empty() {
