@@ -14,6 +14,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use superdb_sio::{goerr, uri};
 
@@ -318,14 +319,13 @@ fn rename_replacing(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// Renames `from` over `to` with POSIX semantics (FileRenameInfoEx), so
-/// the name goes from the old file to the new at once, as on Unix: a
-/// reader opening `to` meanwhile sees one or the other.  A rename without
-/// them (MoveFileEx) deletes the old file first, so an open in between is
-/// refused with ERROR_ACCESS_DENIED while the old one is pending delete
-/// and then finds no file, as readers of a journal's `HEAD` and `TAIL`
-/// did on CI.  Where the file system lacks POSIX semantics (FAT, some
-/// network shares), it renames as `std::fs::rename` does.
+/// Renames `from` over `to` with POSIX semantics (FileRenameInfoEx), which
+/// a reader that has the old file open doesn't stop.  Unlike on Unix, a
+/// reader opening `to` meanwhile can still find no file, rarely but for
+/// up to about 100 ms on CI's runners, as with a rename without them
+/// (MoveFileEx); see [`retry_missing`].  Where the file system lacks POSIX
+/// semantics (FAT, some network shares), it renames as `std::fs::rename`
+/// does.
 #[cfg(windows)]
 fn rename_replacing(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -422,9 +422,77 @@ pub(super) fn retry_refused<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Resu
     f()
 }
 
+/// Runs `open` again while it finds no file, for up to `limit`, for a
+/// file that is there except while a put renames over it on Windows (see
+/// [`rename_replacing`]).  A missing directory isn't waited for: on
+/// Windows it's a different error (ERROR_PATH_NOT_FOUND).
+pub(super) fn retry_missing<T>(
+    limit: Duration,
+    mut open: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    // Windows' ERROR_FILE_NOT_FOUND, and Unix's ENOENT.
+    const FILE_NOT_FOUND: i32 = 2;
+    let start = Instant::now();
+    let mut wait = Duration::from_millis(1);
+    loop {
+        match open() {
+            Err(e) if e.raw_os_error() == Some(FILE_NOT_FOUND) && start.elapsed() < limit => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_millis(16));
+            }
+            r => return r,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_missing_waits_for_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("HEAD");
+        let mut tries = 0;
+        let b = retry_missing(Duration::from_secs(60), || {
+            tries += 1;
+            if tries == 5 {
+                std::fs::write(&p, "7").unwrap();
+            }
+            std::fs::read(&p)
+        });
+        assert_eq!((b.unwrap(), tries), (b"7".to_vec(), 5));
+    }
+
+    #[test]
+    fn retry_missing_gives_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tries = 0;
+        let e = retry_missing(Duration::from_millis(20), || {
+            tries += 1;
+            File::open(dir.path().join("HEAD"))
+        });
+        assert_eq!(e.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert!(tries > 1);
+    }
+
+    /// Any other error is returned at once, as is, on Windows, that of a
+    /// missing directory.
+    #[test]
+    fn retry_missing_returns_other_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tries = 0;
+        let r = retry_missing(Duration::from_secs(60), || {
+            tries += 1;
+            if cfg!(windows) {
+                File::open(dir.path().join("none").join("HEAD"))
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        });
+        assert!(r.is_err());
+        assert_eq!(tries, 1);
+    }
 
     // Go's TestReplaceFileAbort.
     #[test]
