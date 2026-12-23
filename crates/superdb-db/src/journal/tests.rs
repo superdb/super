@@ -284,14 +284,20 @@ fn store_operations() {
 
     // Moves.
     store.insert(branch("a", 6)).unwrap();
-    store.move_entry("a", branch("b", 6)).unwrap();
+    store.move_entry("a", branch("b", 6), |_| Ok(())).unwrap();
     assert_eq!(names(&store), ["b", "main"]);
     assert_eq!(
-        store.move_entry("a", branch("c", 6)).unwrap_err().kind(),
+        store
+            .move_entry("a", branch("c", 6), |_| Ok(()))
+            .unwrap_err()
+            .kind(),
         ErrorKind::NoSuchKey
     );
     assert_eq!(
-        store.move_entry("b", branch("main", 6)).unwrap_err().kind(),
+        store
+            .move_entry("b", branch("main", 6), |_| Ok(()))
+            .unwrap_err()
+            .kind(),
         ErrorKind::KeyExists
     );
     assert_eq!(names(&store), ["b", "main"]);
@@ -318,6 +324,32 @@ fn store_operations() {
         (3, vec!["dev".into()]),
     ];
     assert_eq!(seen, want);
+}
+
+/// The check of a change runs again on the new table when another writer
+/// commits between the check and the change.
+#[test]
+fn checks_are_atomic_with_changes() {
+    let (engine, a) = mock_store();
+    let b = Store::<Config>::open(engine, Uri::parse("/j").unwrap()).unwrap();
+    a.insert(branch("main", 0)).unwrap();
+    for rival in ["r1", "r2"] {
+        let tries = std::cell::Cell::new(0);
+        let check = |t: &std::collections::BTreeMap<String, Config>| {
+            tries.set(tries.get() + 1);
+            if t.contains_key(rival) {
+                return Err(Error::other("conflict"));
+            }
+            b.insert(branch(rival, 2))
+        };
+        let e = match rival {
+            "r1" => a.insert_checked(branch("x", 1), check),
+            _ => a.move_entry("main", branch("x", 0), check),
+        };
+        assert_eq!(e.unwrap_err().to_string(), "conflict");
+        assert_eq!(tries.get(), 2);
+    }
+    assert_eq!(names(&a), ["main", "r1", "r2"]);
 }
 
 /// A second store on the same journal sees the first's changes: at once

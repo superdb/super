@@ -118,6 +118,9 @@ impl Error {
         let mut kind = self.kind;
         match self.db_kind {
             Some(ErrorKind::BranchExists | ErrorKind::TableExists) => kind = Kind::Conflict,
+            // A folder conflict isn't a `Conflict`, since the client takes
+            // a 409 when it creates a table for one that exists.
+            Some(ErrorKind::InvalidTableName | ErrorKind::FolderConflict) => kind = Kind::Invalid,
             Some(
                 ErrorKind::BranchNotFound
                 | ErrorKind::CommitNotFound

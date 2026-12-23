@@ -49,16 +49,33 @@ impl Request {
 
     /// Go's `URL.Query().Get(param)`: the first value of `param`.
     pub fn query_param(&self, param: &str) -> String {
-        for kv in self.query.split(['&', ';']) {
-            if kv.is_empty() {
-                continue;
-            }
-            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            if query_unescape(k).as_deref() == Some(param) {
-                return query_unescape(v).unwrap_or_default();
-            }
+        self.raw_query_param(param)
+            .and_then(query_unescape)
+            .unwrap_or_default()
+    }
+
+    /// The first value of `param`, or `None` if the query doesn't have it.
+    /// A value with a bad escape is an error.
+    pub fn optional_query_param(&self, w: &Writer, param: &str) -> Result<Option<String>, Reply> {
+        let Some(s) = self.raw_query_param(param) else {
+            return Ok(None);
+        };
+        match query_unescape(s) {
+            Some(v) => Ok(Some(v)),
+            None => Err(w.error(Error::invalid(format!(
+                "invalid query param {param:?}: invalid URL escape in {s:?}"
+            )))),
         }
-        String::new()
+    }
+
+    /// The first value of `param`, still escaped.
+    fn raw_query_param(&self, param: &str) -> Option<&str> {
+        self.query
+            .split(['&', ';'])
+            .filter(|kv| !kv.is_empty())
+            .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
+            .find(|(k, _)| query_unescape(k).as_deref() == Some(param))
+            .map(|(_, v)| v)
     }
 
     /// Go's `StringFromPath`: the path variable `arg`, unescaped as a

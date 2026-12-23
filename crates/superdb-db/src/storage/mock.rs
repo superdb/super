@@ -46,7 +46,7 @@ pub struct MockEngine {
 struct Inner {
     objects: Mutex<BTreeMap<String, Vec<u8>>>,
     calls: Mutex<Vec<(Op, String)>>,
-    fail: Mutex<Option<Box<FailFn>>>,
+    fail: Mutex<Option<Arc<FailFn>>>,
     /// The readers open now and the most open at once.
     readers: Arc<Mutex<(usize, usize)>>,
 }
@@ -68,9 +68,10 @@ impl MockEngine {
     }
 
     /// Fails each call for which `f` returns an error, with that error,
-    /// from now on (replacing any earlier choice).
+    /// from now on (replacing any earlier choice).  `f` may itself call the
+    /// engine, e.g., as another writer that gets in just before a call.
     pub fn fail_when(&self, f: impl Fn(Op, &Uri) -> Option<Error> + Send + Sync + 'static) {
-        *self.inner.fail.lock().unwrap() = Some(Box::new(f));
+        *self.inner.fail.lock().unwrap() = Some(Arc::new(f));
     }
 
     /// The most readers (from `get`) open at once so far.
@@ -81,7 +82,8 @@ impl MockEngine {
     /// Records a call and returns the error to fail it with, if any.
     fn call(&self, op: Op, uri: &Uri) -> Result<()> {
         self.inner.calls.lock().unwrap().push((op, uri.to_string()));
-        match &*self.inner.fail.lock().unwrap() {
+        let fail = self.inner.fail.lock().unwrap().clone();
+        match fail {
             Some(f) => f(op, uri).map_or(Ok(()), Err),
             None => Ok(()),
         }

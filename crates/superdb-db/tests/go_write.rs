@@ -895,15 +895,22 @@ fn tables_create_rename_drop() {
         v
     };
     assert_eq!(tables(&g), tables(&r));
-    for (args, name) in [
-        (vec!["create", "t1"], "t1"),
-        (vec!["create", "HEAD"], "HEAD"),
+    // The pinned Go's error for HEAD is from before the rules for table
+    // names (port/DIVERGENCES.md, "db: table folders").
+    let exists = "t1: table already exists";
+    for (name, go_want, want) in [
+        ("t1", exists, exists),
+        (
+            "HEAD",
+            r#"table cannot be named "HEAD""#,
+            r#"invalid table name "HEAD": name is reserved"#,
+        ),
     ] {
-        let go_err = g.db_err(&args);
+        assert_eq!(g.db_err(&["create", name]).trim_end(), go_want);
         let e = db
             .create_table(&ctx, name, &SortKeys::new(), 0, 0, None, false)
             .unwrap_err();
-        assert_eq!(go_err.trim_end(), e.to_string());
+        assert_eq!(e.to_string(), want);
     }
     g.db(&["rename", "t1", "t3"]);
     db.rename_table(&ctx, t1, "t3").unwrap();

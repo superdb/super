@@ -764,3 +764,11 @@ fn reads_see_a_panicked_fetch_as_an_error() {
     let err = got.expect("the read finished").unwrap_err();
     assert!(err.contains("read task failed"), "{err}");
 }
+
+#[test]
+fn table_name_races_on_s3() {
+    let Some((_fs, e)) = server() else { return };
+    let mut router = Router::new();
+    router.set(Scheme::S3, e);
+    crate::root::tests::race_table_names(Arc::new(router), u("lake"), 4);
+}

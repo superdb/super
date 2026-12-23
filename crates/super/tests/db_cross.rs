@@ -663,6 +663,12 @@ fn remote_twins() {
             assert_eq!(g.stderr, "TBD remote.RemoveBranch\n");
             g = run_at(RUST, gdir, &gsvc.url, &ga, step.stdin);
         }
+        if ga[0] == "drop" && !g.ok {
+            // Rust's drop doesn't quote the name of a missing table
+            // (port/DIVERGENCES.md, "db: table folders").
+            assert_eq!(g.stderr, "\"nope\": table not found\n");
+            g.stderr = "nope: table not found\n".into();
+        }
         let listing = ga[0] == "ls" || (ga[0] == "branch" && ga.len() == 3);
         let masked = |o: &Out| {
             // Help shows the HOME directory.

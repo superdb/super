@@ -547,6 +547,11 @@ fn responses_like_go() {
     // Requests ("method path body") whose responses may differ, and why.
     let allowed: &[(&str, &str)] = &[
         ("GET /version ", "the versions differ"),
+        // See "db: table folders" in port/DIVERGENCES.md.
+        (
+            "POST /table {name:\"\"}",
+            "the pinned Go has no rules for table names",
+        ),
         // See "service: JSON and timestamp parse error messages" in
         // port/DIVERGENCES.md.
         (

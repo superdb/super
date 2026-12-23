@@ -37,6 +37,13 @@ pub enum ErrorKind {
     TableExists,
     /// No such table (Go's `tables.ErrNotFound`).
     TableNotFound,
+    /// A table can't have the name (see
+    /// [`crate::tables::validate_name`]).
+    InvalidTableName,
+    /// A table and a folder would share a name.  This is never
+    /// [`ErrorKind::TableExists`], so CREATE TABLE IF NOT EXISTS fails
+    /// when a folder has the name.
+    FolderConflict,
     /// A branch of that name exists (Go's `branches.ErrExists`).
     BranchExists,
     /// No such branch (Go's `branches.ErrNotFound`).

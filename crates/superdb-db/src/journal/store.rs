@@ -432,23 +432,50 @@ impl<E: Entry> Store<E> {
     /// Adds `e`, failing with [`ErrorKind::KeyExists`] if its key is taken
     /// (Go's `Insert`).
     pub fn insert(&self, e: E) -> Result<()> {
+        self.insert_checked(e, |_| Ok(()))
+    }
+
+    /// [`Store::insert`], if `check` accepts the table `e` is added to.
+    /// The check is atomic with the change: when another writer commits
+    /// first, it runs again on the new table.
+    pub fn insert_checked(
+        &self,
+        e: E,
+        check: impl Fn(&BTreeMap<String, E>) -> Result<()>,
+    ) -> Result<()> {
         let key = e.key().to_string();
         self.commit(
-            |t| match t.contains_key(&key) {
-                true => Err(key_exists()),
-                false => Ok(()),
+            |t| {
+                check(t)?;
+                match t.contains_key(&key) {
+                    true => Err(key_exists()),
+                    false => Ok(()),
+                }
             },
             &[Action::Add(e)],
         )
     }
 
+    /// Runs `check` on the current table.
+    pub fn check(&self, check: impl Fn(&BTreeMap<String, E>) -> Result<()>) -> Result<()> {
+        check(&self.load()?.0)
+    }
+
     /// Replaces the entry of `old_key` with `new`, under a new key (Go's
     /// `Move`), failing with [`ErrorKind::NoSuchKey`] if there's no entry
-    /// for `old_key` or [`ErrorKind::KeyExists`] if the new key is taken.
-    pub fn move_entry(&self, old_key: &str, new: E) -> Result<()> {
+    /// for `old_key` or [`ErrorKind::KeyExists`] if the new key is taken,
+    /// or if `check` fails, which is atomic with the change as in
+    /// [`Store::insert_checked`].
+    pub fn move_entry(
+        &self,
+        old_key: &str,
+        new: E,
+        check: impl Fn(&BTreeMap<String, E>) -> Result<()>,
+    ) -> Result<()> {
         let new_key = new.key().to_string();
         self.commit(
             |t| {
+                check(t)?;
                 if !t.contains_key(old_key) {
                     Err(no_such_key())
                 } else if t.contains_key(&new_key) {

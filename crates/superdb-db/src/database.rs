@@ -105,6 +105,12 @@ pub trait Database: Send + Sync {
     /// Drops a table and its data.
     fn remove_table(&self, ctx: &Arc<Context>, table: Uuid) -> Result<()>;
 
+    /// Drops a table as [`Database::remove_table`] does, but only if it's
+    /// named `name` when it's dropped.  Otherwise it fails with
+    /// [`ErrorKind::TableNotFound`](crate::ErrorKind::TableNotFound) or,
+    /// from a service, [`ErrorKind::NotExist`](crate::ErrorKind::NotExist).
+    fn remove_table_named(&self, ctx: &Arc<Context>, table: Uuid, name: &str) -> Result<()>;
+
     /// Renames a table.
     fn rename_table(&self, ctx: &Arc<Context>, table: Uuid, name: &str) -> Result<()>;
 

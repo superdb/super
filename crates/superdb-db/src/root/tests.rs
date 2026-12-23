@@ -441,3 +441,204 @@ fn type_constraint() {
         "{e}"
     );
 }
+
+#[test]
+fn remove_table_named() {
+    let (mock, engine, path) = lake();
+    let root = Root::create(engine, path).unwrap();
+    let new = |name| {
+        root.create_table(name, SortKeys::new(), 0, 0, None, false)
+            .unwrap()
+            .id()
+    };
+    let (a, b) = (new("f/a"), new("f/b"));
+    root.rename_table(a, "a").unwrap();
+    // Neither the name's new table nor the ID's renamed one is removed.
+    let c = new("f/a");
+    for (id, name) in [(a, "f/a"), (c, "f/b"), (Uuid([7; 16]), "f/b")] {
+        let e = root.remove_table_named(id, name).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::TableNotFound);
+    }
+    root.remove_table_named(c, "f/a").unwrap();
+    assert_eq!(root.table_id("a").unwrap(), a);
+    assert_eq!(root.table_id("f/b").unwrap(), b);
+    root.open_table(a).unwrap();
+    assert!(!mock.keys().iter().any(|k| k.contains(&c.to_string())));
+}
+
+/// A table renamed as its removal commits is kept, whether or not another
+/// table has taken its name.
+#[test]
+fn remove_table_named_loses_race() {
+    for name_taken in [false, true] {
+        let (mock, engine, path) = lake();
+        let root = Root::create(engine.clone(), path.clone()).unwrap();
+        let t = add_table(&root, "f/a", SortKeys::new()).id;
+        let rival = tables::Config::new("f/a", SortKeys::new(), 0, 0);
+        let other = tables::Store::open(engine, path.join(TABLES_TAG)).unwrap();
+        let raced = std::sync::atomic::AtomicBool::new(false);
+        let c = rival.clone();
+        mock.fail_when(move |op, _| {
+            if op == EngineOp::PutIfNotExists
+                && !raced.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                other.rename(t, "kept").unwrap();
+                if name_taken {
+                    other.add(c.clone()).unwrap();
+                }
+            }
+            None
+        });
+        let e = root.remove_table_named(t, "f/a").unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::TableNotFound);
+        assert_eq!(e.to_string(), format!("f/a: table not found with ID {t}"));
+        let tables: Vec<_> = root
+            .list_tables()
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.name, c.id))
+            .collect();
+        let mut want = vec![("kept".to_string(), t)];
+        if name_taken {
+            want.insert(0, ("f/a".into(), rival.id));
+        }
+        assert_eq!(tables, want);
+    }
+}
+
+#[test]
+fn table_name_races() {
+    let tmp = tempfile::tempdir().unwrap();
+    let uri = Uri::parse(tmp.path().join("lake").to_str().unwrap()).unwrap();
+    race_table_names(Arc::new(crate::storage::new_local_engine()), uri, 15);
+}
+
+/// Threads race to create and rename tables to names that conflict, some
+/// sharing a [`Root`] (as in a service) and some with their own (as in
+/// separate processes).  After each round no table has a folder's name,
+/// every change that succeeded is there, and none that failed is.
+pub(crate) fn race_table_names(engine: Arc<dyn Engine>, uri: Uri, rounds: usize) {
+    const THREADS: usize = 8;
+    let shared = Arc::new(Root::create(engine.clone(), uri.clone()).unwrap());
+    let mut spares: Vec<Uuid> = (0..THREADS)
+        .map(|t| {
+            shared
+                .create_table(&format!("spare{t}"), SortKeys::new(), 0, 0, None, false)
+                .unwrap()
+                .id()
+        })
+        .collect();
+    let roots: Vec<Arc<Root>> = (0..THREADS)
+        .map(|t| match t % 2 {
+            0 => shared.clone(),
+            _ => Arc::new(Root::open(engine.clone(), uri.clone()).unwrap()),
+        })
+        .collect();
+    let mut conflicts = 0;
+    for round in 0..rounds {
+        let names = ["", "/x", "/x/y", "/x/y/z"].map(|s| format!("r{round}{s}"));
+        let barrier = std::sync::Barrier::new(THREADS);
+        let results: Vec<(usize, &String, Result<Uuid>)> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..THREADS)
+                .map(|t| {
+                    let (root, barrier, spare) = (&roots[t], &barrier, spares[t]);
+                    let name = &names[(t + round) % names.len()];
+                    s.spawn(move || {
+                        barrier.wait();
+                        let r = if t < THREADS / 2 {
+                            root.create_table(name, SortKeys::new(), 0, 0, None, false)
+                                .map(|t| t.id())
+                        } else {
+                            root.rename_table(spare, name).map(|()| spare)
+                        };
+                        (t, name, r)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let tables = Root::open(engine.clone(), uri.clone())
+            .unwrap()
+            .list_tables()
+            .unwrap();
+        let mut landed = Vec::new();
+        for (t, name, r) in results {
+            match r {
+                Ok(id) => landed.push((t, name.clone(), id)),
+                Err(e) if e.kind() == ErrorKind::FolderConflict => conflicts += 1,
+                Err(e) if e.kind() == ErrorKind::TableExists => {}
+                // It lost every retry.
+                Err(e) => assert!(e.message().contains("unavailable after"), "{e}"),
+            }
+        }
+        // All of a round's names conflict with each other.
+        assert_eq!(landed.len(), 1, "round {round}: {landed:?}");
+        let (t, name, id) = landed.remove(0);
+        let have: Vec<_> = tables
+            .iter()
+            .filter(|c| c.name.starts_with(&format!("r{round}")))
+            .filter(|c| c.name.len() == names[0].len() || c.name[names[0].len()..].starts_with('/'))
+            .map(|c| (c.name.clone(), c.id))
+            .collect();
+        assert_eq!(have, [(name, id)], "round {round}");
+        if t >= THREADS / 2 {
+            spares[t] = shared
+                .create_table(
+                    &format!("spare{t}-{round}"),
+                    SortKeys::new(),
+                    0,
+                    0,
+                    None,
+                    false,
+                )
+                .unwrap()
+                .id();
+        }
+    }
+    assert!(conflicts > 0);
+    // Storage is by ID: a name's folders aren't directories.
+    let ids: std::collections::BTreeSet<String> = shared
+        .list_tables()
+        .unwrap()
+        .iter()
+        .map(|c| c.id.to_string())
+        .collect();
+    let dirs: std::collections::BTreeSet<String> = engine
+        .list(&uri)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.name.trim_end_matches('/').to_string())
+        .filter(|n| n != TABLES_TAG && n != magic::MAGIC_FILE)
+        .collect();
+    assert_eq!(dirs, ids);
+}
+
+/// A rename whose table is renamed, and its old name taken by another
+/// table, before it commits fails rather than replacing that table.
+#[test]
+fn rename_keeps_table_that_took_the_old_name() {
+    let (mock, engine, path) = lake();
+    let root = Root::create(engine.clone(), path.clone()).unwrap();
+    let t = add_table(&root, "a", SortKeys::new()).id;
+    let rival = tables::Config::new("a", SortKeys::new(), 0, 0);
+    let other = tables::Store::open(engine, path.join(TABLES_TAG)).unwrap();
+    let raced = std::sync::atomic::AtomicBool::new(false);
+    let c = rival.clone();
+    mock.fail_when(move |op, _| {
+        if op == EngineOp::PutIfNotExists && !raced.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            other.rename(t, "b").unwrap();
+            other.add(c.clone()).unwrap();
+        }
+        None
+    });
+    let e = root.rename_table(t, "c").unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::TableNotFound);
+    let tables: Vec<_> = root
+        .list_tables()
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.name, c.id))
+        .collect();
+    assert_eq!(tables, [("a".into(), rival.id), ("b".into(), t)]);
+}

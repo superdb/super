@@ -238,14 +238,16 @@ pub fn copy_query(
 
 /// Runs `query` (one plain query) on `db` and writes its values with the
 /// output flags (the shared body of Go's `ls`, `log` and `branch`).
+/// `args` are as in [`Database::query_with_args`].
 pub fn query_to_output(
     db: &dyn Database,
     output: &outputflags::Flags,
     query: &str,
+    args: Option<&[String]>,
 ) -> Result<(), Error> {
     let ctx = new_context();
     let mut w = output.open(&ctx.sctx)?;
-    let q = match db.query(&ctx, &superdb_compiler::srcfiles::plain(query)) {
+    let q = match db.query_with_args(&ctx, &superdb_compiler::srcfiles::plain(query), args) {
         Ok(q) => q,
         Err(e) => {
             let _ = w.close();

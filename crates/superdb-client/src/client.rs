@@ -651,10 +651,15 @@ impl Connection {
     }
 
     /// Runs a query whose results are the tables that match `filter`,
-    /// returning their IDs.
-    fn lookup_tables(&self, ctx: &Arc<Context>, filter: &str) -> Result<Vec<Uuid>> {
+    /// which may use `args`, returning their IDs.
+    fn lookup_tables(
+        &self,
+        ctx: &Arc<Context>,
+        filter: &str,
+        args: Option<&[String]>,
+    ) -> Result<Vec<Uuid>> {
         let query = format!("from :tables | {filter}");
-        let mut q = self.query_args(ctx, &srcfiles::plain(&query), None)?;
+        let mut q = self.query_args(ctx, &srcfiles::plain(&query), args)?;
         let mut ids = Vec::new();
         loop {
             let Some(vec) = q
@@ -709,6 +714,13 @@ impl Connection {
         let req = req.with_commit_message(message)?;
         let res: api::CommitResponse = self.send_and_decode(req)?;
         Ok(res.commit)
+    }
+
+    fn delete_table(&self, path: String) -> Result<()> {
+        match self.send(Request::new(http::Method::DELETE, path)) {
+            Err(e) if e.is_status(404) => Err(Error::TableNotFound),
+            r => r.map(|_| ()),
+        }
     }
 
     fn delete_objects(
@@ -796,11 +808,12 @@ pub fn url_path(elems: &[&str]) -> String {
     superdb_sio::uri::clean(&b)
 }
 
-/// Go's `url.PathEscape`.
+/// Go's `url.PathEscape`, but `+` is escaped too, since the service reads
+/// it in a path as a space.
 fn path_escape(s: &str) -> String {
     escape(
         s,
-        |c| c.is_ascii_alphanumeric() || b"-_.~$&+,:;=@".contains(&c),
+        |c| c.is_ascii_alphanumeric() || b"-_.~$&,:;=@".contains(&c),
         false,
     )
 }
@@ -832,11 +845,6 @@ fn escape(s: &str, keep: impl Fn(u8) -> bool, plus: bool) -> String {
 /// as BSUP shows them.
 pub fn parse_id(s: &str) -> std::result::Result<Uuid, String> {
     Uuid::parse_id(s).ok_or_else(|| format!("invalid ID: {s}"))
-}
-
-/// `s` as a SuperSQL single-quoted string.
-fn sql_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 /// Go's `%q` of a string.
@@ -947,12 +955,12 @@ impl Database for Connection {
         // As in Go, an error looking up by ID falls through to the name.
         if let Ok(id) = parse_id(name)
             && self
-                .lookup_tables(ctx, &format!("id == {id}"))
+                .lookup_tables(ctx, &format!("id == {id}"), None)
                 .is_ok_and(|ids| ids.len() == 1)
         {
             return Ok(id);
         }
-        let ids = self.lookup_tables(ctx, &format!("name == {}", sql_quote(name)))?;
+        let ids = self.lookup_tables(ctx, "name == args[0]", Some(&[name.to_string()]))?;
         match ids.len() {
             0 => Err(superdb_db::Error::new(
                 superdb_db::ErrorKind::NotExist,
@@ -1020,16 +1028,17 @@ impl Database for Connection {
     }
 
     fn remove_table(&self, _ctx: &Arc<Context>, table: Uuid) -> superdb_db::Result<()> {
+        Ok(self.delete_table(url_path(&["table", &table.to_string()]))?)
+    }
+
+    fn remove_table_named(
+        &self,
+        _ctx: &Arc<Context>,
+        table: Uuid,
+        name: &str,
+    ) -> superdb_db::Result<()> {
         let path = url_path(&["table", &table.to_string()]);
-        self.send(Request::new(http::Method::DELETE, path))
-            .map_err(|e| {
-                if e.is_status(404) {
-                    Error::TableNotFound
-                } else {
-                    e
-                }
-            })?;
-        Ok(())
+        Ok(self.delete_table(format!("{path}?name={}", query_escape(name)))?)
     }
 
     fn rename_table(&self, _ctx: &Arc<Context>, table: Uuid, name: &str) -> superdb_db::Result<()> {
@@ -1456,7 +1465,10 @@ mod tests {
             url_path(&["table", "a?b#c", "vacate"]),
             "/table/a%3Fb%23c/vacate"
         );
-        assert_eq!(url_path(&["table", "é$&+,:;=@~"]), "/table/%C3%A9$&+,:;=@~");
+        assert_eq!(
+            url_path(&["table", "é$&+,:;=@~"]),
+            "/table/%C3%A9$&%2B,:;=@~"
+        );
         // Go cleans the joined path.
         assert_eq!(url_path(&["table", "..", "x"]), "/x");
         assert_eq!(
@@ -1483,7 +1495,6 @@ mod tests {
 
     #[test]
     fn quoting() {
-        assert_eq!(sql_quote(r"a'b\c"), r"'a\'b\\c'");
         assert_eq!(go_quote("a\"b\n\x01é"), r#""a\"b\n\x01é""#);
     }
 

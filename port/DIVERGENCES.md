@@ -4056,13 +4056,28 @@ lists them as expected differences.
 
 ## client: table names with quotes (Go bug, fixed in Rust)
 
-- What: Go looks up a table by name with a query that puts the name
-  in single quotes without escaping it, so a name with `'` or `\`
-  fails.  Rust escapes them.
-- Where: `crates/superdb-client/src/client.rs` (`lookup_tables`,
-  `sql_quote`); Go's `api/client/connection.go`.  Checked by
-  `quoting` and `database_calls_against_go_service`.  Not yet fixed
-  in Go.
+- What: the pinned Go looks up a table by name with a query that puts the
+  name in single quotes without escaping it, so a name with `'` or `\`
+  fails, and `super db ls` rejects a name with `'`.  Rust passes the name
+  as a query argument, as superdb/super#7826 does.
+- Where: `crates/superdb-client/src/client.rs` (`table_id`),
+  `crates/superdb-db/src/api.rs` (`lookup_table_by_name`),
+  `crates/super/src/db/cmds.rs` (`Ls`); Go's `api/client/connection.go`.
+  Checked by `database_calls_against_go_service` and
+  `ztests/service/ztests/folders.yaml`.
+
+## client: table names with + in vacate and vacuum (Go bug, fixed in Rust)
+
+- What: Go's client leaves a `+` in a URL path as it is
+  (`url.PathEscape`), but the service unescapes the path as a query, in
+  which `+` is a space.  So `super db vacate` or `vacuum` of the table
+  `a+b`, the calls that send a table's name in the path, works on the
+  table `a b` instead, if there is one.  A branch name with `+` has the
+  same problem.  Rust's client escapes the `+`.
+- Where: `crates/superdb-client/src/client.rs` (`path_escape`); Go's
+  `api/client/connection.go` (`urlPath`) and `service/request.go`
+  (`StringFromPath`).  Checked by `url_paths` and
+  `ztests/service/ztests/folders-urls.yaml`.  Not yet fixed in Go.
 
 ## client: token refresh and bad URLs (Go bug, fixed in Rust)
 
@@ -6321,3 +6336,56 @@ merging duplicate members.
   `crates/superdb-vector/src/bsup/writer.rs`,
   `crates/superdb-wasm/src/lib.rs` and `typer.rs`; the tests in
   `crates/superdb-wasm/tests/api.mjs`.
+
+## db: table folders
+
+- What: table names have rules and may put tables in folders, as in the Go
+  of superdb/super#7826, which the pinned Go doesn't have.  Rust differs
+  from that Go in these ways:
+  - `super db drop -r` deletes a table only if it's in the folder when its
+    deletion commits.  Go lists the folder again after the confirmation
+    and then deletes by ID, so it deletes a table moved out of the folder
+    between the two, and fails if another client drops one of the tables
+    first.  To do this through a service, `DELETE /table/{table}` takes the
+    query parameter `name`: the table is deleted only if that's its name.
+    A service without the parameter ignores it, so Rust also lists the
+    folder again after the confirmation; with such a service it's as Go.
+  - `a//` isn't taken for the folder `a` (Go bug: `drop -r a//` deletes
+    the tables in `a`, and `ls a//` lists nothing).
+  - Nothing is done for tables whose names were made before the rules: such
+    a name is checked before the table is looked up, and `drop z/` only
+    looks for a folder.  They can still be used, and be dropped or renamed
+    by ID.
+- Results that differ from the pinned Go's, as in superdb/super#7826: a name
+  that breaks the rules is an error (so is an empty name sent to the service,
+  which Go accepts), `HEAD` fails with `invalid table name "HEAD": name is
+  reserved`, and `super db drop nope` through a service fails with `nope:
+  table not found`, without quotes.
+- Where: `crates/superdb-db/src/tables/names.rs`, `tables.rs`, `root.rs`
+  (`remove_table_named`) and `api.rs` (`lookup_table_or_folder`),
+  `crates/super/src/db/cmds.rs` (`Drop`, `Ls`),
+  `crates/superdb-service/src/handlers.rs` (`table_delete`).  Checked by
+  their tests, `crates/super/tests/db_folders.rs` and
+  `ztests/*/ztests/folders*.yaml`.
+
+## db: a rename can replace another table (Go bug, fixed in Rust)
+
+- What: Go's `tables.Store.Rename` looks up the table's name by its ID and
+  then replaces the journal's entry of that name.  If the table is renamed
+  and another takes its old name in between, the rename replaces the other
+  table's entry, losing that table, and leaves the renamed table with two
+  names.  Rust checks that the entry has the table's ID as it commits, and
+  fails with "table not found" if it doesn't.
+- Where: `crates/superdb-db/src/tables.rs` (`Store::rename`); Go's
+  `db/tables/store.go`.  Checked by
+  `rename_keeps_table_that_took_the_old_name` in
+  `crates/superdb-db/src/root/tests.rs`.  Not yet fixed in Go.
+
+## db: a create that loses a race doesn't say the table exists (Go bug, fixed in Rust)
+
+- What: when two clients create a table at once, the pinned Go's loser may
+  fail with "key already exists", which the service reports as a 500 and
+  `CREATE TABLE IF NOT EXISTS` as a failure.  Rust fails with "table
+  already exists", as superdb/super#7826 does.
+- Where: `crates/superdb-db/src/tables.rs` (`Store::add`); Go's
+  `db/tables/store.go`.  Checked by `store` in `tables.rs`.
