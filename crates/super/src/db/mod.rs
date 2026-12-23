@@ -197,12 +197,15 @@ pub fn copy_query(
         let Some(vec) = vec else {
             continue;
         };
-        let vals = superdb_vector::to_values(vec).map_err(|e| e.to_string())?;
         match label {
-            // vio.Copy (debug false) writes every vector to out.
-            "main" | "" => out.write_batch(&vals)?,
-            _ if !debug => out.write_batch(&vals)?,
+            // vio.Copy (debug false) writes every vector to out.  The
+            // vector is pushed as it is, as query.rs's copy_mux does (no
+            // round trip through values, which the BSUP writer would turn
+            // back into a vector).
+            "main" | "" => out.push(vec)?,
+            _ if !debug => out.push(vec)?,
             "debug" => {
+                let vals = superdb_vector::to_values(vec).map_err(|e| e.to_string())?;
                 // Go writes debug values with a plain supio writer.
                 let w = debug_w.get_or_insert_with(|| {
                     Box::new(superdb_sio::supio::Writer::new(
