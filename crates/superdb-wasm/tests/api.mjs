@@ -349,6 +349,23 @@ const tests = {
     expect(await within(mod.run({ program: "values 1", input: "", outputFormat: "sup" })), "1\n")
   },
 
+  // A run stops reading when it reaches its limit, rather than reading
+  // the rest of the file and holding its values in memory.
+  async "a limit stops reading"() {
+    const { mod } = await fresh()
+    const file = syncFile("a.json", new TextEncoder().encode('{"a":1}\n'.repeat(4 << 20)))
+    let bytes = 0
+    const read = (off, len) => {
+      const b = file.read(off, len)
+      bytes += b.length
+      return b
+    }
+    const out = await within(mod.run({ program: "", inputs: [{ ...file, read }], outputFormat: "bsup", limit: 1000 }))
+    if (bytes > file.size / 4) throw new Error(`read ${bytes} of ${file.size} bytes`)
+    const n = await within(mod.run({ program: "count()", inputs: [syncFile("a.bsup", out)], outputFormat: "sup" }))
+    if (Number(n) < 1000 || Number(n) > 10000) throw new Error(`returned ${n} values`)
+  },
+
   // A run that a restart ended stops reading its inputs.
   async "a run ended by a restart stops reading"() {
     const { mod } = await fresh()

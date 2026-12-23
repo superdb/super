@@ -214,16 +214,17 @@ pub(crate) fn panic_message(panic: &Box<dyn StdAny + Send>) -> String {
 
 #[cfg(feature = "single-thread")]
 impl Mux {
-    /// Single-threaded, the pumps take turns on the mux's thread: pulls
-    /// the first pump once (its output operators send what it outputs),
-    /// and when it's done, sends its end as its thread would and drops it.
+    /// Single-threaded, the pumps run one after another on the mux's
+    /// thread: pulls the first pump once (an output operator sends its
+    /// next vector), and when it's done, sends its end as its thread would
+    /// and drops it.
     fn pump_once(&mut self) {
         let Some(p) = self.pumps.first_mut() else {
             return;
         };
-        let err = match catch_unwind(AssertUnwindSafe(|| p.pull(false))) {
-            Ok(Ok(Some(_))) => return,
-            Ok(Ok(None)) => None,
+        let err = match catch_unwind(AssertUnwindSafe(|| p.pump())) {
+            Ok(Ok(true)) => return,
+            Ok(Ok(false)) => None,
             Ok(Err(err)) => Some(err),
             Err(panic) => Some(Error::new(format!("panic: {}", panic_message(&panic)))),
         };
@@ -519,5 +520,31 @@ mod tests {
             .chain([(None, "main".to_string())])
             .collect();
         assert_eq!(got, want);
+    }
+
+    // Single-threaded, the mux returns each vector before it pulls the
+    // next, so a query that's stopped early doesn't read all of its input
+    // and hold its output in memory.
+    #[test]
+    #[cfg(feature = "single-thread")]
+    fn output_is_returned_as_it_comes() {
+        struct Counter(Arc<Mutex<i64>>);
+        impl Puller for Counter {
+            fn pull(&mut self, _: bool) -> Result<Option<Any>> {
+                let mut n = self.0.lock().unwrap();
+                *n += 1;
+                Ok((*n <= 100).then(|| ints(vec![*n])))
+            }
+        }
+        let rctx = Context::new(superdb::Context::new());
+        let outputs = Arc::new(Outputs::new());
+        let pulls = Arc::new(Mutex::new(0));
+        let parent = Box::new(Counter(pulls.clone()));
+        let leaf = Output::new(&rctx, parent, Some(outputs.clone()), "main");
+        let mut mux = Mux::new(&rctx, outputs, vec![Box::new(leaf)]);
+        for want in 1..=3 {
+            assert!(mux.pull(false).unwrap().is_some());
+            assert_eq!(*pulls.lock().unwrap(), want);
+        }
     }
 }
