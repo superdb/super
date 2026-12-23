@@ -1658,7 +1658,8 @@ lists them as expected differences.
     a volatile function, even in the body of a user-defined function.
   - A recursive function in the predicate may never seem to finish, on the
     values Go tries when it compiles the query or on a row that no ref refers
-    to.  Rust doesn't rewrite a predicate that calls one.
+    to.  Rust doesn't rewrite a predicate that calls one, or whose calls come
+    to more than 100 with those in the bodies of the functions.
   - The semi-join keeps a ref whose row `deref` doesn't find because the path
     to its key goes through a union, an option, a super type, an `any` or a
     map (e.g., the key `a.b` in `{a:{b:"a"},x:1},{a:5,x:1} | fuse`).  Rust
@@ -1675,10 +1676,22 @@ lists them as expected differences.
   every key for each ref.
 - Adjacent `where`s that test the same ref make one semi-join, where Go's
   make one each.
+- Go's semi-join always scans the table, which can take several times as long
+  as looking up a few refs.  Rust's DAG has both forms (`SemiJoinExpr`, shown
+  as `semijoin(p(deref(r)), r in ...)`), and the filter looks up the rows of
+  its refs until that would cost more than a scan, going by the size of the
+  table's data (see `SCAN_BYTES` in `crates/superdb-db/src/ops/lookup.rs`).
+- If the scan fails (e.g., part of the table's data is damaged), Rust's filter
+  looks up the refs, so it keeps those whose rows can still be read, as it
+  would if it weren't rewritten.
+- To look up many keys, a lookup sorts those of each type that zone maps bound
+  and searches them for each frame's range, where Go compares each key with
+  the bounds of each frame.
 - Go's scan of the table evaluates `this["x"]`, which prunes nothing and
   loads every field.  Rust's evaluates `x`.
-- Where: `crates/superdb-compiler/src/semantic/semijoin.rs`, and
-  `SemiJoinExpr` in `sem.rs`.  Tested by `db/ztests/semi-join.yaml`,
+- Where: `crates/superdb-compiler/src/semantic/semijoin.rs`,
+  `SemiJoinExpr` in `sem.rs`, and `crates/superdb-runtime/src/expr/semijoin.rs`.
+  Tested by `db/ztests/semi-join.yaml`,
   `db/ztests/semi-join-results.yaml`, `crates/super/tests/semi_join.rs`,
   which compares random filters with ones that aren't rewritten, and
   `crates/superdb-db/tests/ref_commits.rs`.

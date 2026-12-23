@@ -423,7 +423,13 @@ impl<'a> Dagen<'a> {
             .into(),
             Expr::Call(e) => self.call(e).into(),
             Expr::SemiJoin(e) => match self.written_tables {
-                Some(written) if !written.contains(&e.table) => self.expr(&e.join),
+                Some(written) if !written.contains(&e.table) => dag::SemiJoinExpr {
+                    table: e.table,
+                    r#ref: Some(self.expr(&e.ref_)),
+                    pred: Some(self.expr(&e.pred)),
+                    join: Some(self.expr(&e.join)),
+                }
+                .into(),
                 _ => self.expr(&e.pred),
             },
             Expr::Cond(e) => dag::CondExpr {
@@ -855,6 +861,11 @@ pub(crate) fn visit_expr_children(e: &mut DExpr, f: &mut dyn FnMut(&mut Option<D
         DExpr::RegexpMatchExpr(e) => f(&mut e.expr),
         DExpr::RegexpSearchExpr(e) => f(&mut e.expr),
         DExpr::SearchExpr(e) => f(&mut e.expr),
+        DExpr::SemiJoinExpr(e) => {
+            f(&mut e.r#ref);
+            f(&mut e.pred);
+            f(&mut e.join);
+        }
         DExpr::SliceExpr(e) => {
             f(&mut e.expr);
             f(&mut e.from);

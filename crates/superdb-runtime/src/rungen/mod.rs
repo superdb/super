@@ -35,6 +35,7 @@ use crate::expr::listexpr::{ArrayExpr, Entry, ListElem, MapExpr, SetExpr};
 use crate::expr::literal::Literal;
 use crate::expr::logic::{And, Not, Or};
 use crate::expr::recordexpr::{RecordElem, RecordExpr};
+use crate::expr::semijoin::SemiJoin;
 use crate::expr::slice::Slice;
 use crate::expr::sortcmp::{Comparator, SortExpr};
 use crate::expr::typeassert::TypeAssert;
@@ -618,6 +619,7 @@ impl Builder {
                 | Expr::RegexpSearchExpr(_)
                 | Expr::StringMatchExpr(_)
                 | Expr::SearchExpr(_)
+                | Expr::SemiJoinExpr(_)
                 | Expr::MatchExpr(_)
                 | Expr::TypeAssertExpr(_) => Grow::boxed(evaluator),
                 _ => evaluator,
@@ -686,6 +688,13 @@ impl Builder {
             Expr::RegexpSearchExpr(e) => self.compile_regexp_search(e),
             Expr::StringMatchExpr(e) => self.compile_string_match(e),
             Expr::SearchExpr(e) => self.compile_search(e),
+            Expr::SemiJoinExpr(e) => Ok(Box::new(SemiJoin::new(
+                self.db()?.resolve(),
+                e.table,
+                self.compile_expr_opt(&e.r#ref)?,
+                self.compile_expr_opt(&e.pred)?,
+                self.compile_expr_opt(&e.join)?,
+            ))),
             Expr::MatchExpr(e) => self.compile_match_expr(e),
             Expr::TypeAssertExpr(e) => {
                 let expr = self.compile_expr_opt(&e.expr)?;

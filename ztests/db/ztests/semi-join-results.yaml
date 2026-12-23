@@ -54,6 +54,14 @@ script: |
   echo the keys are cast to one type: $(super db compile -dag -C "values 'a'::ref($(id mixed),string) | where deref(this)?.x==1" | grep -c 'cast(k, <string>)')
   q "ref($(id mixed),int64)" "3,4" "deref(r)?.x==1"
   q "ref($(id nested),string)" "'a','b'" "deref(r)?.x==1"
+  echo === keys of a named type beside ones of any, an option and a named union
+  n=0
+  for v in '{k:"b"::any,x:1}' '{k:some("b"),x:1}' '{k:"b"::u,x:1}, {k:5::u,x:1}'; do
+    n=$((n+1))
+    super db create -q -orderby k types$n
+    super -f bsup -c "type myid=string type u=int64|string values {k:'a'::myid,x:1}, $v" | super db load -q -use types$n -
+    q "ref($(id types$n),string)" "'a','b'" "deref(r)?.x==1"
+  done
   echo === rows that deref does not find
   for t in fused optioned option any; do
     q "ref($(id $t),string)" "'a','b'" "(deref(r)?.x ?? 0)==1"
@@ -101,6 +109,10 @@ outputs:
       the keys are cast to one type: 1
       deref(r)?.x==1 => 1: "3"
       deref(r)?.x==1 => 1: "a" "b"
+      === keys of a named type beside ones of any, an option and a named union
+      deref(r)?.x==1 => 0: "a" "b"
+      deref(r)?.x==1 => 1: "a"
+      deref(r)?.x==1 => 0: "a" "b"
       === rows that deref does not find
       (deref(r)?.x ?? 0)==1 => 0:
       (deref(r)?.x ?? 0)==1 => 0:

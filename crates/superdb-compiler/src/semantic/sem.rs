@@ -288,15 +288,16 @@ pub struct SearchTermExpr {
     pub expr: BExpr,
 }
 
-/// A test of the row of a ref to `table` in a filter: `pred`, or the
-/// equivalent semi-join `join` (see [`super::Translator::semi_join`]).
-/// The DAG has `join` unless the query writes rows into `table`: deref sees
-/// those rows and the semi-join's scan of the table doesn't.  That's known
-/// only when the whole query is translated.
+/// A test of the row of `ref_`, a ref to `table`, in a filter: `pred`, or
+/// the equivalent semi-join `join` (see [`super::Translator::semi_join`]).
+/// The DAG has both unless the query writes rows into `table`, when it has
+/// only `pred`: deref sees those rows and the semi-join's scan of the table
+/// doesn't.  That's known only when the whole query is translated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemiJoinExpr {
     pub node: Node,
     pub table: Uuid,
+    pub ref_: BExpr,
     pub join: BExpr,
     pub pred: BExpr,
 }

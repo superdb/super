@@ -110,6 +110,121 @@ fn lookup_reads_only_candidate_frames() {
     );
 }
 
+#[test]
+fn looking_up_few_rows_is_cheap() {
+    let mock = crate::storage::MockEngine::new();
+    let engine: Arc<dyn Engine> = Arc::new(mock.clone());
+    let root = Root::create(engine, Uri::parse("/lake").unwrap()).unwrap();
+    let rctx = Context::new(superdb::Context::new());
+    let new_table = |name: &str| {
+        let keys = vec![SortKey::new(Which::Asc, vec!["k".to_string()])];
+        root.create_table(name, keys, 0, 100, None, false).unwrap()
+    };
+    let new_lookup = |table: &Table| {
+        let commit = table.lookup_branch_by_name("main").unwrap().commit;
+        Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()])
+    };
+    let vals =
+        |keys: &[usize]| -> Vec<Value> { keys.iter().map(|k| Value::String(key(*k))).collect() };
+    let is_cheap = |lookup: &Lookup, keys: &[usize], refs: u64| {
+        let read = lookup.frames_read();
+        let cheap = lookup.is_cheap(&vals(keys), refs).unwrap();
+        assert_eq!(lookup.frames_read(), read);
+        cheap
+    };
+    // A table with little data may have two of its frames of 100 rows read,
+    // and two refs cost as much as a row.
+    let small = new_table("small");
+    assert!(is_cheap(&new_lookup(&small), &[1], 1));
+    let rows: Vec<_> = (0..4000).map(|n| (key(n), String::new())).collect();
+    load_rows(&small, &rows);
+    let lookup = new_lookup(&small);
+    assert!(is_cheap(&lookup, &[], 401));
+    assert!(!is_cheap(&lookup, &[], 402));
+    assert!(is_cheap(&lookup, &[350, 50], 1));
+    assert!(!is_cheap(&lookup, &[350, 50], 2));
+    assert!(!is_cheap(&lookup, &[350, 50, 250], 1));
+    assert!(is_cheap(&lookup, &[50, 51, 52, 53, 54, 55, 56], 201));
+    assert!(!is_cheap(&lookup, &[50, 51, 52, 53, 54, 55, 56], 202));
+    // A key without bounds in zone maps counts only where it may be.
+    let mut with_null = vals(&[50]);
+    with_null.push(Value::Null);
+    assert!(lookup.is_cheap(&with_null, 1).unwrap());
+    // The rows that were read count from then on.
+    lookup.get(&vals(&[350, 50])).unwrap();
+    assert!(is_cheap(&lookup, &[50, 51, 351], 1));
+    assert!(!is_cheap(&lookup, &[50, 51, 351], 2));
+    assert!(!is_cheap(&lookup, &[450], 1));
+
+    // One with more data may have more read.
+    let big = new_table("big");
+    let mut x: u64 = 1;
+    let rows: Vec<_> = (0..1000)
+        .map(|n| {
+            let text = (0..16)
+                .map(|_| {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    format!("{x:016x}")
+                })
+                .collect();
+            (key(n), text)
+        })
+        .collect();
+    load_rows(&big, &rows);
+    let commit = big.lookup_branch_by_name("main").unwrap().commit;
+    let objects = crate::commits::to_objects(&big.snapshot(commit).unwrap().select_all());
+    assert_eq!(objects.len(), 1);
+    let limit = objects[0].size as u64 / 200;
+    assert!((1000..2000).contains(&limit), "{limit}");
+    let lookup = new_lookup(&big);
+    assert!(is_cheap(&lookup, &[], 2 * limit + 1));
+    assert!(!is_cheap(&lookup, &[], 2 * limit + 2));
+    assert!(is_cheap(&lookup, &[50, 150, 250, 350, 450], 5));
+    let all: Vec<usize> = (0..1000).step_by(50).collect();
+    // All of the rows and this many refs cost more than the limit.
+    let refs = 2 * (limit - 1000) + 2;
+    assert!(is_cheap(&lookup, &all, refs - 1));
+    assert!(!is_cheap(&lookup, &all, refs));
+
+    // So may one that has little data only because it compresses well.
+    // Each row's text is its own, so a frame's isn't a constant.
+    let compressed = new_table("compressed");
+    let text = "0123456789".repeat(300);
+    let texts: Vec<_> = (0..1000).map(|n| (key(n), format!("{n}{text}"))).collect();
+    load_rows(&compressed, &texts);
+    let commit = compressed.lookup_branch_by_name("main").unwrap().commit;
+    let snap = compressed.snapshot(commit).unwrap().select_all();
+    let stored: i64 = crate::commits::to_objects(&snap)
+        .iter()
+        .map(|o| o.size)
+        .sum();
+    assert!(stored < 200 * 200, "{stored}");
+    let lookup = new_lookup(&compressed);
+    // The limit is about 1000 * 3006 / 1250 = 2404 rows.
+    assert!(is_cheap(&lookup, &[], 4600));
+    assert!(!is_cheap(&lookup, &[], 5100));
+    let all: Vec<usize> = (0..1000).step_by(50).collect();
+    assert!(is_cheap(&lookup, &all, 20));
+    assert!(!is_cheap(&lookup, &all, 3100));
+
+    // A lookup reads all of an object that has no zone maps.
+    let mut data = superdb::bsup::Writer::new(Vec::new());
+    for (k, text) in &rows {
+        let row = format!("{{k:{k:?},content:{text:?}}}");
+        data.write_value(&superdb::sup::parse_value(&rctx.sctx, &row).unwrap())
+            .unwrap();
+    }
+    let data = data.finish().unwrap();
+    let uri = objects[0].uri(big.data_path());
+    let engine: Arc<dyn Engine> = Arc::new(mock);
+    let mut out = engine.put(&uri).unwrap();
+    std::io::Write::write_all(&mut out, &data).unwrap();
+    out.close().unwrap();
+    let lookup = new_lookup(&big);
+    assert!(!is_cheap(&lookup, &[50], refs));
+    assert!(lookup.get(&vals(&[50])).unwrap()[0].is_some());
+}
+
 /// Looking up keys together finds what looking up each one does.
 #[test]
 fn lookup_of_many_keys() {

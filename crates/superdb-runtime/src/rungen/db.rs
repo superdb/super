@@ -17,6 +17,7 @@ use superdb_dag as dag;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
+use crate::expr::deref::Resolve;
 use crate::vio::BoxPuller;
 
 use super::Builder;
@@ -47,6 +48,9 @@ pub trait DbBuilder: Send + Sync {
         op: &dag::Op,
         parent: Option<BoxPuller>,
     ) -> Result<BoxPuller>;
+
+    /// Finds the rows of refs for the query's calls of `deref`.
+    fn resolve(&self) -> Arc<dyn Resolve>;
 
     /// Builds a call of `get`, `put` or `deref`.
     fn compile_call(&self, b: &mut Builder, call: &dag::CallExpr) -> Result<BoxEval>;

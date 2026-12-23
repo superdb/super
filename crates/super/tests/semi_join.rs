@@ -223,6 +223,120 @@ fn semi_joins_match_filters() {
     assert!(rewritten > 60, "only {rewritten} filters were rewritten");
 }
 
+/// A lake in `dir` with a table `t` of 40 frames of 10 rows, whose ID is
+/// returned, and a table `refs` of 300 refs to it, a ref to a frame, so
+/// that a filter may test the first few with lookups and the rest with a scan
+/// of the table.
+fn big_table(dir: &Path) -> String {
+    must(dir, &["db", "init", "-q", "lake"]);
+    let db = |args: &[&str]| must(dir, &[&["db", "-attach", "lake"], args].concat());
+    db(&["create", "-q", "-orderby", "k", "-framecap", "10", "t"]);
+    let rows: String = (0..400)
+        .map(|n| match n % 5 {
+            0 => format!("{{k:\"{n:03}\",x:\"{n}\",t:\"hello\"}}\n"),
+            m => format!("{{k:\"{n:03}\",x:{m},t:\"bye\",n:{n}}}\n"),
+        })
+        .collect();
+    std::fs::write(dir.join("rows.sup"), rows).unwrap();
+    db(&["load", "-q", "-use", "t", "rows.sup"]);
+    let id = db(&[
+        "-f",
+        "line",
+        "-c",
+        "from :tables | where name=='t' | values id",
+    ]);
+    let id = id.trim().to_string();
+    let mut rng = Rng(0x51_7c4);
+    let keys: String = (0..300)
+        .map(|n| format!("{{id:{n},k:\"{:03}\"}}\n", rng.below(440)))
+        .collect();
+    std::fs::write(dir.join("keys.sup"), keys).unwrap();
+    let query = format!("from keys.sup | values {{id,r:k::ref({id},string)}}");
+    must(dir, &["-f", "bsup", "-o", "refs.bsup", "-c", &query]);
+    db(&["create", "-q", "-orderby", "id", "-framecap", "1", "refs"]);
+    db(&["load", "-q", "-use", "refs", "refs.bsup"]);
+    id
+}
+
+#[test]
+fn semi_joins_match_filters_however_many_refs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    big_table(dir);
+    let mut rng = Rng(0x7_7e57);
+    let cases: Vec<(String, Vec<String>)> = (0..160)
+        .map(|_| {
+            let head = rng.pick(&["1", "2", "3", "5", "10", "40", "300"]);
+            let input = format!("{DECLS} from refs | head {head}");
+            (input, rng.predicates())
+        })
+        .collect();
+    let check = |(input, p): &(String, Vec<String>)| {
+        let run = |args: &[&str]| run(dir, &[&["db", "-attach", "lake"], args].concat());
+        let query = format!("{input}{} | sort id", wheres(p));
+        let (ok, got) = run(&["-s", "-c", &query]);
+        if !ok {
+            return 0;
+        }
+        let want = run(&["-s", "-c", &format!("{input}{} | sort id", plain(p))]);
+        assert_eq!((ok, got), want, "{query}");
+        let (_, dag) = run(&["compile", "-dag", "-C", &query]);
+        dag.contains("semijoin(") as usize
+    };
+    let rewritten: usize = std::thread::scope(|s| {
+        let threads: Vec<_> = cases
+            .chunks(cases.len().div_ceil(8))
+            .map(|c| s.spawn(move || c.iter().map(check).sum::<usize>()))
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert!(rewritten > 20, "only {rewritten} filters were rewritten");
+}
+
+/// Runs a filter on `refs` refs to the first row of the table with ID `id`
+/// that [`big_table`] makes and returns the number that pass and the
+/// number of frames that a scan of the table read.
+fn count_first_row(dir: &Path, id: &str, refs: usize) -> (String, u32) {
+    let query = format!(
+        "values {} | where deref(this)?.t=='hello' | count()",
+        vec![format!("'000'::ref({id},string)"); refs].join(",")
+    );
+    let args = ["db", "-attach", "lake", "-stats", "-s", "-c", &query];
+    let out = must(dir, &args);
+    let (count, stats) = out.split_once('\n').unwrap();
+    let (_, frames) = stats.split_once("frames_scanned:").unwrap();
+    let (frames, _) = frames.split_once(',').unwrap();
+    (count.to_string(), frames.parse().unwrap())
+}
+
+#[test]
+fn few_refs_do_not_scan_the_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let id = big_table(dir);
+    assert_eq!(count_first_row(dir, &id, 3), ("3".into(), 0));
+    assert_eq!(count_first_row(dir, &id, 300), ("300".into(), 40));
+}
+
+/// If the scan of the table fails since part of its data is damaged, the refs
+/// to rows in the rest are still found.
+#[test]
+fn refs_are_looked_up_if_the_scan_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let id = big_table(dir);
+    let mut files = std::fs::read_dir(dir.join("lake").join(&id).join("data")).unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+    let mut bytes = std::fs::read(&file).unwrap();
+    let len = bytes.len();
+    bytes[len / 4..len / 2].fill(0xff);
+    std::fs::write(&file, bytes).unwrap();
+    let db = |query: &str| run(dir, &["db", "-attach", "lake", "-s", "-c", query]);
+    assert!(!db("from t | where t=='hello'").0);
+    assert_eq!(count_first_row(dir, &id, 300).0, "300");
+}
+
 /// Queries that write rows into the table that their filters' refs are to.
 /// Each runs on a table of its own, once with wheres and once in the form
 /// that isn't rewritten.

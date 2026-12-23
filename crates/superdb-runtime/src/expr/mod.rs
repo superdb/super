@@ -75,6 +75,7 @@ pub mod recordexpr;
 pub mod renamer;
 pub mod resolve;
 pub mod search;
+pub mod semijoin;
 pub mod slice;
 pub mod sortcmp;
 pub mod superdefuse;

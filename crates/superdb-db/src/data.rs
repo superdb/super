@@ -62,6 +62,11 @@ impl Object {
         self.id == Uuid::default()
     }
 
+    /// The size of the object's frames in storage.
+    pub(crate) fn stored(&self) -> u64 {
+        self.size.max(0) as u64
+    }
+
     /// Go's `Span`: the span of the object's sort keys in `order`.
     pub fn span(&self, order: Which) -> Span {
         Span::from_order(self.min.clone(), self.max.clone(), order)

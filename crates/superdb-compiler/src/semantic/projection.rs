@@ -140,6 +140,7 @@ fn expr_walk_inner(e: Expr, visit: &mut ExprVisitor) -> Expr {
         Expr::RegexpSearch(e) => walk_mut(&mut e.expr, visit),
         Expr::SearchTerm(e) => walk_mut(&mut e.expr, visit),
         Expr::SemiJoin(e) => {
+            walk_mut(&mut e.ref_, visit);
             walk_mut(&mut e.join, visit);
             walk_mut(&mut e.pred, visit);
         }

@@ -13,6 +13,11 @@ use super::functions::is_volatile;
 use super::projection::expr_walk;
 use super::sem::{self, Expr};
 
+/// The most calls of user-defined functions in a test of a row.  Each
+/// function body is compiled once for each call, so functions that each call
+/// another twice take exponentially long to compile.
+const MAX_CALLS: u64 = 100;
+
 /// The conjuncts of a run of filters that test the row of the same ref.
 struct Group {
     ref_: Expr,
@@ -138,15 +143,13 @@ impl Translator {
             false
         });
         let arg = arg.filter(|_| same)?;
-        if !self.is_pure(&arg, &mut HashMap::new()) {
+        if !self.is_pure(&arg) {
             return None;
         }
         // With its derefs gone, nothing in e may depend on the input or on
         // when it's evaluated.
         let on_row = on_row(e);
-        if !self.is_pure(&on_row, &mut HashMap::new())
-            || self.reads_error(&on_row, &mut HashSet::new())
-        {
+        if !self.is_pure(&on_row) || self.reads_error(&on_row, &mut HashSet::new()) {
             return None;
         }
         let none = self.semi_join_literal(e, &Value::None, &Type::NONE);
@@ -157,16 +160,23 @@ impl Translator {
     }
 
     /// Whether `e` has the same value wherever and whenever it's evaluated
-    /// on the same `this`, as far as can be told: it has no subquery, no
-    /// function passed to another, and no call to a volatile function
-    /// (which includes `deref`), whether directly or in the body of a
-    /// user-defined function.  Nor may it call a recursive function, which
-    /// may take too long on a sample error or on a row that no ref refers
-    /// to.  `funcs` holds the functions called so far and whether each
-    /// one's body has been searched, which it hasn't yet when the function
-    /// calls itself.
-    fn is_pure(&self, e: &Expr, funcs: &mut HashMap<String, bool>) -> bool {
-        !any_expr(e, &mut |e| match e {
+    /// on the same `this`, as far as can be told, and takes few enough calls
+    /// that evaluating it on a sample error, or on a row that no ref refers
+    /// to, can't take too long.
+    fn is_pure(&self, e: &Expr) -> bool {
+        self.pure_calls(e, &mut HashMap::new())
+            .is_some_and(|n| n <= MAX_CALLS)
+    }
+
+    /// The number of calls of user-defined functions in `e`, including those
+    /// in the bodies of the functions, or `None` if `e` may not be pure: it
+    /// has a subquery, a function passed to another, or a call to a volatile
+    /// function (which includes `deref`) or a recursive one, directly or in
+    /// the body of a function.  `funcs` holds the number for the body of
+    /// each function seen so far, which is `None` for one that calls itself.
+    fn pure_calls(&self, e: &Expr, funcs: &mut HashMap<String, Option<u64>>) -> Option<u64> {
+        let mut calls: u64 = 0;
+        let impure = any_expr(e, &mut |e| match e {
             Expr::AggFunc(_)
             | Expr::AggRef(_)
             | Expr::Bad(_)
@@ -174,24 +184,31 @@ impl Translator {
             | Expr::MapCall(_)
             | Expr::SemiJoin(_)
             | Expr::Subquery(_) => true,
+            Expr::Call(call) if is_volatile(&call.tag) => true,
             Expr::Call(call) => {
-                is_volatile(&call.tag)
-                    || self.resolver.funcs.get(&call.tag).is_some_and(|f| {
-                        match funcs.get(&call.tag) {
-                            Some(searched) => !searched,
-                            None => {
-                                funcs.insert(call.tag.clone(), false);
-                                // A function whose body is still being
-                                // translated has none.
-                                let pure = f.body.as_ref().is_some_and(|b| self.is_pure(b, funcs));
-                                funcs.insert(call.tag.clone(), true);
-                                !pure
-                            }
-                        }
-                    })
+                let Some(f) = self.resolver.funcs.get(&call.tag) else {
+                    return false;
+                };
+                let body = match funcs.get(&call.tag) {
+                    Some(n) => *n,
+                    None => {
+                        funcs.insert(call.tag.clone(), None);
+                        // A function whose body is still being translated
+                        // has none.
+                        let n = f.body.as_ref().and_then(|b| self.pure_calls(b, funcs));
+                        funcs.insert(call.tag.clone(), n);
+                        n
+                    }
+                };
+                match body {
+                    Some(n) => calls = calls.saturating_add(n).saturating_add(1),
+                    None => return true,
+                }
+                false
             }
             _ => false,
-        })
+        });
+        (!impure).then_some(calls)
     }
 
     /// Whether `e`, a function of `this`, may tell one error from another.
@@ -287,7 +304,8 @@ impl Translator {
         Some(Expr::SemiJoin(sem::SemiJoinExpr {
             node: n,
             table,
-            join: Box::new(sem::new_binary(n, "in", ref_, keys)),
+            join: Box::new(sem::new_binary(n, "in", ref_.clone(), keys)),
+            ref_: Box::new(ref_),
             pred: Box::new(pred),
         }))
     }
@@ -413,7 +431,7 @@ fn leaf_types(typ: &Type, out: &mut Vec<Type>) -> Option<()> {
         }
         Type::Super(t) => leaf_types(t, out)?,
         Type::Option(_) | Type::Error(_) => {}
-        Type::Primitive(Primitive::Any) => return None,
+        Type::Primitive(Primitive::Any | Primitive::All) => return None,
         t if matches!(t.under(), Type::Union(_) | Type::Super(_) | Type::Option(_)) => {
             return None;
         }

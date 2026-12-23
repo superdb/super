@@ -61,6 +61,16 @@ script: |
   q "$F from posts | where up(deref(m)?.n ?? 0)==13 | values id"
   q "$G from posts | where odd(deref(m)?.n ?? 0) | values id"
   q "$H from posts | where g(deref(m)?.n ?? 0)==9 | values id"
+  echo === nor with functions that make too many calls
+  D="fn f0(p): (p+1)"
+  for i in 1 2 3 4 5 6 7; do D="$D fn f$i(p): (f$((i-1))(f$((i-1))(p)))"; done
+  q "$D from posts | where f5(deref(m)?.n ?? 0)==35 | values id"
+  q "$D from posts | where f7(deref(m)?.n ?? 0)==131 | values id"
+  echo === nor with a map or a subquery, in the test or the ref
+  q "fn f(p): (p=='bye') from posts | where map(split(deref(m)?.text ?? '','.'),&f)[0] | values id"
+  q "fn f(p): (case when uuid() is null then p else p end) from posts | where len(ms)>0 | where deref(map(ms,&f)[0])?.text=='bye' | values id"
+  q "from posts | where (deref(m)?.text ?? '')==(values 'bye') | values id"
+  q "fn f(p): (p=='bye') fn call(g,p): (g(p)) from posts | where call(&f,deref(m)?.text ?? '') | values id"
   echo === a ref matches only a key of its key type
   super db create -q -orderby k t32
   echo '{k:1::int32,v:"one"}' | super db load -q -use t32 -
@@ -106,6 +116,14 @@ outputs:
       0: 4
       0: 4
       1: 4
+      === nor with functions that make too many calls
+      1: 4
+      0: 4
+      === nor with a map or a subquery, in the test or the ref
+      0: 2
+      0: 4
+      0: 2
+      1: 2
       === a ref matches only a key of its key type
       1:
       1: true

@@ -199,6 +199,10 @@ impl Resolve for Shared {
     fn get(&self, table: Uuid, keys: &[superdb::Value]) -> RtResult<Vec<Option<superdb::Value>>> {
         Ok(self.deref_lookup(table)?.get(keys)?)
     }
+
+    fn is_cheap(&self, table: Uuid, keys: &[superdb::Value], refs: u64) -> RtResult<bool> {
+        Ok(self.deref_lookup(table)?.is_cheap(keys, refs)?)
+    }
 }
 
 impl QueryOps {
@@ -399,6 +403,10 @@ impl DbBuilder for QueryOps {
             .filter(|id| root.open_table(*id).is_ok())
             .or_else(|| root.table_id(name).ok())?;
         Some(self.0.open_table(id))
+    }
+
+    fn resolve(&self) -> Arc<dyn Resolve> {
+        self.0.clone()
     }
 
     fn compile_call(&self, b: &mut Builder, call: &dag::CallExpr) -> RtResult<BoxEval> {
