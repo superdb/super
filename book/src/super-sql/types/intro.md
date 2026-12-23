@@ -35,6 +35,8 @@ No value has the type `any` itself.  Instead, a value cast to `any` becomes a
 [super value](super.md) of type `super(all)`, which holds the value along with
 its type, where `all` is the type of the value held by `super(all)` and
 appears only there.  In SUP, such a value is written `<value>::any`.
+Since `null` is a value of `any`, `null` cast to `any` is `null::any`,
+not a null of `any|null`.
 
 The type `any` is SuperSQL's answer to the JSON or Variant column of a
 relational [frankentype](../../adm.md#the-frankentype): a slot that may hold a

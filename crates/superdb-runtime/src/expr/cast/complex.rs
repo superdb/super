@@ -89,7 +89,8 @@ impl ComplexCaster<'_> {
         } else if from.under() == to.under() {
             // The types have the same underlying type.
             return retype(vec, to);
-        } else if from == Type::NULL {
+        } else if from == Type::NULL && !is_super_all(to) {
+            // null cast to any is a super value below, as with upcast.
             return Union::new_of_one(sctx.nullable(to), Null::new(n).into()).into();
         } else if from == Type::MISSING {
             // Casting missing is an error except to a union with a
@@ -1093,6 +1094,11 @@ pub fn has_error(typ: &Type) -> bool {
         })
     }
     walk(typ, &mut Vec::new())
+}
+
+/// True if `typ`'s underlying type is super(all), the type of any.
+fn is_super_all(typ: &Type) -> bool {
+    matches!(view(typ.under()), TypeView::Super(inner) if *inner == Type::ALL)
 }
 
 /// Go's `AdmitsNull`: true if `typ` is null or a union with a null
