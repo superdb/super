@@ -1176,6 +1176,8 @@ runtime/ztests/expr/index.yaml/5  2cc48a1f
 runtime/ztests/expr/is-null.yaml  c3011b1c
 runtime/ztests/expr/issue-5759.yaml  b28e9694
 runtime/ztests/expr/logical-and.yaml  82bb004a
+runtime/ztests/expr/logical-named-bool-mixed.yaml  01f62de9
+runtime/ztests/expr/logical-named-bool.yaml  4d980237
 runtime/ztests/expr/logical-not.yaml/1  17c71b30
 runtime/ztests/expr/logical-not.yaml/2  0a3b384d
 runtime/ztests/expr/logical-or.yaml/1  1b337032
