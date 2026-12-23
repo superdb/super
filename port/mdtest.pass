@@ -539,10 +539,10 @@ book/src/super-sql/operators/fuse.md:74  99de1ccd
 book/src/super-sql/operators/head.md:26  6625b044
 book/src/super-sql/operators/head.md:41  4e840162
 book/src/super-sql/operators/head.md:57  0f972a86
-book/src/super-sql/operators/infer.md:51  a50daff4
-book/src/super-sql/operators/infer.md:65  0156ebcd
-book/src/super-sql/operators/infer.md:79  9d9be58b
-book/src/super-sql/operators/infer.md:91  3b662e02
+book/src/super-sql/operators/infer.md:54  a50daff4
+book/src/super-sql/operators/infer.md:68  0156ebcd
+book/src/super-sql/operators/infer.md:82  9d9be58b
+book/src/super-sql/operators/infer.md:94  3b662e02
 book/src/super-sql/operators/intro.md:174  b1d575e3
 book/src/super-sql/operators/join.md:114  62cb11dc
 book/src/super-sql/operators/join.md:131  9e11c98b

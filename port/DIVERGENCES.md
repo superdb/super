@@ -2109,10 +2109,11 @@ lists them as expected differences.
     Durations and times are kinds of their own, not numbers.  A union
     or an option, as the value or as the member, goes by the value
     inside, but an option goes only in a member that keeps it an option:
-    its cast to string is its text.  A none goes in the first option.  So
-    `1::(int32|string)` is `1::int32`, `1::(int8|uint8)` is `1::uint8`,
-    `1.5::(float32|bool)` is `1.5::float32`, `2.0::(int64|string)` is
-    `2`, and `5::(duration|float64)` is `5.`, all errors in Go.
+    its cast to string is its text.  A none of a type, such as
+    `none::int64`, goes in the first option, but one without a type is
+    cast as in Go.  So `1::(int32|string)` is `1::int32`,
+    `1::(int8|uint8)` is `1::uint8`, `1.5::(float32|bool)` is
+    `1.5::float32`, `2.0::(int64|string)` is `2`, and `5::(duration|float64)` is `5.`, all errors in Go.
   - A member that's a union can fit a value that was an error in it
     before, so a value that fit just one other member can now go in the
     union, or be an error.  With `type small=int8|string`,
@@ -4026,6 +4027,23 @@ lists them as expected differences.
   Go's `runtime/op/inferer.go`.  Checked by `option_none_has_no_string`
   in `op/infer.rs` and `divergent` in
   `crates/superdb-runtime/tests/fuse.rs`.  Not yet fixed in Go.
+
+## infer: a cast can change more than strings (Go bug, fixed in Rust)
+
+- What: infer casts values to a type that differs from theirs only in
+  its strings, but the cast finds a value of an inner union by its type,
+  so a value in an array of several types can go in a member meant for
+  another:
+
+      echo '[["x"],[2.5,"5"],[true]]' | super -s -c infer -
+
+  gives `[["x"],["2.5","5"],[true]]` in Go, where 2.5 is now a string.
+  Rust gives infer's error ("inference cast failed"), with the original
+  value, if anything but a string would change its value or type.
+- Where: `crates/superdb-runtime/src/op/infer.rs`
+  (`only_strings_changed`); Go's `convert` in `runtime/op/infer.go`.
+  Checked by `only_strings_change` in `op/infer.rs` and
+  `runtime/ztests/op/infer-unchanged.yaml`.  Not yet fixed in Go.
 
 ## infer: times in layouts the port of dateparse leaves out
 

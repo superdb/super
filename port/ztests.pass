@@ -1539,6 +1539,7 @@ runtime/ztests/op/fuse.yaml/7  33a11233
 runtime/ztests/op/fuse.yaml/8  ac236e56
 runtime/ztests/op/fuse.yaml/9  b1bb6c54
 runtime/ztests/op/head-zero.yaml  715cf3c4
+runtime/ztests/op/infer-unchanged.yaml  ba02f6df
 runtime/ztests/op/infer.yaml/1  a321d97e
 runtime/ztests/op/infer.yaml/2  9f311164
 runtime/ztests/op/infer.yaml/3  48dae6ed

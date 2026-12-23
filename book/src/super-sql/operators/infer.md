@@ -40,6 +40,9 @@ Once a type is inferred for a given sample, the values are cast to that type
 and output by the operator.  If the inferred type is unchanged, then the values
 are output unmodified.
 
+If a value can't be cast to the inferred type, or the cast would change anything
+in it but strings, then the output is an error that contains the original value.
+
 The operator may reorder values as they are collected into a sample and analyzed.
 Thus, the order of output is undefined.
 

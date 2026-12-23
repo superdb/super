@@ -1,0 +1,22 @@
+# Infer changes only strings.  A value in an array of several types can be
+# cast to another member of the inferred union, which is an error if it
+# changes anything else.
+spq: infer
+
+input: |
+  [{v:"x"::(float32|string)},{v:16777217.::(float64|bool|string)},{v:"true"::(float64|bool|string)}]
+  [[1.5::float32,"x"],[some("5"),16777217.]]
+  [[1::int8,"x"],["1.5",300]]
+  [{v:"x"::(float32|string)},{v:"true"::(float64|bool|string)}]
+  [{v:"1",w:1},{v:1.5,w:2.5}]
+  [{v:"1",w:[]},{v:1.5,w:[2]}]
+  [["1"],["2.5",3]]
+
+output: |
+  error({message:"inference cast failed (try larger sample size)",on:[{v:"x"::(float32|string)},{v:16777217.::(float64|bool|string)},{v:"true"::(float64|bool|string)}]})
+  [{v:"x"::(float32|string)},{v:"true"::(float32|string)}]::[{v:float32|string}|{v:float64|bool}]
+  error({message:"inference cast failed (try larger sample size)",on:[[1.5::float32,"x"],[some("5"),16777217.]]})
+  error({message:"inference cast failed (try larger sample size)",on:[[1::int8,"x"],["1.5",300]]})
+  [{v:1,w:1},{v:1.5,w:2.5}]
+  [{v:1,w:[]},{v:1.5,w:[2]}]
+  error({message:"inference cast failed (try larger sample size)",on:[["1"],["2.5",3]]})
