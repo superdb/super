@@ -1,0 +1,9 @@
+spq: fuse | values ["a", ...this]
+
+input: |
+  [1,2.5]
+  []::[float64]
+
+output: |
+  ["a",1,2.5]
+  ["a"]::[int64|float64|string]
