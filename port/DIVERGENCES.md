@@ -261,9 +261,10 @@ lists them as expected differences.
 - What: a thread declares and binds named types while it holds its
   context's binder, a reentrant lock that other threads defining or
   looking up named types (`decode_type_value`, `translate_type`,
-  `TypeDefsMapper`, `lookup_type_named`, marshal's schema tracer) wait
-  for.  So a thread never sees a name another thread declared and hasn't
-  bound.  Go lets them interleave, which has three bugs:
+  `TypeDefsMapper`, `lookup_type_named`, `lookup_by_name`, marshal's
+  schema tracer) wait for.  So a thread never sees a name another thread
+  declared and hasn't bound.  Go lets them interleave, which has four
+  bugs:
   - Go compares an inner type with a still-unbound named type's, so
     concurrent decodes of a valid type value fail spuriously ("bad type
     value encoding").  Repro: 4 threads decoding the type value of `foo`
@@ -278,6 +279,11 @@ lists them as expected differences.
     each of two mappers and two type-value decodes, test
     `concurrent_mutually_recursive_mappers_succeed` and
     `concurrent_mutually_recursive_decodes_succeed`.
+  - Go's `LookupByName` returns a named type another thread hasn't
+    bound, so a query that calls `typename` while it reads a file that
+    defines the name can crash with a nil pointer dereference.  Repro:
+    ztest `typename-concurrent.yaml`, which Go fails 39 times of 40.
+    Test `lookup_by_name_waits_for_other_threads`.
   - When defining a named type fails (a malformed or conflicting type
     value or table, or a binding that's a cycle or contains a super
     type), Go binds its name, and those declared for it, to `missing`

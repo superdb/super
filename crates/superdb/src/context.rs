@@ -848,9 +848,21 @@ impl Context {
     }
 
     /// Go's `LookupByName`: the named type bound to `name`, or `None` if
-    /// it's unbound.
+    /// it's unbound.  It waits for any other thread defining named types to
+    /// finish (see [`Context`]), so the type is unbound only if the calling
+    /// thread declared it and hasn't bound it.
     pub fn lookup_by_name(&self, name: &str) -> Option<Type> {
-        self.read().named.get(name).map(|n| Type::Named(n.clone()))
+        // Holding the lock on the binder without taking the binder is enough
+        // here and is cheaper when many threads look up names at once.
+        let me = std::thread::current().id();
+        let b = self
+            .0
+            .binder_free
+            .wait_while(self.binder(), |b| b.owner.is_some_and(|o| o != me))
+            .unwrap_or_else(|e| e.into_inner());
+        let named = self.read().named.get(name).cloned();
+        drop(b);
+        named.map(Type::Named)
     }
 
     /// Go's `LookupTypeNamed`: the named type binding `name` to `inner`,
