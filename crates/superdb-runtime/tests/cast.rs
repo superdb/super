@@ -1562,6 +1562,12 @@ const UNIONS: &[&str] = &[
     "{a:int64}|string",
     "[int64]|ip",
     "iu|ip",
+    // Several members that fit most numbers.
+    "int32|string",
+    "uint8|int16|string",
+    "int8|uint8|float64|string",
+    "duration|float64|bool",
+    "int64|duration|bool",
     // Error members, which a cast never fits.
     "int64|ip|error({message:string,on:string})",
     "int64|error(string)",
@@ -1576,26 +1582,75 @@ const UNIONS: &[&str] = &[
 /// checks those.)
 const TIME_UNIONS: &[&str] = &["timestamp|ip", "timestamp|int64", "timestamp|bool|net"];
 
+/// The integer types, in type order.
+const INTS: &[&str] = &[
+    "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64",
+];
+
 /// The query Go runs to give what a cast of `a` to the union `u`, one of
 /// [`UNIONS`], is expected to give (port/DIVERGENCES.md, "cast: best fit
 /// in a union"): Go's cast, unless that is Go's error casting to the
 /// union, in which case the value cast to the one member its cast to
-/// succeeds for, or that error if there are none or several.
+/// succeeds for, or of several, the first integer member for an integer or
+/// else the float member (and the other way around for a float), or that
+/// error if there are none.  (No union here has two float members, which
+/// `union_best_fit_random` in `cast/tests.rs` checks.)
 fn best_fit_oracle(u: &str) -> String {
     let cast = format!("a::({u})");
-    let members: Vec<&str> = u.split('|').collect();
+    let mut members: Vec<&str> = u.split('|').collect();
+    // Type order, for the integers.
+    members.sort_by_key(|m| INTS.iter().position(|t| t == m));
+    let floats = ["float16", "float32", "float64"];
+    let kind_in = |types: &[&str]| {
+        let types: Vec<String> = types.iter().map(|t| format!("<{t}>")).collect();
+        format!("typeof(under(a)) in [{}]", types.join(","))
+    };
+    // Whether Go's cast to a member succeeds.  Go converts NaN and floats
+    // just out of the range of a 64-bit type with the platform's conversion
+    // ("cast: out-of-range numbers are errors"), which isn't a fit.
+    let fit = |m: &str| {
+        let end = match m {
+            "duration" | "timestamp" => "9223372036854775808.",
+            "uint64" => "18446744073709551616.",
+            m if INTS.contains(&m) => "9223372036854775808.",
+            _ => return format!("not has_error(a::{m})"),
+        };
+        format!(
+            "(case when {} then under(a) < {end} and not has_error(a::{m}) \
+             else not has_error(a::{m}) end)",
+            kind_in(&floats)
+        )
+    };
     let fits: Vec<String> = members
         .iter()
-        .map(|m| format!("(case when has_error(a::{m}) then 0 else 1 end)"))
+        .map(|m| format!("(case when {} then 1 else 0 end)", fit(m)))
         .collect();
     let picks: Vec<String> = members
         .iter()
-        .map(|m| format!("when not has_error(a::{m}) then (a::{m})::({u})"))
+        .map(|m| format!("when {} then (a::{m})::({u})", fit(m)))
         .collect();
+    let first = |own: &[&str]| -> String {
+        members
+            .iter()
+            .filter(|m| own.contains(m))
+            .map(|m| format!("when {} then (a::{m})::({u}) ", fit(m)))
+            .collect()
+    };
+    let pick = |firsts: String| match firsts.as_str() {
+        "" => cast.clone(),
+        _ => format!("(case {firsts}else {cast} end)"),
+    };
+    let several = format!(
+        "case when {} then {} when {} then {} else {cast} end",
+        kind_in(INTS),
+        pick(first(INTS) + &first(&floats)),
+        kind_in(&floats),
+        pick(first(&floats) + &first(INTS)),
+    );
     format!(
         "case when is_error(a) then {cast} \
          when is_error({cast}) and under({cast}).message like 'cannot cast to %|%' \
-         and {} == 1 then (case {} end) else {cast} end",
+         then (case when {} == 1 then (case {} end) else ({several}) end) else {cast} end",
         fits.join(" + "),
         picks.join(" ")
     )
@@ -1876,6 +1931,16 @@ fn go_bugs_fixed() {
                 "200::uint8::(uint8|int8)".to_string(),
                 "\"200\"::(string|ip)".to_string(),
                 "true::(bool|ip)".to_string(),
+            ],
+        ),
+        (
+            "values a::(int32|string), a::(int8|uint8)",
+            "{a:1}\n{a:true}",
+            vec![
+                "1::int32::(int32|string)".to_string(),
+                "1::uint8::(uint8|int8)".to_string(),
+                err("int32|string", "true"),
+                err("uint8|int8", "true"),
             ],
         ),
         (

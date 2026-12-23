@@ -849,6 +849,9 @@ runtime/ztests/expr/cast/time.yaml  5d6b10e4
 runtime/ztests/expr/cast/type.yaml  30233926
 runtime/ztests/expr/cast/uint.yaml/1  3a9f4aa2
 runtime/ztests/expr/cast/uint.yaml/2  8b643436
+runtime/ztests/expr/cast/union-best-fit.yaml/1  75ff85a4
+runtime/ztests/expr/cast/union-best-fit.yaml/2  c6fb1d37
+runtime/ztests/expr/cast/union-best-fit.yaml/3  a34dc88c
 runtime/ztests/expr/cast/union-best-match.yaml  ac7b7f0f
 runtime/ztests/expr/cast/union-nested-named.yaml  38dc1dff
 runtime/ztests/expr/compare-array.yaml/1  66f6c908
@@ -1309,7 +1312,6 @@ runtime/ztests/expr/set-spread.yaml/2  23835532
 runtime/ztests/expr/shape-by-name.yaml  5e3917f8
 runtime/ztests/expr/shape-cast-array-to-set.yaml  1432807a
 runtime/ztests/expr/shape-cast-arrays.yaml  3367135d
-runtime/ztests/expr/shape-cast-from-union.yaml  f6c36a31
 runtime/ztests/expr/shape-cast-named.yaml  3a629366
 runtime/ztests/expr/shape-cast-set-to-array.yaml  761f2aa9
 runtime/ztests/expr/shape-cast-sets.yaml  f85b1b86

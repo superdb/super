@@ -13,11 +13,14 @@ use superdb_vector::{
     APPLY_NONE, APPLY_RIP_OPTIONS, APPLY_RIP_UNIONS, Any, Array, Const, Dynamic, Empty, Enum,
     Error as ErrorVec, Map, Missing, Named, NoneVec, Null, OptionVec, Record, StringVec, Super,
     Union, combine, flatten_unions, new_value_builder, normalize_set, pick, push_view_or_const,
-    stack, type_at, under as vunder, value_at,
+    stack, type_at, type_at_is_dynamic, under as vunder, value_at,
 };
 
 use crate::context::Context;
 use crate::expr::apply_all;
+use crate::expr::coerce::{is_float, is_integer};
+
+use super::number::Num;
 
 /// Go's `Cast`: casts `vec` to `typ`, which may be any type.  It is the
 /// vector implementation of the sam caster and has the same semantics.
@@ -542,9 +545,11 @@ impl ComplexCaster<'_> {
     }
 
     /// Casts `vec`, whose type isn't a member of the union `to` and
-    /// matches no member structurally, value by value to the one member
-    /// the value fits: the member to which the value's cast succeeds.  A
-    /// value that fits no member, or more than one, is an error.  An
+    /// matches no member structurally, value by value to the member the
+    /// value fits best.  A value fits a member if its cast to the member
+    /// succeeds.  A value that fits one member goes in it.  One that fits
+    /// several goes in the best of those of its own kind (see [`Fit`]), the
+    /// first if there are several, and is an error if there are none.  An
     /// error type is never fit by a cast, since a failed cast is an error
     /// too.  (Go returns an error for every value here; see "cast: best
     /// fit in a union" in port/DIVERGENCES.md.)
@@ -565,48 +570,80 @@ impl ComplexCaster<'_> {
         // record with a field the table's type doesn't have ("cast: best
         // fit in a union" in port/DIVERGENCES.md).
         let strict_complex = self.opts.strict && is_container(vec.typ().under());
-        let casts: Vec<Option<Any>> = types
+        // The members that may be the best fit come first, so the casts to
+        // the others can be skipped once every value has its member.
+        let from = vec.typ();
+        let mut members: Vec<(Fit, usize)> = types
             .iter()
-            .map(|typ| {
-                let fits = !matches!(typ.under(), Type::Error(_))
-                    && !(strict_complex && !is_container(typ.under()));
-                fits.then(|| prober.cast(vec, typ))
+            .enumerate()
+            .filter(|(_, typ)| {
+                !matches!(typ.under(), Type::Error(_))
+                    && !(strict_complex && !is_container(typ.under()))
             })
+            .map(|(tag, typ)| (Fit::best_possible(&from, typ, 0), tag))
             .collect();
-        self.rctx.unsupported_in(&probe);
-        // fit[i] is the tag of the member value i fits, if exactly one.
-        const NONE: u32 = u32::MAX;
-        const MANY: u32 = u32::MAX - 1;
-        let mut fit = vec![NONE; n as usize];
-        for (tag, (typ, cast)) in types.iter().zip(&casts).enumerate() {
-            let Some(cast) = cast else {
+        members.sort();
+        const MANY: usize = usize::MAX;
+        let mut casts: Vec<Option<Any>> = vec![None; types.len()];
+        // The best fit of each value so far and its member's tag, which is
+        // MANY if the value fits several members but none of its own kind.
+        let mut best = vec![(Fit::No, MANY); n as usize];
+        for (possible, tag) in members {
+            if best
+                .iter()
+                .all(|b| b.0 < Fit::Other && *b < (possible, tag))
+            {
+                break;
+            }
+            let member = types[tag].under();
+            let cast = prober.cast(vec, &types[tag]);
+            let mixed = type_at_is_dynamic(&cast);
+            if !mixed && *cast.typ().under() != *member {
                 continue;
-            };
-            for (i, f) in fit.iter_mut().enumerate() {
-                if *f != MANY && *type_at(cast, i as u32).under() == *typ.under() {
-                    *f = if *f == NONE { tag as u32 } else { MANY };
+            }
+            for (i, b) in best.iter_mut().enumerate() {
+                let i = i as u32;
+                if possible == Fit::Other && (b.0 < Fit::Other || *b == (Fit::Other, MANY)) {
+                    // Another fit makes no difference.
+                    continue;
+                }
+                if mixed && *type_at(&cast, i).under() != *member {
+                    continue;
+                }
+                let fit = match possible {
+                    Fit::Other => Fit::Other,
+                    _ => Fit::of(vec, &cast, i),
+                };
+                if fit == Fit::Other && b.0 == Fit::Other {
+                    b.1 = MANY;
+                } else {
+                    *b = (*b).min((fit, tag));
                 }
             }
+            casts[tag] = Some(cast);
         }
+        self.rctx.unsupported_in(&probe);
         // A string whose cast to a timestamp isn't ported (dateparse
         // doesn't have its layout yet) may or may not fit a timestamp
         // member, so which members it fits isn't known: it's an error, as
         // in Go, rather than a pick that might be wrong.
-        if *vec.typ().under() == Type::STRING && types.iter().any(|t| *t.under() == Type::TIMESTAMP)
-        {
-            let mut b = Builder::new();
-            for (i, f) in fit.iter_mut().enumerate() {
-                if *f != MANY && unported_time(value_at(&mut b, vec, i as u32).1) {
-                    *f = MANY;
+        if *from.under() == Type::STRING && types.iter().any(|t| *t.under() == Type::TIMESTAMP) {
+            let mut sb = Builder::new();
+            for (i, b) in best.iter_mut().enumerate() {
+                if b.0 == Fit::Other
+                    && b.1 != MANY
+                    && unported_time(value_at(&mut sb, vec, i as u32).1)
+                {
+                    b.1 = MANY;
                 }
             }
         }
         let mut rows: Vec<Vec<u32>> = vec![Vec::new(); types.len()];
         let mut errs = Vec::new();
-        for (i, &f) in fit.iter().enumerate() {
-            match f {
-                NONE | MANY => errs.push(i as u32),
-                tag => rows[tag as usize].push(i as u32),
+        for (i, &(_, tag)) in best.iter().enumerate() {
+            match tag {
+                MANY => errs.push(i as u32),
+                tag => rows[tag].push(i as u32),
             }
         }
         if errs.len() == n as usize {
@@ -640,12 +677,16 @@ impl ComplexCaster<'_> {
                 }
             })
             .collect();
-        let tags = fit.iter().filter(|&&f| f < MANY).copied().collect();
+        let tags = best
+            .iter()
+            .filter(|b| b.1 != MANY)
+            .map(|b| b.1 as u32)
+            .collect();
         let union: Any = Union::new(to.clone(), tags, vals).into();
         if errs.is_empty() {
             return union;
         }
-        let tags = fit.iter().map(|&f| u32::from(f >= MANY)).collect();
+        let tags = best.iter().map(|b| u32::from(b.1 == MANY)).collect();
         Dynamic::new(tags, vec![union, self.error(&pick(vec, &errs), to)]).into()
     }
 
@@ -898,6 +939,120 @@ impl ComplexCaster<'_> {
             vals.push(ErrorVec::new_wrapped(sctx, msg, &pick(vec, &rows[msg])).into());
         }
         Some(Dynamic::new(tags, vals).into())
+    }
+}
+
+/// How well a value fits a member of a union that its cast to the member
+/// succeeds for, best first.  A value that fits several members goes in one
+/// of its own kind, which any fit before `Other` is.  Integers and floats
+/// are each other's second choice.  Durations and times are kinds of their
+/// own, not numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    /// The value's own kind (for a float, a float that is equal to it).
+    Own,
+    /// A float for a float, with a loss of precision.
+    OwnInexact,
+    /// A float equal to an integer, or an integer for a float.
+    Near,
+    /// A float for an integer, with a loss of precision.
+    NearInexact,
+    /// Another kind, or an infinity for a finite number, which is out of
+    /// the member's range.
+    Other,
+    /// The cast fails.
+    No,
+}
+
+impl Fit {
+    /// The fit of value `i` of `vec`, whose cast to the member is value `i`
+    /// of `cast`.  If the member is a union or an option, the fit is that of
+    /// the value inside.
+    fn of(vec: &Any, cast: &Any, i: u32) -> Fit {
+        let (from, from_slot) = leaf(vec, i);
+        let (to, to_slot) = leaf(cast, i);
+        match (Num::at(from, from_slot), Num::at(to, to_slot)) {
+            (Some(Num::F(from)), Some(Num::F(to))) => {
+                if from == to || from.is_nan() {
+                    Fit::Own
+                } else if to.is_infinite() {
+                    Fit::Other
+                } else {
+                    Fit::OwnInexact
+                }
+            }
+            (Some(Num::F(_)), Some(_)) => Fit::Near,
+            (Some(from), Some(Num::F(to))) => {
+                if to.is_infinite() {
+                    Fit::Other
+                } else if from.to_i128() == to as i128 {
+                    Fit::Near
+                } else {
+                    Fit::NearInexact
+                }
+            }
+            (Some(_), Some(_)) => Fit::Own,
+            (None, None) if same_kind(&from.typ(), &to.typ()) => Fit::Own,
+            _ => Fit::Other,
+        }
+    }
+
+    /// A bound on the fit of values of type `from` to `member`: none fits
+    /// better.
+    fn best_possible(from: &Type, member: &Type, depth: usize) -> Fit {
+        let (from, member) = (from.under(), member.under());
+        match view(member) {
+            // Deeper types aren't worth following to skip a cast.
+            _ if depth > 3 => Fit::Own,
+            TypeView::Union(types) => types
+                .iter()
+                .map(|t| Fit::best_possible(from, t, depth + 1))
+                .min()
+                .unwrap_or(Fit::Own),
+            TypeView::Option(inner) => Fit::best_possible(from, inner, depth + 1),
+            _ => {
+                let (f, m) = (from.id(), member.id());
+                if is_integer(f) && is_integer(m) || is_float(f) && is_float(m) {
+                    Fit::Own
+                } else if is_integer(f) && is_float(m) || is_float(f) && is_integer(m) {
+                    Fit::Near
+                } else if same_kind(from, member) {
+                    Fit::Own
+                } else {
+                    Fit::Other
+                }
+            }
+        }
+    }
+}
+
+/// Whether two underlying types, neither a number, are of the same kind: the
+/// same primitive type, or both records, both arrays and so on.
+fn same_kind(a: &Type, b: &Type) -> bool {
+    a.kind() == b.kind() && (a.kind() != superdb::Kind::Primitive || a == b)
+}
+
+/// The vector and slot of the value at `slot` of `vec` with any names,
+/// unions and options removed.
+fn leaf(mut vec: &Any, mut slot: u32) -> (&Any, u32) {
+    loop {
+        let d = match vec {
+            Any::Dynamic(d) => d,
+            Any::Union(u) => u.dynamic(),
+            _ => {
+                (vec, slot) = match vec {
+                    Any::Named(v) => (&v.any, slot),
+                    Any::Option(v) => (&v.any, slot),
+                    Any::Const(v) => (&v.any, 0),
+                    Any::Dict(v) => (&v.any, u32::from(v.index[slot as usize])),
+                    Any::View(v) => (&v.any, v.index[slot as usize]),
+                    _ => return (vec, slot),
+                };
+                continue;
+            }
+        };
+        vec = &d.values[d.tags[slot as usize] as usize];
+        slot = d.forward_tag_map()[slot as usize];
     }
 }
 
