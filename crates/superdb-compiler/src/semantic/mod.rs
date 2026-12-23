@@ -22,16 +22,18 @@ mod resolver;
 mod schema;
 mod scope;
 pub mod sem;
+mod semijoin;
 pub(crate) mod sfmt;
 mod sql;
 mod typeconv;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use superdb::{Context, Type};
 use superdb_dag as dag;
+use superdb_dag::Uuid;
 
 use crate::compiler::Environment;
 use crate::parser::AST;
@@ -81,7 +83,8 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
     let types = t.get_types();
     let funcs = std::mem::take(&mut t.resolver.funcs);
     let mdefs = std::mem::take(&mut t.materialized_defs);
-    let mut main = dagen::Dagen::new(&mut t.reporter).assemble(&seq, types, &funcs, &mdefs);
+    let mut main = dagen::Dagen::new(&mut t.reporter, Some(&t.written_tables))
+        .assemble(&seq, types, &funcs, &mdefs);
     if env.fuse_input {
         fuse_input_main(&mut main);
     }
@@ -222,6 +225,8 @@ pub struct Translator {
     pub materialized_defs: Vec<MaterializedDef>,
     /// Go's `aggArgType`.
     pub agg_arg_type: Option<Type>,
+    /// The tables that the query puts or loads rows into.
+    pub written_tables: HashSet<Uuid>,
     /// The names of type declarations that failed.  Go binds them to
     /// `missing`, so a later reference resolves; the Rust context forgets
     /// them (see port/DIVERGENCES.md), so the translator remembers them to
@@ -267,6 +272,7 @@ impl Translator {
             defs: Context::new(),
             materialized_defs: Vec::new(),
             agg_arg_type: None,
+            written_tables: HashSet::new(),
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),
             must_eval_failed: false,

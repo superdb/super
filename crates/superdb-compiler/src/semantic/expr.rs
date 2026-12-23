@@ -977,6 +977,7 @@ impl Translator {
             );
             return (sem::Expr::bad(), self.unknown());
         }
+        self.written_tables.insert(tbl.id);
         let (row, row_type) = self.expr(&call.args[1], in_type);
         self.ck_not_missing(row.node(), &row_type);
         let mut args = self.table_ref_args(call.args[0].loc(), &tbl);

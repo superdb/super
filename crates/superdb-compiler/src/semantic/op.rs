@@ -1458,6 +1458,7 @@ impl Translator {
                 let (e, typ) = self.expr(&o.expr, in_type);
                 self.ck_boolean(o.expr.loc(), &typ);
                 let out = self.ck_narrow(in_type, &e);
+                let e = self.semi_join(e, in_type);
                 (
                     push(
                         seq,
@@ -1745,6 +1746,7 @@ impl Translator {
                 let (author, _) = self.text_arg(&op_args, "author");
                 let (message, _) = self.text_arg(&op_args, "message");
                 let (meta, _) = self.text_arg(&op_args, "meta");
+                self.written_tables.insert(table);
                 let load = sem::Op::Load(sem::LoadOp {
                     node: o.loc,
                     table,

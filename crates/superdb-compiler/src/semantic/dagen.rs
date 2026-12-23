@@ -2,10 +2,10 @@
 //!
 //! Go: `compiler/semantic/dagen.go`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use superdb_dag as dag;
-use superdb_dag::{Expr as DExpr, Op as DOp, Seq as DSeq};
+use superdb_dag::{Expr as DExpr, Op as DOp, Seq as DSeq, Uuid};
 
 use super::sem::{self, Expr, Node, Op, Seq};
 use super::{FuncDef, MaterializedDef, Reporter, is_unknown};
@@ -15,6 +15,9 @@ pub(super) struct Dagen<'a> {
     /// The node of each output operator, by its order of generation, for
     /// errors (Go's `outputs` map).
     outputs: Vec<Node>,
+    /// The tables the query writes rows into, or `None` for a constant
+    /// expression, which can't scan a table (see [`sem::SemiJoinExpr`]).
+    written_tables: Option<&'a HashSet<Uuid>>,
 }
 
 /// A DAG output operator's index into `Dagen::outputs` is carried in its
@@ -22,10 +25,11 @@ pub(super) struct Dagen<'a> {
 const OUTPUT_MARK: char = '\u{0}';
 
 impl<'a> Dagen<'a> {
-    pub fn new(reporter: &'a mut Reporter) -> Dagen<'a> {
+    pub fn new(reporter: &'a mut Reporter, written_tables: Option<&'a HashSet<Uuid>>) -> Dagen<'a> {
         Dagen {
             reporter,
             outputs: Vec::new(),
+            written_tables,
         }
     }
 
@@ -417,6 +421,10 @@ impl<'a> Dagen<'a> {
             }
             .into(),
             Expr::Call(e) => self.call(e).into(),
+            Expr::SemiJoin(e) => match self.written_tables {
+                Some(written) if !written.contains(&e.table) => self.expr(&e.join),
+                _ => self.expr(&e.pred),
+            },
             Expr::Cond(e) => dag::CondExpr {
                 cond: Some(self.expr(&e.cond)),
                 then: Some(self.expr(&e.then)),

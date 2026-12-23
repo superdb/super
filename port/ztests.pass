@@ -758,6 +758,8 @@ db/ztests/s3/stat.yaml  4986a0a5
 db/ztests/s3/zq.yaml  167c9546
 db/ztests/secondary-sortkey.yaml  2a6ecc2a
 db/ztests/seek-index-overlap.yaml  531767d8
+db/ztests/semi-join-results.yaml  ad2d7766
+db/ztests/semi-join.yaml  3e7600d1
 db/ztests/sorted-named-record.yaml  66144199
 db/ztests/sortkey.yaml  9b330004
 db/ztests/sql-create-drop-quiet.yaml  d9d39f67

@@ -87,6 +87,7 @@ pub enum Expr {
     RegexpMatch(RegexpMatchExpr),
     RegexpSearch(RegexpSearchExpr),
     SearchTerm(SearchTermExpr),
+    SemiJoin(SemiJoinExpr),
     Set(SetExpr),
     Slice(SliceExpr),
     Subquery(SubqueryExpr),
@@ -116,6 +117,7 @@ stack_safe!(Expr {
     RegexpMatch,
     RegexpSearch,
     SearchTerm,
+    SemiJoin,
     Set,
     Slice,
     Subquery,
@@ -286,6 +288,19 @@ pub struct SearchTermExpr {
     pub expr: BExpr,
 }
 
+/// A test of the row of a ref to `table` in a filter: `pred`, or the
+/// equivalent semi-join `join` (see [`super::Translator::semi_join`]).
+/// The DAG has `join` unless the query writes rows into `table`: deref sees
+/// those rows and the semi-join's scan of the table doesn't.  That's known
+/// only when the whole query is translated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemiJoinExpr {
+    pub node: Node,
+    pub table: Uuid,
+    pub join: BExpr,
+    pub pred: BExpr,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetExpr {
     pub node: Node,
@@ -392,6 +407,7 @@ impl Expr {
             Expr::RegexpMatch(e) => e.node,
             Expr::RegexpSearch(e) => e.node,
             Expr::SearchTerm(e) => e.node,
+            Expr::SemiJoin(e) => e.node,
             Expr::Set(e) => e.node,
             Expr::Slice(e) => e.node,
             Expr::Subquery(e) => e.node,

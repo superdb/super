@@ -36,7 +36,8 @@ use super::scanner::{StorageReadAt, object_reader};
 /// hold them, and reads those frames (once per frame), caching every row
 /// of each frame by its key.  A key is then resolved: it's either cached
 /// or not in the table, so it's never looked up again.  When a key is in
-/// more than one row, the row of the most recently written object wins.
+/// more than one row, which row is returned is undefined; this returns the
+/// row of the most recently written object.
 ///
 /// The cache isn't bounded: a query that looks up keys from many frames
 /// keeps all of their rows in memory until it ends.

@@ -340,6 +340,7 @@ impl Evaluator<'_> {
             Expr::RegexpMatch(e) => self.expr(&e.expr),
             Expr::RegexpSearch(e) => self.expr(&e.expr),
             Expr::SearchTerm(e) => self.expr(&e.expr),
+            Expr::SemiJoin(e) => self.expr(&e.pred),
             Expr::Set(e) => self.array_elems(&e.elems),
             Expr::Slice(e) => self.expr(&e.expr) && self.box_expr(&e.from) && self.box_expr(&e.to),
             Expr::Subquery(e) => self.seq(&e.body),
@@ -431,6 +432,16 @@ impl Translator {
         val
     }
 
+    /// Evaluates `e` if it's constant.  Unlike [`Self::maybe_eval`], it
+    /// never leaves an error behind, for a caller that can do without the
+    /// value.
+    pub fn try_eval(&mut self, e: &Expr) -> Option<Val> {
+        let refusals = self.pending_refusals.len();
+        let (val, ..) = self.eval(e, false, true);
+        self.pending_refusals.truncate(refusals);
+        val
+    }
+
     /// Returns the value, the errors, whether the runtime refused the
     /// expression as needing a part of it that isn't ported, and whether
     /// it's constant.  With `stop_if_dynamic`, an expression that isn't
@@ -464,7 +475,7 @@ impl Translator {
             return (None, Vec::new(), false, false);
         }
         let types = self.get_types();
-        let main = super::dagen::Dagen::new(&mut self.reporter).assemble_expr(
+        let main = super::dagen::Dagen::new(&mut self.reporter, None).assemble_expr(
             e,
             types,
             &self.resolver.funcs,

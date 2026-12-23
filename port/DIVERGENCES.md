@@ -1628,6 +1628,42 @@ lists them as expected differences.
   `bsup/loader/ztests/type-only-defuse.yaml`.  `data_loaded_for_types`
   checks how much data queries load.
 
+## semantic: a filter on the row of a ref is a semi-join
+
+- What: `where p(deref(r))` runs as `where r in [from T | where p(this) |
+  values key]`.  Go has this in superdb/super#7832 (commit 102bc6992), which
+  wasn't merged and which `port/SUPER_PIN` doesn't include, so the pinned
+  Go looks up each ref and only its plans differ.
+- Bugs in 102bc6992 that aren't in Rust.  In each case the filter's result
+  may not be what `values {v:this,p:p(deref(r))} | where p | values v` gives:
+  - A ref type doesn't rule out a null (e.g., one cast from a value whose
+    type isn't known), so `deref(x::ref(T,string)) is null` loses the nulls.
+    Rust also requires that the predicate not be true for a null.
+  - `is_error(resolve(r)) and (deref(r)?.x ?? 1)==1` loses dangling refs.
+    Go tries a none for both calls and an error for both, but a dangling
+    ref gives a none for `deref` and an error for `resolve`.
+  - `under(resolve(r))?.on==r` and other tests that tell one error from
+    another may be true for some errors and not for the one Go tries.  Rust
+    doesn't rewrite a predicate with `under`, `typeof`, `supertypeof`, `is`,
+    `match`, a type assertion, or a row inside a container.
+  - A key of a named type matches a ref to its underlying type in `deref`,
+    and Go's semi-join drops it.
+  - Rows that the query loads into the table with `load` are seen by a later
+    `deref` and not by the semi-join.  Rust uses `deref` for a table that
+    the query loads into, as Go does for one that it puts into.
+  - `uuid` and `now` in the predicate are called for the rows of the table
+    rather than for the refs.  Rust doesn't rewrite a predicate that calls
+    a volatile function, even in the body of a user-defined function.
+- Rust doesn't rewrite a filter on refs whose key type `in` has no hash set
+  for (e.g., a uuid, a float, an IP address or a record), where Go's searches
+  every key for each ref.
+- Go's scan of the table evaluates `this["x"]`, which prunes nothing and
+  loads every field.  Rust's evaluates `x`.
+- Where: `crates/superdb-compiler/src/semantic/semijoin.rs`, and
+  `SemiJoinExpr` in `sem.rs`.  Tested by `db/ztests/semi-join.yaml`,
+  `db/ztests/semi-join-results.yaml` and `crates/super/tests/semi_join.rs`,
+  which compares random filters with ones that aren't rewritten.
+
 ## compiler and runtime: regexps are parsed by a port of Go's `regexp/syntax`
 
 - What: patterns are parsed as Go 1.27's

@@ -1,0 +1,88 @@
+# A filter that's rewritten as a semi-join (see semi-join.yaml) has the same
+# result as one that isn't.  Each predicate p is run as "where p" and, so
+# that it isn't rewritten, as "values {v:this,p:p} | where p | values v".
+# The number of semi-joins and the results are shown, and both results if they
+# differ.
+script: |
+  super db init -q test
+  super db attach -q test
+  id() { super db -f line -c "from :tables | where name=='$1' | values id"; }
+  for t in msgs named mixed floats uuids; do super db create -q -orderby k $t; done
+  super db create -q -orderby a.b nested
+  echo '{k:"a",x:1} {k:"b",x:2}' | super db load -q -use msgs -
+  super -s -c 'type myid=string values {k:"a"::myid,x:1}, {k:"b",x:1}, {k:3,x:1}, {k:error("c"),x:1}' | super db load -q -use mixed -
+  super -s -c 'type myid=string values {k:"a"::myid,x:1}' | super db load -q -use named -
+  echo '{k:NaN,x:1} {k:0.,x:1}' | super db load -q -use floats -
+  echo '{k:00000000-0000-0000-0000-000000000001,x:1}' | super db load -q -use uuids -
+  echo '{a:{b:"a"},x:1} {a:"b",x:1}' | super db load -q -use nested -
+  R="ref($(id msgs),string)"
+  semijoins() { super db compile -dag -C "$1" | grep -c ' in materialized' || true; }
+  # Usage: q ref-type ref,... predicate-on-r [declarations]
+  q() {
+    in="$4 values $(echo "$2" | sed "s/[^,]*/{r:&::$1}/g")"
+    got=$(super db -s -c "$in | where $3 | values r::string")
+    want=$(super db -s -c "$in | values {v:this,p:($3)} | where p | values v.r::string")
+    [ "$got" = "$want" ] || want="$want DIFFERS FROM"
+    [ "$got" = "$want" ] && want=
+    echo "$3 =>" $(semijoins "$in | where $3"): $want $got
+  }
+  echo === refs without a row
+  s="values 'null','\"a\"' | values parse_sup(this)"
+  super db -s -c "$s | where deref(this::$R) is null"
+  q "$R" "'a','zz'" "is_error(resolve(r)) and (deref(r)?.x ?? 1)==1"
+  q "$R" "'a','zz'" "is_error(resolve(r)) and deref(r)?.x==1"
+  q "$R" "'a','zz'" "under(resolve(r))?.x==1 or kind(under(resolve(r)))=='record'"
+  echo === named, mixed, nested, float and uuid keys
+  q "ref($(id named),string)" "'a','b'" "deref(r)?.x==1"
+  q "ref($(id mixed),string)" "'a','b','c','3'" "deref(r)?.x==1"
+  q "ref($(id mixed),int64)" "3,4" "deref(r)?.x==1"
+  q "ref($(id nested),string)" "'a','b'" "deref(r)?.x==1"
+  q "ref($(id floats),float64)" "NaN,0.,-0." "deref(r)?.x==1"
+  q "ref($(id uuids),uuid)" "00000000-0000-0000-0000-000000000001" "deref(r)?.x==1"
+  echo === functions
+  q "$R" "'a','b'" "f(deref(r))" "fn f(p): (p?.x==1)"
+  q "$R" "'a','b'" "f(deref(r))" "fn f(p): (p?.x==1 and uuid()!=null::uuid)"
+  q "$R" "'a','b'" "f(deref(r))" "fn f(p): (get(msgs,p?.k)?.x==1)"
+  q "$R" "'a','b'" "deref(r)?.x==1 or now()<2000-01-01T00:00:00Z"
+  echo === a named query and an operator before the query writes
+  w() {
+    q="$1 | values 'new'::$R | $2"
+    echo $(semijoins "$q"): $(super db -s -c "$q | values this::string")
+    super db delete -q -use msgs -where "k=='new'"
+  }
+  w "op w: (where deref(this)?.x==1) values {k:'new',x:1} | values put(msgs,this)" w
+  w "values {k:'new',x:1} | load msgs" "where deref(this)?.x==1"
+  echo === the scan prunes and reads only the fields it needs
+  super db compile -O -C "values 'a'::$R | where deref(this)?.x==1" | grep -A6 seqscan | sed 's/table .* project/table project/'
+
+outputs:
+  - name: stdout
+    data: |
+      === refs without a row
+      null
+      is_error(resolve(r)) and (deref(r)?.x ?? 1)==1 => 0: "zz"
+      is_error(resolve(r)) and deref(r)?.x==1 => 1:
+      under(resolve(r))?.x==1 or kind(under(resolve(r)))=='record' => 0: "a" "zz"
+      === named, mixed, nested, float and uuid keys
+      deref(r)?.x==1 => 1: "a"
+      deref(r)?.x==1 => 1: "a" "b"
+      deref(r)?.x==1 => 1: "3"
+      deref(r)?.x==1 => 1: "a"
+      deref(r)?.x==1 => 0: "NaN" "0"
+      deref(r)?.x==1 => 0: "00000000-0000-0000-0000-000000000001"
+      === functions
+      f(deref(r)) => 1: "a"
+      f(deref(r)) => 0:
+      f(deref(r)) => 0: "a"
+      deref(r)?.x==1 or now()<2000-01-01T00:00:00Z => 0: "a"
+      === a named query and an operator before the query writes
+      0: "new"
+      0: "new"
+      === the scan prunes and reads only the fields it needs
+        | seqscan table project [k]
+            meta-filter project [max.x,min.x] (
+              compare(1, min.x, true)>=0 and compare(1, max.x, true)<=0
+            )
+            data-filter project [x] (
+              this?.x==1
+            )

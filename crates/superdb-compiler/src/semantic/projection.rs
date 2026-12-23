@@ -139,6 +139,10 @@ fn expr_walk_inner(e: Expr, visit: &mut ExprVisitor) -> Expr {
         Expr::RegexpMatch(e) => walk_mut(&mut e.expr, visit),
         Expr::RegexpSearch(e) => walk_mut(&mut e.expr, visit),
         Expr::SearchTerm(e) => walk_mut(&mut e.expr, visit),
+        Expr::SemiJoin(e) => {
+            walk_mut(&mut e.join, visit);
+            walk_mut(&mut e.pred, visit);
+        }
         Expr::Set(e) => walk_array_elems(&mut e.elems, visit),
         Expr::Slice(e) => {
             walk_mut(&mut e.expr, visit);

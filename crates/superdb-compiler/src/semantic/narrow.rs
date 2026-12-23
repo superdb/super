@@ -285,6 +285,7 @@ impl Translator {
                     return self.ck_refine_path(typ, &r, &|t, ty| t.ck_with_field(&key, ty));
                 }
             }
+            Expr::SemiJoin(e) => return self.ck_narrow_by(typ, &e.pred, or_null),
             Expr::Unary(e) if e.op == "!" => match &*e.operand {
                 Expr::IsNull(operand) => {
                     if let Some(r) = plain_path(&operand.expr) {
