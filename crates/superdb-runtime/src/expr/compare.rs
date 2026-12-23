@@ -258,6 +258,23 @@ impl Compare {
         }
         let n = lhs.len();
         let op = self.op_code;
+        // Floats, flat or const: one plain loop over the values.
+        if kind == Kind::Float
+            && let (Some(a), Some(b)) = (float_operand(lhs), float_operand(rhs))
+            && !(matches!(a, FloatOperand::Const(_)) && matches!(b, FloatOperand::Const(_)))
+        {
+            let mut out = Bool::new_false(n);
+            let at = |o: &FloatOperand, i: usize| match o {
+                FloatOperand::Flat(v) => v[i],
+                FloatOperand::Const(c) => *c,
+            };
+            for i in 0..n as usize {
+                if float_cond(op, at(&a, i), at(&b, i)) {
+                    out.bits.set(i as u32);
+                }
+            }
+            return out.into();
+        }
         let cmp: Box<dyn Fn(u32) -> bool> = match kind {
             Kind::Int => Box::new(|i| satisfied(op, int_value(lhs, i).cmp(&int_value(rhs, i)))),
             Kind::Uint => Box::new(|i| satisfied(op, uint_value(lhs, i).cmp(&uint_value(rhs, i)))),
@@ -474,8 +491,25 @@ fn satisfied(op: i32, ord: Ordering) -> bool {
     }
 }
 
+/// A float operand of a comparison in a form read without dispatch.
+enum FloatOperand<'a> {
+    Flat(&'a [f64]),
+    Const(f64),
+}
+
+fn float_operand(vec: &Any) -> Option<FloatOperand<'_>> {
+    match vec {
+        Any::Float(v) => Some(FloatOperand::Flat(&v.values)),
+        Any::Const(c) if matches!(c.any, Any::Float(_)) => {
+            Some(FloatOperand::Const(float_value(vec, 0)))
+        }
+        _ => None,
+    }
+}
+
 /// Go's `floatCond` in `gencomparefuncs.go`: NaN orders after all other
 /// values and equals NaN (as Postgres does).
+#[inline]
 fn float_cond(op: i32, a: f64, b: f64) -> bool {
     satisfied(op, compare_floats(a, b))
 }

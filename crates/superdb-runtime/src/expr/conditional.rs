@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use superdb_vector::{
-    APPLY_RIP_UNIONS, Any, Error as ErrorVec, Kind, NoRip, bool_value, combine, pick, reverse_pick,
-    under,
+    APPLY_RIP_UNIONS, Any, Error as ErrorVec, Kind, NoRip, bool_value, combine, merge_same_types,
+    pick, reverse_pick, under,
 };
 
 use super::{BoxEval, Evaluator, SuperDefuse, apply_all};
@@ -80,7 +80,31 @@ impl Conditional {
         // Evaluate each expression on just the slots it's for.
         let then_vec = self.then_expr.eval(&reverse_pick(this, &else_index));
         let else_vec = self.else_expr.eval(&pick(this, &else_index));
-        combine(&then_vec, &else_index, else_vec)
+        // Two branches of one type make one vector of that type, not a
+        // Dynamic of two: every operator downstream would otherwise rip the
+        // Dynamic and stitch its result again, at each step.
+        let same = !holds_dynamic(&then_vec)
+            && !holds_dynamic(&else_vec)
+            && then_vec.typ() == else_vec.typ();
+        // float64 on both sides: the values are interleaved in one flat
+        // vector directly.
+        if same && then_vec.typ() == superdb_vector::types::Type::FLOAT64 {
+            let n = this.len() as usize;
+            let mut vals = Vec::with_capacity(n);
+            let (mut t, mut e) = (0u32, 0usize);
+            for i in 0..n as u32 {
+                if e < else_index.len() && else_index[e] == i {
+                    vals.push(superdb_vector::float_value(&else_vec, e as u32));
+                    e += 1;
+                } else {
+                    vals.push(superdb_vector::float_value(&then_vec, t));
+                    t += 1;
+                }
+            }
+            return superdb_vector::Float::new(superdb_vector::types::Type::FLOAT64, vals).into();
+        }
+        let out = combine(&then_vec, &else_index, else_vec);
+        if same { merge_same_types(&out) } else { out }
     }
 }
 
@@ -94,5 +118,26 @@ impl Evaluator for Conditional {
             |vecs| self.eval2(&vecs[0], &vecs[1]),
             vec![pred, this],
         )
+    }
+}
+
+/// Whether the vector is a Dynamic, under any wrapper (typ() panics on one).
+fn holds_dynamic(vec: &Any) -> bool {
+    let mut v = vec;
+    loop {
+        v = match v {
+            Any::Dynamic(_) => return true,
+            Any::Named(x) => &x.any,
+            Any::Const(x) => &x.any,
+            Any::Dict(x) => &x.any,
+            Any::View(x) => &x.any,
+            Any::NoRip(x) => &x.any,
+            Any::Control(x) => &x.any,
+            Any::Labeled(x) => match x.any.as_ref() {
+                Some(a) => a,
+                None => return true,
+            },
+            _ => return false,
+        }
     }
 }
