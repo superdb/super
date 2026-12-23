@@ -9,6 +9,10 @@ use super::Evaluator;
 pub struct Literal {
     sctx: superdb::Context,
     val: Value,
+    /// The value as a one-slot vector, built at the first evaluation: a
+    /// literal array or record (e.g. a `const` table of 1024 values sliced in
+    /// a function) was encoded and built again at every evaluation.
+    vec: Option<Any>,
 }
 
 impl Literal {
@@ -17,6 +21,7 @@ impl Literal {
         Literal {
             sctx: sctx.clone(),
             val,
+            vec: None,
         }
     }
 
@@ -31,7 +36,12 @@ impl Evaluator for Literal {
         if matches!(self.val, Value::Null) {
             return Null::new(this.len()).into();
         }
-        Const::from_super_value(&self.sctx, &self.val, this.len()).into()
+        let vec = self.vec.get_or_insert_with(|| {
+            Const::from_super_value(&self.sctx, &self.val, 1)
+                .any
+                .clone()
+        });
+        Const::new(vec.clone(), this.len()).into()
     }
 
     fn literal(&self) -> Option<&Value> {
