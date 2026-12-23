@@ -6258,3 +6258,16 @@ merging duplicate members.
 - Where: `crates/superdb-vector/src/union.rs` (`flatten_unions`); Go's
   `vector/union.go` (`FlattenUnions`).  Test:
   `ztests/runtime/ztests/expr/array-spread-empty-union.yaml`.
+
+## count: an alias that names an input field panics at compile time (Go bug, fixed in Rust)
+
+- What: Go panics (`duplicate field`) when the alias of `count`'s record
+  expression names a field of the input, e.g., `count {...this, id}` on
+  records with an `id`, when the input type is known at compile time (a
+  literal or BSUP input; JSON input passes).  The output type had the
+  field twice.  At run time the count already replaces the field in
+  place, as a record expression does; Rust now gives the type the same
+  shape, with the field once, as an int64.
+- Where: `crates/superdb-compiler/src/semantic/op.rs` (`count_op`); Go's
+  `compiler/semantic/op.go` (`countOp`).  Test:
+  `ztests/runtime/ztests/op/count-alias-existing.yaml`.

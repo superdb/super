@@ -1,0 +1,20 @@
+# When count's alias names a field of the input, the count replaces that
+# field in place, and the output type has it once, as an int64.  Go
+# panics on this query at compile time ("duplicate field"), so this is a
+# script test.
+script: |
+  super -s -c 'count {...this, id} | values this, typeof(this)' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {id:"x",a:2}
+      {id:"y",a:3}
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1,a:2}
+      <{id:int64,a:int64}>
+      {id:2,a:3}
+      <{id:int64,a:int64}>

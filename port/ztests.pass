@@ -1470,6 +1470,7 @@ runtime/ztests/op/aggregate/union.yaml/2  04e0ca0f
 runtime/ztests/op/aggregate/union.yaml/3  43e23bb8
 runtime/ztests/op/aggregate/union.yaml/4  ca903364
 runtime/ztests/op/assert.yaml  61f3beea
+runtime/ztests/op/count-alias-existing.yaml  47a828dc
 runtime/ztests/op/count.yaml  b80da888
 runtime/ztests/op/cut-both-foo-bar.yaml  c1a9945d
 runtime/ztests/op/cut-empty-record.yaml  0209a54a
