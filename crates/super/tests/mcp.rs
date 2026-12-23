@@ -518,6 +518,9 @@ fn include_messages() -> Vec<String> {
 /// `versions` masked.
 fn normalize(s: &str, versions: &[String]) -> String {
     let mut s = s.to_string();
+    // Longest first, since one version can be a prefix of the other.
+    let mut versions: Vec<&String> = versions.iter().collect();
+    versions.sort_by_key(|v| std::cmp::Reverse(v.len()));
     for v in versions {
         s = s.replace(v.as_str(), "<version>");
     }
