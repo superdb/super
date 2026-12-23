@@ -450,17 +450,9 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         return Err(format!("ztest tree {} is not a directory", root.display()));
     }
 
-    let cases = runner::load(&root).map_err(|e| format!("{}: {}", root.display(), e))?;
-    let selected: Vec<&Case> = cases
-        .iter()
-        .filter(|c| {
-            args.filters.is_empty()
-                || args
-                    .filters
-                    .iter()
-                    .any(|f| runner::matches_filter(f, &c.id))
-        })
-        .collect();
+    let cases =
+        runner::load(&root, &args.filters).map_err(|e| format!("{}: {}", root.display(), e))?;
+    let selected: Vec<&Case> = cases.iter().collect();
     if args.list {
         for c in &selected {
             println!("{}", c.id);
@@ -482,11 +474,14 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         return Err(format!("{id} is on both the pass and skip lists"));
     }
     let all_ids: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
-    for id in skip.keys().filter(|id| !all_ids.contains(id.as_str())) {
-        eprintln!(
-            "warning: skip list entry {id} is not a test in {}",
-            root.display()
-        );
+    // With filters, the other tests aren't loaded.
+    if args.filters.is_empty() {
+        for id in skip.keys().filter(|id| !all_ids.contains(id.as_str())) {
+            eprintln!(
+                "warning: skip list entry {id} is not a test in {}",
+                root.display()
+            );
+        }
     }
     if args.update && args.fuse_input {
         return Err("--update can't be used with --fuse-input".into());
