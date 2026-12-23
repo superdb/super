@@ -15,7 +15,7 @@ libc = "0.2"
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }
 clap = { version = "4", features = ["derive"] }
 crossbeam-channel = "0.5"
-nix = { version = "0.30", features = ["signal"] }
+nix = { version = "0.30", features = ["fs", "signal"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 saphyr-parser = "0.4"
