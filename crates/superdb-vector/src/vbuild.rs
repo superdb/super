@@ -84,6 +84,15 @@ impl Builder for TypedBuilder {
     }
 }
 
+impl Drop for TypedBuilder {
+    fn drop(&mut self) {
+        // Every nested builder is one of these, so this guards them all.
+        crate::stack::drop_parts(|| {
+            std::mem::replace(&mut self.builder, Box::new(EmptyBuilder(self.typ.clone())))
+        });
+    }
+}
+
 fn new_builder(typ: &Type) -> Box<dyn Builder> {
     if is_unimplemented(typ) && !matches!(view(typ), TypeView::Named(..)) {
         // Values of these types are errors (see Go's
