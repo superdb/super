@@ -1,10 +1,7 @@
 # ztests
 
-The ztests of super, and the data they read, copied from Go's tree at
-the commit in `port/SUPER_PIN` by `cargo xtask import-tests` (or
-`make import-tests`).  Don't edit them here before cutover: a re-import
-overwrites them, except the files listed in `KEEP` in
-`crates/xtask/src/import.rs`.
+The ztests of super, and the data they read.  They were copied from Go's
+tree at the commit in `port/SUPER_PIN`, and are now edited here.
 
 Paths mirror Go's tree: Go's `runtime/ztests/op/count.yaml` is
 `ztests/runtime/ztests/op/count.yaml`.  So a test's id (its path relative

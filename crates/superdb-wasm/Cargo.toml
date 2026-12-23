@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "SuperDB's query engine compiled to WebAssembly for browsers: the book's playground and SuperLens"
 license-file = "../../LICENSE.md"
-repository = "https://github.com/superdb/super-rs"
+repository = "https://github.com/superdb/super"
 publish = false
 
 [lib]
@@ -28,7 +28,7 @@ superdb-vector = { path = "../superdb-vector" }
 version = "0.3"
 features = ["ReadableStream", "ReadableStreamDefaultReader", "TextEncoder"]
 
-# Its own workspace, apart from the rest of super-rs's, so that its patch
+# Its own workspace, apart from the rest of this repo's, so that its patch
 # of zstd (a pure-Rust stand-in: building zstd's C for wasm32 needs clang)
 # applies to this build only.
 [workspace]

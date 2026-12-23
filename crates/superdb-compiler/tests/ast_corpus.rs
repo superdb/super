@@ -44,7 +44,7 @@ fn corpus_round_trip() {
     let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
         src.join("runtime/ztests").is_dir(),
-        "{} doesn't hold the ztests (see cargo xtask import-tests)",
+        "{} doesn't hold the ztests",
         src.display()
     );
     let ztests = corpus::ztest_queries(&src);

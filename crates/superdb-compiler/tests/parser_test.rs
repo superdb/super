@@ -10,12 +10,12 @@ use std::path::PathBuf;
 
 use superdb_compiler::{ast, parser};
 
-/// The workspace's copy of Go's tests (see `cargo xtask import-tests`).
+/// The workspace's ztests.
 fn ztests_dir() -> PathBuf {
     let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(
         src.join("compiler/parser").is_dir(),
-        "no ztests at {} (see cargo xtask import-tests)",
+        "no ztests at {}",
         src.display()
     );
     src
