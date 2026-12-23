@@ -235,6 +235,10 @@ fn rune_len(b: &[u8]) -> usize {
     if b.is_empty() {
         return 0;
     }
+    // ASCII: one byte (no UTF-8 decoding per character).
+    if b[0] < 0x80 {
+        return 1;
+    }
     for k in 1..=b.len().min(4) {
         if std::str::from_utf8(&b[..k]).is_ok() {
             return k;
@@ -245,6 +249,9 @@ fn rune_len(b: &[u8]) -> usize {
 
 /// Go's `utf8.RuneCount`, which counts each invalid byte as a rune.
 fn rune_count(mut b: &[u8]) -> usize {
+    if b.is_ascii() {
+        return b.len();
+    }
     let mut n = 0;
     while !b.is_empty() {
         b = &b[rune_len(b)..];
@@ -256,6 +263,9 @@ fn rune_count(mut b: &[u8]) -> usize {
 /// Go's `UTF8PrefixLen`: the length in bytes of the first `runes` runes
 /// of `b`, 0 if `runes` is negative and all of `b` if it has fewer.
 fn utf8_prefix_len(b: &[u8], runes: i64) -> usize {
+    if b.is_ascii() {
+        return runes.clamp(0, b.len() as i64) as usize;
+    }
     let mut i = 0;
     let mut n = 0;
     while n < runes && i < b.len() {
