@@ -20,6 +20,7 @@ bsup/loader/ztests/primitive-copy.yaml  3490397a
 bsup/loader/ztests/projection.yaml  fb1ab5ae
 bsup/loader/ztests/record-copy.yaml  3207a75d
 bsup/loader/ztests/set-copy.yaml  1131372d
+bsup/loader/ztests/super-projection-subtypes.yaml  4fb25988
 bsup/loader/ztests/super-projection.yaml  744659b4
 bsup/loader/ztests/type-only-defuse.yaml  42bc113c
 bsup/loader/ztests/type-only-dict.yaml  2afd9a9d
