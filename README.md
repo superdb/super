@@ -1,4 +1,4 @@
-# SuperDB [![Tests][tests-img]][tests] [![GoPkg][gopkg-img]][gopkg]
+# SuperDB [![Tests][tests-img]][tests]
 
 [SuperDB](https://superdb.org/) is an analytics database built on the
 [algebraic data model](https://superdb.org/adm.html), which unifies
@@ -64,6 +64,8 @@ With a JSON column in SQL, the first query would have quietly returned
   a human-readable superset of JSON, and
   [BSUP](https://superdb.org/formats/bsup.html), its efficient binary form
   with both row and columnar layouts.
+* The [`superdb`](crates/superdb) Rust crate, which reads and writes BSUP
+  and formats SUP, with serde support.
 * A [database](https://superdb.org/database/intro.html) that lives at a
   path in cloud storage or a local file system, where a table can have a
   relational schema, any algebraic type, or no type at all, and
@@ -95,7 +97,5 @@ See the [contributing guide](CONTRIBUTING.md) on how you can help improve SuperD
 
 Join our [public Slack](https://superdb.org/join-slack) workspace for announcements, Q&A, and to trade tips!
 
-[tests-img]: https://github.com/superdb/super/workflows/Tests/badge.svg
-[tests]: https://github.com/superdb/super/actions?query=workflow%3ATests
-[gopkg-img]: https://pkg.go.dev/badge/github.com/superdb/super
-[gopkg]: https://pkg.go.dev/github.com/superdb/super
+[tests-img]: https://github.com/superdb/super/actions/workflows/test.yaml/badge.svg
+[tests]: https://github.com/superdb/super/actions/workflows/test.yaml

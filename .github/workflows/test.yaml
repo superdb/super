@@ -1,0 +1,479 @@
+name: Test
+
+# Runs the tests on each pull request and merge, and nightly.  Since this crate
+# reads what Go's super writes and Go's super reads what this crate writes, the
+# tests also run against test data made fresh by Go's super, and with that super
+# reading the crate's output.  Every job builds Go's super at the commit in
+# port/SUPER_PIN, which stays in this repository's history, unless a run by
+# hand names another.
+
+on:
+  schedule:
+    - cron: '25 8 * * *'
+  workflow_dispatch:
+    inputs:
+      super_ref:
+        description: 'Go commit, tag, or refs/pull/<number>/head of superdb/super to compare against (default: port/SUPER_PIN)'
+        required: false
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        path: super-rs
+
+    - name: Choose the super commit
+      id: super
+      env:
+        SUPER_REF: ${{ inputs.super_ref }}
+      run: echo "ref=${SUPER_REF:-$(cat super-rs/port/SUPER_PIN)}" >> "$GITHUB_OUTPUT"
+
+    - name: Check out super
+      uses: actions/checkout@v5
+      with:
+        repository: superdb/super
+        ref: ${{ steps.super.outputs.ref }}
+        path: super
+        # Tags are needed for the version super reports.
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    # The oldest Rust that superdb supports (rust-version in
+    # crates/superdb/Cargo.toml), with the newest versions of its dependencies
+    # that support it.  The lockfile is made with the runner's stable Rust,
+    # since older Cargo can't choose versions by rust-version.
+    #
+    # Other crates in the workspace may need newer Rust, and Cargo loads the
+    # manifest of every workspace member even with -p superdb, so a member on
+    # a newer edition or with a newer manifest key breaks Rust 1.75 before any
+    # test runs.  generate-lockfile would also resolve every member's
+    # dependencies for 1.75.  So this narrows the workspace's members to
+    # superdb in the checkout (keeping [workspace.package], which superdb
+    # inherits) before making the lockfile, and the test steps below run in
+    # that narrowed workspace.
+    - name: Install Rust
+      working-directory: super-rs
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/superdb/Cargo.toml)
+        sed -i 's|^members = .*|members = ["crates/superdb"]|' Cargo.toml
+        grep -x 'members = \["crates/superdb"\]' Cargo.toml
+        rustup toolchain install "$version" --profile minimal
+        CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo generate-lockfile
+        echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+
+    - name: Test with the saved test data
+      working-directory: super-rs
+      run: |
+        cargo --version
+        cargo test -p superdb --no-fail-fast
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Make the test data with super
+      working-directory: super-rs
+      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" sh crates/superdb/tests/data/gen.sh
+
+    # SUPER also lets the tests in crates/superdb/tests/super.rs run this build.
+    - name: Test with super's test data
+      working-directory: super-rs
+      run: SUPER="$GITHUB_WORKSPACE/super/dist/super" cargo test -p superdb --no-fail-fast
+
+    # Runs by hand, e.g., against an old super, are watched by whoever ran
+    # them.
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super tests failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # Every crate in the workspace on current stable Rust, which the crates
+  # other than superdb may require, with the same checks as a deep review:
+  # formatting and clippy with warnings as errors (in lint), and the tests,
+  # with SUPER set so the tests that run super check something (in
+  # workspace).
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Check formatting
+      run: cargo fmt --all --check
+
+    - name: Clippy
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+    - name: Inform Slack users of failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super lint failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # The port's tests run Go's super (SUPER) on the ztests and book in this
+  # repo, which were copied from Go's tree at the commit in port/SUPER_PIN
+  # (cargo xtask import-tests), so they compare with a super built at that
+  # commit.
+  #
+  # The tests run in three jobs at once, each building and testing some of
+  # the crates, since most of their time is spent running super, once per
+  # query or input, which one runner's four cores can't keep up with.  The
+  # randomized tests run at their small scale (SUPER_TEST_SCALE unset; see
+  # PORT.md); deep reviews run them at full scale.  The groups are balanced
+  # by test time; "rest" takes every crate not named, so a new crate is
+  # tested without changing this.
+  workspace:
+    name: workspace (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - group: runtime
+          crates: -p superdb-runtime
+        - group: compiler
+          crates: -p superdb-compiler -p superdb-dag
+        - group: rest
+          crates: --workspace --exclude superdb-runtime --exclude superdb-compiler --exclude superdb-dag
+    env:
+      # Line tables keep file and line numbers in panics and backtraces,
+      # and build faster and smaller than full debug info.
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        path: super-rs
+
+    - name: Choose the super commit
+      id: super
+      env:
+        SUPER_REF: ${{ inputs.super_ref }}
+      run: echo "ref=${SUPER_REF:-$(cat super-rs/port/SUPER_PIN)}" >> "$GITHUB_OUTPUT"
+
+    - name: Check out super
+      uses: actions/checkout@v5
+      with:
+        repository: superdb/super
+        ref: ${{ steps.super.outputs.ref }}
+        path: super
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: super-rs
+        key: ${{ matrix.group }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Build the tests
+      working-directory: super-rs
+      run: |
+        cargo --version
+        cargo test ${{ matrix.crates }} --no-run
+
+    # The memory and disk around the tests, and the memory every 30
+    # seconds during them, so a runner that dies (as one out of memory
+    # does, with no output from the tests) leaves a trace in the log.
+    - name: Memory and disk before testing
+      run: |
+        free -m
+        df -h
+
+    - name: Test
+      working-directory: super-rs
+      run: |
+        export SUPER="$GITHUB_WORKSPACE/super/dist/super"
+        (while sleep 30; do echo "memory: $(free -m | awk '/^Mem:/ {print $3 " MB used, " $7 " MB available"}')"; done) &
+        monitor=$!
+        status=0
+        cargo test ${{ matrix.crates }} --no-fail-fast || status=$?
+        kill $monitor
+        exit $status
+
+    - name: Memory and disk after testing
+      if: always()
+      run: |
+        free -m
+        df -h
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super tests (${{ matrix.group }}) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # The ztests in ztests/, on the Rust runtime with the pinned super
+  # compiling their queries, checked against port/ztests.pass.  The S3
+  # tests need rustfs, which make fetches.  This job always builds super at
+  # port/SUPER_PIN and ignores super_ref: the pass list is checked against
+  # the Go binary the ztests were imported from.
+  ztest:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        path: super-rs
+
+    - name: Check out super at the pin
+      run: echo "ref=$(cat super-rs/port/SUPER_PIN)" >> "$GITHUB_OUTPUT"
+      id: super
+
+    - uses: actions/checkout@v5
+      with:
+        repository: superdb/super
+        ref: ${{ steps.super.outputs.ref }}
+        path: super
+        fetch-depth: 0
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: super/go.mod
+        cache-dependency-path: super/go.sum
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: super-rs
+        key: ztest
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build super
+      run: |
+        make -C super build
+        super/dist/super -version
+
+    - name: Run the ztests
+      working-directory: super-rs
+      run: make ztest SUPER="$GITHUB_WORKSPACE/super/dist/super"
+
+    # The book's examples run with the Rust super; the Go tree checked out
+    # above is where go vet checks its Go examples.
+    - name: Run the book examples
+      if: success() || failure()
+      working-directory: super-rs
+      run: make mdtest
+      env:
+        SUPER_SRC: ${{ github.workspace }}/super
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super ztests or book examples failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # The engine for browsers (crates/superdb-wasm) and the book, whose
+  # playground runs it: builds the module (with wasm-bindgen and binaryen's
+  # wasm-opt, as the book's Makefile does), builds the book with mdbook, and
+  # runs every book example through the module in Node, checking its
+  # output against the native super's, the module's JavaScript API tests,
+  # and the runtime's tests on its single-threaded build (make
+  # test-wasm).  No Go is needed.  (The book's examples also run on the
+  # native super in the ztest job, with cargo xtask mdtest.)
+  wasm:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+      BINARYEN_VERSION: version_123
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: wasm
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    # wasm-bindgen-cli must be the version crates/superdb-wasm pins.
+    - name: Install wasm-bindgen, binaryen, and mdbook
+      run: |
+        version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/superdb-wasm/Cargo.toml)
+        mkdir -p "$HOME/.local/bin"
+        cargo install wasm-bindgen-cli --version "$version" --locked
+        curl -sSLf "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN_VERSION/binaryen-$BINARYEN_VERSION-x86_64-linux.tar.gz" |
+          tar -xz -C "$HOME/.local"
+        ln -s "$HOME/.local/binaryen-$BINARYEN_VERSION/bin/wasm-opt" "$HOME/.local/bin/wasm-opt"
+        curl -sSLf https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz |
+          tar -xz -C "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Build the book
+      run: make book
+
+    - name: Test the WebAssembly build
+      run: make test-wasm
+
+    - name: Inform Slack users of failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super wasm failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # Every crate built and tested on macOS (Apple silicon), without Go's
+  # super (SUPER unset), so the tests of super's own behavior
+  # run and the comparisons with Go don't.
+  macos:
+    runs-on: macos-15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build the tests
+      run: |
+        cargo --version
+        cargo test --workspace --no-run
+
+    - name: Test
+      run: cargo test --workspace --no-fail-fast
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super tests (macOS) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }
+
+  # Every crate but xtask built and tested on Windows, without Go's super.
+  # xtask, the ztest runner, runs the ztests' shell scripts and is
+  # Unix-only (the superdb-sio tests that read ztests through it are left
+  # out on Windows too).  Tests that send Unix signals, make symlinks or
+  # use fifos are compiled only on Unix (each says why).  Tests still
+  # failing on Windows are skipped here by name, each with its reason, in
+  # .github/windows-test-skips.txt.
+  windows:
+    runs-on: windows-2025
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
+      # aws-lc-sys's prebuilt assembly, which otherwise needs NASM.
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Build
+      run: |
+        cargo --version
+        cargo build --workspace --exclude xtask --all-targets
+
+    - name: Test
+      run: |
+        skips=()
+        while read -r name _; do
+          skips+=(--skip "$name")
+        done < <(grep -v '^#' .github/windows-test-skips.txt | grep .)
+        cargo test --workspace --exclude xtask --no-fail-fast -- "${skips[@]}"
+
+    - name: Inform Slack users of test failures
+      uses: tiloio/slack-webhook-action@v1.1.2
+      if: failure() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch'
+      with:
+        slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_TEST }}
+        slack_json: |
+          {
+            "username": "super",
+            "text": "super tests (Windows) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          }

@@ -1,8 +1,13 @@
 name: Notify main failure
 
+# Go's notify-main-failure.yaml: tells Slack when any workflow fails on
+# main.  It runs only in superdb/super (super-rs's workflows tell Slack
+# themselves).
+#
+# Secrets: SLACK_WEBHOOK_BRIMLABS_TEST.
 on:
   workflow_run:
-    branches: 
+    branches:
       - main
     workflows:
       - '**'
@@ -10,10 +15,12 @@ on:
     types:
       - completed
 
+permissions: {}
+
 jobs:
   slackNotify:
-    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
-    runs-on: ubuntu-22.04
+    if: ${{ github.repository == 'superdb/super' && github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Notify Brim HQ of failure on main
         uses: tiloio/slack-webhook-action@v1.1.2
@@ -23,4 +30,4 @@ jobs:
             {
               "username": "github-actions",
               "text": "Workflow \"${{ github.event.workflow_run.name }}\" failed on main.\n${{ github.event.workflow_run.html_url }}"
-            }  
+            }

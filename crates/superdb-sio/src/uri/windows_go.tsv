@@ -1,0 +1,2037 @@
+# Go 1.27's Windows filepath on these paths: path, Clean, VolumeName, IsAbs
+# (tab-separated), from a Go program over fuzzed paths: a quarter of the
+# paths the first port got wrong, and a sample of the rest.
+	.		false
+....:a\:a	....:a\:a		false
+....cUN/Nc.	....cUN\Nc.		false
+...?N\..	.		false
+...\..\..	..		false
+...c..\\C..	...c..\C..		false
+..//\::/\	..\::		false
+../\:/	..\:		false
+..:/Cc:/\a	.\..:\Cc:\a		false
+..?./abc.	..?.\abc.		false
+..?bcb..N	..?bcb..N		false
+..C\CU\.	..C\CU		false
+..NN:NN..	..NN:NN..		false
+..U:/?c\	.\..U:\?c		false
+..U:/abC/..	.\..U:		false
+..\..a.../U	..\..a...\U		false
+..\C.Ca	..\C.Ca		false
+..\bU	..\bU		false
+..aU.?C	..aU.?C		false
+..b?U	..b?U		false
+..c:.	..c:.		false
+./..U.Ub	..U.Ub		false
+./:/	.\:		false
+./U/	U		false
+./b/?cb	b\?cb		false
+.:/Ua	.:\Ua	.:	true
+.:a.NN/.	.:a.NN	.:	false
+.?:/.	.?:		false
+.?ac:	.?ac:		false
+.C:UU\:	.C:UU\:		false
+.Cb?:	.Cb?:		false
+.N?NU	.N?NU		false
+.Nc/N	.Nc\N		false
+.U?N\C	.U?N\C		false
+.Uc..N\/\	.Uc..N		false
+.\.a?:U/..	.\.		false
+.\/./..	..		false
+.\?b:a?c.	.\?b:a?c.		false
+.\\?	?		false
+.\cU	cU		false
+.\cU.U:\..	.\.		false
+.aC:a	.aC:a		false
+.acU.	.acU.		false
+.bC?N/	.bC?N		false
+.c...	.c...		false
+.cC?U	.cC?U		false
+/.....:NU...	\.....:NU...		false
+/..:/UU/	\..:\UU		false
+/..\b\N.	\b\N.		false
+/.:.....\/C	\.:.....\C		false
+/.U.\b:\..	\.U.		false
+/.b.\aab/	\.b.\aab		false
+//...	\\...	\\...	true
+//.....NN	\\.....NN	\\.....NN	true
+//....:N	\\....:N	\\....:N	true
+//....\\	\\....\\	\\....\	true
+//.../?\/	\\...\?\	\\...\?	true
+//...?::bc	\\...?::bc	\\...?::bc	true
+//...CU?\	\\...CU?\	\\...CU?\	true
+//...UU	\\...UU	\\...UU	true
+//...\.bU	\\...\.bU	\\...\.bU	true
+//...b?	\\...b?	\\...b?	true
+//../..cc	\..cc		false
+//..//b....	\b....		false
+//../N	\N		false
+//../\?cc?	\?cc?		false
+//../a/:	\a\:		false
+//..:...\...	\\..:...\...	\\..:...\...	true
+//..:Cab	\\..:Cab	\\..:Cab	true
+//..:c?..	\\..:c?..	\\..:c?..	true
+//..?.\U	\\..?.\U	\\..?.\U	true
+//..?a:	\\..?a:	\\..?a:	true
+//..C..UC	\\..C..UC	\\..C..UC	true
+//..C:UN	\\..C:UN	\\..C:UN	true
+//..CCU\?	\\..CCU\?	\\..CCU\?	true
+//..Cb:?:C	\\..Cb:?:C	\\..Cb:?:C	true
+//..N.U	\\..N.U	\\..N.U	true
+//..N?.?bb	\\..N?.?bb	\\..N?.?bb	true
+//..Nc.	\\..Nc.	\\..Nc.	true
+//..U/b	\\..U\b	\\..U\b	true
+//..UU..	\\..UU..	\\..UU..	true
+//..\.?	\.?		false
+//..\:\.NN	\:\.NN		false
+//..\N.	\N.		false
+//..\\ba	\ba		false
+//..a/	\\..a\	\\..a\	true
+//..aUb\\	\\..aUb\\	\\..aUb\	true
+//..aa..	\\..aa..	\\..aa..	true
+//..b..	\\..b..	\\..b..	true
+//..bNC.N.	\\..bNC.N.	\\..bNC.N.	true
+//..ba	\\..ba	\\..ba	true
+//..cN	\\..cN	\\..cN	true
+//..cb:?U	\\..cb:?U	\\..cb:?U	true
+//./..	\		false
+//./..b	\\.\..b	\\.\..b	true
+//.//..\	\\.\\	\\.\	true
+//./:	\\.\:	\\.\:	true
+//./C/	\\.\C\	\\.\C	true
+//./U?C/C	\\.\U?C\C	\\.\U?C	true
+//./a	\\.\a	\\.\a	true
+//./b.\/	\\.\b.\	\\.\b.	true
+//.:...	\\.:...	\\.:...	true
+//.:.\:C	\\.:.\:C	\\.:.\:C	true
+//.:N	\\.:N	\\.:N	true
+//.:U/U:	\\.:U\U:	\\.:U\U:	true
+//.:a..	\\.:a..	\\.:a..	true
+//.?....b:	\\.?....b:	\\.?....b:	true
+//.?.\	\\.?.\	\\.?.\	true
+//.?/\b	\\.?\\b	\\.?\	true
+//.?Nc\.:	\\.?Nc\.:	\\.?Nc\.:	true
+//.?a...	\\.?a...	\\.?a...	true
+//.C/	\\.C\	\\.C\	true
+//.CC:	\\.CC:	\\.CC:	true
+//.N	\\.N	\\.N	true
+//.N/N\aa	\\.N\N\aa	\\.N\N	true
+//.NC.::c	\\.NC.::c	\\.NC.::c	true
+//.NUc..\	\\.NUc..\	\\.NUc..\	true
+//.U..	\\.U..	\\.U..	true
+//.U/	\\.U\	\\.U\	true
+//.U??.?	\\.U??.?	\\.U??.?	true
+//.UU/C?N	\\.UU\C?N	\\.UU\C?N	true
+//.U\??	\\.U\??	\\.U\??	true
+//.Uc/:/	\\.Uc\:\	\\.Uc\:	true
+//.\......	\\.\......	\\.\......	true
+//.\.:N	\\.\.:N	\\.\.:N	true
+//.\/UaU	\\.\\UaU	\\.\	true
+//.\N.\/.	\\.\N.\	\\.\N.	true
+//.\\	\\.\\	\\.\	true
+//.\\U..\	\\.\\U..	\\.\	true
+//.\ba..U/	\\.\ba..U\	\\.\ba..U	true
+//.a../	\\.a..\	\\.a..\	true
+//.aCc	\\.aCc	\\.aCc	true
+//.aU?/	\\.aU?\	\\.aU?\	true
+//.ab\\U.	\\.ab\\U.	\\.ab\	true
+//.b.	\\.b.	\\.b.	true
+//.b:	\\.b:	\\.b:	true
+//.bNc	\\.bNc	\\.bNc	true
+//.ba?	\\.ba?	\\.ba?	true
+//.c.	\\.c.	\\.c.	true
+//.c/../\N	\N		false
+//.c?N..	\\.c?N..	\\.c?N..	true
+//.c\//.a	\\.c\\.a	\\.c\	true
+///..	\		false
+///../	\		false
+///..N?a	\\\..N?a	\\\..N?a	true
+///..\U	\U		false
+///.?/	\\\.?\	\\\.?	true
+///.NU\..	\\\.NU\	\\\.NU	true
+///.\U.C	\\\.\U.C	\\\.	true
+////.	\\\\	\\\	true
+////.aCab	\\\\.aCab	\\\	true
+/////C.	\\\\C.	\\\	true
+////:N.?	\\\\:N.?	\\\	true
+////C/..	\\\\	\\\	true
+////Uc\C	\\\\Uc\C	\\\	true
+////\\/	\\\\	\\\	true
+////b\aN	\\\\b\aN	\\\	true
+///:..	\\\:..	\\\:..	true
+///:/N..C	\\\:\N..C	\\\:	true
+///:\	\\\:\	\\\:	true
+///?	\\\?	\\\?	true
+///??\UU	\\\??\UU	\\\??	true
+///?NNNbc	\\\?NNNbc	\\\?NNNbc	true
+///?\\:	\\\?\:	\\\?	true
+///?cC:	\\\?cC:	\\\?cC:	true
+///C..	\\\C..	\\\C..	true
+///C/	\\\C\	\\\C	true
+///C?\aC	\\\C?\aC	\\\C?	true
+///C\.\	\\\C\	\\\C	true
+///CabN...	\\\CabN...	\\\CabN...	true
+///CbN\NN	\\\CbN\NN	\\\CbN	true
+///N.	\\\N.	\\\N.	true
+///N/:?\	\\\N\:?	\\\N	true
+///NUa.	\\\NUa.	\\\NUa.	true
+///Nb.aNC	\\\Nb.aNC	\\\Nb.aNC	true
+///U/C	\\\U\C	\\\U	true
+///UC	\\\UC	\\\UC	true
+///U\../:	\\\U\:	\\\U	true
+///Uab.a.	\\\Uab.a.	\\\Uab.a.	true
+///\...:	\\\\...:	\\\	true
+///\..b.c	\\\\..b.c	\\\	true
+///\/b./.	\\\\b.	\\\	true
+///\?b\	\\\\?b	\\\	true
+///\\	\\\\	\\\	true
+///\a?.UN	\\\\a?.UN	\\\	true
+///\b?..	\\\\b?..	\\\	true
+///\c\:\	\\\\c\:	\\\	true
+///a..:bC:	\\\a..:bC:	\\\a..:bC:	true
+///a/.C	\\\a\.C	\\\a	true
+///aNa	\\\aNa	\\\aNa	true
+///aaUC\	\\\aaUC\	\\\aaUC	true
+///b...	\\\b...	\\\b...	true
+///b.aU	\\\b.aU	\\\b.aU	true
+///bCccc	\\\bCccc	\\\bCccc	true
+///b\aC	\\\b\aC	\\\b	true
+///c.C.UU	\\\c.C.UU	\\\c.C.UU	true
+///c//N/	\\\c\N	\\\c	true
+///c?c\/	\\\c?c\	\\\c?c	true
+///caC	\\\caC	\\\caC	true
+///cc/.\	\\\cc\	\\\cc	true
+//:..	\\:..	\\:..	true
+//:..U..Cb	\\:..U..Cb	\\:..U..Cb	true
+//:.?\?.	\\:.?\?.	\\:.?\?.	true
+//:.a	\\:.a	\\:.a	true
+//:.ca	\\:.ca	\\:.ca	true
+//://\	\\:\\	\\:\	true
+//:/CcC?	\\:\CcC?	\\:\CcC?	true
+//:/\c	\\:\\c	\\:\	true
+//::../Cb\	\\::..\Cb\	\\::..\Cb	true
+//::N..b	\\::N..b	\\::N..b	true
+//:?/	\\:?\	\\:?\	true
+//:C	\\:C	\\:C	true
+//:CN\	\\:CN\	\\:CN\	true
+//:Cc..:	\\:Cc..:	\\:Cc..:	true
+//:N?CU?U	\\:N?CU?U	\\:N?CU?U	true
+//:NN?aU\	\\:NN?aU\	\\:NN?aU\	true
+//:Nc\a/\	\\:Nc\a\	\\:Nc\a	true
+//:UC/	\\:UC\	\\:UC\	true
+//:UNU	\\:UNU	\\:UNU	true
+//:Ua:\CN	\\:Ua:\CN	\\:Ua:\CN	true
+//:Ubbba/	\\:Ubbba\	\\:Ubbba\	true
+//:\/:	\\:\\:	\\:\	true
+//:\Cc...c	\\:\Cc...c	\\:\Cc...c	true
+//:\\\	\\:\\	\\:\	true
+//:a....?a	\\:a....?a	\\:a....?a	true
+//:a.c.:.	\\:a.c.:.	\\:a.c.:.	true
+//:a\	\\:a\	\\:a\	true
+//:ac...c	\\:ac...c	\\:ac...c	true
+//:b..UUN.	\\:b..UUN.	\\:b..UUN.	true
+//:bcb	\\:bcb	\\:bcb	true
+//:c?	\\:c?	\\:c?	true
+//?	\\?	\\?	true
+//?.....	\\?.....	\\?.....	true
+//?..//	\\?..\\	\\?..\	true
+//?..\c.	\\?..\c.	\\?..\c.	true
+//?.C	\\?.C	\\?.C	true
+//?.\/?.C	\\?.\\?.C	\\?.\	true
+//?/../.\	\		false
+//?/:\C\	\\?\:\C	\\?\:	true
+//?/U./	\\?\U.\	\\?\U.	true
+//?/\\\..	\\?\\	\\?\	true
+//?/b/C	\\?\b\C	\\?\b	true
+//?:..b.	\\?:..b.	\\?:..b.	true
+//?:NcC?/	\\?:NcC?\	\\?:NcC?\	true
+//??....	\\??....	\\??....	true
+//??C?aU	\\??C?aU	\\??C?aU	true
+//??b\/	\\??b\\	\\??b\	true
+//?CC	\\?CC	\\?CC	true
+//?N...C\/	\\?N...C\\	\\?N...C\	true
+//?N?\?.	\\?N?\?.	\\?N?\?.	true
+//?N\U\	\\?N\U\	\\?N\U	true
+//?U	\\?U	\\?U	true
+//?U.U\c	\\?U.U\c	\\?U.U\c	true
+//?\	\\?\	\\?\	true
+//?\:	\\?\:	\\?\:	true
+//?\?.\?\	\\?\?.\?	\\?\?.	true
+//?\N	\\?\N	\\?\N	true
+//?\b?.b	\\?\b?.b	\\?\b?.b	true
+//?a./\c	\\?a.\\c	\\?a.\	true
+//?aC...	\\?aC...	\\?aC...	true
+//?b	\\?b	\\?b	true
+//?b/C/	\\?b\C\	\\?b\C	true
+//?c	\\?c	\\?c	true
+//?c\?a	\\?c\?a	\\?c\?a	true
+//C...C/	\\C...C\	\\C...C\	true
+//C..:/c	\\C..:\c	\\C..:\c	true
+//C..C/Nb..	\\C..C\Nb..	\\C..C\Nb..	true
+//C..\c..	\\C..\c..	\\C..\c..	true
+//C./C	\\C.\C	\\C.\C	true
+//C.\	\\C.\	\\C.\	true
+//C/.N	\\C\.N	\\C\.N	true
+//C/:N.	\\C\:N.	\\C\:N.	true
+//C/Nb..:	\\C\Nb..:	\\C\Nb..:	true
+//C/a.:	\\C\a.:	\\C\a.:	true
+//C:..	\\C:..	\\C:..	true
+//C:/\./	\\C:\\	\\C:\	true
+//C:U.\C\	\\C:U.\C\	\\C:U.\C	true
+//C?U	\\C?U	\\C?U	true
+//CC/N...:	\\CC\N...:	\\CC\N...:	true
+//CCc?\/	\\CCc?\\	\\CCc?\	true
+//CN\.	\\CN\.	\\CN\.	true
+//CU..\c	\\CU..\c	\\CU..\c	true
+//C\	\\C\	\\C\	true
+//C\/	\\C\\	\\C\	true
+//C\N.U	\\C\N.U	\\C\N.U	true
+//C\a/U	\\C\a\U	\\C\a	true
+//Ca	\\Ca	\\Ca	true
+//Ca:a/U	\\Ca:a\U	\\Ca:a\U	true
+//Cb	\\Cb	\\Cb	true
+//Cb/.?b	\\Cb\.?b	\\Cb\.?b	true
+//Cbba/b/	\\Cbba\b\	\\Cbba\b	true
+//Cc\?/:.	\\Cc\?\:.	\\Cc\?	true
+//N..	\\N..	\\N..	true
+//N..cb/\\	\\N..cb\\	\\N..cb\	true
+//N/	\\N\	\\N\	true
+//N//..C\..	\\N\\	\\N\	true
+//N//\	\\N\\	\\N\	true
+//N/UUb.	\\N\UUb.	\\N\UUb.	true
+//N/ba.a:	\\N\ba.a:	\\N\ba.a:	true
+//N:U	\\N:U	\\N:U	true
+//N:b\U/	\\N:b\U\	\\N:b\U	true
+//N?..../N..	\\N?....\N..	\\N?....\N..	true
+//N?.\	\\N?.\	\\N?.\	true
+//NC	\\NC	\\NC	true
+//NCa......	\\NCa......	\\NCa......	true
+//NN..U.	\\NN..U.	\\NN..U.	true
+//NN?N\/	\\NN?N\\	\\NN?N\	true
+//NNb\C:	\\NNb\C:	\\NNb\C:	true
+//NU/.:	\\NU\.:	\\NU\.:	true
+//NU?/:	\\NU?\:	\\NU?\:	true
+//NU\..N	\\NU\..N	\\NU\..N	true
+//N\	\\N\	\\N\	true
+//N\.\b	\\N\.\b	\\N\.	true
+//N\?\	\\N\?\	\\N\?	true
+//N\\://	\\N\\:	\\N\	true
+//N\b	\\N\b	\\N\b	true
+//Na	\\Na	\\Na	true
+//NaC?cc	\\NaC?cc	\\NaC?cc	true
+//Nb	\\Nb	\\Nb	true
+//Nb\	\\Nb\	\\Nb\	true
+//Nc?//	\\Nc?\\	\\Nc?\	true
+//U..	\\U..	\\U..	true
+//U...U/	\\U...U\	\\U...U\	true
+//U..a..b:	\\U..a..b:	\\U..a..b:	true
+//U..cC\U	\\U..cC\U	\\U..cC\U	true
+//U.:/b	\\U.:\b	\\U.:\b	true
+//U.\U/?	\\U.\U\?	\\U.\U	true
+//U.cCaC	\\U.cCaC	\\U.cCaC	true
+//U/.cUU	\\U\.cUU	\\U\.cUU	true
+//U/?..b	\\U\?..b	\\U\?..b	true
+//U/\:UU	\\U\\:UU	\\U\	true
+//U/c/..c	\\U\c\..c	\\U\c	true
+//U:/.../?	\\U:\...\?	\\U:\...	true
+//U:?a\N	\\U:?a\N	\\U:?a\N	true
+//U:aa	\\U:aa	\\U:aa	true
+//U?...CU	\\U?...CU	\\U?...CU	true
+//U?:\..	\		false
+//U?b/?..	\\U?b\?..	\\U?b\?..	true
+//UC:\	\\UC:\	\\UC:\	true
+//UC\/	\\UC\\	\\UC\	true
+//UN	\\UN	\\UN	true
+//UN/?b	\\UN\?b	\\UN\?b	true
+//UNc\Na	\\UNc\Na	\\UNc\Na	true
+//UU:	\\UU:	\\UU:	true
+//UUN	\\UUN	\\UUN	true
+//U\.	\\U\.	\\U\.	true
+//U\/C.....	\\U\\C.....	\\U\	true
+//U\?	\\U\?	\\U\?	true
+//U\U:	\\U\U:	\\U\U:	true
+//U\c..	\\U\c..	\\U\c..	true
+//Ua.\a.b	\\Ua.\a.b	\\Ua.\a.b	true
+//Ua\/b:/	\\Ua\\b:	\\Ua\	true
+//Ub...\?/	\\Ub...\?\	\\Ub...\?	true
+//Ub:c.	\\Ub:c.	\\Ub:c.	true
+//Uc?\a?	\\Uc?\a?	\\Uc?\a?	true
+//\..	\		false
+//\...N..	\\\...N..	\\\...N..	true
+//\../C	\C		false
+//\..?Ca.N	\\\..?Ca.N	\\\..?Ca.N	true
+//\..\?..\	\?..		false
+//\..bNN	\\\..bNN	\\\..bNN	true
+//\..c.\	\\\..c.\	\\\..c.	true
+//\./a	\\\.\a	\\\.	true
+//\.:.NU\	\\\.:.NU\	\\\.:.NU	true
+//\.?UcbC	\\\.?UcbC	\\\.?UcbC	true
+//\.C.?	\\\.C.?	\\\.C.?	true
+//\.Ub../	\\\.Ub..\	\\\.Ub..	true
+//\.\\	\\\.\	\\\.	true
+//\.aU\	\\\.aU\	\\\.aU	true
+//\.b\?Na	\\\.b\?Na	\\\.b	true
+//\/...Ca	\\\\...Ca	\\\	true
+//\/..bCca	\\\\..bCca	\\\	true
+//\/./\Cb	\\\\Cb	\\\	true
+//\//	\\\\	\\\	true
+//\//?a	\\\\?a	\\\	true
+//\/:C..	\\\\:C..	\\\	true
+//\/C	\\\\C	\\\	true
+//\/Cb?	\\\\Cb?	\\\	true
+//\/N\c?	\\\\N\c?	\\\	true
+//\/U..	\\\\U..	\\\	true
+//\/\bc	\\\\bc	\\\	true
+//\/b.C/..	\\\\	\\\	true
+//\:	\\\:	\\\:	true
+//\:/:..?	\\\:\:..?	\\\:	true
+//\:U.b/	\\\:U.b\	\\\:U.b	true
+//\:b..b/c	\\\:b..b\c	\\\:b..b	true
+//\?..CU.a	\\\?..CU.a	\\\?..CU.a	true
+//\?/N	\\\?\N	\\\?	true
+//\?C/\	\\\?C\	\\\?C	true
+//\?\./C\	\\\?\C	\\\?	true
+//\C.?ca	\\\C.?ca	\\\C.?ca	true
+//\C//:\	\\\C\:	\\\C	true
+//\CN/	\\\CN\	\\\CN	true
+//\Ca	\\\Ca	\\\Ca	true
+//\N	\\\N	\\\N	true
+//\N:	\\\N:	\\\N:	true
+//\NC	\\\NC	\\\NC	true
+//\N\..//C	\\\N\C	\\\N	true
+//\Ncb\..	\\\Ncb\	\\\Ncb	true
+//\U:\/\\	\\\U:\	\\\U:	true
+//\U\	\\\U\	\\\U	true
+//\UbU..	\\\UbU..	\\\UbU..	true
+//\\..	\\\\	\\\	true
+//\\.U\:\	\\\\.U\:	\\\	true
+//\\/c	\\\\c	\\\	true
+//\\N.	\\\\N.	\\\	true
+//\\\	\\\\	\\\	true
+//\\\U	\\\\U	\\\	true
+//\\aaN	\\\\aaN	\\\	true
+//\a	\\\a	\\\a	true
+//\aC	\\\aC	\\\aC	true
+//\aU?:U\	\\\aU?:U\	\\\aU?:U	true
+//\b../	\\\b..\	\\\b..	true
+//\b/.c..	\\\b\.c..	\\\b	true
+//\bC/...a	\\\bC\...a	\\\bC	true
+//\b\/..\/	\\\b\	\\\b	true
+//\c	\\\c	\\\c	true
+//\c/.?U	\\\c\.?U	\\\c	true
+//\c?.c\?	\\\c?.c\?	\\\c?.c	true
+//\cU..N\	\\\cU..N\	\\\cU..N	true
+//\cbb	\\\cbb	\\\cbb	true
+//a	\\a	\\a	true
+//a....C	\\a....C	\\a....C	true
+//a../:	\\a..\:	\\a..\:	true
+//a..\CUC.	\\a..\CUC.	\\a..\CUC.	true
+//a.?	\\a.?	\\a.?	true
+//a.a/:.	\\a.a\:.	\\a.a\:.	true
+//a/..///	\		false
+//a/.\UC\	\\a\.\UC	\\a\.	true
+//a/:a\	\\a\:a\	\\a\:a	true
+//a/N\.a	\\a\N\.a	\\a\N	true
+//a/a....U	\\a\a....U	\\a\a....U	true
+//a/bUNaa	\\a\bUNaa	\\a\bUNaa	true
+//a:/	\\a:\	\\a:\	true
+//a:C//c	\\a:C\\c	\\a:C\	true
+//a:bU./.	\\a:bU.\.	\\a:bU.\.	true
+//a?b	\\a?b	\\a?b	true
+//aC.NU:	\\aC.NU:	\\aC.NU:	true
+//aCa/C	\\aCa\C	\\aCa\C	true
+//aN.Ca\	\\aN.Ca\	\\aN.Ca\	true
+//aN\c/	\\aN\c\	\\aN\c	true
+//aU:U	\\aU:U	\\aU:U	true
+//aUUc	\\aUUc	\\aUUc	true
+//aUac:.	\\aUac:.	\\aUac:.	true
+//a\..:UUb	\\a\..:UUb	\\a\..:UUb	true
+//a\:/a.	\\a\:\a.	\\a\:	true
+//a\U\?	\\a\U\?	\\a\U	true
+//a\b	\\a\b	\\a\b	true
+//aa?	\\aa?	\\aa?	true
+//aac	\\aac	\\aac	true
+//abCa	\\abCa	\\abCa	true
+//ac/.a\	\\ac\.a\	\\ac\.a	true
+//b	\\b	\\b	true
+//b..././b	\\b...\.\b	\\b...\.	true
+//b..N\.	\\b..N\.	\\b..N\.	true
+//b./c\\	\\b.\c\	\\b.\c	true
+//b.NC	\\b.NC	\\b.NC	true
+//b.\C\	\\b.\C\	\\b.\C	true
+//b/../.U	\.U		false
+//b//C\	\\b\\C	\\b\	true
+//b/N	\\b\N	\\b\N	true
+//b/\b::c	\\b\\b::c	\\b\	true
+//b/cU\	\\b\cU\	\\b\cU	true
+//b:.UU	\\b:.UU	\\b:.UU	true
+//b:NN?\	\\b:NN?\	\\b:NN?\	true
+//b:cN	\\b:cN	\\b:cN	true
+//b?NN:/	\\b?NN:\	\\b?NN:\	true
+//bC:	\\bC:	\\bC:	true
+//bCc:a..?	\\bCc:a..?	\\bCc:a..?	true
+//bN/C	\\bN\C	\\bN\C	true
+//bNU../\:	\\bNU..\\:	\\bNU..\	true
+//bNa\:	\\bNa\:	\\bNa\:	true
+//bU..N?	\\bU..N?	\\bU..N?	true
+//bUNa:\N	\\bUNa:\N	\\bUNa:\N	true
+//b\../	\		false
+//b\CC\\C	\\b\CC\C	\\b\CC	true
+//b\U.aC	\\b\U.aC	\\b\U.aC	true
+//b\b/?	\\b\b\?	\\b\b	true
+//ba?.	\\ba?.	\\ba?.	true
+//baa	\\baa	\\baa	true
+//bb../a:	\\bb..\a:	\\bb..\a:	true
+//bbC.:.a	\\bbC.:.a	\\bbC.:.a	true
+//bc	\\bc	\\bc	true
+//bc/:C	\\bc\:C	\\bc\:C	true
+//bc\C\b	\\bc\C\b	\\bc\C	true
+//bcaU/.c	\\bcaU\.c	\\bcaU\.c	true
+//c..	\\c..	\\c..	true
+//c../	\\c..\	\\c..\	true
+//c..CCUU	\\c..CCUU	\\c..CCUU	true
+//c.//	\\c.\\	\\c.\	true
+//c.N/UaN	\\c.N\UaN	\\c.N\UaN	true
+//c.c\Cab	\\c.c\Cab	\\c.c\Cab	true
+//c/./..\	\\c\.\	\\c\.	true
+//c/?U.	\\c\?U.	\\c\?U.	true
+//c/U../aa	\\c\U..\aa	\\c\U..	true
+//c/bCN	\\c\bCN	\\c\bCN	true
+//c:.a/C/	\\c:.a\C\	\\c:.a\C	true
+//c:C:c?\	\\c:C:c?\	\\c:C:c?\	true
+//c:a.::c	\\c:a.::c	\\c:a.::c	true
+//c??/	\\c??\	\\c??\	true
+//c?ac...	\\c?ac...	\\c?ac...	true
+//cC/..	\		false
+//cC\..	\		false
+//cN.	\\cN.	\\cN.	true
+//cN\\\	\\cN\\	\\cN\	true
+//cU.bUa/	\\cU.bUa\	\\cU.bUa\	true
+//cU\a?/C	\\cU\a?\C	\\cU\a?	true
+//c\/	\\c\\	\\c\	true
+//c\/C?	\\c\\C?	\\c\	true
+//c\C\	\\c\C\	\\c\C	true
+//c\bNN	\\c\bNN	\\c\bNN	true
+//caU	\\caU	\\caU	true
+//cb..\	\\cb..\	\\cb..\	true
+//cb?.\:C	\\cb?.\:C	\\cb?.\:C	true
+//cbcb.	\\cbcb.	\\cbcb.	true
+//cc\\.:	\\cc\\.:	\\cc\	true
+/:.	\:.	\:	false
+/:...../C	\:.....\C	\:	false
+/:....:/	\:....:	\:	false
+/:....N\/.	\:....N	\:	false
+/:.../	\:...	\:	false
+/:...?	\:...?	\:	false
+/:...N\/	\:...N	\:	false
+/:...\..U	\:...\..U	\:	false
+/:...bUa\b	\:...bUa\b	\:	false
+/:..//U\	\:..\U	\:	false
+/:../\cc	\:..\cc	\:	false
+/:../c/CUN	\:..\c\CUN	\:	false
+/:..:?.?cC	\:..:?.?cC	\:	false
+/:..?\:?	\:..?\:?	\:	false
+/:..C/.CC	\:..C\.CC	\:	false
+/:..Cc	\:..Cc	\:	false
+/:..N\./.	\:..N	\:	false
+/:..UN.../	\:..UN...	\:	false
+/:..\:.\	\:..\:.	\:	false
+/:..\Nab/	\:..\Nab	\:	false
+/:..a..b/	\:..a..b	\:	false
+/:..a\\//	\:..a	\:	false
+/:..b:.	\:..b:.	\:	false
+/:..c/UN.	\:..c\UN.	\:	false
+/:..cU\	\:..cU	\:	false
+/:././c	\:c	\:	false
+/:./:	\::	\:	false
+/:./\...a	\:...a	\:	false
+/:.:	\:.:	\:	false
+/:.:C/	\:.:C	\:	false
+/:.?...a	\:.?...a	\:	false
+/:.?c\/\\	\:.?c	\:	false
+/:.CC\	\:.CC	\:	false
+/:.CUa\\/	\:.CUa	\:	false
+/:.N..	\:.N..	\:	false
+/:.Na.a	\:.Na.a	\:	false
+/:.U...cc	\:.U...cc	\:	false
+/:.\	\:.	\:	false
+/:.\/\\	\:.	\:	false
+/:.\Ucaa	\:Ucaa	\:	false
+/:.\bC/	\:bC	\:	false
+/:.a..baC	\:.a..baC	\:	false
+/:.aa	\:.aa	\:	false
+/:.b:	\:.b:	\:	false
+/:.bcU	\:.bcU	\:	false
+/:.cC///\	\:.cC	\:	false
+/:.c\ac	\:.c\ac	\:	false
+/:/..	\:\	\:	true
+/:/..://c	\:\..:\c	\:	true
+/:/..b	\:\..b	\:	true
+/:/./?	\:\?	\:	true
+/:/.?	\:\.?	\:	true
+/:/.N\	\:\.N	\:	true
+/:/.\\	\:\	\:	true
+/://...?:	\:\...?:	\:	true
+/://?///..	\:\	\:	true
+/://U.U.	\:\U.U.	\:	true
+/://ba..	\:\ba..	\:	true
+/:/:c\	\:\:c	\:	true
+/:/?/	\:\?	\:	true
+/:/C..\Cc	\:\C..\Cc	\:	true
+/:/CUNc	\:\CUNc	\:	true
+/:/N	\:\N	\:	true
+/:/N:/	\:\N:	\:	true
+/:/NNUa	\:\NNUa	\:	true
+/:/U...:	\:\U...:	\:	true
+/:/U:cb:.	\:\U:cb:.	\:	true
+/:/UbCN/?	\:\UbCN\?	\:	true
+/:/\..\:	\:\:	\:	true
+/:/\UC:	\:\UC:	\:	true
+/:/\a.	\:\a.	\:	true
+/:/a	\:\a	\:	true
+/:/a/	\:\a	\:	true
+/:/a\NcC?	\:\a\NcC?	\:	true
+/:/b?	\:\b?	\:	true
+/:/ba/U..	\:\ba\U..	\:	true
+/:/c.:C	\:\c.:C	\:	true
+/:/c/c?/C	\:\c\c?\C	\:	true
+/:/cN	\:\cN	\:	true
+/::	\::	\:	false
+/::../\?	\::..\?	\:	false
+/::.:	\::.:	\:	false
+/::.ac	\::.ac	\:	false
+/::/CN..c	\::\CN..c	\:	false
+/::://	\:::	\:	false
+/:::C\.	\:::C	\:	false
+/::?/\	\::?	\:	false
+/::C	\::C	\:	false
+/::Cb	\::Cb	\:	false
+/::NC..N.	\::NC..N.	\:	false
+/::Nb	\::Nb	\:	false
+/::U/b\	\::U\b	\:	false
+/::\..Uc	\::\..Uc	\:	false
+/::a..	\::a..	\:	false
+/::ac\C/	\::ac\C	\:	false
+/::c/N.U\	\::c\N.U	\:	false
+/::c\/b	\::c\b	\:	false
+/:?....	\:?....	\:	false
+/:?.:U:	\:?.:U:	\:	false
+/:?/	\:?	\:	false
+/:?/bbN:a	\:?\bbN:a	\:	false
+/:??:N	\:??:N	\:	false
+/:??a	\:??a	\:	false
+/:?CC/C	\:?CC\C	\:	false
+/:?Cb	\:?Cb	\:	false
+/:?Na	\:?Na	\:	false
+/:?Uba/	\:?Uba	\:	false
+/:?\/	\:?	\:	false
+/:?\\\	\:?	\:	false
+/:?a.cU	\:?a.cU	\:	false
+/:?aa:	\:?aa:	\:	false
+/:?c/a\	\:?c\a	\:	false
+/:?cN\Nb/	\:?cN\Nb	\:	false
+/:C..	\:C..	\:	false
+/:C.C	\:C.C	\:	false
+/:C.bb?c	\:C.bb?c	\:	false
+/:C/:C..	\:C\:C..	\:	false
+/:C/c	\:C\c	\:	false
+/:C:ac.	\:C:ac.	\:	false
+/:C?\N/	\:C?\N	\:	false
+/:CC/?.	\:CC\?.	\:	false
+/:CCc/	\:CCc	\:	false
+/:CN:C	\:CN:C	\:	false
+/:CNca\cc	\:CNca\cc	\:	false
+/:CU//..	\:.	\:	false
+/:C\...N/	\:C\...N	\:	false
+/:C\/\:	\:C\:	\:	false
+/:C\c.	\:C\c.	\:	false
+/:Cb	\:Cb	\:	false
+/:CbaC?c\	\:CbaC?c	\:	false
+/:Cc	\:Cc	\:	false
+/:N..	\:N..	\:	false
+/:N.C/.N..	\:N.C\.N..	\:	false
+/:N.\\	\:N.	\:	false
+/:N/..cbc.	\:N\..cbc.	\:	false
+/:N/bb	\:N\bb	\:	false
+/:N::C....:	\:N::C....:	\:	false
+/:N?CCN	\:N?CCN	\:	false
+/:NCC:c	\:NCC:c	\:	false
+/:NNc./..	\:.	\:	false
+/:NUCUU	\:NUCUU	\:	false
+/:N\N	\:N\N	\:	false
+/:NaU?bC.	\:NaU?bC.	\:	false
+/:Nb?/:.U	\:Nb?\:.U	\:	false
+/:Nb\a	\:Nb\a	\:	false
+/:U.	\:U.	\:	false
+/:U../\	\:U..	\:	false
+/:U.?\:	\:U.?\:	\:	false
+/:U.N\	\:U.N	\:	false
+/:U.bN	\:U.bN	\:	false
+/:U/?/:\a	\:U\?\:\a	\:	false
+/:U/\c.	\:U\c.	\:	false
+/:U:\\	\:U:	\:	false
+/:U?...:	\:U?...:	\:	false
+/:UC	\:UC	\:	false
+/:UN?	\:UN?	\:	false
+/:UU.Na	\:UU.Na	\:	false
+/:U\/?c.b	\:U\?c.b	\:	false
+/:U\Nc./C	\:U\Nc.\C	\:	false
+/:Ub..	\:Ub..	\:	false
+/:UbNc	\:UbNc	\:	false
+/:UcCCaa.	\:UcCCaa.	\:	false
+/:\.	\:\	\:	true
+/:\.../:	\:\...\:	\:	true
+/:\..?	\:\..?	\:	true
+/:\..U?aa	\:\..U?aa	\:	true
+/:\..cb..c	\:\..cb..c	\:	true
+/:\.:a\\	\:\.:a	\:	true
+/:\.N	\:\.N	\:	true
+/:\.ac/	\:\.ac	\:	true
+/:\/.?	\:\.?	\:	true
+/:\//U.:/	\:\U.:	\:	true
+/:\/N..U	\:\N..U	\:	true
+/:\/\CC	\:\CC	\:	true
+/:\/c/c\	\:\c\c	\:	true
+/:\:U:UCC	\:\:U:UCC	\:	true
+/:\?Cab	\:\?Cab	\:	true
+/:\?U\b?	\:\?U\b?	\:	true
+/:\C.?./	\:\C.?.	\:	true
+/:\C\/c.\	\:\C\c.	\:	true
+/:\N:c:.	\:\N:c:.	\:	true
+/:\N\:.U:	\:\N\:.U:	\:	true
+/:\UU.//..	\:\	\:	true
+/:\\.:UN	\:\.:UN	\:	true
+/:\\:./	\:\:.	\:	true
+/:\\??\b	\:\??\b	\:	true
+/:\\\/N/	\:\N	\:	true
+/:\\a/bb	\:\a\bb	\:	true
+/:\a.\	\:\a.	\:	true
+/:\b	\:\b	\:	true
+/:\b?ab	\:\b?ab	\:	true
+/:\c.	\:\c.	\:	true
+/:\cNC\..:	\:\cNC\..:	\:	true
+/:\c\\	\:\c	\:	true
+/:a..NN.\	\:a..NN.	\:	false
+/:a.:.	\:a.:.	\:	false
+/:a/./N	\:a\N	\:	false
+/:a/b	\:a\b	\:	false
+/:a:....\b	\:a:....\b	\:	false
+/:a:\.	\:a:	\:	false
+/:a?.	\:a?.	\:	false
+/:a?C	\:a?C	\:	false
+/:aC.	\:aC.	\:	false
+/:aNC.//	\:aNC.	\:	false
+/:aU\.Ua	\:aU\.Ua	\:	false
+/:a\/\\a	\:a\a	\:	false
+/:a\a	\:a\a	\:	false
+/:ab/../?	\:?	\:	false
+/:b	\:b	\:	false
+/:b..C//	\:b..C	\:	false
+/:b.:?N	\:b.:?N	\:	false
+/:b/..	\:.	\:	false
+/:b:	\:b:	\:	false
+/:b:U./..U	\:b:U.\..U	\:	false
+/:b?	\:b?	\:	false
+/:bC	\:bC	\:	false
+/:bC\a/.	\:bC\a	\:	false
+/:bNUC/N.	\:bNUC\N.	\:	false
+/:bU:CN	\:bU:CN	\:	false
+/:b\.N\	\:b\.N	\:	false
+/:b\\/	\:b	\:	false
+/:b\caa	\:b\caa	\:	false
+/:bb.	\:bb.	\:	false
+/:bc//.Ca	\:bc\.Ca	\:	false
+/:bcb/	\:bcb	\:	false
+/:c....U\	\:c....U	\:	false
+/:c./\C.	\:c.\C.	\:	false
+/:c.N	\:c.N	\:	false
+/:c/	\:c	\:	false
+/:c/\.ba.	\:c\.ba.	\:	false
+/:c:\c.U	\:c:\c.U	\:	false
+/:c??	\:c??	\:	false
+/:cC\?/cN	\:cC\?\cN	\:	false
+/:cNN	\:cNN	\:	false
+/:cNb/c	\:cNb\c	\:	false
+/:cUN?\cC	\:cUN?\cC	\:	false
+/:c\/U?..?	\:c\U?..?	\:	false
+/:c\?a	\:c\?a	\:	false
+/:ca	\:ca	\:	false
+/:cb.	\:cb.	\:	false
+/:ccUc?\C	\:ccUc?\C	\:	false
+/??/	/??/.	\??\	false
+/??/\/N	\??\\N	\??\	true
+/??\.	/??\..	\??\.	false
+/??\Uc..	/??\Uc...	\??\Uc..	false
+/?C	\?C		false
+/?ca	\?ca		false
+/CN./?C	\CN.\?C		false
+/N..\aUUa	\N..\aUUa		false
+/NU.C:c/	\NU.C:c		false
+/U.\C./\	\U.\C.		false
+/UUN/	\UUN		false
+/\	\\	\\	true
+/\....	\\....	\\....	true
+/\.....::.	\\.....::.	\\.....::.	true
+/\....:	\\....:	\\....:	true
+/\....b..	\\....b..	\\....b..	true
+/\.../:	\\...\:	\\...\:	true
+/\.../\/?a	\\...\\?a	\\...\	true
+/\...:.	\\...:.	\\...:.	true
+/\...C.?	\\...C.?	\\...C.?	true
+/\...U:.N	\\...U:.N	\\...U:.N	true
+/\...a	\\...a	\\...a	true
+/\../..	\		false
+/\..//:	\:		false
+/\../?b	\?b		false
+/\../UNC?	\UNC?		false
+/\../\c.Na	\c.Na		false
+/\../c/	\c		false
+/\..:?\?	\\..:?\?	\\..:?\?	true
+/\..:N	\\..:N	\\..:N	true
+/\..:\N	\\..:\N	\\..:\N	true
+/\..?	\\..?	\\..?	true
+/\..?/./UU	\\..?\.\UU	\\..?\.	true
+/\..?NNNa:	\\..?NNNa:	\\..?NNNa:	true
+/\..?cUNU/	\\..?cUNU\	\\..?cUNU\	true
+/\..C//NC	\\..C\\NC	\\..C\	true
+/\..C\\..C	\\..C\\..C	\\..C\	true
+/\..N...	\\..N...	\\..N...	true
+/\..Na	\\..Na	\\..Na	true
+/\..U?	\\..U?	\\..U?	true
+/\..U\	\\..U\	\\..U\	true
+/\..\.U\c	\.U\c		false
+/\..\/.	\		false
+/\..\?.\a	\?.\a		false
+/\..\U?C	\U?C		false
+/\..a/.N\:	\\..a\.N\:	\\..a\.N	true
+/\..a\	\\..a\	\\..a\	true
+/\..b../	\\..b..\	\\..b..\	true
+/\..b/.:N	\\..b\.:N	\\..b\.:N	true
+/\..b:\/	\\..b:\\	\\..b:\	true
+/\..bNC	\\..bNC	\\..bNC	true
+/\..bbc	\\..bbc	\\..bbc	true
+/\..ca	\\..ca	\\..ca	true
+/\./..	\		false
+/\./..?N.	\\.\..?N.	\\.\..?N.	true
+/\././/?\	\\.\.\?	\\.\.	true
+/\./??a.	\\.\??a.	\\.\??a.	true
+/\./U	\\.\U	\\.\U	true
+/\./a\\/	\\.\a\	\\.\a	true
+/\./c:c	\\.\c:c	\\.\c:c	true
+/\.:/.	\\.:\.	\\.:\.	true
+/\.:/a	\\.:\a	\\.:\a	true
+/\.:U	\\.:U	\\.:U	true
+/\.:c	\\.:c	\\.:c	true
+/\.?:U\/U	\\.?:U\\U	\\.?:U\	true
+/\.?\	\\.?\	\\.?\	true
+/\.C	\\.C	\\.C	true
+/\.C:a.	\\.C:a.	\\.C:a.	true
+/\.CN	\\.CN	\\.CN	true
+/\.C\?a?\	\\.C\?a?\	\\.C\?a?	true
+/\.CcC	\\.CcC	\\.CcC	true
+/\.N.	\\.N.	\\.N.	true
+/\.NN:..	\\.NN:..	\\.NN:..	true
+/\.N\\	\\.N\\	\\.N\	true
+/\.NbC:/\	\\.NbC:\\	\\.NbC:\	true
+/\.U.:	\\.U.:	\\.U.:	true
+/\.U/\\/?	\\.U\\?	\\.U\	true
+/\.U?/:/c	\\.U?\:\c	\\.U?\:	true
+/\.U\..:	\\.U\..:	\\.U\..:	true
+/\.Ua\\c:	\\.Ua\\c:	\\.Ua\	true
+/\.\.	\\.\.	\\.\.	true
+/\.\.N/	\\.\.N\	\\.\.N	true
+/\.\:.	\\.\:.	\\.\:.	true
+/\.\?cb/C	\\.\?cb\C	\\.\?cb	true
+/\.\Nb	\\.\Nb	\\.\Nb	true
+/\.\Ub....	\\.\Ub....	\\.\Ub....	true
+/\.\\::\N	\\.\\::\N	\\.\	true
+/\.\a.b.\	\\.\a.b.\	\\.\a.b.	true
+/\.\bCa	\\.\bCa	\\.\bCa	true
+/\.\caC...	\\.\caC...	\\.\caC...	true
+/\.a..aN.c	\\.a..aN.c	\\.a..aN.c	true
+/\.a/ac.C	\\.a\ac.C	\\.a\ac.C	true
+/\.aC/c	\\.aC\c	\\.aC\c	true
+/\.b	\\.b	\\.b	true
+/\.b/:/:	\\.b\:\:	\\.b\:	true
+/\.ba	\\.ba	\\.ba	true
+/\.c..	\\.c..	\\.c..	true
+/\.c::U.	\\.c::U.	\\.c::U.	true
+/\.cb	\\.cb	\\.cb	true
+/\.ccbU\\	\\.ccbU\\	\\.ccbU\	true
+/\/...	\\\...	\\\...	true
+/\/..//\:C	\:C		false
+/\/..?a...	\\\..?a...	\\\..?a...	true
+/\/..\U	\U		false
+/\/././.	\\\.\	\\\.	true
+/\/./cb	\\\.\cb	\\\.	true
+/\/.:\	\\\.:\	\\\.:	true
+/\/.C/	\\\.C\	\\\.C	true
+/\/.U..N	\\\.U..N	\\\.U..N	true
+/\/.U\.	\\\.U\	\\\.U	true
+/\/.\b	\\\.\b	\\\.	true
+/\/.cUa\/	\\\.cUa\	\\\.cUa	true
+/\//..a\	\\\\..a	\\\	true
+/\///:	\\\\:	\\\	true
+/\//:.	\\\\:.	\\\	true
+/\//?:c	\\\\?:c	\\\	true
+/\//N	\\\\N	\\\	true
+/\//UN.C	\\\\UN.C	\\\	true
+/\//\U	\\\\U	\\\	true
+/\//bc/\:	\\\\bc\:	\\\	true
+/\/:	\\\:	\\\:	true
+/\/:.bc..N	\\\:.bc..N	\\\:.bc..N	true
+/\/:/.cb.	\\\:\.cb.	\\\:	true
+/\/:?..	\\\:?..	\\\:?..	true
+/\/:NbNC	\\\:NbNC	\\\:NbNC	true
+/\/:\\//	\\\:\	\\\:	true
+/\/?:CC/	\\\?:CC\	\\\?:CC	true
+/\/?\	\\\?\	\\\?	true
+/\/?c.U	\\\?c.U	\\\?c.U	true
+/\/?cUC..a	\\\?cUC..a	\\\?cUC..a	true
+/\/C/./..	\\\C\	\\\C	true
+/\/CC.C.	\\\CC.C.	\\\CC.C.	true
+/\/C\b	\\\C\b	\\\C	true
+/\/N	\\\N	\\\N	true
+/\/N:.\..\	\\\N:.\	\\\N:.	true
+/\/N\	\\\N\	\\\N	true
+/\/Nb	\\\Nb	\\\Nb	true
+/\/U...b	\\\U...b	\\\U...b	true
+/\/U?	\\\U?	\\\U?	true
+/\/UUb/	\\\UUb\	\\\UUb	true
+/\/U\a../	\\\U\a..	\\\U	true
+/\/UcC..	\\\UcC..	\\\UcC..	true
+/\/\../	\\\\	\\\	true
+/\/\//?a	\\\\?a	\\\	true
+/\/\://..\	\\\\	\\\	true
+/\/\?:\\	\\\\?:	\\\	true
+/\/\N/C//	\\\\N\C	\\\	true
+/\/\Uc	\\\\Uc	\\\	true
+/\/\\cbc.	\\\\cbc.	\\\	true
+/\/\c?	\\\\c?	\\\	true
+/\/a.	\\\a.	\\\a.	true
+/\/a/a.N.	\\\a\a.N.	\\\a	true
+/\/aa.C	\\\aa.C	\\\aa.C	true
+/\/b.	\\\b.	\\\b.	true
+/\/bC	\\\bC	\\\bC	true
+/\/b\U	\\\b\U	\\\b	true
+/\/bb..	\\\bb..	\\\bb..	true
+/\/c...	\\\c...	\\\c...	true
+/\/c:\	\\\c:\	\\\c:	true
+/\/cU	\\\cU	\\\cU	true
+/\/c\UN	\\\c\UN	\\\c	true
+/\/ccaa..?	\\\ccaa..?	\\\ccaa..?	true
+/\:../:/N.	\\:..\:\N.	\\:..\:	true
+/\:..Na	\\:..Na	\\:..Na	true
+/\:..a..N/	\\:..a..N\	\\:..a..N\	true
+/\:./bc	\\:.\bc	\\:.\bc	true
+/\:.?:bU	\\:.?:bU	\\:.?:bU	true
+/\:.U...	\\:.U...	\\:.U...	true
+/\:.a..	\\:.a..	\\:.a..	true
+/\:/.	\\:\.	\\:\.	true
+/\:/.?	\\:\.?	\\:\.?	true
+/\:/:.	\\:\:.	\\:\:.	true
+/\:/N....N.	\\:\N....N.	\\:\N....N.	true
+/\:/\a	\\:\\a	\\:\	true
+/\:://Nc\	\\::\\Nc	\\::\	true
+/\::U?/U	\\::U?\U	\\::U?\U	true
+/\:?.	\\:?.	\\:?.	true
+/\:?\/N	\\:?\\N	\\:?\	true
+/\:C	\\:C	\\:C	true
+/\:CU	\\:CU	\\:CU	true
+/\:N..a\\/	\\:N..a\\	\\:N..a\	true
+/\:N:.cN/	\\:N:.cN\	\\:N:.cN\	true
+/\:N\./	\\:N\.\	\\:N\.	true
+/\:U/:.a..	\\:U\:.a..	\\:U\:.a..	true
+/\:U?\.b	\\:U?\.b	\\:U?\.b	true
+/\:UcaU?	\\:UcaU?	\\:UcaU?	true
+/\:\.\aa/	\\:\.\aa	\\:\.	true
+/\:\NN/?	\\:\NN\?	\\:\NN	true
+/\:\Uc:	\\:\Uc:	\\:\Uc:	true
+/\:a/..	\		false
+/\:a:cC	\\:a:cC	\\:a:cC	true
+/\:aa	\\:aa	\\:aa	true
+/\:acUa	\\:acUa	\\:acUa	true
+/\:b/UCU	\\:b\UCU	\\:b\UCU	true
+/\:bNa	\\:bNa	\\:bNa	true
+/\:c..UN/	\\:c..UN\	\\:c..UN\	true
+/\:cCcc/..	\		false
+/\?..	\\?..	\\?..	true
+/\?..C.N	\\?..C.N	\\?..C.N	true
+/\?..c?N\C	\\?..c?N\C	\\?..c?N\C	true
+/\?.U..Uc	\\?.U..Uc	\\?.U..Uc	true
+/\?.\\/?	\\?.\\?	\\?.\	true
+/\?/../a	\a		false
+/\?/.C.N?	\\?\.C.N?	\\?\.C.N?	true
+/\?//\Ca	\\?\\Ca	\\?\	true
+/\?/CUN	\\?\CUN	\\?\CUN	true
+/\?/b/\	\\?\b\	\\?\b	true
+/\?:	\\?:	\\?:	true
+/\?:/.	\\?:\.	\\?:\.	true
+/\??.:C	\\??.:C	\\??.:C	true
+/\??U\c\:	\\??U\c\:	\\??U\c	true
+/\??c	\\??c	\\??c	true
+/\?C?.	\\?C?.	\\?C?.	true
+/\?N	\\?N	\\?N	true
+/\?N?.\	\\?N?.\	\\?N?.\	true
+/\?U	\\?U	\\?U	true
+/\?Ua?ba:	\\?Ua?ba:	\\?Ua?ba:	true
+/\?\.?	\\?\.?	\\?\.?	true
+/\?\?/	\\?\?\	\\?\?	true
+/\?\\/b\	\\?\\b	\\?\	true
+/\?a.N/b	\\?a.N\b	\\?a.N\b	true
+/\?aC/..	\		false
+/\?b	\\?b	\\?b	true
+/\?bCa	\\?bCa	\\?bCa	true
+/\?bb	\\?bb	\\?bb	true
+/\?cbb..U/	\\?cbb..U\	\\?cbb..U\	true
+/\C...	\\C...	\\C...	true
+/\C..a::	\\C..a::	\\C..a::	true
+/\C.N	\\C.N	\\C.N	true
+/\C.b?\	\\C.b?\	\\C.b?\	true
+/\C///?.	\\C\\?.	\\C\	true
+/\C/?CU?N	\\C\?CU?N	\\C\?CU?N	true
+/\C/\	\\C\\	\\C\	true
+/\C/\N.N	\\C\\N.N	\\C\	true
+/\C:	\\C:	\\C:	true
+/\C:/N\.	\\C:\N\	\\C:\N	true
+/\C?/C	\\C?\C	\\C?\C	true
+/\C?\C.a	\\C?\C.a	\\C?\C.a	true
+/\CC	\\CC	\\CC	true
+/\CN.	\\CN.	\\CN.	true
+/\CNN.	\\CNN.	\\CNN.	true
+/\CN\cCa	\\CN\cCa	\\CN\cCa	true
+/\CU...c.	\\CU...c.	\\CU...c.	true
+/\CU?NUC.	\\CU?NUC.	\\CU?NUC.	true
+/\CUa\	\\CUa\	\\CUa\	true
+/\C\/\	\\C\\	\\C\	true
+/\C\\.:\/	\\C\\.:	\\C\	true
+/\C\ac..c	\\C\ac..c	\\C\ac..c	true
+/\Ca?	\\Ca?	\\Ca?	true
+/\Cac/	\\Cac\	\\Cac\	true
+/\Cc.N./a	\\Cc.N.\a	\\Cc.N.\a	true
+/\CcNc.	\\CcNc.	\\CcNc.	true
+/\N	\\N	\\N	true
+/\N../.U	\\N..\.U	\\N..\.U	true
+/\N..\\	\\N..\\	\\N..\	true
+/\N./..b	\\N.\..b	\\N.\..b	true
+/\N.C:C..	\\N.C:C..	\\N.C:C..	true
+/\N.ca	\\N.ca	\\N.ca	true
+/\N/..a	\\N\..a	\\N\..a	true
+/\N//a	\\N\\a	\\N\	true
+/\N/\..N./	\\N\\..N.	\\N\	true
+/\N:	\\N:	\\N:	true
+/\N?	\\N?	\\N?	true
+/\N??	\\N??	\\N??	true
+/\N?cC/:/	\\N?cC\:\	\\N?cC\:	true
+/\NC/b./	\\NC\b.\	\\NC\b.	true
+/\NCU\\	\\NCU\\	\\NCU\	true
+/\NCcc	\\NCcc	\\NCcc	true
+/\NN?.?N	\\NN?.?N	\\NN?.?N	true
+/\NU	\\NU	\\NU	true
+/\NU.\	\\NU.\	\\NU.\	true
+/\NUc..	\\NUc..	\\NUc..	true
+/\N\/...:	\\N\\...:	\\N\	true
+/\N\NbC.	\\N\NbC.	\\N\NbC.	true
+/\N\c/	\\N\c\	\\N\c	true
+/\Na..c..N	\\Na..c..N	\\Na..c..N	true
+/\Na:.	\\Na:.	\\Na:.	true
+/\Nac.\	\\Nac.\	\\Nac.\	true
+/\Nb:c/	\\Nb:c\	\\Nb:c\	true
+/\Nbc/C	\\Nbc\C	\\Nbc\C	true
+/\NcC..\..b	\\NcC..\..b	\\NcC..\..b	true
+/\Ncc?	\\Ncc?	\\Ncc?	true
+/\U..	\\U..	\\U..	true
+/\U...aUa	\\U...aUa	\\U...aUa	true
+/\U..\	\\U..\	\\U..\	true
+/\U..ca..\	\\U..ca..\	\\U..ca..\	true
+/\U.:?a	\\U.:?a	\\U.:?a	true
+/\U.\..b	\\U.\..b	\\U.\..b	true
+/\U.aU\..	\		false
+/\U///\/	\\U\\	\\U\	true
+/\U/C	\\U\C	\\U\C	true
+/\U/Uaa..N	\\U\Uaa..N	\\U\Uaa..N	true
+/\U/\/N.	\\U\\N.	\\U\	true
+/\U/c//	\\U\c\	\\U\c	true
+/\U:cN:C	\\U:cN:C	\\U:cN:C	true
+/\U?:\..?..	\\U?:\..?..	\\U?:\..?..	true
+/\U?c.ca	\\U?c.ca	\\U?c.ca	true
+/\UC.N.:a	\\UC.N.:a	\\UC.N.:a	true
+/\UC/N	\\UC\N	\\UC\N	true
+/\UCU	\\UCU	\\UCU	true
+/\UN:	\\UN:	\\UN:	true
+/\UNc\..	\		false
+/\UU\	\\UU\	\\UU\	true
+/\U\.	\\U\.	\\U\.	true
+/\U\/N/c.	\\U\\N\c.	\\U\	true
+/\U\:/U\	\\U\:\U	\\U\:	true
+/\U\U.	\\U\U.	\\U\U.	true
+/\U\b/??	\\U\b\??	\\U\b	true
+/\UaU	\\UaU	\\UaU	true
+/\Ub	\\Ub	\\Ub	true
+/\UbUNN	\\UbUNN	\\UbUNN	true
+/\Uc	\\Uc	\\Uc	true
+/\Uc/:	\\Uc\:	\\Uc\:	true
+/\UcN	\\UcN	\\UcN	true
+/\Ucc\c:c	\\Ucc\c:c	\\Ucc\c:c	true
+/\\.	\\\.	\\\.	true
+/\\...//C	\\\...\C	\\\...	true
+/\\...c/C..	\\\...c\C..	\\\...c	true
+/\\..?	\\\..?	\\\..?	true
+/\\..\	\		false
+/\\..ac	\\\..ac	\\\..ac	true
+/\\.//...	\\\.\...	\\\.	true
+/\\./Na.:	\\\.\Na.:	\\\.	true
+/\\.?	\\\.?	\\\.?	true
+/\\.U/:/c	\\\.U\:\c	\\\.U	true
+/\\.\	\\\.\	\\\.	true
+/\\.\\c	\\\.\c	\\\.	true
+/\\.b:	\\\.b:	\\\.b:	true
+/\\/...	\\\\...	\\\	true
+/\\///	\\\\	\\\	true
+/\\/C.	\\\\C.	\\\	true
+/\\/Nbc?	\\\\Nbc?	\\\	true
+/\\/\b\U	\\\\b\U	\\\	true
+/\\/c:\./	\\\\c:	\\\	true
+/\\:/:a	\\\:\:a	\\\:	true
+/\\:?U//	\\\:?U\	\\\:?U	true
+/\\:\b\?:	\\\:\b\?:	\\\:	true
+/\\:bC	\\\:bC	\\\:bC	true
+/\\?.\	\\\?.\	\\\?.	true
+/\\?Uc	\\\?Uc	\\\?Uc	true
+/\\?a	\\\?a	\\\?a	true
+/\\?c\	\\\?c\	\\\?c	true
+/\\C..ac/b	\\\C..ac\b	\\\C..ac	true
+/\\C/a/a	\\\C\a\a	\\\C	true
+/\\C\/..	\\\C\	\\\C	true
+/\\Ca\	\\\Ca\	\\\Ca	true
+/\\N//?:\	\\\N\?:	\\\N	true
+/\\Nab.	\\\Nab.	\\\Nab.	true
+/\\U/b\\	\\\U\b	\\\U	true
+/\\UN\b	\\\UN\b	\\\UN	true
+/\\Ua	\\\Ua	\\\Ua	true
+/\\Ub.	\\\Ub.	\\\Ub.	true
+/\\\.	\\\\	\\\	true
+/\\\.\cU	\\\\cU	\\\	true
+/\\\/a./..	\\\\	\\\	true
+/\\\:CU/.	\\\\:CU	\\\	true
+/\\\U	\\\\U	\\\	true
+/\\\\//.	\\\\	\\\	true
+/\\\\a?/	\\\\a?	\\\	true
+/\\\b/ab	\\\\b\ab	\\\	true
+/\\\cN/\	\\\\cN	\\\	true
+/\\a...a	\\\a...a	\\\a...a	true
+/\\aCUc/	\\\aCUc\	\\\aCUc	true
+/\\aa.	\\\aa.	\\\aa.	true
+/\\b/N.b	\\\b\N.b	\\\b	true
+/\\bCa	\\\bCa	\\\bCa	true
+/\\b\c	\\\b\c	\\\b	true
+/\\c..\..	\\\c..\	\\\c..	true
+/\\c/:\	\\\c\:	\\\c	true
+/\\cU..UN?	\\\cU..UN?	\\\cU..UN?	true
+/\a	\\a	\\a	true
+/\a.....N.N	\\a.....N.N	\\a.....N.N	true
+/\a..C	\\a..C	\\a..C	true
+/\a./	\\a.\	\\a.\	true
+/\a.?/	\\a.?\	\\a.?\	true
+/\a.N.N	\\a.N.N	\\a.N.N	true
+/\a.\	\\a.\	\\a.\	true
+/\a.b\::..	\\a.b\::..	\\a.b\::..	true
+/\a/.	\\a\.	\\a\.	true
+/\a//C?.	\\a\\C?.	\\a\	true
+/\a/C//ca	\\a\C\ca	\\a\C	true
+/\a/b/b/.	\\a\b\b	\\a\b	true
+/\a:..	\\a:..	\\a:..	true
+/\a:bC	\\a:bC	\\a:bC	true
+/\a?.CbC?	\\a?.CbC?	\\a?.CbC?	true
+/\a?U::U	\\a?U::U	\\a?U::U	true
+/\aC/	\\aC\	\\aC\	true
+/\aCbcU	\\aCbcU	\\aCbcU	true
+/\aNN\:cU	\\aNN\:cU	\\aNN\:cU	true
+/\aN\CU	\\aN\CU	\\aN\CU	true
+/\aU	\\aU	\\aU	true
+/\aU\.\N\	\\aU\.\N	\\aU\.	true
+/\a\.	\\a\.	\\a\.	true
+/\a\.C	\\a\.C	\\a\.C	true
+/\a\/	\\a\\	\\a\	true
+/\a\UN\.	\\a\UN\	\\a\UN	true
+/\a\bc	\\a\bc	\\a\bc	true
+/\aa/?NN.	\\aa\?NN.	\\aa\?NN.	true
+/\ab.	\\ab.	\\ab.	true
+/\abCb?	\\abCb?	\\abCb?	true
+/\ac/	\\ac\	\\ac\	true
+/\acC	\\acC	\\acC	true
+/\b	\\b	\\b	true
+/\b....c.	\\b....c.	\\b....c.	true
+/\b..N/.//	\\b..N\.\	\\b..N\.	true
+/\b./:c	\\b.\:c	\\b.\:c	true
+/\b.:\/c?	\\b.:\\c?	\\b.:\	true
+/\b.\U	\\b.\U	\\b.\U	true
+/\b/.	\\b\.	\\b\.	true
+/\b/:.\:	\\b\:.\:	\\b\:.	true
+/\b/Ua	\\b\Ua	\\b\Ua	true
+/\b/bC?..	\\b\bC?..	\\b\bC?..	true
+/\b:.\N	\\b:.\N	\\b:.\N	true
+/\b:C	\\b:C	\\b:C	true
+/\b:a	\\b:a	\\b:a	true
+/\b?U	\\b?U	\\b?U	true
+/\bC..\	\\bC..\	\\bC..\	true
+/\bN.?b	\\bN.?b	\\bN.?b	true
+/\bNCNC\	\\bNCNC\	\\bNCNC\	true
+/\bU	\\bU	\\bU	true
+/\bUU.\b	\\bUU.\b	\\bUU.\b	true
+/\bUc\.	\\bUc\.	\\bUc\.	true
+/\b\.aU.	\\b\.aU.	\\b\.aU.	true
+/\b\?..\?	\\b\?..\?	\\b\?..	true
+/\b\\Cb?	\\b\\Cb?	\\b\	true
+/\b\b/U	\\b\b\U	\\b\b	true
+/\b\cb../	\\b\cb..\	\\b\cb..	true
+/\baU.	\\baU.	\\baU.	true
+/\bb	\\bb	\\bb	true
+/\bbC\.	\\bbC\.	\\bbC\.	true
+/\bc	\\bc	\\bc	true
+/\bc?//	\\bc?\\	\\bc?\	true
+/\c...	\\c...	\\c...	true
+/\c../	\\c..\	\\c..\	true
+/\c..\?	\\c..\?	\\c..\?	true
+/\c..a.ab:	\\c..a.ab:	\\c..a.ab:	true
+/\c./.U	\\c.\.U	\\c.\.U	true
+/\c.?aU	\\c.?aU	\\c.?aU	true
+/\c.a.\	\\c.a.\	\\c.a.\	true
+/\c/	\\c\	\\c\	true
+/\c/..U	\\c\..U	\\c\..U	true
+/\c/N?c.	\\c\N?c.	\\c\N?c.	true
+/\c/a?U	\\c\a?U	\\c\a?U	true
+/\c:.	\\c:.	\\c:.	true
+/\c:C\ab\	\\c:C\ab\	\\c:C\ab	true
+/\c?.?	\\c?.?	\\c?.?	true
+/\c?NUb	\\c?NUb	\\c?NUb	true
+/\c?a:aUC	\\c?a:aUC	\\c?a:aUC	true
+/\cC.cCb	\\cC.cCb	\\cC.cCb	true
+/\cCUC./	\\cCUC.\	\\cCUC.\	true
+/\cN	\\cN	\\cN	true
+/\cN?\	\\cN?\	\\cN?\	true
+/\cNU::	\\cNU::	\\cNU::	true
+/\cU/..	\		false
+/\cUC	\\cUC	\\cUC	true
+/\cUU/N\	\\cUU\N\	\\cUU\N	true
+/\c\	\\c\	\\c\	true
+/\c\.b	\\c\.b	\\c\.b	true
+/\c\:C/..	\\c\:C\	\\c\:C	true
+/\c\UC..??	\\c\UC..??	\\c\UC..??	true
+/\ca./..\	\		false
+/\ca\\c/b	\\ca\\c\b	\\ca\	true
+/\cb.c.C?	\\cb.c.C?	\\cb.c.C?	true
+/\cbUa	\\cbUa	\\cbUa	true
+/\cba	\\cba	\\cba	true
+/\cc/C	\\cc\C	\\cc\C	true
+/a/c../c:b	\a\c..\c:b		false
+/aaN/a/...	\aaN\a\...		false
+/b::	\b::		false
+/baNa	\baNa		false
+/c/c.:	\c\c.:		false
+/ca:	\ca:		false
+:..?\?Nc	:..?\?Nc		false
+:..\\a/..	.\:..		false
+:./cc.ba	.\:.\cc.ba		false
+:.C\/C\..	.\:.C		false
+:.aUb	:.aUb		false
+:.b\\:a/..	.\:.b		false
+:/.Nc\..	.\:		false
+:/:../..b?	.\:\:..\..b?		false
+:/:?\..	.\:		false
+:/C\..	.\:		false
+:/U\../	.\:		false
+:/a\..	.\:		false
+:/aa?b?\a	.\:\aa?b?\a		false
+::Ucc.?..?	::Ucc.?..?	::	false
+:?U:.N/b	.\:?U:.N\b		false
+:?\\b\/../	.\:?		false
+:CU:N.a/	:CU:N.a		false
+:NCc/?/..	.\:NCc		false
+:NNb\a\.	:NNb\a		false
+:UNa\:	:UNa\:		false
+:\/\:/..\	.\:		false
+:\/c?\:c	.\:\c?\:c		false
+:\abUcN	:\abUcN		false
+:a\/:	.\:a\:		false
+:b./cC/..	.\:b.		false
+:b\\.	:b		false
+:c\\U/:/	.\:c\U\:		false
+?..N?:	?..N?:		false
+?.?/	?.?		false
+?.c	?.c		false
+?/?b..:	?\?b..:		false
+?/c.Cc	?\c.Cc		false
+?:bC	?:bC	?:	false
+??aN..	??aN..		false
+?C\\??\	?C\??		false
+?N\/\./	?N		false
+?U\..a	?U\..a		false
+?\:.\aUc	?\:.\aUc		false
+?\acC	?\acC		false
+?aUbC./U	?aUbC.\U		false
+?bU	?bU		false
+?cCU	?cCU		false
+C../\c?	C..\c?		false
+C./U/..	C.		false
+C.\ab.	C.\ab.		false
+C//ba\b.a	C\ba\b.a		false
+C/a/\/\	C\a		false
+C:NN\b./:	C:NN\b.\:	C:	false
+C??c.\	C??c.		false
+CC?UN	CC?UN		false
+CN?/C\cc/	CN?\C\cc		false
+CU?C?..	CU?C?..		false
+C\/.N/Ub	C\.N\Ub		false
+C\\NNCca	C\NNCca		false
+CaC\.a/	CaC\.a		false
+CbC?c:/..a	.\CbC?c:\..a		false
+CcC..a\U	CcC..a\U		false
+N..:\	N..:		false
+N./ba?/..a	N.\ba?\..a		false
+N.a\C::N	N.a\C::N		false
+N/:a.\CN	N\:a.\CN		false
+N/bN?\U	N\bN?\U		false
+N:\Cb\b?	N:\Cb\b?	N:	true
+N?:/?./..	.\N?:		false
+N?\..Ca:...	N?\..Ca:...		false
+NCUc/C	NCUc\C		false
+NNU/	NNU		false
+NUCc.?N/\	NUCc.?N		false
+N\/Ncc	N\Ncc		false
+N\a	N\a		false
+NaNcc	NaNcc		false
+NbN/NU	NbN\NU		false
+NcN..\?	NcN..\?		false
+U..::.\.U.	U..::.\.U.		false
+U./Uc	U.\Uc		false
+U.a..b	U.a..b		false
+U//\aC\	U\aC		false
+U/\a	U\a		false
+U:CN	U:CN	U:	false
+U??.?\:	U??.?\:		false
+UC:\.	UC:		false
+UN:.UNUU	UN:.UNUU		false
+UU/\C/	UU\C		false
+U\.Nbc\a	U\.Nbc\a		false
+U\Ub:.\/	U\Ub:.		false
+Ua/\N	Ua\N		false
+Ub/C.	Ub\C.		false
+Uc/.\../\a	a		false
+\....b?.c	\....b?.c		false
+\..?Cc.	\..?Cc.		false
+\..b/..:/c/	\..b\..:\c		false
+\.:\c\/	\.:\c		false
+\.UUc...	\.UUc...		false
+\.baC//cc	\.baC\cc		false
+\/...	\\...	\\...	true
+\/.....\\	\\.....\\	\\.....\	true
+\/....NCC/..	\		false
+\/.../?/.	\\...\?\	\\...\?	true
+\/.../b/.U	\\...\b\.U	\\...\b	true
+\/...?:\a	\\...?:\a	\\...?:\a	true
+\/...U	\\...U	\\...U	true
+\/...\\a	\\...\\a	\\...\	true
+\/...ba.ac	\\...ba.ac	\\...ba.ac	true
+\/../.:\	\.:		false
+\/..//UN\/	\UN		false
+\/../?...	\?...		false
+\/../a.	\a.		false
+\/../bU/..	\		false
+\/..:/?	\\..:\?	\\..:\?	true
+\/..:?b	\\..:?b	\\..:?b	true
+\/..:b	\\..:b	\\..:b	true
+\/..?N:C.	\\..?N:C.	\\..?N:C.	true
+\/..C	\\..C	\\..C	true
+\/..C//:.\	\\..C\\:.	\\..C\	true
+\/..C\	\\..C\	\\..C\	true
+\/..CcbN	\\..CcbN	\\..CcbN	true
+\/..N/	\\..N\	\\..N\	true
+\/..NC:ab.	\\..NC:ab.	\\..NC:ab.	true
+\/..Nbb	\\..Nbb	\\..Nbb	true
+\/..U:?..	\\..U:?..	\\..U:?..	true
+\/..Uaa	\\..Uaa	\\..Uaa	true
+\/..\....\	\....		false
+\/..\.\N	\N		false
+\/..\/b	\b		false
+\/..\?a:	\?a:		false
+\/..\\	\		false
+\/..\aN	\aN		false
+\/..\baa?N	\baa?N		false
+\/..a.\C/..	\\..a.\C\	\\..a.\C	true
+\/..aU/?a.	\\..aU\?a.	\\..aU\?a.	true
+\/..b..	\\..b..	\\..b..	true
+\/..b.N./?	\\..b.N.\?	\\..b.N.\?	true
+\/..b/?.	\\..b\?.	\\..b\?.	true
+\/..baa\	\\..baa\	\\..baa\	true
+\/..c.	\\..c.	\\..c.	true
+\/..c:	\\..c:	\\..c:	true
+\/./.	\\.\.	\\.\.	true
+\/./.N\	\\.\.N\	\\.\.N	true
+\/.//a\\c	\\.\\a\c	\\.\	true
+\/./?\	\\.\?\	\\.\?	true
+\/./UNN	\\.\UNN	\\.\UNN	true
+\/./\\.	\\.\\	\\.\	true
+\/./a/?:b	\\.\a\?:b	\\.\a	true
+\/./b/:.	\\.\b\:.	\\.\b	true
+\/./cc..	\\.\cc..	\\.\cc..	true
+\/.:.cC	\\.:.cC	\\.:.cC	true
+\/.:U\?\.	\\.:U\?\	\\.:U\?	true
+\/.:\a	\\.:\a	\\.:\a	true
+\/.?..	\\.?..	\\.?..	true
+\/.?.\?U?	\\.?.\?U?	\\.?.\?U?	true
+\/.??:	\\.??:	\\.??:	true
+\/.?NacUb	\\.?NacUb	\\.?NacUb	true
+\/.?\a	\\.?\a	\\.?\a	true
+\/.C/.N..U	\\.C\.N..U	\\.C\.N..U	true
+\/.C:cN	\\.C:cN	\\.C:cN	true
+\/.C\../?	\?		false
+\/.Cb	\\.Cb	\\.Cb	true
+\/.N.\.b	\\.N.\.b	\\.N.\.b	true
+\/.NNa\/\	\\.NNa\\	\\.NNa\	true
+\/.N\	\\.N\	\\.N\	true
+\/.Nbb/C	\\.Nbb\C	\\.Nbb\C	true
+\/.U.	\\.U.	\\.U.	true
+\/.U:ba\	\\.U:ba\	\\.U:ba\	true
+\/.U?/:/C	\\.U?\:\C	\\.U?\:	true
+\/.UC\a.?	\\.UC\a.?	\\.UC\a.?	true
+\/.UU\	\\.UU\	\\.UU\	true
+\/.U\a	\\.U\a	\\.U\a	true
+\/.Ub/	\\.Ub\	\\.Ub\	true
+\/.\/..	\\.\\	\\.\	true
+\/.\:\?	\\.\:\?	\\.\:	true
+\/.\?\b..?	\\.\?\b..?	\\.\?	true
+\/.\N?\.?	\\.\N?\.?	\\.\N?	true
+\/.\U:..	\\.\U:..	\\.\U:..	true
+\/.\\:	\\.\\:	\\.\	true
+\/.\\\c.N	\\.\\c.N	\\.\	true
+\/.\b/	\\.\b\	\\.\b	true
+\/.a	\\.a	\\.a	true
+\/.a..b//	\\.a..b\\	\\.a..b\	true
+\/.a/	\\.a\	\\.a\	true
+\/.a\/.	\\.a\\	\\.a\	true
+\/.aa:...	\\.aa:...	\\.aa:...	true
+\/.b	\\.b	\\.b	true
+\/.b/C\	\\.b\C\	\\.b\C	true
+\/.bC:U..	\\.bC:U..	\\.bC:U..	true
+\/.ba/..c	\\.ba\..c	\\.ba\..c	true
+\/.c.a?	\\.c.a?	\\.c.a?	true
+\/.c:b\	\\.c:b\	\\.c:b\	true
+\/.cC:C\b	\\.cC:C\b	\\.cC:C\b	true
+\/.c\?...	\\.c\?...	\\.c\?...	true
+\//..	\		false
+\//.../.\	\\\...\	\\\...	true
+\//..?	\\\..?	\\\..?	true
+\//..N?.	\\\..N?.	\\\..N?.	true
+\//..\U\a:	\U\a:		false
+\//..ba.	\\\..ba.	\\\..ba.	true
+\//./Caa	\\\.\Caa	\\\.	true
+\//./\\/	\\\.\	\\\.	true
+\//.:	\\\.:	\\\.:	true
+\//.?.	\\\.?.	\\\.?.	true
+\//.NC	\\\.NC	\\\.NC	true
+\//.\:?//	\\\.\:?	\\\.	true
+\//.b//.N	\\\.b\.N	\\\.b	true
+\//.c	\\\.c	\\\.c	true
+\///.../	\\\\...	\\\	true
+\////	\\\\	\\\	true
+\///::b	\\\\::b	\\\	true
+\///N..a.	\\\\N..a.	\\\	true
+\///U.	\\\\U.	\\\	true
+\///aaUU.	\\\\aaUU.	\\\	true
+\//:....	\\\:....	\\\:....	true
+\//:.a\	\\\:.a\	\\\:.a	true
+\//:/\	\\\:\	\\\:	true
+\//:U	\\\:U	\\\:U	true
+\//:cCb	\\\:cCb	\\\:cCb	true
+\//?Na	\\\?Na	\\\?Na	true
+\//?\	\\\?\	\\\?	true
+\//C	\\\C	\\\C	true
+\//C./	\\\C.\	\\\C.	true
+\//C:.:	\\\C:.:	\\\C:.:	true
+\//CU	\\\CU	\\\CU	true
+\//C\C\	\\\C\C	\\\C	true
+\//N	\\\N	\\\N	true
+\//N..\	\\\N..\	\\\N..	true
+\//N.\	\\\N.\	\\\N.	true
+\//N:cU..	\\\N:cU..	\\\N:cU..	true
+\//NNC	\\\NNC	\\\NNC	true
+\//Nb	\\\Nb	\\\Nb	true
+\//U.	\\\U.	\\\U.	true
+\//UNcb	\\\UNcb	\\\UNcb	true
+\//U\://a	\\\U\:\a	\\\U	true
+\//\.	\\\\	\\\	true
+\//\..::	\\\\..::	\\\	true
+\//\/..c	\\\\..c	\\\	true
+\//\:a:C	\\\\:a:C	\\\	true
+\//\NU	\\\\NU	\\\	true
+\//\U/bC	\\\\U\bC	\\\	true
+\//\\\	\\\\	\\\	true
+\//\b/	\\\\b	\\\	true
+\//a	\\\a	\\\a	true
+\//a/CN	\\\a\CN	\\\a	true
+\//a?/ba	\\\a?\ba	\\\a?	true
+\//aN/cC	\\\aN\cC	\\\aN	true
+\//aa	\\\aa	\\\aa	true
+\//b.CCU	\\\b.CCU	\\\b.CCU	true
+\//b?/N.	\\\b?\N.	\\\b?	true
+\//bU	\\\bU	\\\bU	true
+\//b\\	\\\b\	\\\b	true
+\//c..	\\\c..	\\\c..	true
+\//cC	\\\cC	\\\cC	true
+\/:	\\:	\\:	true
+\/:...\/U	\\:...\\U	\\:...\	true
+\/:..///b	\\:..\\b	\\:..\	true
+\/:..aU\N	\\:..aU\N	\\:..aU\N	true
+\/:.:U/\\	\\:.:U\\	\\:.:U\	true
+\/:.?\	\\:.?\	\\:.?\	true
+\/:.N.../.	\\:.N...\.	\\:.N...\.	true
+\/:.\.NN:	\\:.\.NN:	\\:.\.NN:	true
+\/:.cU:.N	\\:.cU:.N	\\:.cU:.N	true
+\/:/.U..a	\\:\.U..a	\\:\.U..a	true
+\/:/:\	\\:\:\	\\:\:	true
+\/:/a//b\	\\:\a\b	\\:\a	true
+\/:/cC//..	\\:\cC\	\\:\cC	true
+\/::CN?\	\\::CN?\	\\::CN?\	true
+\/:?..\.	\\:?..\.	\\:?..\.	true
+\/:?/C/..	\\:?\C\	\\:?\C	true
+\/:?N.\\	\\:?N.\\	\\:?N.\	true
+\/:?bC	\\:?bC	\\:?bC	true
+\/:C/.	\\:C\.	\\:C\.	true
+\/:CU/?	\\:CU\?	\\:CU\?	true
+\/:NN	\\:NN	\\:NN	true
+\/:Na:a/?	\\:Na:a\?	\\:Na:a\?	true
+\/:U	\\:U	\\:U	true
+\/:UUbU/	\\:UUbU\	\\:UUbU\	true
+\/:Ua:..	\\:Ua:..	\\:Ua:..	true
+\/:\	\\:\	\\:\	true
+\/:\/.	\\:\\	\\:\	true
+\/:\?N..	\\:\?N..	\\:\?N..	true
+\/:\U.a.a	\\:\U.a.a	\\:\U.a.a	true
+\/:\b//b?	\\:\b\b?	\\:\b	true
+\/:a:	\\:a:	\\:a:	true
+\/:b	\\:b	\\:b	true
+\/:b\/NC..	\\:b\\NC..	\\:b\	true
+\/:c/N.	\\:c\N.	\\:c\N.	true
+\/:cb.	\\:cb.	\\:cb.	true
+\/?	\\?	\\?	true
+\/?.../....	\\?...\....	\\?...\....	true
+\/?..C:C..	\\?..C:C..	\\?..C:C..	true
+\/?..c	\\?..c	\\?..c	true
+\/?.N::/c	\\?.N::\c	\\?.N::\c	true
+\/?.aU..:?	\\?.aU..:?	\\?.aU..:?	true
+\/?/.	\\?\.	\\?\.	true
+\/?/:C	\\?\:C	\\?\:C	true
+\/?/U	\\?\U	\\?\U	true
+\/?/cUcUU	\\?\cUcUU	\\?\cUcUU	true
+\/?:/abc	\\?:\abc	\\?:\abc	true
+\/?:\	\\?:\	\\?:\	true
+\/??..b	\\??..b	\\??..b	true
+\/???\?U\	\\???\?U\	\\???\?U	true
+\/??b.	\\??b.	\\??b.	true
+\/?C?	\\?C?	\\?C?	true
+\/?Cb..	\\?Cb..	\\?Cb..	true
+\/?N/	\\?N\	\\?N\	true
+\/?Nb..	\\?Nb..	\\?Nb..	true
+\/?U:U	\\?U:U	\\?U:U	true
+\/?Ubcc.	\\?Ubcc.	\\?Ubcc.	true
+\/?\.Na..	\\?\.Na..	\\?\.Na..	true
+\/?\:b:?	\\?\:b:?	\\?\:b:?	true
+\/?\U..UN	\\?\U..UN	\\?\U..UN	true
+\/?\\	\\?\\	\\?\	true
+\/?\a:bc	\\?\a:bc	\\?\a:bc	true
+\/?\b\a.	\\?\b\a.	\\?\b	true
+\/?aN	\\?aN	\\?aN	true
+\/?ac/aC	\\?ac\aC	\\?ac\aC	true
+\/?b/N/../	\\?b\N\	\\?b\N	true
+\/?c..C	\\?c..C	\\?c..C	true
+\/?c:...?N	\\?c:...?N	\\?c:...?N	true
+\/C	\\C	\\C	true
+\/C.../	\\C...\	\\C...\	true
+\/C..UN	\\C..UN	\\C..UN	true
+\/C..aC	\\C..aC	\\C..aC	true
+\/C.?	\\C.?	\\C.?	true
+\/C.\?	\\C.\?	\\C.\?	true
+\/C.c	\\C.c	\\C.c	true
+\/C///?U\	\\C\\?U	\\C\	true
+\/C/C/?C	\\C\C\?C	\\C\C	true
+\/C/a	\\C\a	\\C\a	true
+\/C:.	\\C:.	\\C:.	true
+\/C:?aN\	\\C:?aN\	\\C:?aN\	true
+\/C:cc	\\C:cc	\\C:cc	true
+\/C?:	\\C?:	\\C?:	true
+\/C?U/.C	\\C?U\.C	\\C?U\.C	true
+\/CC....	\\CC....	\\CC....	true
+\/CCN.?/.	\\CCN.?\.	\\CCN.?\.	true
+\/CCb	\\CCb	\\CCb	true
+\/CN/U\.	\\CN\U\	\\CN\U	true
+\/CU.\	\\CU.\	\\CU.\	true
+\/CUC\	\\CUC\	\\CUC\	true
+\/C\	\\C\	\\C\	true
+\/C\./ca	\\C\.\ca	\\C\.	true
+\/C\/./\	\\C\\	\\C\	true
+\/C\C.c..U	\\C\C.c..U	\\C\C.c..U	true
+\/C\\	\\C\\	\\C\	true
+\/C\bNac..	\\C\bNac..	\\C\bNac..	true
+\/Ca:\N	\\Ca:\N	\\Ca:\N	true
+\/Ca\NUC	\\Ca\NUC	\\Ca\NUC	true
+\/Cb/a:/:	\\Cb\a:\:	\\Cb\a:	true
+\/Cb\U/N	\\Cb\U\N	\\Cb\U	true
+\/Cc	\\Cc	\\Cc	true
+\/Cc\C/?	\\Cc\C\?	\\Cc\C	true
+\/Ccb	\\Ccb	\\Ccb	true
+\/N.	\\N.	\\N.	true
+\/N../\U/	\\N..\\U	\\N..\	true
+\/N..cCc	\\N..cCc	\\N..cCc	true
+\/N./b:N	\\N.\b:N	\\N.\b:N	true
+\/N.C\	\\N.C\	\\N.C\	true
+\/N.b	\\N.b	\\N.b	true
+\/N/.	\\N\.	\\N\.	true
+\/N//\\.	\\N\\	\\N\	true
+\/N/Ca	\\N\Ca	\\N\Ca	true
+\/N/b/	\\N\b\	\\N\b	true
+\/N:C\/a	\\N:C\\a	\\N:C\	true
+\/N?	\\N?	\\N?	true
+\/N?/?	\\N?\?	\\N?\?	true
+\/N?Ca/	\\N?Ca\	\\N?Ca\	true
+\/N?aUU\N	\\N?aUU\N	\\N?aUU\N	true
+\/NC..U	\\NC..U	\\NC..U	true
+\/NC\\..U	\\NC\\..U	\\NC\	true
+\/NN/	\\NN\	\\NN\	true
+\/NN?a/	\\NN?a\	\\NN?a\	true
+\/NU/.?.	\\NU\.?.	\\NU\.?.	true
+\/N\/..	\\N\\	\\N\	true
+\/N\CU	\\N\CU	\\N\CU	true
+\/N\\..\CU	\\N\\CU	\\N\	true
+\/Na?\U?	\\Na?\U?	\\Na?\U?	true
+\/Nb	\\Nb	\\Nb	true
+\/Nb?/./	\\Nb?\.\	\\Nb?\.	true
+\/Nbc..\N	\\Nbc..\N	\\Nbc..\N	true
+\/NcN..aN	\\NcN..aN	\\NcN..aN	true
+\/Nc\N	\\Nc\N	\\Nc\N	true
+\/U.	\\U.	\\U.	true
+\/U..?.\	\\U..?.\	\\U..?.\	true
+\/U.//	\\U.\\	\\U.\	true
+\/U.U\	\\U.U\	\\U.U\	true
+\/U/	\\U\	\\U\	true
+\/U/.:b:	\\U\.:b:	\\U\.:b:	true
+\/U/:\b	\\U\:\b	\\U\:	true
+\/U/U	\\U\U	\\U\U	true
+\/U:	\\U:	\\U:	true
+\/U:\../:	\:		false
+\/U?	\\U?	\\U?	true
+\/U?///	\\U?\\	\\U?\	true
+\/U?U.	\\U?U.	\\U?U.	true
+\/UCCa:U	\\UCCa:U	\\UCCa:U	true
+\/UCc.bC	\\UCc.bC	\\UCc.bC	true
+\/UN.UU.?	\\UN.UU.?	\\UN.UU.?	true
+\/UN/:/?	\\UN\:\?	\\UN\:	true
+\/UU	\\UU	\\UU	true
+\/UU/C.\	\\UU\C.\	\\UU\C.	true
+\/UUUaNUa	\\UUUaNUa	\\UUUaNUa	true
+\/U\...	\\U\...	\\U\...	true
+\/U\/	\\U\\	\\U\	true
+\/U\:Ubb	\\U\:Ubb	\\U\:Ubb	true
+\/U\CC	\\U\CC	\\U\CC	true
+\/U\a	\\U\a	\\U\a	true
+\/Ua?.bb/	\\Ua?.bb\	\\Ua?.bb\	true
+\/Ub.:.:	\\Ub.:.:	\\Ub.:.:	true
+\/Ub\:C	\\Ub\:C	\\Ub\:C	true
+\/UcC....	\\UcC....	\\UcC....	true
+\/Ucc\/..	\\Ucc\\	\\Ucc\	true
+\/\...	\\\...	\\\...	true
+\/\...b..	\\\...b..	\\\...b..	true
+\/\../cb	\cb		false
+\/\..\.c	\.c		false
+\/\./	\\\.\	\\\.	true
+\/\./C	\\\.\C	\\\.	true
+\/\.??a..	\\\.??a..	\\\.??a..	true
+\/\.C/b	\\\.C\b	\\\.C	true
+\/\.UcaU?	\\\.UcaU?	\\\.UcaU?	true
+\/\.b	\\\.b	\\\.b	true
+\/\.cUC	\\\.cUC	\\\.cUC	true
+\/\/...N?	\\\\...N?	\\\	true
+\/\/.ca/	\\\\.ca	\\\	true
+\/\//c	\\\\c	\\\	true
+\/\/?/\\	\\\\?	\\\	true
+\/\/Cc\C\	\\\\Cc\C	\\\	true
+\/\/U:a.	\\\\U:a.	\\\	true
+\/\/\NU	\\\\NU	\\\	true
+\/\/bcC	\\\\bcC	\\\	true
+\/\:	\\\:	\\\:	true
+\/\:/	\\\:\	\\\:	true
+\/\:?:	\\\:?:	\\\:?:	true
+\/\:\../	\\\:\	\\\:	true
+\/\?	\\\?	\\\?	true
+\/\?//.	\\\?\	\\\?	true
+\/\?C.?...	\\\?C.?...	\\\?C.?...	true
+\/\?U	\\\?U	\\\?U	true
+\/\?c:	\\\?c:	\\\?c:	true
+\/\C.U	\\\C.U	\\\C.U	true
+\/\C:UcbU	\\\C:UcbU	\\\C:UcbU	true
+\/\Ca::U	\\\Ca::U	\\\Ca::U	true
+\/\N../b..	\\\N..\b..	\\\N..	true
+\/\N?.	\\\N?.	\\\N?.	true
+\/\N\//a	\\\N\a	\\\N	true
+\/\U	\\\U	\\\U	true
+\/\U:.	\\\U:.	\\\U:.	true
+\/\UU//	\\\UU\	\\\UU	true
+\/\Uc./N	\\\Uc.\N	\\\Uc.	true
+\/\\../..	\\\\	\\\	true
+\/\\/..c.	\\\\..c.	\\\	true
+\/\\C\	\\\\C	\\\	true
+\/\\U\\	\\\\U	\\\	true
+\/\\aN.	\\\\aN.	\\\	true
+\/\\b/?./	\\\\b\?.	\\\	true
+\/\a../	\\\a..\	\\\a..	true
+\/\a.\.:	\\\a.\.:	\\\a.	true
+\/\aC	\\\aC	\\\aC	true
+\/\aUN/	\\\aUN\	\\\aUN	true
+\/\a\Ca	\\\a\Ca	\\\a	true
+\/\b..\/a	\\\b..\a	\\\b..	true
+\/\b.a?	\\\b.a?	\\\b.a?	true
+\/\bC/\..C	\\\bC\..C	\\\bC	true
+\/\ba/	\\\ba\	\\\ba	true
+\/\c...c	\\\c...c	\\\c...c	true
+\/\c:a/a	\\\c:a\a	\\\c:a	true
+\/\cUb?	\\\cUb?	\\\cUb?	true
+\/a.	\\a.	\\a.	true
+\/a..:\..\	\		false
+\/a..\	\\a..\	\\a..\	true
+\/a./.:	\\a.\.:	\\a.\.:	true
+\/a.:b	\\a.:b	\\a.:b	true
+\/a.a..	\\a.a..	\\a.a..	true
+\/a/..	\		false
+\/a/..aU	\\a\..aU	\\a\..aU	true
+\/a//	\\a\\	\\a\	true
+\/a/U?U.	\\a\U?U.	\\a\U?U.	true
+\/a:	\\a:	\\a:	true
+\/a:NaUc	\\a:NaUc	\\a:NaUc	true
+\/a?/..c\	\\a?\..c\	\\a?\..c	true
+\/a?\	\\a?\	\\a?\	true
+\/aC.\	\\aC.\	\\aC.\	true
+\/aN	\\aN	\\aN	true
+\/aN/c/C	\\aN\c\C	\\aN\c	true
+\/aN\../:c	\:c		false
+\/aU../CU..	\\aU..\CU..	\\aU..\CU..	true
+\/aU\NaN	\\aU\NaN	\\aU\NaN	true
+\/aUacC/	\\aUacC\	\\aUacC\	true
+\/a\..CN	\\a\..CN	\\a\..CN	true
+\/a\:Na	\\a\:Na	\\a\:Na	true
+\/a\U	\\a\U	\\a\U	true
+\/a\\ca	\\a\\ca	\\a\	true
+\/aa	\\aa	\\aa	true
+\/aabU	\\aabU	\\aabU	true
+\/ab.:U\	\\ab.:U\	\\ab.:U\	true
+\/aba\.	\\aba\.	\\aba\.	true
+\/ac.C.C	\\ac.C.C	\\ac.C.C	true
+\/ac?.\\.	\\ac?.\\	\\ac?.\	true
+\/b	\\b	\\b	true
+\/b...\	\\b...\	\\b...\	true
+\/b..?:U	\\b..?:U	\\b..?:U	true
+\/b..\...?	\\b..\...?	\\b..\...?	true
+\/b./:..U\	\\b.\:..U\	\\b.\:..U	true
+\/b.a:	\\b.a:	\\b.a:	true
+\/b/..:Ca	\\b\..:Ca	\\b\..:Ca	true
+\/b//U	\\b\\U	\\b\	true
+\/b/\U	\\b\\U	\\b\	true
+\/b:.\/C:	\\b:.\\C:	\\b:.\	true
+\/b:aN	\\b:aN	\\b:aN	true
+\/b?\U	\\b?\U	\\b?\U	true
+\/bC..\:/	\\bC..\:\	\\bC..\:	true
+\/bCN?\	\\bCN?\	\\bCN?\	true
+\/bN/U.	\\bN\U.	\\bN\U.	true
+\/bU..	\\bU..	\\bU..	true
+\/bU.Ub/b	\\bU.Ub\b	\\bU.Ub\b	true
+\/bU?.Cb\	\\bU?.Cb\	\\bU?.Cb\	true
+\/bUa	\\bUa	\\bUa	true
+\/bUc\..N	\\bUc\..N	\\bUc\..N	true
+\/b\.//:C	\\b\.\:C	\\b\.	true
+\/b\:/c	\\b\:\c	\\b\:	true
+\/b\CUN	\\b\CUN	\\b\CUN	true
+\/b\\\C	\\b\\C	\\b\	true
+\/b\a?cC:	\\b\a?cC:	\\b\a?cC:	true
+\/ba..:..	\\ba..:..	\\ba..:..	true
+\/baCC	\\baCC	\\baCC	true
+\/bb.	\\bb.	\\bb.	true
+\/bb?/a..	\\bb?\a..	\\bb?\a..	true
+\/bbN\	\\bbN\	\\bbN\	true
+\/bc	\\bc	\\bc	true
+\/bcC..\\/	\\bcC..\\	\\bcC..\	true
+\/c......	\\c......	\\c......	true
+\/c..?:c	\\c..?:c	\\c..?:c	true
+\/c..b/Ub	\\c..b\Ub	\\c..b\Ub	true
+\/c.:/\UC	\\c.:\\UC	\\c.:\	true
+\/c.Nb	\\c.Nb	\\c.Nb	true
+\/c.\:\	\\c.\:\	\\c.\:	true
+\/c/.\	\\c\.\	\\c\.	true
+\/c//b	\\c\\b	\\c\	true
+\/c/N:/	\\c\N:\	\\c\N:	true
+\/c/\	\\c\\	\\c\	true
+\/c:	\\c:	\\c:	true
+\/c:b	\\c:b	\\c:b	true
+\/c?/b	\\c?\b	\\c?\b	true
+\/c?\/\\/	\\c?\\	\\c?\	true
+\/cC/cN:	\\cC\cN:	\\cC\cN:	true
+\/cCc:/CN	\\cCc:\CN	\\cCc:\CN	true
+\/cN/Ub/	\\cN\Ub\	\\cN\Ub	true
+\/cN\.\U	\\cN\.\U	\\cN\.	true
+\/cU..U	\\cU..U	\\cU..U	true
+\/cU.bba	\\cU.bba	\\cU.bba	true
+\/cU/\/bN	\\cU\\bN	\\cU\	true
+\/c\	\\c\	\\c\	true
+\/c\/\:/	\\c\\:	\\c\	true
+\/c\:C	\\c\:C	\\c\:C	true
+\/c\\U	\\c\\U	\\c\	true
+\/ca./	\\ca.\	\\ca.\	true
+\/caa.b.C	\\caa.b.C	\\caa.b.C	true
+\/cb.U.	\\cb.U.	\\cb.U.	true
+\/cba...	\\cba...	\\cba...	true
+\/cc?c\..\	\		false
+\/cc\\	\\cc\\	\\cc\	true
+\:N..\/	\:N..	\:	false
+\?..b\?:	\?..b\?:		false
+\??/..bC	\??/..bC.	\??\..bC	false
+\??/U.	\??/U..	\??\U.	false
+\?Nb/bN	\?Nb\bN		false
+\C..\//a\	\C..\a		false
+\CU	\CU		false
+\N.:..N	\N.:..N		false
+\NU/N..c?	\NU\N..c?		false
+\U./...../	\U.\.....		false
+\UU/\	\UU		false
+\\......c:/	\\......c:\	\\......c:\	true
+\\...C/C	\\...C\C	\\...C\C	true
+\\...aa/a	\\...aa\a	\\...aa\a	true
+\\..//?Cb	\?Cb		false
+\\../???..c	\.\???..c		false
+\\../\\:	\:		false
+\\../b..\	\b..		false
+\\../cC.?	\cC.?		false
+\\..:U/\	\\..:U\\	\\..:U\	true
+\\..?U//bC	\\..?U\\bC	\\..?U\	true
+\\..NC/.	\\..NC\.	\\..NC\.	true
+\\..U\..	\		false
+\\..\..U?	\..U?		false
+\\..\//\	\		false
+\\..\N	\N		false
+\\..\\b:\.	\b:		false
+\\..a\..	\		false
+\\..c/a/	\\..c\a\	\\..c\a	true
+\\..cU..	\\..cU..	\\..cU..	true
+\\./..	\		false
+\\./.bcUc	\\.\.bcUc	\\.\.bcUc	true
+\\.//..:/..	\\.\\	\\.\	true
+\\./:N?c	\\.\:N?c	\\.\:N?c	true
+\\./?/..	\\.\?\	\\.\?	true
+\\./N	\\.\N	\\.\N	true
+\\./NN\	\\.\NN\	\\.\NN	true
+\\./\?.U	\\.\\?.U	\\.\	true
+\\./a	\\.\a	\\.\a	true
+\\./b\a	\\.\b\a	\\.\b	true
+\\./cbac:	\\.\cbac:	\\.\cbac:	true
+\\.:://..	\\.::\\	\\.::\	true
+\\.?/.:/	\\.?\.:\	\\.?\.:	true
+\\.C/b?	\\.C\b?	\\.C\b?	true
+\\.N.c/\	\\.N.c\\	\\.N.c\	true
+\\.U...//b	\\.U...\\b	\\.U...\	true
+\\.a./b:/	\\.a.\b:\	\\.a.\b:	true
+\\.b/\.U..	\\.b\\.U..	\\.b\	true
+\\.c:/C?	\\.c:\C?	\\.c:\C?	true
+\\/.	\\\.	\\\.	true
+\\/...C.	\\\...C.	\\\...C.	true
+\\/..:.	\\\..:.	\\\..:.	true
+\\/..U..N	\\\..U..N	\\\..U..N	true
+\\/..ab	\\\..ab	\\\..ab	true
+\\/.//a:	\\\.\a:	\\\.	true
+\\/.:a	\\\.:a	\\\.:a	true
+\\/.\.\?	\\\.\?	\\\.	true
+\\/.a./	\\\.a.\	\\\.a.	true
+\\/.aUb/\	\\\.aUb\	\\\.aUb	true
+\\//..\.\	\\\\	\\\	true
+\\///\\	\\\\	\\\	true
+\\//Cb./c	\\\\Cb.\c	\\\	true
+\\//U.a?	\\\\U.a?	\\\	true
+\\//\U/	\\\\U	\\\	true
+\\//b.\	\\\\b.	\\\	true
+\\/:	\\\:	\\\:	true
+\\/:C.cN..	\\\:C.cN..	\\\:C.cN..	true
+\\/:UNa	\\\:UNa	\\\:UNa	true
+\\/:bNU	\\\:bNU	\\\:bNU	true
+\\/?...	\\\?...	\\\?...	true
+\\/?.c	\\\?.c	\\\?.c	true
+\\/?/c	\\\?\c	\\\?	true
+\\/?UC.	\\\?UC.	\\\?UC.	true
+\\/?a\a	\\\?a\a	\\\?a	true
+\\/C	\\\C	\\\C	true
+\\/C/c:Nc	\\\C\c:Nc	\\\C	true
+\\/C\..	\\\C\	\\\C	true
+\\/Cb	\\\Cb	\\\Cb	true
+\\/N/	\\\N\	\\\N	true
+\\/N/b\	\\\N\b	\\\N	true
+\\/NUb..	\\\NUb..	\\\NUb..	true
+\\/N\a	\\\N\a	\\\N	true
+\\/Nc/\.\	\\\Nc\	\\\Nc	true
+\\/U./\	\\\U.\	\\\U.	true
+\\/U/	\\\U\	\\\U	true
+\\/U?/.cc	\\\U?\.cc	\\\U?	true
+\\/UN	\\\UN	\\\UN	true
+\\/Ub\...	\\\Ub\...	\\\Ub	true
+\\/\..Na	\\\\..Na	\\\	true
+\\/\.\a	\\\\a	\\\	true
+\\/\/\\:/	\\\\:	\\\	true
+\\/\?:Na	\\\\?:Na	\\\	true
+\\/\C?..	\\\\C?..	\\\	true
+\\/\U	\\\\U	\\\	true
+\\/\U?	\\\\U?	\\\	true
+\\/\a..?a\	\\\\a..?a	\\\	true
+\\/\abc	\\\\abc	\\\	true
+\\/\b\\	\\\\b	\\\	true
+\\/\c\	\\\\c	\\\	true
+\\/a.c:U	\\\a.c:U	\\\a.c:U	true
+\\/aC	\\\aC	\\\aC	true
+\\/a\b	\\\a\b	\\\a	true
+\\/ac/	\\\ac\	\\\ac	true
+\\/b..\\//	\\\b..\	\\\b..	true
+\\/bC..:	\\\bC..:	\\\bC..:	true
+\\/b\	\\\b\	\\\b	true
+\\/bb..	\\\bb..	\\\bb..	true
+\\/bcC/	\\\bcC\	\\\bcC	true
+\\/c:\:bb	\\\c:\:bb	\\\c:	true
+\\/c\U.b\	\\\c\U.b	\\\c	true
+\\:..a/	\\:..a\	\\:..a\	true
+\\:/...C\U	\\:\...C\U	\\:\...C	true
+\\:/??	\\:\??	\\:\??	true
+\\:/N	\\:\N	\\:\N	true
+\\:/a/aC	\\:\a\aC	\\:\a	true
+\\::.U/	\\::.U\	\\::.U\	true
+\\:C?/\C.	\\:C?\\C.	\\:C?\	true
+\\:U..///U	\\:U..\\U	\\:U..\	true
+\\:a../	\\:a..\	\\:a..\	true
+\\:b/\/	\\:b\\	\\:b\	true
+\\:c?:./	\\:c?:.\	\\:c?:.\	true
+\\?..U/.c/	\\?..U\.c\	\\?..U\.c	true
+\\?/	\\?\	\\?\	true
+\\?/.U?	\\?\.U?	\\?\.U?	true
+\\?/\UaN	\\?\\UaN	\\?\	true
+\\?:../\	\\?:..\\	\\?:..\	true
+\\?CN/	\\?CN\	\\?CN\	true
+\\?N/a.\a	\\?N\a.\a	\\?N\a.	true
+\\?\../a	\a		false
+\\?bU/:.\	\\?bU\:.\	\\?bU\:.	true
+\\?cNc/.	\\?cNc\.	\\?cNc\.	true
+\\C../\c\	\\C..\\c	\\C..\	true
+\\C.:b/	\\C.:b\	\\C.:b\	true
+\\C/	\\C\	\\C\	true
+\\C//ba/	\\C\\ba	\\C\	true
+\\C/Ua	\\C\Ua	\\C\Ua	true
+\\C/b:/\/	\\C\b:\	\\C\b:	true
+\\C::/../:	\:		false
+\\CC/U	\\CC\U	\\CC\U	true
+\\C\..	\		false
+\\Cb/?..C\	\\Cb\?..C\	\\Cb\?..C	true
+\\N..../	\\N....\	\\N....\	true
+\\N./c/..	\\N.\c\	\\N.\c	true
+\\N/...NU	\\N\...NU	\\N\...NU	true
+\\N///..	\\N\\	\\N\	true
+\\N/\:Ua?	\\N\\:Ua?	\\N\	true
+\\N?../N:	\\N?..\N:	\\N?..\N:	true
+\\NC/	\\NC\	\\NC\	true
+\\NUa//\a	\\NUa\\a	\\NUa\	true
+\\NbN\..\	\		false
+\\U../N	\\U..\N	\\U..\N	true
+\\U..aUU/U	\\U..aUU\U	\\U..aUU\U	true
+\\U./aa	\\U.\aa	\\U.\aa	true
+\\U/./?	\\U\.\?	\\U\.	true
+\\U/N:	\\U\N:	\\U\N:	true
+\\U/\/../	\\U\\	\\U\	true
+\\U/b?	\\U\b?	\\U\b?	true
+\\U:/N\.b	\\U:\N\.b	\\U:\N	true
+\\U?C/:.	\\U?C\:.	\\U?C\:.	true
+\\UN/	\\UN\	\\UN\	true
+\\UU/	\\UU\	\\UU\	true
+\\Ua//	\\Ua\\	\\Ua\	true
+\\Ubc.U/b	\\Ubc.U\b	\\Ubc.U\b	true
+\\\../?UCN	\?UCN		false
+\\a./:	\\a.\:	\\a.\:	true
+\\a/..C	\\a\..C	\\a\..C	true
+\\a/.\b	\\a\.\b	\\a\.	true
+\\a/?	\\a\?	\\a\?	true
+\\a/\	\\a\\	\\a\	true
+\\a/a.?/	\\a\a.?\	\\a\a.?	true
+\\a:/	\\a:\	\\a:\	true
+\\a?a/.\	\\a?a\.\	\\a?a\.	true
+\\aN/:b:	\\aN\:b:	\\aN\:b:	true
+\\aUUaC/	\\aUUaC\	\\aUUaC\	true
+\\ab/	\\ab\	\\ab\	true
+\\b./C/\C	\\b.\C\C	\\b.\C	true
+\\b/	\\b\	\\b\	true
+\\b//	\\b\\	\\b\	true
+\\b/a?U?	\\b\a?U?	\\b\a?U?	true
+\\b?/?	\\b?\?	\\b?\?	true
+\\bCa//:U	\\bCa\\:U	\\bCa\	true
+\\bb.:/\\	\\bb.:\\	\\bb.:\	true
+\\bc./U\.	\\bc.\U\	\\bc.\U	true
+\\c...b/:a	\\c...b\:a	\\c...b\:a	true
+\\c../Ub	\\c..\Ub	\\c..\Ub	true
+\\c./.	\\c.\.	\\c.\.	true
+\\c.C/..	\		false
+\\c/:bcc	\\c\:bcc	\\c\:bcc	true
+\\c/\	\\c\\	\\c\	true
+\\c/c?	\\c\c?	\\c\c?	true
+\\c:UC/c:	\\c:UC\c:	\\c:UC\c:	true
+\\cC/N	\\cC\N	\\cC\N	true
+\\cUa:C:/	\\cUa:C:\	\\cUa:C:\	true
+\\cc/UbN.	\\cc\UbN.	\\cc\UbN.	true
+\a/\/	\a		false
+\aa	\aa		false
+\b/\/\	\b		false
+\ba:U\	\ba:U		false
+\c:?.\	\c:?.		false
+\cb.b/	\cb.b		false
+a..C\U//.	a..C\U		false
+a.?..NUa	a.?..NUa		false
+a.b/?..	a.b\?..		false
+a/?.U?C/b	a\?.U?C\b		false
+a/ba.C../.	a\ba.C..		false
+a:ac	a:ac	a:	false
+a?\c:\\.	a?\c:		false
+aC\C.Ua	aC\C.Ua		false
+aN\?cb/	aN\?cb		false
+aU\C?	aU\C?		false
+a\:bU.b	a\:bU.b		false
+a\c..	a\c..		false
+aaa..aac..	aaa..aac..		false
+ab\ccN\.	ab\ccN		false
+aca..	aca..		false
+b..N\/\	b..N		false
+b.C..\\?.N	b.C..\?.N		false
+b/	b		false
+b/N	b\N		false
+b:../\\.U	b:..\.U	b:	false
+b:c\	b:c	b:	false
+b?c:UaCC	b?c:UaCC		false
+bCb/	bCb		false
+bNaU.bUC	bNaU.bUC		false
+bUa../....N	bUa..\....N		false
+b\?/.\\..c	b\?\..c		false
+b\b?U	b\b?U		false
+ba\c./?/U	ba\c.\?\U		false
+bb\b.U	bb\b.U		false
+bc\CU.U	bc\CU.U		false
+c..C/\\c	c..C\c		false
+c.?.../U\?	c.?...\U\?		false
+c.bb\.ab	c.bb\.ab		false
+c/?..bCC/	c\?..bCC		false
+c/b	c\b		false
+c:\:c	c:\:c	c:	true
+c?:C/a\../	.\c?:C		false
+c?\/:/a/	c?\:\a		false
+cCUb\.c\c	cCUb\.c\c		false
+cNUU..?.	cNUU..?.		false
+cUU/aC//C	cUU\aC\C		false
+c\:	c\:		false
+c\aU	c\aU		false
+caU/\:N..	caU\:N..		false
+cbCc	cbCc		false
+cc?/?acb.	cc?\?acb.		false

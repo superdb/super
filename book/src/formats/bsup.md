@@ -76,7 +76,7 @@ major version in its upper 6 bits and a minor version in its lower 10 bits.
 Implementations may read data with the same major version as their own,
 though an implementation might not understand types added by a later minor
 version.  Major version 0 is reserved for development and there is no
-compatibility between its minor versions.  The current version is 0.31.
+compatibility between its minor versions.  The current version is 3.0.
 
 Each frame header and super footer holds its own size, so a reader can
 traverse a file forward from its start, skipping over any frame

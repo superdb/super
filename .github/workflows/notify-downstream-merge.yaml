@@ -1,5 +1,20 @@
 name: Notify Downstream
 
+# Go's notify-downstream-merge.yaml: after a pull request merges into main,
+# each downstream repository gets a super-pr-merged repository_dispatch
+# (whose tests then run against the merge commit), and the commit is queued
+# for an Autoperf run.  It runs only in superdb/super, so it starts sending
+# once this code is in superdb/super.  super-rs, which Go's also notified,
+# is this code, so it's no longer downstream.
+#
+# Labels on the pull request: skip-notify-downstream skips the dispatches,
+# skip-autoperf the Autoperf run.
+#
+# Secrets: PAT_USERNAME and PAT_TOKEN, a token that can send a
+# repository_dispatch to the downstream repositories; AWS_ACCESS_KEY_ID,
+# AWS_SECRET_ACCESS_KEY and AWS_SQS_QUEUE_URL_AUTOPERF, for Autoperf's SQS
+# queue (in us-east-2).
+#
 # https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target
 # Use pull_request_target because it contains more interesting metadata than
 # a push event and, unlike pull_request, gets this repository's secrets when
@@ -15,40 +30,33 @@ permissions: {}
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    if: github.repository == 'superdb/super' && github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        repo: [superdb-python, super-ts, super-rs]
+        repo: [superdb-python, super-ts]
     steps:
-    - name: Populate "merged" variable
+    - name: Post PR closed event
+      if: ${{ ! contains(github.event.pull_request.labels.*.name, 'skip-notify-downstream') }}
+      env:
+        AUTH: ${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}
+        REPO: ${{ matrix.repo }}
       run: |
-        # GITHUB_EVENT_PATH
-        # https://help.github.com/en/actions/configuring-and-managing-workflows/using-environment-variables
-        # The path of the file with the complete webhook event payload. For example, /github/workflow/event.json
-        #
-        # Pull request event
-        # https://developer.github.com/v3/activity/events/types/#pullrequestevent
-        # Pull request
-        # https://developer.github.com/v3/pulls/
-        merged=$(jq .pull_request.merged "${GITHUB_EVENT_PATH}")
-        echo "merged=$merged" >> $GITHUB_OUTPUT
-      id: vars
-    - name: Post PR closed event, if the close was a merge
-      if: steps.vars.outputs.merged == 'true' && ! contains(github.event.pull_request.labels.*.name, 'skip-notify-downstream')
-      run: |
-        jq '.' "${GITHUB_EVENT_PATH}"
         # Get what we want from the pull request event, craft a
         # repository dispatch event, and send it.
-        # https://help.github.com/en/actions/reference/events-that-trigger-workflows#external-events-repository_dispatch
-        # https://developer.github.com/v3/repos/#create-a-repository-dispatch-event
-        jq '.pull_request | { "event_type": "super-pr-merged", "client_payload": {body, "branch": .head.ref, merge_commit_sha, number, title, "url": .html_url, "user": .user.login}}' "${GITHUB_EVENT_PATH}" > payload.json
-        curl --fail-with-body -XPOST -u "${{ secrets.PAT_USERNAME }}:${{ secrets.PAT_TOKEN }}" -H "Accept: application/vnd.github.v3+json"  -H "Content-Type: application/json" https://api.github.com/repos/superdb/${{ matrix.repo }}/dispatches --data @payload.json
+        # https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event
+        jq '.pull_request | { "event_type": "super-pr-merged", "client_payload": {body, "branch": .head.ref, merge_commit_sha, number, title, "url": .html_url, "user": .user.login}}' "$GITHUB_EVENT_PATH" > payload.json
+        jq . payload.json
+        curl --fail-with-body -XPOST -u "$AUTH" -H "Accept: application/vnd.github.v3+json" -H "Content-Type: application/json" "https://api.github.com/repos/superdb/$REPO/dispatches" --data @payload.json
+
+    # Once per merge, not once per downstream repository.
     - name: Queue merged commits for an Autoperf run
-      if: steps.vars.outputs.merged == 'true' && ! contains(github.event.pull_request.labels.*.name, 'skip-autoperf')
-      run: |
-        aws sqs send-message --queue-url ${{ secrets.AWS_SQS_QUEUE_URL_AUTOPERF }} --message-group-id autoperf --message-body ${{ github.event.pull_request.merge_commit_sha }}
+      if: ${{ matrix.repo == 'superdb-python' && ! contains(github.event.pull_request.labels.*.name, 'skip-autoperf') }}
       env:
         AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
         AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         AWS_REGION: us-east-2
+        QUEUE: ${{ secrets.AWS_SQS_QUEUE_URL_AUTOPERF }}
+        SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      run: aws sqs send-message --queue-url "$QUEUE" --message-group-id autoperf --message-body "$SHA"

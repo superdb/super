@@ -1,0 +1,10 @@
+#!/bin/bash
+# A stand-in for super in the runner's own tests: it copies standard
+# input to standard output, or prints an error for the query "fail".
+for a in "$@"; do
+  if [ "$a" = fail ]; then
+    echo "query failed" >&2
+    exit 1
+  fi
+done
+exec cat

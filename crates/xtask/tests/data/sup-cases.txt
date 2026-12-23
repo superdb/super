@@ -1,0 +1,482 @@
+# SUP cases for tests/sup.rs.  Each case starts with "=== <name>"; its
+# input is the lines that follow.  A line starting with "\ " is
+# unescaped (\n, \\, \xHH) and gets no newline.  In a case that starts
+# with "=== each <name>", each line is its own input, named
+# "<name>: <line>", so that an error on one line doesn't hide the rest.
+=== each primitives
+null
+true
+false
+1
+-1
++1
+9223372036854775807
+-9223372036854775808
+9223372036854775808
+18446744073709551615
+18446744073709551616
+1.
+1.5
+-0.
+.5
+1e10
+1E-10
+1e400
+NaN
++Inf
+-Inf
+inf
+1::uint8
+1::int8
+200::int8
+-1::uint8
+1.5::float32
+1.5::float16
+1::float64
+"a"::bytes
+0x
+0x0102
+0xabc
+1::bool
+=== each numeric edges
+0x7f::uint8
+255::uint8
+256::uint8
+-129::int8
+1e38::float32
+1e39::float32
+3.4028235e38::float32
+65504.::float16
+65520.::float16
+1e-46::float32
+5e-324
+2e-324
+1.7976931348623157e308
+1.7976931348623159e308
+0.1::float32
+=== each integer limits
+127::int8
+-128::int8
+32767::int16
+-32768::int16
+2147483647::int32
+-2147483648::int32
+255::uint8
+65535::uint16
+4294967295::uint32
+9223372036854775807::int64
+-9223372036854775808::int64
+18446744073709551615::uint64
+9223372036854775808::int64
+-9223372036854775809::int64
+18446744073709551616::uint64
+-1::uint64
+-1::uint32
+=== each integers out of range
+128::int8
+-129::int8
+32768::int16
+-32769::int16
+2147483648::int32
+-2147483649::int32
+256::uint8
+65536::uint16
+4294967296::uint32
+=== each duration and time limits
+292y171d23h47m16.854775807s
+-292y171d23h47m16.854775808s
+9223372036854775807ns
+1677-09-21T00:12:43.145224192Z
+2262-04-11T23:47:16.854775807Z
+=== each durations out of range
+2562048h
+-2562048h
+292y171d23h47m16.854775808s
+-292y171d23h47m16.854775809s
+9223372036854775807ns1ns
+2562048h::duration
+=== each times out of range
+1600-01-01T00:00:00Z
+1677-09-21T00:12:43.145224191Z
+2262-04-11T23:47:16.854775808Z
+9999-12-31T23:59:59Z
+=== each strings
+""
+"a\"b"
+"\\"
+"\/"
+"\b\f\n\r\t"
+"\u0041"
+"\u00e9"
+"\ud83d\ude00"
+"😀"
+"é"
+"e\u0301"
+'single'
+"\x"
+"tab	inside"
+"\u001f"
+=== string with control
+\ "a\x01b"\n
+=== each unicode identifiers
+{é:1,日本:2,a_b:3,$x:4,"a b":5,"":6,"1":7,_:8}
+{"é":1}
+=== each quoted names
+{"type":1,"null":2,"true":3,"false":4,"NaN":5,"Inf":6,"int64":7,"a.b":8}
+{"0x1":1,"1s":2,"10.0.0.1":3}
+=== each durations
+1s
+1m
+5m0s
+1h
+1h0m0s
+1d
+1w
+1y
+1.5s
+1ms
+1us
+1ns
+0s
+-1s
+1h2m3s4ms5us6ns
+1y1d
+106751d23h47m16.854775807s
+-106751d23h47m16.854775808s
+292y
+293y
+1.5h
+0.000000001s
+1.0000000001s
+.5s
+1s1s
+=== each times
+2024-03-01T12:34:56Z
+2024-03-01T12:34:56.789Z
+2024-03-01T12:34:56.123456789Z
+2024-03-01T12:34:56.1234567891Z
+2024-03-01T12:34:56+01:00
+2024-03-01T12:34:56-08:30
+1970-01-01T00:00:00Z
+1969-12-31T23:59:59.999999999Z
+2262-04-11T23:47:16Z
+1677-09-21T00:12:44Z
+0001-01-01T00:00:00Z
+2024-02-30T00:00:00Z
+2024-03-01T1:2:3Z
+=== time overflow
+2262-04-11T23:47:17Z
+=== each ips and nets
+10.0.0.1
+::1
+::
+fe80::1
+::ffff:10.0.0.1
+1:2:3:4:5:6:7:8
+10.0.0.0/8
+10.1.2.3/8
+::/0
+fe80::/10
+10.0.0.1/32
+0.0.0.0/0
+=== bad ip
+010.0.0.1
+=== bad net
+10.0.0.0/33
+=== each uuids
+00000000-0000-0000-0000-000000000000
+123e4567-e89b-12d3-a456-426614174000
+123E4567-E89B-12D3-A456-426614174000
+=== each records
+{}
+{a:1}
+{a:1,b:"x",c:[1,2],d:set[1],e:map{1:2}}
+{a:{b:{c:{}}}}
+{a:1,a:2}
+{a:null::int64}
+{a:null}
+{a?:1}
+{a?:_}
+{a?:null::int64}
+=== each arrays and sets
+[]
+[1]
+[1,"a"]
+[1,null]
+[null]
+[null,null]
+[[],[1]]
+set[]
+set[3,1,2,1]
+set[1,"a",1]
+|[1]|
+[1::(int64|string),"a"::(int64|string)]
+[1::uint8,2::uint8]
+[1::uint8,2]
+[{a:1},{a:"x"}]
+[{a:1},{b:1}]
+=== each maps
+map{}
+map{1:"a"}
+map{2:"b",1:"a",2:"c"}
+map{"a":1,"b":"x"}
+map{{a:1}:[1]}
+|{1:"a"}|
+=== each unions
+1::(int64|string)
+"a"::(int64|string)
+1::(string|int64)
+null::(int64|string)
+[1,"a"]::[int64|string]
+{a:1}::({a:int64}|{a:string})
+1::(int64|(string|bytes))
+=== each enums
+"a"::enum(a,b)
+"b"::enum(a,b)
+"c"::enum(a,b)
+"x"::enum("x y",z)
+=== named types
+type foo=int64
+1::foo
+{a:1::foo}
+type rec={a:int64}
+{a:2}::rec
+[{a:3}::rec]
+type "quoted name"=int64
+1::"quoted name"
+type "0"=int64
+1::"0"
+=== named type as a record decorator
+type foo=int64
+{a:1}::foo
+=== numeric type name
+type 1=int64
+2::1
+=== named types across values
+type a=int64
+1::a
+type a=string
+"x"::a
+=== recursive named type
+type t={a:t|null}
+{a:null}::t
+{a:{a:null}::t}::t
+=== each embedded type declarations
+1::foo=int64
+{a:1}::rec=({a:int64})
+=== each type values
+<int64>
+<string>
+<{a:int64,b:[string]}>
+<set[int64]>
+<map{int64:string}>
+<|[int64]|>
+<int64|string>
+<enum(a,b)>
+<error(string)>
+<foo=int64>
+<foo>
+<type>
+<null>
+<none>
+<all>
+<option(int64)>
+<decimal(10,2)>
+<(int64)>
+<[]>
+<||[]||>
+=== each errors
+error("x")
+error(1)
+error({a:1})
+error(error("x"))
+[error("x"),error("y")]
+=== each none and missing
+none
+missing
+{a:none}
+[none]
+=== each options
+1::option(int64)
+null::option(int64)
+{a?:1::option(int64)}
+=== super values
+1::super(all)
+=== each decorations
+1::int64
+"a"::string
+{a:1}::{a:int64}
+[1]::[int64]
+null::null
+null::string
+null::[int64]
+null::{a:int64}
+[]::[string]
+set[]::set[int64]
+map{}::map{string:int64}
+=== bad decoration
+"a"::int64
+=== type decl
+type foo=int64
+1::foo
+=== type decl block
+type a=int64 type b=[a]
+[1]::b
+=== comments
+// a comment
+1 /* inline */
+/* multi
+line */ 2
+=== whitespace
+  1  
+
+	2
+=== syntax error
+{a:1,b:foo}
+=== unterminated
+{a:1
+=== empty input
+=== only whitespace
+   
+=== bad escape
+"\q"
+=== short unicode escape
+"\u12"
+=== line break in string
+"a
+b"
+=== mismatched quotes
+"a'
+=== no such type
+1::foo
+=== named primitive collision
+type int64=string 1
+=== duplicate field type
+<{a:int64,a:string}>
+=== embedded type syntax
+1::=foo
+=== union with comma
+<int64,string>
+=== one-member union
+<(int64)>
+=== bad decimal
+<decimal(1000,2)>
+=== deep union
+1::(int64|(int64|string))
+=== odd hex
+0x123
+=== lone surrogate
+"\ud800"
+=== lone surrogate before text
+"\ud800abcdefg"
+=== text before lone surrogate
+"é\ud800"
+=== surrogate pair after text
+"é\ud83d\ude00"
+=== type redefined in a block
+type a=int64 type a=string 1::a
+=== nil record field at EOF
+{a:
+=== nil error
+error()
+=== nested option
+1::option(option(int64))
+=== each float ties
+4.30078125::float32
+4.3007812::float16
+0.5::float32
+-9223372036854775808.
+1e19
+-0.
+-0.::float32
+=== float 2^63
+9223372036854775808.
+9223372036854775807.
+9223372036854775808.::float32
+=== nil record field value
+{a:1,b:
+=== eof in array
+[1,
+=== eof in decl
+type a=
+=== eof after decl
+type a=int64
+=== comment only
+// nothing
+=== array of named union in a named record
+type Shape_Circle=float64
+type Shape_Rect={w:float64,h:float64}
+type Shape=Shape_Circle|Shape_Rect
+type Thing={shapes:[Shape]}
+{shapes:[1.5::Shape_Circle::Shape,{w:2.,h:3.}::Shape_Rect::Shape]}::Thing
+=== each top-level empty containers
+[]::[int8]
+set[]::set[string]
+map{}::map{int64:string}
+{a:[]::[int8]}
+[]
+=== defuse depends on the batch
+{a:[]::[super(int64|null)]}
+{a:[super(1::(int64|null),<int64>)]}
+=== defuse one value
+{a:[]::[super(int64|null)]}
+=== defuse depends on the elements
+[[]::[super(int64|null)],[super(1::(int64|null),<int64>)]]
+=== defuse a map
+map{"k":super(1::(int64|string),<int64>),"j":super("a"::(int64|string),<string>)}
+=== defuse a super value in a super value
+super(super(1,<int64>),<super(int64)>)
+=== two minus signs
+--1s
+=== each defuse empty containers
+{a:set[]::set[super(int64|null)]}
+{a:map{}::map{string:super(int64|null)}}
+{a:map{}::map{super(int64|null):[string]}}
+{a:map{}::map{{x:string}:{y:super(int64|null)}}}
+=== defuse drops missing fields
+{a:super(missing::(int64|missing),<missing>),b:1}
+=== truncated decorator [1]::[int64
+\ [1]::[int64
+=== truncated decorator 1::option(int64
+\ 1::option(int64
+=== truncated decorator {a:1}::{a:int64
+\ {a:1}::{a:int64
+=== truncated decorator "a"::enum(a,b
+\ "a"::enum(a,b
+=== truncated decorator 1::[
+\ 1::[
+=== truncated decorator 1::{
+\ 1::{
+=== truncated decorator 1::enum(a
+\ 1::enum(a
+=== truncated decorator 1::(int64|string
+\ 1::(int64|string
+=== truncated decorator 1::(int64
+\ 1::(int64
+=== truncated decorator 1::set[int64
+\ 1::set[int64
+=== truncated decorator 1::map{int64:string
+\ 1::map{int64:string
+=== truncated decorator 1::super(int64
+\ 1::super(int64
+=== truncated decorator 1::error(int64
+\ 1::error(int64
+=== truncated decorator {a:1}::{a
+\ {a:1}::{a
+=== truncated decorator {a:1}::{a:
+\ {a:1}::{a:
+=== each decorators without types
+{a:"x"::}
+["x"::,1]
+"x"::;
+=== each super values and their subtypes
+super(1::(int64|string),<int64>)
+super(1::(int64|string),<string>)
+super("a"::(int64|string),<int64>)
+super({a:1,b:missing::(int64|missing)},<{a:int64}>)
+super({a:1,b:2},<{a:int64}>)
+super({a:1},<{a:int64,b:int64}>)
+super([1::(int64|string),"x"::(int64|string)],<[int64|string]>)
+super(1,<int64|string>)
+super(super(1,<int64>),<int64>)
+super(super(1,<int64>),<string>)

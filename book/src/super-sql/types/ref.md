@@ -35,7 +35,9 @@ Refs are created by
 ## Using Refs
 
 The [deref](../functions/tables/deref.md) function returns the row that a
-ref refers to as of the head of the table's `main` branch.  Otherwise, like a
+ref refers to as of the head of the table's `main` branch, and the
+[resolve](../functions/tables/resolve.md) function replaces every ref in a
+value with its row.  Otherwise, like a
 [named type](named.md), a ref acts as its key: refs compare, sort, and group
 by their keys, an expression on a ref (e.g., a field of a record key) is an
 expression on its key, a cast of a ref is a cast of its key, and

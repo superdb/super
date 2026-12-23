@@ -1,0 +1,5 @@
+type list={next:list|null}
+<list>
+<list>
+{next:null}::list
+{next:{next:null}::list}::list

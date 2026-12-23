@@ -1,13 +1,20 @@
 name: Markdown lint
 
+# The book's Markdown lint, spell check and link check, as in Go's tree
+# (superdb/super's markdown-lint.yaml), on book/ only (see
+# .linkspector.yml and the markdown-lint target in the Makefile).
+
 on:
   schedule:
     - cron: '5 8 * * *'
   workflow_dispatch:
   pull_request:
     paths:
-      - '**.md'
       - 'book/**'
+      - '.markdownlint.yaml'
+      - '.linkspector.yml'
+      - '.github/workflows/markdown-lint.yaml'
+      - 'Makefile'
 
 jobs:
   markdown-lint:
@@ -40,6 +47,6 @@ jobs:
         slack_web_hook_url: ${{ secrets.SLACK_WEBHOOK_BRIMLABS_DOCS }}
         slack_json: |
           {
-            "username": "markdown-lint",
+            "username": "super markdown-lint",
             "text": "Markdown lint check failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }

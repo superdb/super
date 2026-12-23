@@ -1,0 +1,29 @@
+# A table orders nets as comparisons do, IPv4 before IPv6, so comparisons with
+# nets prune its objects by their key ranges.
+
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -use -orderby k:asc t
+  echo '{k:::/0} {k:10.0.0.0/8}' | super db load -q -
+  echo '{k:192.168.0.0/16}' | super db load -q -
+  super db -s -c "from t:objects | values {min,max}"
+  echo "// ==="
+  super db -s -c "from t | values k"
+  for q in 'k == 10.0.0.0/8' 'k > ::/0'; do
+    echo "// $q"
+    super db -c "from t:objects (tap true) | $q" | super -s -c "values {min,max}" -
+  done
+
+outputs:
+  - name: stdout
+    data: |
+      {min:10.0.0.0/8,max:::/0}
+      {min:192.168.0.0/16,max:192.168.0.0/16}
+      // ===
+      10.0.0.0/8
+      192.168.0.0/16
+      ::/0
+      // k == 10.0.0.0/8
+      {min:10.0.0.0/8,max:::/0}
+      // k > ::/0

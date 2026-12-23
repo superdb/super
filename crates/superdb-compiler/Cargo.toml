@@ -1,0 +1,27 @@
+[package]
+name = "superdb-compiler"
+version = "0.1.0"
+edition = "2024"
+description = "The SuperSQL compiler: AST (and later the parser, semantic pass and optimizer)"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0", features = ["derive", "rc"] }
+stacker = "0.1.25"
+superdb = { path = "../superdb" }
+superdb-dag = { path = "../superdb-dag" }
+superdb-regexp = { path = "../superdb-regexp" }
+# Compile-time evaluation runs constant expressions with the runtime.
+superdb-runtime = { path = "../superdb-runtime", default-features = false }
+superdb-sio = { path = "../superdb-sio" }
+# The join filter pushdown evaluates predicates on a missing value.
+superdb-vector = { path = "../superdb-vector" }
+
+[dev-dependencies]
+# A lake for the DAG comparison over an attached database (tests/dag_db.rs).
+superdb-db = { path = "../superdb-db" }
+# The thread CPU time of the tests of linear growth.
+superdb-testutil = { path = "../superdb-testutil" }
+tempfile = "3"

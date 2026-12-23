@@ -1,0 +1,16 @@
+[package]
+name = "superdb-regexp"
+version = "0.1.0"
+edition = "2024"
+description = "Go's regexp and regexp/syntax for SuperDB: the parser the compiler checks and rewrites patterns with, and the engine the runtime matches with"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Go's regexp (RE2) runs on the regex crate's engine, compiled from the
+# IR that syntax.rs translates Go's parse tree into.
+regex-automata = "0.4"
+regex-syntax = "0.8"
+# Recursive walks of parse trees grow the stack.
+stacker = "0.1.25"
