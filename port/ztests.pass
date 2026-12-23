@@ -500,6 +500,7 @@ compiler/ztests/par-aggregate-count.yaml  f34c5c9c
 compiler/ztests/par-aggregate-func.yaml  12be38a5
 compiler/ztests/par-join.yaml  55b02e03
 compiler/ztests/par-layout-dataflow.yaml  e44e5641
+compiler/ztests/par-ordered-aggs-merge.yaml  0beb2698
 compiler/ztests/par-pushdown.yaml  11a15c09
 compiler/ztests/par-sort-and-head-or-tail.yaml  9e8e5ec5
 compiler/ztests/par-switch.yaml  6ab1fead

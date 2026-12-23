@@ -6271,3 +6271,17 @@ merging duplicate members.
 - Where: `crates/superdb-compiler/src/semantic/op.rs` (`count_op`); Go's
   `compiler/semantic/op.go` (`countOp`).  Test:
   `ztests/runtime/ztests/op/count-alias-existing.yaml`.
+
+## parallelizer: collect and array_agg after a merge are split into partials (Go bug, fixed in Rust)
+
+- What: Go splits an aggregate that follows a parallel op and its merge
+  into partials, even when it is ordered (`collect`, `array_agg`), e.g.
+  `fork (from s | where v < 500.) (from s | where v >= 500.) | sort this
+  | aggregate c:=collect(v) by a, b`.  Each path then collects its own
+  values and the partials are concatenated path by path, so the arrays
+  lose the merged order (`super db` with a parallelism above 1, and Go's
+  `super -c` too).  Rust leaves an ordered aggregate after a merge whole.
+- Where: `crates/superdb-compiler/src/optimizer/parallelize.rs`
+  (`lift_into_par_paths`); Go's `compiler/optimizer/parallelize.go`
+  (`liftIntoParPaths`).  Test:
+  `ztests/compiler/ztests/par-ordered-aggs-merge.yaml`.
