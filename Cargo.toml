@@ -5,7 +5,7 @@ exclude = ["crates/superdb-wasm", "port/patches/iana-time-zone"]
 
 [workspace.package]
 license-file = "LICENSE.md"
-repository = "https://github.com/superdb/super-rs"
+repository = "https://github.com/superdb/super"
 
 [profile.test]
 opt-level = 1

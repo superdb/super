@@ -75,18 +75,14 @@ can use current stable, which arrow and parquet need anyway.
 
 ## Testing
 
-**ztests and book copied from super, at the pin.**  `ztests/` holds
+**ztests and book copied from Go, at the pin.**  `ztests/` holds
 super's ztests and the data they read, at the same paths as in Go's
 tree (Go's `runtime/ztests/op/count.yaml` is
 `ztests/runtime/ztests/op/count.yaml`, so test ids are Go's), and
-`book/` holds super's book.  `cargo xtask import-tests --from <go tree>`
-(`make import-tests`) copies them from a Go checkout, sets
-`port/SUPER_PIN` to its commit, and reports the files added, removed
-and changed; see `ztests/README.md` for what it copies.  Bump the pin
-on purpose, in its own PR, with the import, so new Go tests and changed
-expectations show up as a reviewable diff.  The tests run Go's `super`
-(`SUPER`), built at the pin, but read nothing from Go's source tree.
-A nightly job also runs against super's `main` to show drift early.
+`book/` holds super's book.  They were copied from Go's tree at the
+commit in `port/SUPER_PIN`, and since the cutover they're edited here;
+see `ztests/README.md`.  The tests run Go's `super` (`SUPER`), built at
+the pin, but read nothing from Go's source tree.
 
 **Runner** (`cargo xtask ztest`):
 

@@ -7,7 +7,6 @@
 pub mod bench;
 pub mod cleanup;
 pub mod cli;
-pub mod import;
 pub mod mdtest;
 pub mod runner;
 pub mod s3;

@@ -20,7 +20,7 @@ ES-module glue (its `web` target), which works in browsers, workers and
 Node.  With binaryen's `wasm-opt` in `PATH` the script also shrinks the
 module (`-Oz`).  No C compiler or Go is needed.
 
-The crate is a workspace of its own (excluded from super-rs's) so that its
+The crate is a workspace of its own (excluded from the root one) so that its
 `[patch]` of the `zstd` crate applies to it alone: parquet and arrow-ipc
 decompress zstd with the `zstd` crate, which binds zstd's C library, and
 building that for wasm32 needs clang.  `port/patches/zstd-ruzstd` stands

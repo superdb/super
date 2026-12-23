@@ -103,9 +103,9 @@ Here is what it looks like today, in two languages.
 
 ### Rust
 
-The [superdb crate](https://github.com/superdb/super-rs) is a serde data
-format, so the types above need only the usual derives and no tagging
-attributes:
+The [superdb crate](https://github.com/superdb/super/tree/main/crates/superdb)
+is a serde data format, so the types above need only the usual derives and no
+tagging attributes:
 ```rust
 #[derive(Serialize, Deserialize)]
 struct Shape { /* as above */ }

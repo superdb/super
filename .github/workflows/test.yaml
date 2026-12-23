@@ -143,9 +143,8 @@ jobs:
           }
 
   # The port's tests run Go's super (SUPER) on the ztests and book in this
-  # repo, which were copied from Go's tree at the commit in port/SUPER_PIN
-  # (cargo xtask import-tests), so they compare with a super built at that
-  # commit.
+  # repo, which were copied from Go's tree at the commit in port/SUPER_PIN,
+  # so they compare with a super built at that commit.
   #
   # The tests run in three jobs at once, each building and testing some of
   # the crates, since most of their time is spent running super, once per

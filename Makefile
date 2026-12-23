@@ -4,19 +4,16 @@
 # The tests compare against Go's super: SUPER is the Go binary, built at
 # the commit in port/SUPER_PIN.  Without it, the comparison tests pass
 # without checking anything.  The ztests and the book live in this repo
-# (ztests/ and book/, copied from Go's tree by `make import-tests`), so
-# the tests don't need Go's source tree.  Override the variables on the
-# command line, e.g. `make test SUPER=...`.
+# (ztests/ and book/), so the tests don't need Go's source tree.  Override
+# the variables on the command line, e.g. `make test SUPER=...`.
 
 SUPER ?= $(HOME)/repo/super-pin/dist/super
-# The Go tree that import-tests copies from.
-GO_TREE ?= $(HOME)/repo/super-pin
 # Where install-superust puts the binary.
 BINDIR ?= $(HOME)/.cargo/bin
 MDBOOK ?= mdbook
 
 .PHONY: build install install-superust fmt fmt-check lint test test-full \
-	ztest mdtest test-ci test-release bench import-tests book wasm test-wasm \
+	ztest mdtest test-ci test-release bench book wasm test-wasm \
 	test-single-thread markdown-lint clean
 
 # Release build of super at target/release/super.
@@ -112,11 +109,6 @@ bench: build
 	cargo build --release -p xtask
 	target/release/xtask bench --go $(SUPER) --max-load 2 \
 		--heap heap=target/heap-stats/release/super
-
-# Refresh ztests/ and book/ from the Go tree in GO_TREE (a git checkout),
-# and set port/SUPER_PIN to its commit.
-import-tests:
-	cargo xtask import-tests --from $(GO_TREE)
 
 # The S3 server for the S3 tests, which skip without it: the release
 # Go's CI uses, fetched as Go's Makefile fetches it.

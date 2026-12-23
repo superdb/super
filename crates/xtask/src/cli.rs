@@ -27,9 +27,6 @@ enum Cmd {
     /// Measure time and memory of super binaries (and Go's) on a fixed
     /// set of workloads.  See port/notes/memory.md.
     Bench(crate::bench::BenchArgs),
-    /// Refresh ztests/ and book/ from a Go super tree, and report the
-    /// files added, removed and changed.
-    ImportTests(crate::import::ImportArgs),
     /// Run the book's examples (the mdtest blocks in book/'s Markdown
     /// files) with a `super` binary.
     Mdtest(MdtestArgs),
@@ -195,7 +192,6 @@ pub fn main() -> ExitCode {
     let res = match cli.cmd {
         Cmd::Ztest(args) => ztest(args),
         Cmd::Bench(args) => crate::bench::bench(args).map(|()| ExitCode::SUCCESS),
-        Cmd::ImportTests(args) => crate::import::import_tests(args).map(|()| ExitCode::SUCCESS),
         Cmd::Mdtest(args) => mdtest(args),
         Cmd::RustfsServer { rustfs, dir } => {
             crate::s3::rustfs_server(&rustfs, &dir).map(|()| ExitCode::SUCCESS)
@@ -221,14 +217,12 @@ fn port_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port")
 }
 
-/// The workspace's copy of Go's ztests and their data (see
-/// `cargo xtask import-tests`).
+/// The workspace's ztests and their data.
 pub fn ztests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ztests")
 }
 
-/// The workspace root, which holds the book (see
-/// `cargo xtask import-tests`).
+/// The workspace root, which holds the book.
 fn workspace_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -436,7 +430,7 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
     let root = match args.tree.clone() {
         Some(p) => {
             // A Go tree should be at the commit the pass list was made
-            // with.  (The in-repo copy is, by import-tests.)
+            // with.
             let pin_path = args
                 .pin
                 .clone()

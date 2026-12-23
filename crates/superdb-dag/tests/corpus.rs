@@ -44,7 +44,7 @@ const MODES: &[(&str, &[&str])] = &[
     ("-P 2", &["-P", "2"]),
 ];
 
-/// The workspace's copy of Go's ztests (see `cargo xtask import-tests`).
+/// The workspace's ztests.
 fn ztests_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"))
 }
@@ -138,11 +138,7 @@ fn corpus() {
     };
     let root = ztests_dir();
     let files = ztest::files(&root);
-    assert!(
-        !files.is_empty(),
-        "no ztests under {} (see cargo xtask import-tests)",
-        root.display()
-    );
+    assert!(!files.is_empty(), "no ztests under {}", root.display());
     let mut tests = Vec::new();
     let mut bad_files = Vec::new();
     for f in &files {

@@ -84,16 +84,12 @@ without checking anything if `SUPER` isn't set and there's no `super` to
 run.
 
 CI runs the tests with Rust 1.75, the oldest the crate supports, on each
-pull request and merge, nightly, and after each pull request merged in
-super.  It runs them first with the saved test data and then with test
-data made by `super` from its `main` branch, which `tests/super.rs` also
-runs.  So a change in super that the crate doesn't match yet makes CI fail,
-even on a pull request that didn't cause it.  To find out before a super
-pull request merges, run the workflow by hand with that pull request's
-branch as `super_ref`, e.g.,
-`gh workflow run test.yaml -R superdb/super-rs -f super_ref=<branch>`.  For
-a pull request from a fork, use `refs/pull/<number>/head`.  Any tag or full
-commit SHA works too.
+pull request and merge, and nightly.  It runs them first with the saved
+test data and then with test data made by Go's `super` at the commit in
+`port/SUPER_PIN`, which `tests/super.rs` also runs.  To compare with
+another commit of Go's `super`, run the workflow by hand with its full SHA
+as `super_ref`:
+`gh workflow run test.yaml -R superdb/super -f super_ref=<commit>`.
 
 ## Status
 
