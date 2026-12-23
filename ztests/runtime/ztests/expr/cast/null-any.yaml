@@ -1,0 +1,34 @@
+# null is a value of any, so a null cast to any is a super value holding
+# null (as with upcast), not a null of any|null, and a null field or
+# element cast to any keeps the target type, including its name.  Since
+# any absorbs null, any|null is any.
+spq: |
+  type T={p:any}
+  type U={a:{p:any}}
+  type A=any
+  values
+    cast(null, <any>),
+    cast({p:null}, <T>),
+    typeof(cast({p:null}, <T>)),
+    cast({p:1}, <T>),
+    cast([1,null], <[any]>),
+    cast([null], <[any]>),
+    cast({a:{p:null}}, <U>),
+    cast(null, <A>),
+    cast({p:null}, <{p:any|null}>)
+
+flags: -superfused
+
+output: |
+  null::any
+  type T={p:super(all)}
+  {p:null::any}::T
+  <T>
+  {p:1::any}::T
+  [1::any,null::any]
+  [null::any]
+  type U={a:{p:super(all)}}
+  {a:{p:null::any}}::U
+  type A=super(all)
+  null::any::"A"
+  {p:null::any}

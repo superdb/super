@@ -34,6 +34,10 @@ pub struct SuperChecker {
 impl SuperChecker {
     /// Returns true if `typ` contains a super type.
     pub fn check(&mut self, typ: &Type) -> bool {
+        // A primitive type holds no super type: no need to hash it.
+        if let Type::Primitive(_) = typ {
+            return false;
+        }
         if let Some(&has) = self.cache.get(typ) {
             return has;
         }
@@ -127,6 +131,11 @@ impl SuperDefuse {
 
     /// Go's `Eval`, which applies `eval` to each vector of a Dynamic.
     pub(super) fn eval_all(&mut self, input: &Any) -> Any {
+        // Flat values of a primitive type (or a constant, view or
+        // dictionary of them) have nothing to defuse.
+        if flat_primitive(input) {
+            return input.clone();
+        }
         apply_all(APPLY_NONE, |vecs| self.eval1(&vecs[0]), vec![input.clone()])
     }
 
@@ -481,6 +490,24 @@ impl SuperDefuse {
 impl super::Evaluator for SuperDefuse {
     fn eval(&mut self, this: &Any) -> Any {
         self.eval_all(this)
+    }
+}
+
+/// Whether `vec` holds flat values of a primitive type, or is a constant,
+/// view or dictionary of them.
+fn flat_primitive(vec: &Any) -> bool {
+    match vec {
+        Any::Int(_)
+        | Any::Uint(_)
+        | Any::Float(_)
+        | Any::Bool(_)
+        | Any::Bytes(_)
+        | Any::String(_)
+        | Any::Null(_) => true,
+        Any::Const(c) => flat_primitive(&c.any),
+        Any::View(v) => flat_primitive(&v.any),
+        Any::Dict(d) => flat_primitive(&d.any),
+        _ => false,
     }
 }
 

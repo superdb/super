@@ -6216,3 +6216,93 @@ merging duplicate members.
   `crates/superdb-vector/src/bsup/writer.rs`,
   `crates/superdb-wasm/src/lib.rs` and `typer.rs`; the tests in
   `crates/superdb-wasm/tests/api.mjs`.
+
+## optimizer: values operators aren't merged when that would repeat a computed field
+
+- What: Go merges `values {x:E} | values ...x...x...` into one values
+  operator by substituting E for each reference to x, so E is computed
+  once per reference.  Rust keeps the two operators when the second
+  refers more than once to a field computed by anything more than a path
+  or a literal, so the optimized DAGs of such queries differ.
+- Why: a conditional was copied 51 times into one expression; the
+  results are the same.
+- Where: `crates/superdb-compiler/src/optimizer/mod.rs`
+  (`merge_values_pair`, `repeats_computed_field`); the queries are pinned
+  in `crates/superdb-compiler/tests/dag_corpus.rs`.
+
+## cast: null to any is a super value (Go bug, fixed in Rust)
+
+- What: Go casts null to `any` as a null of `null|super(all)`, as for a
+  type that doesn't admit null, so a record, array or named type with an
+  `any` part loses its type when that part is null:
+  `super -s -c 'type T={p:any} values typeof(cast({p:null}, <T>))'`
+  gives `<{p:null}>` in Go and `<T>` in Rust, and `cast(null, <any>)`
+  gives `null::(null|super(all))` in Go and `null::any` in Rust.
+- Why: null is a value of `any`, as upcast (`upcast(null, <any>)` is
+  `null::any`) and the SUP literal `null::any` already have it.
+- Where: `crates/superdb-runtime/src/expr/cast/complex.rs` (`cast_one`);
+  Go's `runtime/expr/cast/complex.go` (`castOne`).  Test:
+  `ztests/runtime/ztests/expr/cast/null-any.yaml`.
+
+## array and set expressions: spreading an empty array of a union panics (Go bug, fixed in Rust)
+
+- What: Go panics (`MustLookupTypeUnion`) on an array or set expression
+  that spreads an empty list whose element type is a union next to other
+  values, e.g.
+  `super -s -c 'values [1, 2.5], []::[float64] | fuse | values ["a", ...this]'`.
+  The empty list's values are an empty vector of the union type, which
+  `FlattenUnions` keeps as one member of the new union.  Rust replaces it
+  with an empty vector of each member type, so the second value is
+  `["a"]::[int64|float64|string]`, as an empty list of one type adds that
+  type.
+- Where: `crates/superdb-vector/src/union.rs` (`flatten_unions`); Go's
+  `vector/union.go` (`FlattenUnions`).  Test:
+  `ztests/runtime/ztests/expr/array-spread-empty-union.yaml`.
+
+## count: an alias that names an input field panics at compile time (Go bug, fixed in Rust)
+
+- What: Go panics (`duplicate field`) when the alias of `count`'s record
+  expression names a field of the input, e.g., `count {...this, id}` on
+  records with an `id`, when the input type is known at compile time (a
+  literal or BSUP input; JSON input passes).  The output type had the
+  field twice.  At run time the count already replaces the field in
+  place, as a record expression does; Rust now gives the type the same
+  shape, with the field once, as an int64.
+- Where: `crates/superdb-compiler/src/semantic/op.rs` (`count_op`); Go's
+  `compiler/semantic/op.go` (`countOp`).  Test:
+  `ztests/runtime/ztests/op/count-alias-existing.yaml`.
+
+## parallelizer: collect and array_agg after a merge are split into partials (Go bug, fixed in Rust)
+
+- What: Go splits an aggregate that follows a parallel op and its merge
+  into partials, even when it is ordered (`collect`, `array_agg`), e.g.
+  `fork (from s | where v < 500.) (from s | where v >= 500.) | sort this
+  | aggregate c:=collect(v) by a, b`.  Each path then collects its own
+  values and the partials are concatenated path by path, so the arrays
+  lose the merged order (`super db` with a parallelism above 1, and Go's
+  `super -c` too).  Rust leaves an ordered aggregate after a merge whole.
+- Where: `crates/superdb-compiler/src/optimizer/parallelize.rs`
+  (`lift_into_par_paths`); Go's `compiler/optimizer/parallelize.go`
+  (`liftIntoParPaths`).  Test:
+  `ztests/compiler/ztests/par-ordered-aggs-merge.yaml`.
+
+## functions: erf, erfc and random are not in Go
+
+- What: `erf`, `erfc` and `random(seed)` exist in Rust only, so Go
+  rejects their queries with "no such function".
+- Why: added in Rust.  `erf` and `erfc` port Go's `math.Erf` and
+  `math.Erfc`, so their results are Go's to the last bit.
+- Where: `crates/superdb-runtime/src/expr/function/math.rs` and
+  `math/gomath.rs`.  Their ztests are script tests, since Go compiles the
+  queries of spq tests, and their book examples are pinned in
+  `crates/superdb-compiler/tests/dag_corpus.rs`.
+
+## functions: iterate is not in Go
+
+- What: the experimental `iterate(x, &f, max)` and
+  `iterate(x, &f, max, &done)` exist in Rust only, so Go rejects their
+  queries with "no such function".
+- Why: added in Rust.
+- Where: `crates/superdb-runtime/src/expr/iterate.rs`, the checker's
+  `ck_iterate_type`.  Its ztests are script tests, and its book examples
+  are pinned in `crates/superdb-compiler/tests/dag_corpus.rs`.

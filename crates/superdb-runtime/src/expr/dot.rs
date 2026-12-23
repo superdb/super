@@ -27,6 +27,10 @@ pub struct DotExpr {
     /// rips super values and unions from its input before accessing a
     /// field, so a field's union with missing needn't keep its wrapper.
     deref: bool,
+    /// The position of the field in the last record type seen (or none
+    /// if it has no such field), so that a run of vectors of one record
+    /// type compares the field names once.
+    last: Option<(Type, Option<usize>)>,
 }
 
 /// What a [`DotExpr`] is built on: another `DotExpr`, whose `deref` the
@@ -62,6 +66,7 @@ impl DotExpr {
             nullish,
             map_key_eq: Compare::new_lenient(rctx, "=="),
             deref: false,
+            last: None,
         }
     }
 
@@ -109,10 +114,17 @@ impl DotExpr {
                 self.none_err(vec)
             }
             Any::Record(rec) => {
-                let Some(i) = record_fields(&rec.typ)
-                    .iter()
-                    .position(|f| f.name == self.key)
-                else {
+                let pos = match &self.last {
+                    Some((t, pos)) if *t == rec.typ => *pos,
+                    _ => {
+                        let pos = record_fields(&rec.typ)
+                            .iter()
+                            .position(|f| f.name == self.key);
+                        self.last = Some((rec.typ.clone(), pos));
+                        pos
+                    }
+                };
+                let Some(i) = pos else {
                     return self.missing(vec);
                 };
                 let out = &rec.fields[i];

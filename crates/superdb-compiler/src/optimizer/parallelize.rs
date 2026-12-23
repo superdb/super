@@ -149,6 +149,11 @@ impl Optimizer<'_> {
                     // partials pieces.
                     return;
                 }
+                if merge.is_some() && is_ordered_aggregate(op) {
+                    // collect and array_agg keep the merged order, which
+                    // partials would concatenate path by path.
+                    return;
+                }
                 for path in paths.iter_mut() {
                     let mut partial: AggregateOp = (**op).clone();
                     partial.partials_out = true;

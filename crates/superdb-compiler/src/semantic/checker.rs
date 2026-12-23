@@ -28,7 +28,11 @@ pub type ErrList = Vec<ErrLoc>;
 
 #[derive(Default)]
 pub struct CheckerState {
-    checked: HashMap<Type, Type>,
+    /// The result type of each function (by tag) for each type of its
+    /// arguments.  (It was keyed by the arguments' type alone, so of two
+    /// functions with the same parameters, e.g., two lambdas of `v`
+    /// checked on the same type, the second got the first one's type.)
+    checked: HashMap<(String, Type), Type>,
     estack: Vec<ErrList>,
     has_super: SuperChecker,
 }
@@ -69,6 +73,42 @@ pub fn defuse(typ: &Type) -> Type {
         return s.wrapped().clone();
     }
     typ.clone()
+}
+
+/// Whether `iterate`'s function, whose argument has type `arg`, may
+/// return a value of type `ret`: the same type, where an unknown type on
+/// either side (at any depth) matches anything, a named type matches its
+/// underlying type, a member of a union matches a member of `arg`, and
+/// errors and nulls (which stop the iteration) are allowed.
+pub fn iterate_compatible(ret: &Type, arg: &Type) -> bool {
+    let (ret, arg) = (defuse(ret.under()), defuse(arg.under()));
+    if is_unknown(&ret) || is_unknown(&arg) || ret == arg {
+        return true;
+    }
+    if ret == Type::NULL || matches!(ret, Type::Error(_)) {
+        return true;
+    }
+    if let Type::Union(u) = &ret {
+        return u.iter().all(|t| iterate_compatible(t, &arg));
+    }
+    if let Type::Union(u) = &arg {
+        return u.iter().any(|t| iterate_compatible(&ret, t));
+    }
+    match (&ret, &arg) {
+        (Type::Record(r), Type::Record(a)) => {
+            r.len() == a.len()
+                && r.iter()
+                    .zip(a.iter())
+                    .all(|(r, a)| r.name == a.name && iterate_compatible(&r.ty, &a.ty))
+        }
+        (Type::Array(r), Type::Array(a))
+        | (Type::Set(r), Type::Set(a))
+        | (Type::Option(r), Type::Option(a)) => iterate_compatible(r, a),
+        (Type::Map(r), Type::Map(a)) => {
+            iterate_compatible(&r.0, &a.0) && iterate_compatible(&r.1, &a.1)
+        }
+        _ => false,
+    }
 }
 
 /// Go's `super.Flatten`.
@@ -930,6 +970,39 @@ impl Translator {
                 }
                 self.ck_map_result_type(&container_type, &lambda_type)
             }
+            Expr::IterateCall(e) => {
+                let in_type = self.ck_expr(typ, &e.expr);
+                self.push_errs();
+                let f_type = self.ck_expr(&in_type, &Expr::Call(e.lambda.clone()));
+                let errs = self.pop_errs();
+                if !errs.is_empty() {
+                    self.ck_error(
+                        errs[0].loc,
+                        format!("in function called from iterate: {}", errs[0].err),
+                    );
+                }
+                if let Some(done) = &e.done {
+                    self.push_errs();
+                    let done_type = self.ck_expr(&in_type, &Expr::Call(done.clone()));
+                    let errs = self.pop_errs();
+                    if !errs.is_empty() {
+                        self.ck_error(
+                            errs[0].loc,
+                            format!("in function called from iterate: {}", errs[0].err),
+                        );
+                    }
+                    if let Err(err) = self.ck_iterate_done_type(&done_type) {
+                        self.ck_error(done.node, err);
+                    }
+                }
+                match self.ck_iterate_type(&in_type, &f_type) {
+                    Ok(t) => t,
+                    Err(err) => {
+                        self.ck_error(e.lambda.node, err);
+                        unknown
+                    }
+                }
+            }
             Expr::Map(e) => {
                 let mut key_types = Vec::new();
                 let mut val_types = Vec::new();
@@ -1575,14 +1648,15 @@ impl Translator {
             .map(|(p, t)| Field::new(p.clone(), t.clone()))
             .collect();
         let args_type = self.sctx.must_lookup_type_record(fields);
-        if let Some(t) = self.checker.checked.get(&args_type) {
+        let key = (call.tag.clone(), args_type.clone());
+        if let Some(t) = self.checker.checked.get(&key) {
             return t.clone();
         }
         // For recursive calls, we use unknown for the base type to halt the
         // recursion then fill the actual type computed from it.
-        self.checker.checked.insert(args_type.clone(), Type::ANY);
+        self.checker.checked.insert(key.clone(), Type::ANY);
         let typ = self.ck_opt_expr(&args_type, body.as_ref());
-        self.checker.checked.insert(args_type, typ.clone());
+        self.checker.checked.insert(key, typ.clone());
         typ
     }
 
@@ -2085,6 +2159,47 @@ impl Translator {
             }
         }
         Some(self.ck_fuse(&types))
+    }
+
+    /// The type of `iterate(x, &f, ...)` for `x` of type `in_type` and
+    /// `f(x)` of type `f_type`, or an error if `f` can return a value
+    /// whose type `x` can't have (see [`iterate_compatible`]).
+    pub fn ck_iterate_type(&mut self, in_type: &Type, f_type: &Type) -> Result<Type, String> {
+        let in_type = defuse(in_type);
+        let f_type = defuse(f_type);
+        if is_unknown(&in_type) || is_unknown(&f_type) {
+            return Ok(Type::ANY);
+        }
+        if in_type == f_type {
+            return Ok(in_type);
+        }
+        if iterate_compatible(&f_type, &in_type) {
+            return Ok(f_type);
+        }
+        let f = self.ck_format_type(&f_type);
+        let x = self.ck_format_type(&in_type);
+        Err(format!(
+            "iterate: function must return the type of its argument: it returns {f} for {x}"
+        ))
+    }
+
+    /// Checks that `iterate`'s done function, of type `typ`, returns a
+    /// Boolean.
+    pub fn ck_iterate_done_type(&mut self, typ: &Type) -> Result<(), String> {
+        let typ = defuse(typ);
+        if is_unknown(&typ) {
+            return Ok(());
+        }
+        let ok = flatten(vec![typ.clone()]).iter().all(|t| {
+            *t.under() == Type::BOOL || *t == Type::NULL || matches!(t.under(), Type::Error(_))
+        });
+        if ok {
+            return Ok(());
+        }
+        let s = self.ck_format_type(&typ);
+        Err(format!(
+            "iterate: done function must return a bool, not {s}"
+        ))
     }
 
     pub fn ck_map_result_type(&mut self, typ: &Type, elem_type: &Type) -> Type {

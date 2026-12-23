@@ -196,6 +196,19 @@ impl CanonDag {
                 self.exprs(&e.args);
                 self.write(")");
             }
+            // Not in Go, which has no iterate.
+            E::IterateCallExpr(e) => {
+                self.write("iterate(");
+                self.expr(e.expr.as_ref(), "");
+                if let Some(l) = &e.lambda {
+                    self.write(&format!(", &{}", l.tag));
+                }
+                self.write(&format!(", {}", e.max));
+                if let Some(d) = &e.done {
+                    self.write(&format!(", &{}", d.tag));
+                }
+                self.write(")");
+            }
             E::IndexExpr(e) => {
                 self.expr(e.expr.as_ref(), "");
                 self.write("[");

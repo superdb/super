@@ -1,0 +1,104 @@
+# collect and array_agg after a merge keep the merged order, so the parallelizer
+# doesn't split them into partials, which would concatenate path by path;
+# an unordered aggregate is still split.
+script: |
+  echo === collect after a merge
+  super compile -C -P 2 'fork (from /dev/null | where v < 1.) (from /dev/null | where v >= 1.) | sort v | aggregate c:=collect(v)'
+  echo === sum after a merge
+  super compile -C -P 2 'fork (from /dev/null | where v < 1.) (from /dev/null | where v >= 1.) | sort v | aggregate s:=sum(v)'
+
+outputs:
+  - name: stdout
+    data: |
+      === collect after a merge
+      fork
+        (
+          file /dev/null project [v]
+            meta-filter project [min.v] (
+              compare(min.v, 1., true)<0
+            )
+            data-filter project [v] (
+              v<1.
+            )
+          | scatter
+            (
+              where v<1.
+              | sort v asc nulls last
+            )
+            (
+              where v<1.
+              | sort v asc nulls last
+            )
+          | merge v asc nulls last
+        )
+        (
+          file /dev/null project [v]
+            meta-filter project [max.v] (
+              compare(max.v, 1., true)>=0
+            )
+            data-filter project [v] (
+              v>=1.
+            )
+          | scatter
+            (
+              where v>=1.
+              | sort v asc nulls last
+            )
+            (
+              where v>=1.
+              | sort v asc nulls last
+            )
+          | merge v asc nulls last
+        )
+      | merge v asc nulls last
+      | aggregate
+          c:=collect(v)
+      | output main
+      === sum after a merge
+      fork
+        (
+          file /dev/null project [v]
+            meta-filter project [min.v] (
+              compare(min.v, 1., true)<0
+            )
+            data-filter project [v] (
+              v<1.
+            )
+          | scatter
+            (
+              where v<1.
+              | sort v asc nulls last
+            )
+            (
+              where v<1.
+              | sort v asc nulls last
+            )
+          | merge v asc nulls last
+          | aggregate partials-out
+              s:=sum(v)
+        )
+        (
+          file /dev/null project [v]
+            meta-filter project [max.v] (
+              compare(max.v, 1., true)>=0
+            )
+            data-filter project [v] (
+              v>=1.
+            )
+          | scatter
+            (
+              where v>=1.
+              | sort v asc nulls last
+            )
+            (
+              where v>=1.
+              | sort v asc nulls last
+            )
+          | merge v asc nulls last
+          | aggregate partials-out
+              s:=sum(v)
+        )
+      | merge v asc nulls last
+      | aggregate partials-in
+          s:=sum(v)
+      | output main

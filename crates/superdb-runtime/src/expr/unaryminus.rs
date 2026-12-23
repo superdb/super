@@ -132,7 +132,29 @@ fn convert(vec: &Any) -> Option<Any> {
             Const::new_int(typ, -v, vec.len()).into()
         }
         Any::Dict(d) => Dict::new(convert(&d.any)?, d.index.clone(), d.counts.clone()).into(),
-        Any::View(v) => View::new(convert(&v.any)?, v.index.clone()).into(),
+        // Only the viewed slots of a view of flat numbers: a view can look
+        // into a vector many times its length (an unnested array, a
+        // subquery's input).
+        Any::View(v) => match &v.any {
+            Any::Float(f) => Float::new(
+                f.typ.clone(),
+                v.index.iter().map(|&i| -f.values[i as usize]).collect(),
+            )
+            .into(),
+            Any::Int(iv) => {
+                let min = min_int(&iv.typ);
+                let mut out = Vec::with_capacity(v.index.len());
+                for &i in &v.index {
+                    let x = iv.values[i as usize];
+                    if x == min {
+                        return None;
+                    }
+                    out.push(-x);
+                }
+                Int::new(iv.typ.clone(), out).into()
+            }
+            _ => View::new(convert(&v.any)?, v.index.clone()).into(),
+        },
         Any::Int(v) => {
             let min = min_int(&v.typ);
             let mut out = Vec::with_capacity(v.values.len());

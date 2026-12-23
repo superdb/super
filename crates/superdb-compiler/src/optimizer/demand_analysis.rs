@@ -411,6 +411,10 @@ impl DemandAnalyzer {
             }
             Expr::PrimitiveExpr(_) | Expr::TypeExpr(_) => dm::none(),
             Expr::MapCallExpr(e) => self.demand_for_expr(e.expr.as_ref()),
+            // The functions are called on the current value, not on this,
+            // so only the start value demands fields of this (all of
+            // them, since the functions see the whole value).
+            Expr::IterateCallExpr(e) => self.demand_for_expr(e.expr.as_ref()),
             Expr::MapExpr(e) => {
                 let mut d = dm::none();
                 for entry in &e.entries {

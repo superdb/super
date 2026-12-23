@@ -73,8 +73,9 @@ impl And {
 impl Evaluator for And {
     fn eval(&mut self, this: &Any) -> Any {
         let lhs = self.lhs.eval(this);
-        let rhs = self.rhs.eval(this);
-        eval_bool(&self.rctx.sctx, and, vec![lhs, rhs])
+        // false and anything is false: evaluate rhs only on the other slots.
+        let rhs = &mut self.rhs;
+        short_circuit(&self.rctx.sctx, and, lhs, false, |vec| rhs.eval(vec), this)
     }
 }
 
@@ -152,9 +153,69 @@ impl Or {
 impl Evaluator for Or {
     fn eval(&mut self, this: &Any) -> Any {
         let lhs = self.lhs.eval(this);
-        let rhs = self.rhs.eval(this);
-        eval_bool(&self.rctx.sctx, or_eval, vec![lhs, rhs])
+        // true or anything is true: evaluate rhs only on the other slots.
+        let rhs = &mut self.rhs;
+        short_circuit(
+            &self.rctx.sctx,
+            or_eval,
+            lhs,
+            true,
+            |vec| rhs.eval(vec),
+            this,
+        )
     }
+}
+
+/// Evaluates `rhs` only on the slots of `this` where `lhs` is not the
+/// Boolean `decided`, which alone determines the result of the operator
+/// there (false for and, true for or).  Slots where `lhs` is null, an error
+/// or not a Boolean take the full path, so the results don't change; only an
+/// `rhs` with side effects would see the difference, as it no longer runs
+/// there.
+fn short_circuit(
+    sctx: &superdb::Context,
+    f: fn(&[Any]) -> Any,
+    lhs: Any,
+    decided: bool,
+    mut rhs: impl FnMut(&Any) -> Any,
+    this: &Any,
+) -> Any {
+    let index: Vec<u32> = match &lhs {
+        Any::Bool(_) => (0..lhs.len())
+            .filter(|&i| bool_value(&lhs, i) == decided)
+            .collect(),
+        Any::Const(c) => {
+            if c.any.kind() == Kind::Bool && bool_value(&lhs, 0) == decided {
+                // a plain bool, as the full path gives, even for a named bool
+                return Const::new_bool(decided, lhs.len()).into();
+            }
+            Vec::new()
+        }
+        // e.g. the result of a previous short circuit with nulls or errors
+        Any::Dynamic(d) => (0..d.len())
+            .filter(|&i| {
+                under(&d.values[d.tags[i as usize] as usize]).kind() == Kind::Bool
+                    && bool_value(&lhs, i) == decided
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let n = index.len();
+    if n == 0 {
+        let r = rhs(this);
+        return eval_bool(sctx, f, vec![lhs, r]);
+    }
+    if n == this.len() as usize {
+        return Const::new_bool(decided, n as u32).into();
+    }
+    let r = rhs(&reverse_pick(this, &index));
+    let rest = eval_bool(sctx, f, vec![reverse_pick(&lhs, &index), r]);
+    let out = combine_vec(&rest, &index, Const::new_bool(decided, n as u32).into());
+    if rest.kind() == Kind::Bool {
+        // keep a plain bool vector, so that an enclosing and/or short-circuits too
+        return flatten_bool(&out).into();
+    }
+    out
 }
 
 /// Go's `EvalOr`.

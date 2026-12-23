@@ -72,6 +72,13 @@ pub fn apply_ripping<F>(
 where
     F: FnMut(&[Any]) -> Option<Any>,
 {
+    // Fast path: vectors that no option changes (flat values of one
+    // type, or a constant, view or dictionary of them) go to eval as they
+    // are.  It saves a clone and a few passes per vector, which matter
+    // when a subquery's body runs on one row's values at a time.
+    if vecs.iter().all(plain) {
+        return eval(&vecs);
+    }
     if opt & APPLY_RIP_SUPERS != 0 {
         for vec in vecs.iter_mut() {
             if !matches!(vec, Any::NoRip(_)) {
@@ -143,6 +150,38 @@ where
         od.share_tag_maps(&d);
     }
     Some(out)
+}
+
+/// Returns true if `apply` leaves `vec` as it is whatever its options:
+/// flat values of one type that is neither a union, an option, a super
+/// nor an error, a record none of whose fields is a super vector, or a
+/// constant, view or dictionary of one of those.
+fn plain(vec: &Any) -> bool {
+    match vec {
+        Any::Int(_)
+        | Any::Uint(_)
+        | Any::Float(_)
+        | Any::Bool(_)
+        | Any::Bytes(_)
+        | Any::String(_)
+        | Any::Null(_) => true,
+        Any::Record(r) => r
+            .fields
+            .iter()
+            .all(|f| !matches!(view_under(f), Any::Super(_))),
+        Any::Const(c) => plain(&c.any),
+        Any::View(v) => plain(&v.any),
+        Any::Dict(d) => plain(&d.any),
+        _ => false,
+    }
+}
+
+/// The vector under any views (superdefuse's `under_view`).
+fn view_under(mut vec: &Any) -> &Any {
+    while let Any::View(v) = vec {
+        vec = &v.any;
+    }
+    vec
 }
 
 /// Returns true if `a` and `b` hold the same tags.

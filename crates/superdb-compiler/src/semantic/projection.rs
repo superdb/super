@@ -122,6 +122,7 @@ fn expr_walk_inner(e: Expr, visit: &mut ExprVisitor) -> Expr {
             walk_opt(&mut e.else_, visit);
         }
         Expr::MapCall(e) => walk_mut(&mut e.expr, visit),
+        Expr::IterateCall(e) => walk_mut(&mut e.expr, visit),
         Expr::Map(e) => {
             for ent in &mut e.entries {
                 walk_mut(&mut ent.key, visit);

@@ -5,6 +5,7 @@
 //! of any type, and a type value takes a field name or an integer (see
 //! [`index_type_value`]).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use superdb_vector::scode::Builder;
@@ -15,7 +16,7 @@ use superdb_vector::{
     string_value, under, unwrap_view_or_const, value_at,
 };
 
-use super::coerce::{is_integer, is_signed, is_unsigned};
+use super::coerce::{is_float, is_integer, is_signed, is_unsigned};
 use super::dot::{deref_type, union_of_types};
 use super::function::types::{type_value_bytes, wrap_error};
 use super::logic::flatten_bool;
@@ -205,6 +206,9 @@ pub(crate) fn index_map(key_eq: &mut Compare, vec: &Any, index_vec: &Any) -> Any
 /// slot order) and the slots of the keys that are absent.  The first
 /// entry whose key is equal wins.
 pub(crate) fn lookup_map(key_eq: &mut Compare, vec: &Any, index_vec: &Any) -> (Any, Vec<u32>) {
+    if let Some(found) = lookup_shared_map(vec, index_vec) {
+        return found;
+    }
     let Any::Map(m) = push_view_or_const(vec) else {
         panic!("lookup in a map: not a map vector");
     };
@@ -230,6 +234,51 @@ pub(crate) fn lookup_map(key_eq: &mut Compare, vec: &Any, index_vec: &Any) -> (A
         }
     }
     (pick(&deunion(&m.values), &val_indexes), absent)
+}
+
+/// The fast path of [`lookup_map`] for a const or a view of maps, where many
+/// slots share the same map (e.g. a map from a named query): the keys of
+/// each distinct map are hashed once and each slot is one lookup, instead of
+/// comparing every slot with every key of its own copy of the map (n slots x
+/// m keys, in time and memory).  It applies only when the keys and
+/// `index_vec` have the same primitive type, other than float (-0 and NaN),
+/// where lenient == is equality of the bytes; `None` otherwise, and the
+/// caller takes the general path.
+fn lookup_shared_map(vec: &Any, index_vec: &Any) -> Option<(Any, Vec<u32>)> {
+    let (base, rows): (&Any, Option<&[u32]>) = match vec {
+        Any::Const(c) => (&c.any, None),
+        Any::View(v) => (&v.any, Some(&v.index)),
+        _ => return None,
+    };
+    let Any::Map(m) = base else {
+        return None;
+    };
+    let typ = m.keys.typ();
+    if index_vec.typ() != typ || !matches!(typ, Type::Primitive(_)) || is_float(typ.id()) {
+        return None;
+    }
+    let mut b = Builder::new();
+    let mut hashed: HashMap<u32, HashMap<Vec<u8>, u32>> = HashMap::new();
+    let mut val_indexes = Vec::new();
+    let mut absent = Vec::new();
+    for i in 0..vec.len() {
+        let row = rows.map_or(0, |r| r[i as usize]);
+        let keys = hashed.entry(row).or_insert_with(|| {
+            let (start, end) = (m.offsets[row as usize], m.offsets[row as usize + 1]);
+            let mut keys = HashMap::with_capacity((end - start) as usize);
+            for off in start..end {
+                // the first matching key wins, as in lookup_map
+                keys.entry(value_at(&mut b, &m.keys, off).1.to_vec())
+                    .or_insert(off);
+            }
+            keys
+        });
+        match keys.get(value_at(&mut b, index_vec, i).1) {
+            Some(&off) => val_indexes.push(off),
+            None => absent.push(i),
+        }
+    }
+    Some((pick(&deunion(&m.values), &val_indexes), absent))
 }
 
 /// Go's `indexTypeValue`: the type for each type value in `vec` indexed

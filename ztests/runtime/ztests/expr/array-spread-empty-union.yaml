@@ -1,0 +1,16 @@
+# Spreading an empty array whose elements are a union (here from fuse)
+# next to another value adds the union's members to the element type, as
+# an empty array of one type does.
+spq: |
+  fuse
+  | values ["a", ...this], [this[5], ...this]
+
+input: |
+  [1,2.5]
+  []::[float64]
+
+output: |
+  ["a",1,2.5]
+  [error({message:"index out of range",on:5}),1,2.5]
+  ["a"]::[int64|float64|string]
+  [error({message:"index out of range",on:5})]::[int64|float64|error({message:string,on:int64})]
