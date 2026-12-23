@@ -6216,3 +6216,16 @@ merging duplicate members.
   `crates/superdb-vector/src/bsup/writer.rs`,
   `crates/superdb-wasm/src/lib.rs` and `typer.rs`; the tests in
   `crates/superdb-wasm/tests/api.mjs`.
+
+## optimizer: values operators aren't merged when that would repeat a computed field
+
+- What: Go merges `values {x:E} | values ...x...x...` into one values
+  operator by substituting E for each reference to x, so E is computed
+  once per reference.  Rust keeps the two operators when the second
+  refers more than once to a field computed by anything more than a path
+  or a literal, so the optimized DAGs of such queries differ.
+- Why: a conditional was copied 51 times into one expression; the
+  results are the same.
+- Where: `crates/superdb-compiler/src/optimizer/mod.rs`
+  (`merge_values_pair`, `repeats_computed_field`); the queries are pinned
+  in `crates/superdb-compiler/tests/dag_corpus.rs`.

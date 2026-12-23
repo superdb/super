@@ -767,6 +767,64 @@ const EXPECTED_PARALLELIZED: &[Pin] = &[
 /// same Go bugs, seen after the optimizer has moved things around.
 const EXPECTED_OPTIMIZED: &[Pin] = &[
     Pin {
+        query: "values {r:{x?:\"a\"}} | values r.x==\"a\", r.x!=\"a\", r.x==\"b\"",
+        why: "optimizer: values operators aren't merged when that would repeat a computed field",
+        rust: Rust::Dags(&[
+            (".body[1].exprs[0].kind", "BinaryExpr", "RecordExpr"),
+            (".body[1].exprs.len", "3", "1"),
+            (".body[2].kind", "OutputOp", "ValuesOp"),
+            (".body.len", "3", "4"),
+        ]),
+    },
+    Pin {
+        query: "type foo=string\ntype bar=null\nvalues {v:this::foo, n:this::null, b:this::bar}\n| values {v, tv:typeof(v), n, tn:typeof(n), b, tb:typeof(b)}\n",
+        why: "optimizer: values operators aren't merged when that would repeat a computed field",
+        rust: Rust::Dags(&[
+            (
+                ".body[1].exprs[0].elems[0]",
+                "{kind:\"Field\",name:\"v\",value:{kind:\"CallExpr\",tag:\"cast\",args:[{kind:\"ThisExpr\",chain:[]::[{ID:string,Noneish:bool,Nullish:bool}]},{kind:\"TypeExpr\",id:48}]}}::({kind:string,name:string,value:{kind:string,tag:string,args:[{kind:string,tag:string,args:[{kind:string,chain:[{ID:string,Noneish:bool,Nullish:bool}]}|{kind:string,id:int64}]}]}}|{kind:string,name:string,value:{kind:string,tag:string,args:[{kind:string,chain:[{ID:string,Noneish:bool,Nullish:bool}]}|{kind:string,id:int64}]}})",
+                "{kind:\"Field\",name:\"v\",value:{kind:\"CallExpr\",tag:\"cast\",args:[{kind:\"ThisExpr\",chain:[]::[{ID:string,Noneish:bool,Nullish:bool}]},{kind:\"TypeExpr\",id:48}]}}",
+            ),
+            (
+                ".body[1].exprs[0].elems[1]",
+                "{kind:\"Field\",name:\"tv\",value:{kind:\"CallExpr\",tag:\"typeof\",args:[{kind:\"CallExpr\",tag:\"cast\",args:[{kind:\"ThisExpr\",chain:[]::[{ID:string,Noneish:bool,Nullish:bool}]},{kind:\"TypeExpr\",id:48}]}]}}::({kind:string,name:string,value:{kind:string,tag:string,args:[{kind:string,tag:string,args:[{kind:string,chain:[{ID:string,Noneish:bool,Nullish:bool}]}|{kind:string,id:int64}]}]}}|{kind:string,name:string,value:{kind:string,tag:string,args:[{kind:string,chain:[{ID:string,Noneish:bool,Nullish:bool}]}|{kind:string,id:int64}]}})",
+                "{kind:\"Field\",name:\"n\",value:{kind:\"CallExpr\",tag:\"cast\",args:[{kind:\"ThisExpr\",chain:[]::[{ID:string,Noneish:bool,Nullish:bool}]},{kind:\"TypeExpr\",id:37}]}}",
+            ),
+            (
+                ".body[1].exprs[0].elems[2]",
+                "{kind:\"Field\",name:\"n\",value:{kind:\"CallExpr\",tag:\"cast\",args:[{kind:\"ThisExpr\",chain:[]::[{ID:string,Noneish:bool,Nullish:bool}]},{kind:\"TypeExpr\",id:37}]}}::({kind:string,name:string,value:{kind:string,tag:string,args:[{kind:string,tag:string,args:[{kind:string,chain:[{ID:string,Noneish:bool,Nullish:bool}]}|{kind:string,id:int64}]}]}}|{kind:string,name:string,value:{kind:string,tag:string,args:[{kind:string,chain:[{ID:string,Noneish:bool,Nullish:bool}]}|{kind:string,id:int64}]}})",
+                "{kind:\"Field\",name:\"b\",value:{kind:\"CallExpr\",tag:\"cast\",args:[{kind:\"ThisExpr\",chain:[]::[{ID:string,Noneish:bool,Nullish:bool}]},{kind:\"TypeExpr\",id:49}]}}",
+            ),
+            (".body[1].exprs[0].elems.len", "6", "3"),
+            (".body[2].kind", "OutputOp", "ValuesOp"),
+            (".body.len", "3", "4"),
+        ]),
+    },
+    Pin {
+        query: "values {input:this, uri:parse_uri(this)}\n| values {input, port:uri.port ?? 443::uint16, has_query:is_ok(uri.query)}\n",
+        why: "optimizer: values operators aren't merged when that would repeat a computed field",
+        rust: Rust::Dags(&[
+            (".body[1].exprs[0].elems[1].name", "\"port\"", "\"uri\""),
+            (
+                ".body[1].exprs[0].elems[1].value.kind",
+                "BinaryExpr",
+                "CallExpr",
+            ),
+            (".body[1].exprs[0].elems.len", "3", "2"),
+            (".body[2].kind", "OutputOp", "ValuesOp"),
+            (".body.len", "3", "4"),
+        ]),
+    },
+    Pin {
+        query: "values {input:this, pos:position(this, \"bar\")}\n| values {input, pos, rest:pos > 0 ? input[pos-1:] : null}\n",
+        why: "optimizer: values operators aren't merged when that would repeat a computed field",
+        rust: Rust::Dags(&[
+            (".body[1].exprs[0].elems.len", "3", "2"),
+            (".body[2].kind", "OutputOp", "ValuesOp"),
+            (".body.len", "3", "4"),
+        ]),
+    },
+    Pin {
         query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y",
         why: "optimizer: a filter on a join input of one operator panics (Go bug)",
         // The filter is pushed into the left input, after its scan.
