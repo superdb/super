@@ -48,6 +48,7 @@ fn main_of(body: Vec<dag::Op>) -> dag::Main {
         funcs: vec![],
         materialized_defs: vec![],
         body,
+        ref_commits: Vec::new(),
     }
 }
 

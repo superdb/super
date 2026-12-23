@@ -34,7 +34,17 @@ script: |
   q "type msgref=$R from posts | values m::msgref | where deref(this)?.text=='bye' | values deref(this)?.k"
   echo === conjuncts for one ref are one semi-join
   q "from posts | where grep('hello', deref(m)?.text) and (deref(m)?.k ?? 'c')=='c' | values id"
+  q "from posts | where grep('hello',deref(m)?.text) and deref(m)?.n==3 | values id"
   q "from posts | where deref(m)?.text=='hello again' and deref(u)?.name=='ann' | values id"
+  q "from posts | where deref(m)?.n==3 and deref(m)?.k==m | values id"
+  echo === so are those of adjacent wheres
+  q "from posts | where id>1 and grep('hello',deref(m)?.text) | where deref(m)?.n==3 | values id"
+  q "from posts | where deref(m)?.n==3 | where id>4 | where deref(m)?.n==3 | values id"
+  q "from posts | where grep('hello',deref(m)?.text) | sort id | where deref(m)?.n==3 | values id"
+  q "from posts | fork (where grep('hello',deref(m)?.text)) (where deref(m)?.n==3) | values id | sort"
+  echo === a test before another narrows the type of its ref
+  q "from posts | put m:=case when id==1 then 1 else m end | where typeof(m)==<$R> and deref(m)?.n==3 | values id"
+  q "from posts | put m:=case when id==1 then 1 else m end | where typeof(m)==<$R> | where deref(m)?.n==3 | values id"
   echo === not rewritten
   q "from posts | where deref(m)?.text!='hello' | values id"
   q "from posts | where (deref(m)?.text ?? 'none')=='none' | values id"
@@ -42,6 +52,15 @@ script: |
   q "from posts | where deref(m)?.text=='hello' or id==2 | values id"
   q "from posts | where deref(m)?.k==m | values id"
   q "from posts | where deref(m)?.text==deref(u)?.name | values id"
+  q "from posts | where (deref(m)?.n ?? 0)>(deref(ms[0])?.n ?? 0) | values id"
+  q "from posts | where deref(case when uuid() is null then ms[0] else m end)?.n==3 | values id"
+  echo === nor with a recursive function
+  F="fn up(p): (case when p<1 then 10 else up(p-1)+1 end)"
+  G="fn even(p): (case when p<1 then true else odd(p-1) end) fn odd(p): (case when p<1 then false else even(p-1) end)"
+  H="fn f(p): (p+1) fn g(p): (f(f(p))+f(p))"
+  q "$F from posts | where up(deref(m)?.n ?? 0)==13 | values id"
+  q "$G from posts | where odd(deref(m)?.n ?? 0) | values id"
+  q "$H from posts | where g(deref(m)?.n ?? 0)==9 | values id"
   echo === a ref matches only a key of its key type
   super db create -q -orderby k t32
   echo '{k:1::int32,v:"one"}' | super db load -q -use t32 -
@@ -63,7 +82,17 @@ outputs:
       1: "b"
       === conjuncts for one ref are one semi-join
       1: 4
+      1: 4
       2: 4
+      1: 4
+      === so are those of adjacent wheres
+      1: 4
+      1:
+      2: 4
+      2: 1 4 4
+      === a test before another narrows the type of its ref
+      1: 4
+      1: 4
       === not rewritten
       0: 2 3 4
       0: 3
@@ -71,6 +100,12 @@ outputs:
       0: 1 2
       0: 1 2 4
       0:
+      0: 4
+      0: 4
+      === nor with a recursive function
+      0: 4
+      0: 4
+      1: 4
       === a ref matches only a key of its key type
       1:
       1: true

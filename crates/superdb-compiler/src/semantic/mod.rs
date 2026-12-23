@@ -85,6 +85,11 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
     let mdefs = std::mem::take(&mut t.materialized_defs);
     let mut main = dagen::Dagen::new(&mut t.reporter, Some(&t.written_tables))
         .assemble(&seq, types, &funcs, &mdefs);
+    // deref must see the rows that the semi-joins do.
+    main.ref_commits = std::mem::take(&mut t.semi_join_commits)
+        .into_iter()
+        .filter(|(table, _)| !t.written_tables.contains(table))
+        .collect();
     if env.fuse_input {
         fuse_input_main(&mut main);
     }
@@ -227,6 +232,10 @@ pub struct Translator {
     pub agg_arg_type: Option<Type>,
     /// The tables that the query puts or loads rows into.
     pub written_tables: HashSet<Uuid>,
+    /// The commit of each branch looked up so far, by table and name.
+    commits: HashMap<(Uuid, String), Uuid>,
+    /// The tables that semi-joins scan and the commit they're scanned at.
+    semi_join_commits: BTreeMap<Uuid, Uuid>,
     /// The names of type declarations that failed.  Go binds them to
     /// `missing`, so a later reference resolves; the Rust context forgets
     /// them (see port/DIVERGENCES.md), so the translator remembers them to
@@ -273,11 +282,26 @@ impl Translator {
             materialized_defs: Vec::new(),
             agg_arg_type: None,
             written_tables: HashSet::new(),
+            commits: HashMap::new(),
+            semi_join_commits: BTreeMap::new(),
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),
             must_eval_failed: false,
             ops: 0,
         }
+    }
+
+    /// The commit at the tip of branch `branch` of `table`, which is the
+    /// same throughout the query even if the branch moves as the query is
+    /// compiled.
+    pub fn commit_object(&mut self, table: Uuid, branch: &str) -> Result<Uuid, String> {
+        let key = (table, branch.to_string());
+        if let Some(commit) = self.commits.get(&key) {
+            return Ok(*commit);
+        }
+        let commit = self.env.commit_object(table, branch)?;
+        self.commits.insert(key, commit);
+        Ok(commit)
     }
 
     pub fn error(&mut self, n: impl Located, msg: impl AsRef<str>) {

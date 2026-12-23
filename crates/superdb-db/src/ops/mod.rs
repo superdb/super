@@ -61,10 +61,11 @@ use superdb_runtime::expr::resolve::ResolveRefs;
 pub struct RootDatabase(pub Arc<Root>);
 
 impl Database for RootDatabase {
-    fn new_builder(&self, rctx: &Arc<Context>) -> Arc<dyn DbBuilder> {
+    fn new_builder(&self, rctx: &Arc<Context>, ref_commits: &[(Uuid, Uuid)]) -> Arc<dyn DbBuilder> {
         Arc::new(QueryOps(Arc::new(Shared {
             root: self.0.clone(),
             rctx: rctx.clone(),
+            ref_commits: ref_commits.iter().copied().collect(),
             state: Mutex::default(),
         })))
     }
@@ -77,6 +78,8 @@ struct QueryOps(Arc<Shared>);
 struct Shared {
     root: Arc<Root>,
     rctx: Arc<Context>,
+    /// By table ID (see `dag::Main`).
+    ref_commits: HashMap<Uuid, Uuid>,
     state: Mutex<State>,
 }
 
@@ -145,14 +148,19 @@ impl Shared {
         l
     }
 
-    /// Go's `derefLookup`: the lookup `deref` uses for table `id`, the
+    /// Go's `derefLookup`: the lookup `deref` uses for table `id`, at the
+    /// table's commit in `ref_commits`, if it has one.  Otherwise, it's the
     /// query's lookup of the table's main branch, made with the head of
     /// main when first needed if the query has none.  Since a putter puts
     /// its rows into the lookups of its branch, a ref that put returns
     /// derefs to its row in the same query.
     fn deref_lookup(&self, id: Uuid) -> Result<Arc<Lookup>> {
         let mut st = self.state();
-        let prefix = format!("{id}@main@");
+        let pinned = self.ref_commits.get(&id);
+        let prefix = match pinned {
+            Some(commit) => format!("{id}@main@{commit}"),
+            None => format!("{id}@main@"),
+        };
         // Go takes whichever its map gives first; take the first by key.
         let mut found: Vec<(&String, &Arc<Lookup>)> = st
             .lookups
@@ -171,7 +179,10 @@ impl Shared {
             )));
         };
         let key_path = key.path.clone();
-        let commit = self.root.commit_object(id, "main")?;
+        let commit = match pinned {
+            Some(commit) => *commit,
+            None => self.root.commit_object(id, "main")?,
+        };
         Ok(self.lookup(
             &mut st,
             &TableArgs {

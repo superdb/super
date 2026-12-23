@@ -1642,10 +1642,12 @@ lists them as expected differences.
   - `is_error(resolve(r)) and (deref(r)?.x ?? 1)==1` loses dangling refs.
     Go tries a none for both calls and an error for both, but a dangling
     ref gives a none for `deref` and an error for `resolve`.
-  - `under(resolve(r))?.on==r` and other tests that tell one error from
-    another may be true for some errors and not for the one Go tries.  Rust
-    doesn't rewrite a predicate with `under`, `typeof`, `supertypeof`, `is`,
-    `match`, a type assertion, or a row inside a container.
+  - `typeof(resolve(r))==<error({message:string,on:ref(T,string)})>`, which
+    is true for a dangling ref, finds none.  This and other tests that tell
+    one error from another may be true for some errors and not for the one
+    Go tries.  Rust doesn't rewrite a predicate with `under`, `typeof`,
+    `supertypeof`, `is`, `match`, a type assertion, or a row inside a
+    container.
   - A key of a named type matches a ref to its underlying type in `deref`,
     and Go's semi-join drops it.
   - Rows that the query loads into the table with `load` are seen by a later
@@ -1654,15 +1656,32 @@ lists them as expected differences.
   - `uuid` and `now` in the predicate are called for the rows of the table
     rather than for the refs.  Rust doesn't rewrite a predicate that calls
     a volatile function, even in the body of a user-defined function.
+  - A recursive function in the predicate may never seem to finish, on the
+    values Go tries when it compiles the query or on a row that no ref refers
+    to.  Rust doesn't rewrite a predicate that calls one.
+  - The semi-join keeps a ref whose row `deref` doesn't find because the path
+    to its key goes through a union, an option, a super type, an `any` or a
+    map (e.g., the key `a.b` in `{a:{b:"a"},x:1},{a:5,x:1} | fuse`).  Rust
+    rewrites a filter only if all the values on the path are records.
+  - The semi-join scans the table at the commit found when the query is
+    compiled and `deref` reads it at the head of main when it first runs, so
+    with a commit in between, `where deref(r)?.x==1 | values deref(r)` may
+    give a row with another `x`.  In Rust, `deref` and `resolve` read a table
+    that a semi-join scans at its commit (`Main::ref_commits` in the DAG,
+    which isn't marshaled), and a query uses one commit of a branch even if
+    the branch moves while the query is compiled.
 - Rust doesn't rewrite a filter on refs whose key type `in` has no hash set
   for (e.g., a uuid, a float, an IP address or a record), where Go's searches
   every key for each ref.
+- Adjacent `where`s that test the same ref make one semi-join, where Go's
+  make one each.
 - Go's scan of the table evaluates `this["x"]`, which prunes nothing and
   loads every field.  Rust's evaluates `x`.
 - Where: `crates/superdb-compiler/src/semantic/semijoin.rs`, and
   `SemiJoinExpr` in `sem.rs`.  Tested by `db/ztests/semi-join.yaml`,
-  `db/ztests/semi-join-results.yaml` and `crates/super/tests/semi_join.rs`,
-  which compares random filters with ones that aren't rewritten.
+  `db/ztests/semi-join-results.yaml`, `crates/super/tests/semi_join.rs`,
+  which compares random filters with ones that aren't rewritten, and
+  `crates/superdb-db/tests/ref_commits.rs`.
 
 ## compiler and runtime: regexps are parsed by a port of Go's `regexp/syntax`
 

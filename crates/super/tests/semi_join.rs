@@ -67,6 +67,25 @@ const TABLES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     ("empty", "k", &[]),
+    // Rows that deref doesn't find, alone and among some that it does.
+    ("fused", "a.b", &["{a:{b:'a'},x:1}, {a:5,x:1} | fuse"]),
+    (
+        "partly",
+        "a.b",
+        &[
+            "{a:{b:'a'},x:1}",
+            "{a:some({b:'b'}),x:1}, {a:{b:'c'}::any,x:1}",
+        ],
+    ),
+    (
+        "supers",
+        "a.b",
+        &["{a:{b:'a'}::super({b:string}),x:1}, {a:{b:'b',c:1},x:2}"],
+    ),
+    ("option", "k", &["some({k:'a',x:1})", "{k:'b',x:1}"]),
+    ("any", "k", &["{k:'a',x:1}::any, {k:'b',x:2}"]),
+    ("map", "k", &["map{'k':'a','x':'b'}"]),
+    ("maps", "a.b", &["{a:map{'b':'a'},x:1}, {a:{b:'b'},x:1}"]),
 ];
 
 /// Tests of the row D (a deref or resolve of r).
@@ -97,12 +116,14 @@ const TESTS: &[&str] = &[
     "f(D)",
     "h(D)",
     "g(r)",
+    "up(D?.x ?? 0)>10",
     "id==1",
     "id>1 or D?.x==1",
 ];
 
 const DECLS: &str = "type myid=string fn f(p): (p?.x==1) \
-    fn g(p): (deref(p)?.x==1) fn h(p): (is_error(p) or p?.x==1)";
+    fn g(p): (deref(p)?.x==1) fn h(p): (is_error(p) or p?.x==1) \
+    fn up(p): (case when p<1 then 10 else up(p-1)+1 end)";
 
 struct Rng(u64);
 
@@ -118,16 +139,32 @@ impl Rng {
         items[self.below(items.len())]
     }
 
-    fn predicate(&mut self) -> String {
-        let n = 1 + self.below(3);
-        let tests: Vec<String> = (0..n)
-            .map(|_| {
-                let row = self.pick(&["deref(r)", "resolve(r)"]);
-                format!("({})", self.pick(TESTS).replace('D', row))
-            })
-            .collect();
-        tests.join(" and ")
+    /// The predicates of one or more adjacent wheres.
+    fn predicates(&mut self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for _ in 0..1 + self.below(3) {
+            let row = self.pick(&["deref(r)", "resolve(r)"]);
+            let test = format!("({})", self.pick(TESTS).replace('D', row));
+            match out.last_mut() {
+                Some(p) if self.below(3) > 0 => *p = format!("{p} and {test}"),
+                _ => out.push(test),
+            }
+        }
+        out
     }
+}
+
+/// The filters of `predicates` as wheres.
+fn wheres(predicates: &[String]) -> String {
+    predicates.iter().map(|p| format!(" | where {p}")).collect()
+}
+
+/// The filters of `predicates` in a form that isn't rewritten.
+fn plain(predicates: &[String]) -> String {
+    predicates
+        .iter()
+        .map(|p| format!(" | values {{v:this,p:({p})}} | where p | values v"))
+        .collect()
 }
 
 #[test]
@@ -148,7 +185,7 @@ fn semi_joins_match_filters() {
         ids.push(db(&["-f", "line", "-c", &query]).trim().to_string());
     }
     let mut rng = Rng(0x5e31_1014);
-    let cases: Vec<(String, String)> = (0..600)
+    let cases: Vec<(String, Vec<String>)> = (0..600)
         .map(|_| {
             let id = &ids[rng.below(ids.len())];
             let (key_type, keys) = match rng.below(4) {
@@ -159,12 +196,12 @@ fn semi_joins_match_filters() {
                 .map(|i| format!("{{id:{i},r:{}::ref({id},{key_type})}}", rng.pick(&keys)))
                 .collect();
             let input = format!("{DECLS} values {}", refs.join(", "));
-            (input, rng.predicate())
+            (input, rng.predicates())
         })
         .collect();
-    let check = |(input, p): &(String, String)| {
-        let query = format!("{input} | where {p}");
-        let plain = format!("{input} | values {{v:this,p:({p})}} | where p | values v");
+    let check = |(input, p): &(String, Vec<String>)| {
+        let query = format!("{input}{}", wheres(p));
+        let plain = format!("{input}{}", plain(p));
         let run = |args: &[&str]| run(dir, &[&["db", "-attach", "lake"], args].concat());
         let (ok, got) = run(&["-s", "-c", &query]);
         if !ok {
@@ -184,4 +221,79 @@ fn semi_joins_match_filters() {
         threads.into_iter().map(|t| t.join().unwrap()).sum()
     });
     assert!(rewritten > 60, "only {rewritten} filters were rewritten");
+}
+
+/// Queries that write rows into the table that their filters' refs are to.
+/// Each runs on a table of its own, once with wheres and once in the form
+/// that isn't rewritten.
+#[test]
+fn semi_joins_match_filters_after_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut rng = Rng(0x7e5_7ed5);
+    let cases: Vec<(usize, &str, Vec<String>)> = (0..48)
+        .map(|n| {
+            let write = rng.pick(&[
+                "values {k:'new',x:1} | values put(T,this)",
+                "values {k:'new',x:1} | load T",
+                "values {k:'new',x:1} | values put(other,this)",
+            ]);
+            (n, write, rng.predicates())
+        })
+        .collect();
+    let check = |lake: &str, (n, write, p): &(usize, &str, Vec<String>)| {
+        let run_on = |table: String, filters: String| {
+            let run = |args: &[&str]| run(dir, &[&["db", "-attach", lake], args].concat());
+            let db = |args: &[&str]| {
+                let (ok, out) = run(args);
+                assert!(ok, "super db {args:?}: {out}");
+                out
+            };
+            db(&["create", "-q", "-orderby", "k", &table]);
+            let rows = format!("values {{k:'a',x:1}}, {{k:'b',x:2}} | load {table}");
+            db(&["-s", "-c", &rows]);
+            let query = format!("from :tables | where name=='{table}' | values id");
+            let id = db(&["-f", "line", "-c", &query]).trim().to_string();
+            let write = write.replace("(T", &format!("({table}"));
+            let write = write.replace("load T", &format!("load {table}"));
+            let r = format!("ref({id},string)");
+            let query = format!(
+                "{DECLS} {write} | head 1 | values ['a'::{r},'b'::{r},'new'::{r},'zz'::{r}] \
+                 | unnest this | values {{id:1,r:this}}{filters}"
+            );
+            let (ok, out) = run(&["-s", "-c", &query]);
+            let out = out.replace(&id, "ID");
+            (query, ok, out)
+        };
+        let (query, ok, got) = run_on(format!("w{n}"), wheres(p));
+        if ok {
+            let (_, ok, want) = run_on(format!("p{n}"), plain(p));
+            assert_eq!((true, got), (ok, want), "{query}");
+        }
+        ok as usize
+    };
+    let ran: usize = std::thread::scope(|s| {
+        let threads: Vec<_> = cases
+            .chunks(cases.len().div_ceil(8))
+            .enumerate()
+            .map(|(k, c)| {
+                // Each thread has its own lake since commits that contend
+                // for a lake's journal can fail.
+                s.spawn(move || {
+                    let lake = format!("lake{k}");
+                    let lake = lake.as_str();
+                    must(dir, &["db", "init", "-q", lake]);
+                    must(
+                        dir,
+                        &[
+                            "db", "-attach", lake, "create", "-q", "-orderby", "k", "other",
+                        ],
+                    );
+                    c.iter().map(|c| check(lake, c)).sum::<usize>()
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert!(ran > 24, "only {ran} queries ran");
 }

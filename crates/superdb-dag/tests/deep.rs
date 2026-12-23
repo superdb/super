@@ -33,6 +33,7 @@ fn deep_main(n: usize) -> Main {
         funcs: Vec::new(),
         materialized_defs: Vec::new(),
         body: vec![FilterOp { expr: Some(e) }.into()],
+        ref_commits: Vec::new(),
     }
 }
 

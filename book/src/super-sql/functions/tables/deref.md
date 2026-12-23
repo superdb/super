@@ -15,8 +15,9 @@ The `deref` function returns the row of a table that `ref`, a
 `ref`'s key, or `none` if the table has no such row.  If more than one row
 has the key, which of them is returned is undefined (see [Tables](intro.md)),
 and it may differ between `deref` calls in a query.  The table is the one
-whose ID is in `ref`'s type, and `deref` reads its `main` branch as of its
-commit when the query first reads the table, which is the commit the query's
+whose ID is in `ref`'s type, and `deref` reads its `main` branch as of one
+commit, the latest when the query is compiled or when it first reads the
+table, which is the commit the query's
 [put](put.md) calls check when they put rows into `main`.  Rows that the
 query puts into `main` are seen right away, so `deref` of a ref returned by
 `put` returns its row.
@@ -37,7 +38,17 @@ A [where](../../operators/where.md) that tests only the row a ref refers to,
 as in `where grep("cancel", deref(r)?.msg)`, is run as a semi-join when `r`'s
 refs are to one table and the test isn't true for a ref without a row: the
 table is searched once for the keys of the rows that pass the test, and each
-ref is tested by its key rather than dereferenced.
+ref is tested by its key rather than dereferenced.  A test isn't run this way
+if
+* the refs' key type isn't an integer, duration, timestamp, bool, bytes, string
+  or type, or the table's key is in a field of a value that may not be a record,
+* the test calls a recursive function or a volatile one (e.g., `now`, `uuid`
+  or `get`), whether directly or in the body of another function,
+* the test applies `typeof`, `supertypeof`, `is`, `under` or `match` to the
+  row or a part of it, or puts the row in a record, array, set or map,
+* the query writes rows into the table with [put](put.md) or
+  [load](../../operators/load.md), or
+* the test is in a SQL `WHERE` or `HAVING` clause.
 
 Since `deref` may return `none`, access a field of its result with `?.` or
 supply a default with `??`.  To replace every ref in a value with its row,

@@ -406,9 +406,9 @@ book/src/super-sql/functions/strings/substring.md:75  e1a1ea56
 book/src/super-sql/functions/strings/trim.md:20  14c4b0cd
 book/src/super-sql/functions/strings/upper.md:22  623bc5ff
 book/src/super-sql/functions/strings/upper.md:35  65c7e95e
-book/src/super-sql/functions/tables/deref.md:50  7e24e68a
-book/src/super-sql/functions/tables/deref.md:70  dce37a84
-book/src/super-sql/functions/tables/deref.md:82  319e3d85
+book/src/super-sql/functions/tables/deref.md:61  7e24e68a
+book/src/super-sql/functions/tables/deref.md:81  dce37a84
+book/src/super-sql/functions/tables/deref.md:93  319e3d85
 book/src/super-sql/functions/tables/get.md:44  b787cd94
 book/src/super-sql/functions/tables/get.md:60  a1bb65bc
 book/src/super-sql/functions/tables/get.md:72  d2cc53aa

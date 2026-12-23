@@ -62,6 +62,7 @@ impl<'a> Dagen<'a> {
             funcs: dag_funcs,
             materialized_defs,
             body: dag_seq,
+            ref_commits: Vec::new(),
         }
     }
 

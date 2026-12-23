@@ -34,6 +34,7 @@ pub fn dag_seq(seq: &dag::Seq) -> String {
         funcs: Vec::new(),
         materialized_defs: Vec::new(),
         body: seq.clone(),
+        ref_commits: Vec::new(),
     })
 }
 

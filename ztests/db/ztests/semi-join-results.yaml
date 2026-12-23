@@ -8,13 +8,19 @@ script: |
   super db attach -q test
   id() { super db -f line -c "from :tables | where name=='$1' | values id"; }
   for t in msgs named mixed floats uuids; do super db create -q -orderby k $t; done
-  super db create -q -orderby a.b nested
+  for t in nested fused optioned; do super db create -q -orderby a.b $t; done
+  for t in option any maps; do super db create -q -orderby k $t; done
   echo '{k:"a",x:1} {k:"b",x:2}' | super db load -q -use msgs -
   super -s -c 'type myid=string values {k:"a"::myid,x:1}, {k:"b",x:1}, {k:3,x:1}, {k:error("c"),x:1}' | super db load -q -use mixed -
   super -s -c 'type myid=string values {k:"a"::myid,x:1}' | super db load -q -use named -
   echo '{k:NaN,x:1} {k:0.,x:1}' | super db load -q -use floats -
   echo '{k:00000000-0000-0000-0000-000000000001,x:1}' | super db load -q -use uuids -
-  echo '{a:{b:"a"},x:1} {a:"b",x:1}' | super db load -q -use nested -
+  super -s -c 'values {a:{b:"a"},x:1}, {a:{b:"b",c:1},x:1}' | super db load -q -use nested -
+  super -f bsup -c 'values {a:{b:"a"},x:1}, {a:5,x:1} | fuse' | super db load -q -use fused -
+  super -f bsup -c 'values {a:some({b:"a"}),x:1}' | super db load -q -use optioned -
+  super -f bsup -c 'values some({k:"a",x:1})' | super db load -q -use option -
+  super -f bsup -c 'values {k:"a",x:1}::any' | super db load -q -use any -
+  super -f bsup -c 'values map{"k":"a"}' | super db load -q -use maps -
   R="ref($(id msgs),string)"
   semijoins() { super db compile -dag -C "$1" | grep -c ' in materialized' || true; }
   # Usage: q ref-type ref,... predicate-on-r [declarations]
@@ -24,19 +30,36 @@ script: |
     want=$(super db -s -c "$in | values {v:this,p:($3)} | where p | values v.r::string")
     [ "$got" = "$want" ] || want="$want DIFFERS FROM"
     [ "$got" = "$want" ] && want=
-    echo "$3 =>" $(semijoins "$in | where $3"): $want $got
+    echo "${3//$R/ref} =>" $(semijoins "$in | where $3"): $want $got
   }
   echo === refs without a row
-  s="values 'null','\"a\"' | values parse_sup(this)"
+  s="values 'null','\"a\"','error(\"e\")' | values parse_sup(this)"
   super db -s -c "$s | where deref(this::$R) is null"
   q "$R" "'a','zz'" "is_error(resolve(r)) and (deref(r)?.x ?? 1)==1"
   q "$R" "'a','zz'" "is_error(resolve(r)) and deref(r)?.x==1"
   q "$R" "'a','zz'" "under(resolve(r))?.x==1 or kind(under(resolve(r)))=='record'"
-  echo === named, mixed, nested, float and uuid keys
+  echo === tests that tell one error from another
+  E="error({message:string,on:$R})"
+  q "$R" "'a','zz'" "typeof(resolve(r))==<$E>"
+  q "$R" "'a','zz'" "supertypeof(resolve(r))==<$E>"
+  q "$R" "'a','zz'" "is(resolve(r),<$E>)"
+  q "$R" "'a','zz'" "[resolve(r)]::string like '%zz%'"
+  q "$R" "'a','zz'" "match resolve(r) when $E then true else false end"
+  q "$R" "'a','zz'" "f(resolve(r))" "fn f(p): (typeof(p)==<$E>)"
+  echo === an error in place of a ref
+  super db -s -c "$s | where is_error(deref(this::$R))"
+  echo === named, mixed and nested keys
   q "ref($(id named),string)" "'a','b'" "deref(r)?.x==1"
   q "ref($(id mixed),string)" "'a','b','c','3'" "deref(r)?.x==1"
+  echo the keys are cast to one type: $(super db compile -dag -C "values 'a'::ref($(id mixed),string) | where deref(this)?.x==1" | grep -c 'cast(k, <string>)')
   q "ref($(id mixed),int64)" "3,4" "deref(r)?.x==1"
   q "ref($(id nested),string)" "'a','b'" "deref(r)?.x==1"
+  echo === rows that deref does not find
+  for t in fused optioned option any; do
+    q "ref($(id $t),string)" "'a','b'" "(deref(r)?.x ?? 0)==1"
+  done
+  q "ref($(id maps),string)" "'a','b'" "deref(r)?.k=='a'"
+  echo === keys that have no hash set
   q "ref($(id floats),float64)" "NaN,0.,-0." "deref(r)?.x==1"
   q "ref($(id uuids),uuid)" "00000000-0000-0000-0000-000000000001" "deref(r)?.x==1"
   echo === functions
@@ -63,11 +86,28 @@ outputs:
       is_error(resolve(r)) and (deref(r)?.x ?? 1)==1 => 0: "zz"
       is_error(resolve(r)) and deref(r)?.x==1 => 1:
       under(resolve(r))?.x==1 or kind(under(resolve(r)))=='record' => 0: "a" "zz"
-      === named, mixed, nested, float and uuid keys
+      === tests that tell one error from another
+      typeof(resolve(r))==<error({message:string,on:ref})> => 0: "zz"
+      supertypeof(resolve(r))==<error({message:string,on:ref})> => 0: "zz"
+      is(resolve(r),<error({message:string,on:ref})>) => 0: "zz"
+      [resolve(r)]::string like '%zz%' => 0: "zz"
+      match resolve(r) when error({message:string,on:ref}) then true else false end => 0: "zz"
+      f(resolve(r)) => 0: "zz"
+      === an error in place of a ref
+      error("e")
+      === named, mixed and nested keys
       deref(r)?.x==1 => 1: "a"
       deref(r)?.x==1 => 1: "a" "b"
+      the keys are cast to one type: 1
       deref(r)?.x==1 => 1: "3"
-      deref(r)?.x==1 => 1: "a"
+      deref(r)?.x==1 => 1: "a" "b"
+      === rows that deref does not find
+      (deref(r)?.x ?? 0)==1 => 0:
+      (deref(r)?.x ?? 0)==1 => 0:
+      (deref(r)?.x ?? 0)==1 => 0:
+      (deref(r)?.x ?? 0)==1 => 0:
+      deref(r)?.k=='a' => 0:
+      === keys that have no hash set
       deref(r)?.x==1 => 0: "NaN" "0"
       deref(r)?.x==1 => 0: "00000000-0000-0000-0000-000000000001"
       === functions

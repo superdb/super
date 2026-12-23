@@ -114,7 +114,7 @@ impl Builder {
         };
         Ok(self
             .db
-            .get_or_init(|| database.new_builder(&self.rctx))
+            .get_or_init(|| database.new_builder(&self.rctx, &[]))
             .clone())
     }
 
@@ -136,6 +136,10 @@ impl Builder {
             ));
         }
         self.init(&main.types, &main.funcs, &main.materialized_defs)?;
+        if let Some(database) = &self.env.db {
+            self.db
+                .get_or_init(|| database.new_builder(&self.rctx, &main.ref_commits));
+        }
         // A leaf is missing when an output operator has no parent.
         self.compile_seq(&main.body, Vec::new())
     }

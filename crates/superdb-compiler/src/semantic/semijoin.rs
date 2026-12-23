@@ -1,6 +1,6 @@
 //! Rewriting a filter on the row a ref refers to as a semi-join.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use superdb::{Primitive, Type, TypeRef, Value};
@@ -13,17 +13,17 @@ use super::functions::is_volatile;
 use super::projection::expr_walk;
 use super::sem::{self, Expr};
 
-/// The conjuncts of a filter that test the row of the same ref.
+/// The conjuncts of a run of filters that test the row of the same ref.
 struct Group {
     ref_: Expr,
     typ: Arc<TypeRef>,
-    /// The conjuncts' positions in the filter.
+    /// The conjuncts' positions in the run.
     members: Vec<usize>,
 }
 
 impl Translator {
-    /// Rewrites the conjuncts of the filter predicate `e`, whose input has
-    /// type `in_type`, that test the row a ref refers to, as in
+    /// Rewrites the conjuncts of the filters that end `seq`, whose inputs
+    /// have types `in_types`, that test the row a ref refers to, as in
     /// `where p(deref(r))`, into a semi-join of the ref with the keys of the
     /// rows of its table for which the test is true, as in
     ///
@@ -34,21 +34,32 @@ impl Translator {
     /// The subquery runs once, with its filter pushed into the scan, and
     /// `in` searches its result with a hash set, so the rows of the refs
     /// aren't looked up one at a time.  When more than one row has a key,
-    /// the result is undefined, as `deref`'s is.
+    /// the result is undefined, as `deref`'s is.  The tests of one ref in
+    /// a run of filters make one semi-join, in place of the first of them,
+    /// since each scans the table and holds a hash set of its keys.
     ///
     /// The semi-join takes effect only if the query writes no rows into the
     /// table (see [`sem::SemiJoinExpr`]).
-    pub(super) fn semi_join(&mut self, e: Expr, in_type: &Type) -> Expr {
-        if !any_expr(&e, &mut is_deref) {
-            return e;
-        }
+    pub(super) fn semi_join(&mut self, seq: &mut sem::Seq, in_types: &[Type]) {
+        let start = seq.len().saturating_sub(in_types.len());
         let mut conjuncts = Vec::new();
-        split_and(&e, &mut conjuncts);
-        let groups = self.semi_join_groups(&conjuncts, in_type);
+        // The end of each filter's conjuncts.
+        let mut ends = Vec::new();
+        for op in &seq[start..] {
+            let sem::Op::Filter(f) = op else {
+                return;
+            };
+            split_and(&f.expr, &mut conjuncts);
+            ends.push(conjuncts.len());
+        }
+        if !conjuncts.iter().any(|c| any_expr(c, &mut is_deref)) {
+            return;
+        }
+        let groups = self.semi_join_groups(&conjuncts, &ends, in_types);
         let mut out: Vec<Option<Expr>> = conjuncts.iter().map(|c| Some((*c).clone())).collect();
         let mut changed = false;
         for g in groups {
-            let pred = and_all(g.members.iter().map(|&k| conjuncts[k].clone()));
+            let pred = and_all(g.members.iter().map(|&k| conjuncts[k].clone())).expect("a member");
             let Some(join) = self.semi_join_expr(pred, g.ref_, &g.typ) else {
                 continue;
             };
@@ -59,34 +70,52 @@ impl Translator {
             changed = true;
         }
         if !changed {
-            return e;
+            return;
         }
-        and_all(out.into_iter().flatten())
+        let mut out = out.into_iter();
+        let mut begin = 0;
+        for (op, end) in seq.split_off(start).into_iter().zip(ends) {
+            if let Some(e) = and_all(out.by_ref().take(end - begin).flatten()) {
+                seq.push(sem::new_filter(op.node(), e));
+            }
+            begin = end;
+        }
     }
 
-    /// Groups the candidates among `conjuncts` by the ref they test.
-    fn semi_join_groups(&mut self, conjuncts: &[&Expr], in_type: &Type) -> Vec<Group> {
+    /// Groups the candidates among `conjuncts` by the ref they test.  Each
+    /// of `ends` is the end of the conjuncts of a filter whose input has the
+    /// type at the same position of `in_types`.
+    fn semi_join_groups(
+        &mut self,
+        conjuncts: &[&Expr],
+        ends: &[usize],
+        in_types: &[Type],
+    ) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
-        // Any type error in the filter has been reported.
+        // Any type error in the filters has been reported.
         self.push_errs();
-        let mut typ = in_type.clone();
-        for (k, c) in conjuncts.iter().enumerate() {
-            if let Some(ref_) = self.deref_arg(c)
-                && let Type::Ref(ref_type) = unnamed(&self.ck_expr(&typ, &ref_))
-            {
-                match groups
-                    .iter_mut()
-                    .find(|g| g.typ == *ref_type && eq_expr(&g.ref_, &ref_))
+        let mut begin = 0;
+        for (&end, in_type) in ends.iter().zip(in_types) {
+            let mut typ = in_type.clone();
+            for (k, c) in conjuncts.iter().enumerate().take(end).skip(begin) {
+                if let Some(ref_) = self.deref_arg(c)
+                    && let Type::Ref(ref_type) = unnamed(&self.ck_expr(&typ, &ref_))
                 {
-                    Some(g) => g.members.push(k),
-                    None => groups.push(Group {
-                        ref_,
-                        typ: ref_type.clone(),
-                        members: vec![k],
-                    }),
+                    match groups
+                        .iter_mut()
+                        .find(|g| g.typ == *ref_type && eq_expr(&g.ref_, &ref_))
+                    {
+                        Some(g) => g.members.push(k),
+                        None => groups.push(Group {
+                            ref_,
+                            typ: ref_type.clone(),
+                            members: vec![k],
+                        }),
+                    }
                 }
+                typ = self.ck_narrow_and(&typ, c);
             }
-            typ = self.ck_narrow_and(&typ, c);
+            begin = end;
         }
         self.pop_errs();
         groups
@@ -109,13 +138,13 @@ impl Translator {
             false
         });
         let arg = arg.filter(|_| same)?;
-        if !self.is_pure(&arg, &mut HashSet::new()) {
+        if !self.is_pure(&arg, &mut HashMap::new()) {
             return None;
         }
         // With its derefs gone, nothing in e may depend on the input or on
         // when it's evaluated.
         let on_row = on_row(e);
-        if !self.is_pure(&on_row, &mut HashSet::new())
+        if !self.is_pure(&on_row, &mut HashMap::new())
             || self.reads_error(&on_row, &mut HashSet::new())
         {
             return None;
@@ -131,8 +160,12 @@ impl Translator {
     /// on the same `this`, as far as can be told: it has no subquery, no
     /// function passed to another, and no call to a volatile function
     /// (which includes `deref`), whether directly or in the body of a
-    /// user-defined function.
-    fn is_pure(&self, e: &Expr, seen: &mut HashSet<String>) -> bool {
+    /// user-defined function.  Nor may it call a recursive function, which
+    /// may take too long on a sample error or on a row that no ref refers
+    /// to.  `funcs` holds the functions called so far and whether each
+    /// one's body has been searched, which it hasn't yet when the function
+    /// calls itself.
+    fn is_pure(&self, e: &Expr, funcs: &mut HashMap<String, bool>) -> bool {
         !any_expr(e, &mut |e| match e {
             Expr::AggFunc(_)
             | Expr::AggRef(_)
@@ -143,9 +176,19 @@ impl Translator {
             | Expr::Subquery(_) => true,
             Expr::Call(call) => {
                 is_volatile(&call.tag)
-                    || self
-                        .new_body(&call.tag, seen)
-                        .is_some_and(|b| !b.is_some_and(|b| self.is_pure(b, seen)))
+                    || self.resolver.funcs.get(&call.tag).is_some_and(|f| {
+                        match funcs.get(&call.tag) {
+                            Some(searched) => !searched,
+                            None => {
+                                funcs.insert(call.tag.clone(), false);
+                                // A function whose body is still being
+                                // translated has none.
+                                let pure = f.body.as_ref().is_some_and(|b| self.is_pure(b, funcs));
+                                funcs.insert(call.tag.clone(), true);
+                                !pure
+                            }
+                        }
+                    })
             }
             _ => false,
         })
@@ -164,20 +207,13 @@ impl Translator {
             }
             Expr::Call(call) => {
                 matches!(call.tag.as_str(), "is" | "supertypeof" | "typeof" | "under")
-                    || self
-                        .new_body(&call.tag, seen)
-                        .is_some_and(|b| b.is_none_or(|b| self.reads_error(b, seen)))
+                    || self.resolver.funcs.get(&call.tag).is_some_and(|f| {
+                        seen.insert(call.tag.clone())
+                            && f.body.as_ref().is_none_or(|b| self.reads_error(b, seen))
+                    })
             }
             _ => false,
         })
-    }
-
-    /// The body of the user-defined function `tag`, the first time it's
-    /// asked for; the inner option is `None` for a function whose body is
-    /// still being translated.
-    fn new_body(&self, tag: &str, seen: &mut HashSet<String>) -> Option<Option<&Expr>> {
-        let f = self.resolver.funcs.get(tag)?;
-        seen.insert(tag.to_string()).then_some(f.body.as_ref())
     }
 
     /// The semi-join for `pred`, a function of the row of `ref_` alone, or
@@ -203,17 +239,16 @@ impl Translator {
         }
         let table = Uuid(typ.0);
         let key_path = self.env.table_key(table)?;
-        let commit = self.env.commit_object(table, "main").ok()?;
-        if self.env.dynamic {
-            return None;
-        }
+        let commit = self.commit_object(table, "main").ok()?;
         let row_type = self.env.table_type(&self.sctx, table, commit).ok()??;
+        let table_key_type = key_type_of(&row_type, &key_path)?;
         let mut key = sem::new_this(n, sem::new_chain(&key_path));
         let mut filter = on_row(&pred);
-        if key_type_of(&row_type, &key_path).is_none_or(|t| t.under() != key_type) {
+        if table_key_type.under() != key_type {
             // A ref matches only keys whose underlying type is its key's,
             // where in would match, e.g., 1 and 1::int32.
-            let mut types = possible_key_types(&row_type, &key_path)?;
+            let mut types = Vec::new();
+            leaf_types(&table_key_type, &mut types)?;
             types.retain(|t| t.under() == key_type);
             if types.is_empty() {
                 types.push(key_type.clone());
@@ -248,6 +283,7 @@ impl Translator {
             sql: false,
             body: self.subquery_materialized_scan(n, false, body, Some(key_type.clone())),
         });
+        self.semi_join_commits.insert(table, commit);
         Some(Expr::SemiJoin(sem::SemiJoinExpr {
             node: n,
             table,
@@ -337,10 +373,8 @@ fn split_and<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     }
 }
 
-fn and_all(conjuncts: impl Iterator<Item = Expr>) -> Expr {
-    conjuncts
-        .reduce(|a, b| sem::new_binary(a.node(), "and", a, b))
-        .expect("a conjunct")
+fn and_all(conjuncts: impl Iterator<Item = Expr>) -> Option<Expr> {
+    conjuncts.reduce(|a, b| sem::new_binary(a.node(), "and", a, b))
 }
 
 fn unnamed(typ: &Type) -> &Type {
@@ -351,40 +385,25 @@ fn unnamed(typ: &Type) -> &Type {
     typ
 }
 
-/// The type of the key at `path` in every row of type `row_type`, or `None`
-/// if the rows' keys may differ in type or be missing.
+/// The type of the key at `path` in rows of type `row_type`, or `None` if
+/// a value on the way to it may not be a record.  A path in a scan goes
+/// through unions, options, super types and maps too, but a lookup, which
+/// `deref` does, finds only keys in records.
 fn key_type_of(row_type: &Type, path: &[String]) -> Option<Type> {
-    let mut typ = row_type.clone();
+    let mut typ = row_type;
     for name in path {
-        let Type::Record(rec) = typ.under() else {
+        let Type::Record(rec) = unnamed(typ) else {
             return None;
         };
-        typ = rec.iter().find(|f| &f.name == name)?.ty.clone();
+        typ = &rec.iter().find(|f| &f.name == name)?.ty;
     }
-    Some(typ)
+    Some(typ.clone())
 }
 
-/// The types that keys at `path` in rows of type `row_type` may have, with
-/// unions and super types taken apart, or `None` if that isn't known.
+/// Adds to `out` the types that a key of type `typ` may have, with unions
+/// and super types taken apart, or returns `None` if that isn't known.
 /// A lookup finds no row whose key is an option or an error, so those
 /// types are left out.
-fn possible_key_types(row_type: &Type, path: &[String]) -> Option<Vec<Type>> {
-    let mut types = Vec::new();
-    leaf_types(row_type, &mut types)?;
-    for name in path {
-        let mut next = Vec::new();
-        for t in types {
-            if let Type::Record(rec) = t.under()
-                && let Some(f) = rec.iter().find(|f| &f.name == name)
-            {
-                leaf_types(&f.ty, &mut next)?;
-            }
-        }
-        types = next;
-    }
-    Some(types)
-}
-
 fn leaf_types(typ: &Type, out: &mut Vec<Type>) -> Option<()> {
     match typ {
         Type::Union(u) => {

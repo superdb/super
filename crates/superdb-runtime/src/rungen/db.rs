@@ -27,8 +27,13 @@ pub trait Database: Send + Sync {
     /// Returns the builder of the database operators of a query running
     /// in `rctx`.  The query's operators and functions share it, e.g., so
     /// that its calls of `get` and `put` share their caches (Go keeps
-    /// those in `rungen.Builder`).
-    fn new_builder(&self, rctx: &Arc<Context>) -> Arc<dyn DbBuilder>;
+    /// those in `rungen.Builder`).  `ref_commits` is the DAG's (see
+    /// [`dag::Main`]).
+    fn new_builder(
+        &self,
+        rctx: &Arc<Context>,
+        ref_commits: &[(dag::Uuid, dag::Uuid)],
+    ) -> Arc<dyn DbBuilder>;
 }
 
 /// Builds the database operators and functions of one query.

@@ -751,6 +751,7 @@ fn dag_of(op: dag::Op) -> dag::Main {
             }
             .into(),
         ],
+        ref_commits: Vec::new(),
     }
 }
 

@@ -49,6 +49,8 @@ impl Translator {
         let mut seq = Seq::new();
         let mut typ = typ;
         let mut input = input;
+        // The input types of the run of wheres that ends seq.
+        let mut wheres = Vec::new();
         while !input.is_empty() {
             if input.len() >= 2
                 && let Some((s, t)) = self.parent_join(input, &seq, &typ)
@@ -58,10 +60,16 @@ impl Translator {
                 input = &input[2..];
                 continue;
             }
+            if matches!(input[0], ast::Op::WhereOp(_)) {
+                wheres.push(typ.clone());
+            }
             let (s, t) = super::grow(|| self.sem_op(&input[0], std::mem::take(&mut seq), &typ));
             seq = s;
             typ = t;
             input = &input[1..];
+            if !wheres.is_empty() && !matches!(input.first(), Some(ast::Op::WhereOp(_))) {
+                self.semi_join(&mut seq, &std::mem::take(&mut wheres));
+            }
         }
         (seq, typ)
     }
@@ -552,7 +560,7 @@ impl Translator {
         if !commit.is_empty() {
             match Uuid::parse_id(&commit) {
                 Some(id) => commit_id = id,
-                None => match self.env.commit_object(table_id, &commit) {
+                None => match self.commit_object(table_id, &commit) {
                     Ok(id) => commit_id = id,
                     Err(err) => {
                         self.error(commit_loc, err);
@@ -565,7 +573,7 @@ impl Translator {
         if !meta.is_empty() {
             if matches!(meta.as_str(), "log" | "objects" | "partitions" | "rawlog") {
                 if commit_id == Uuid::default() {
-                    match self.env.commit_object(table_id, "main") {
+                    match self.commit_object(table_id, "main") {
                         Ok(id) => commit_id = id,
                         Err(err) => {
                             self.error(meta_loc, err);
@@ -596,7 +604,7 @@ impl Translator {
             // This trick here allows us to default to the main branch when
             // there is a "from table" operator with no meta query or commit
             // object.
-            match self.env.commit_object(table_id, "main") {
+            match self.commit_object(table_id, "main") {
                 Ok(id) => commit_id = id,
                 Err(err) => {
                     self.error(node, err);
@@ -918,7 +926,7 @@ impl Translator {
         if !op.branch.is_empty() {
             match Uuid::parse_id(&op.branch) {
                 Some(id) => commit_id = id,
-                None => match self.env.commit_object(table_id, &op.branch) {
+                None => match self.commit_object(table_id, &op.branch) {
                     Ok(id) => commit_id = id,
                     Err(err) => {
                         self.error(op.loc, err);
@@ -1458,7 +1466,6 @@ impl Translator {
                 let (e, typ) = self.expr(&o.expr, in_type);
                 self.ck_boolean(o.expr.loc(), &typ);
                 let out = self.ck_narrow(in_type, &e);
-                let e = self.semi_join(e, in_type);
                 (
                     push(
                         seq,

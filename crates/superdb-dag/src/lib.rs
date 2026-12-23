@@ -92,6 +92,7 @@ mod tests {
             funcs: Vec::new(),
             materialized_defs: Vec::new(),
             body: Vec::new(),
+            ref_commits: Vec::new(),
         }
     }
 

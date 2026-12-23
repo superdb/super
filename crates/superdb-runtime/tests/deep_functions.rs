@@ -86,6 +86,7 @@ fn values(e: dag::Expr, format: &str) -> dag::Main {
             }
             .into(),
         ],
+        ref_commits: Vec::new(),
     }
 }
 

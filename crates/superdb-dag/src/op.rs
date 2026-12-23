@@ -21,6 +21,13 @@ go_struct! {
         pub materialized_defs: Vec<MaterializedDef> => "materialized_defs",
         pub body: Seq => "body",
     }
+    rust_only {
+        /// The commits at which `deref` and `resolve` read tables, by table
+        /// ID, for the tables that must be read at the commit the compiler
+        /// used.  They read any other table at the head of its main branch
+        /// when they first need it, as Go does for every table.
+        pub ref_commits: Vec<(Uuid, Uuid)>,
+    }
 }
 
 go_struct! {
