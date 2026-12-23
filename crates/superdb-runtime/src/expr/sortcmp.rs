@@ -8,8 +8,8 @@ use superdb_dag::{Nulls, Which};
 use superdb_vector::scode::Builder;
 use superdb_vector::types::{Primitive, Type};
 use superdb_vector::{
-    APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, bool_value, float_value, int_value, uint_value, under,
-    value_at,
+    APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, ApplyOpt, bool_value, float_value, int_value,
+    uint_value, under, value_at,
 };
 
 use crate::context::Context;
@@ -115,9 +115,24 @@ impl Comparator {
         let cols = self
             .exprs
             .iter_mut()
-            .map(|e| SortCol::new(&defuse.eval(&e.eval.eval(vec))))
+            .map(|e| {
+                let vec = defuse.eval(&e.eval.eval(vec));
+                SortCol::new(&defuse.sctx, &vec, APPLY_RIP_UNIONS | APPLY_RIP_SUPERS)
+            })
             .collect();
         SortKeys { cols }
+    }
+
+    /// [`Comparator::eval`] without defusing the sort keys, as if they were
+    /// of named types, which defusing leaves as they are.
+    pub fn eval_fused(&mut self, vec: &Any) -> SortKeys {
+        let sctx = &self.defuse.sctx;
+        let exprs = self.exprs.iter_mut();
+        SortKeys {
+            cols: exprs
+                .map(|e| SortCol::new(sctx, &e.eval.eval(vec), APPLY_RIP_UNIONS))
+                .collect(),
+        }
     }
 
     /// Compares row `i` of `a` with row `j` of `b` (Go's `Compare`).
@@ -335,24 +350,20 @@ struct SortCol {
 }
 
 impl SortCol {
-    fn new(vec: &Any) -> SortCol {
-        // Rip unions and supers so each part has a single, concrete type.
+    fn new(sctx: &superdb::Context, vec: &Any, opt: ApplyOpt) -> SortCol {
+        // Rip unions, and supers unless `opt` keeps them, so each part has a single, concrete type.
         // The result is a Dynamic whose values are flat or a single flat
         // vector.
-        let vec = apply_all(
-            APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
-            |vecs| vecs[0].clone(),
-            vec![vec.clone()],
-        );
+        let vec = apply_all(opt, |vecs| vecs[0].clone(), vec![vec.clone()]);
         if let Any::Dynamic(d) = &vec {
             return SortCol {
-                parts: d.values.iter().map(SortPart::new).collect(),
+                parts: d.values.iter().map(|v| SortPart::new(sctx, v)).collect(),
                 tags: d.tags.clone(),
                 forward: d.forward_tag_map().to_vec(),
             };
         }
         SortCol {
-            parts: vec![SortPart::new(&vec)],
+            parts: vec![SortPart::new(sctx, &vec)],
             tags: Vec::new(),
             forward: Vec::new(),
         }
@@ -409,9 +420,13 @@ struct SortPart {
 }
 
 impl SortPart {
-    fn new(vec: &Any) -> SortPart {
+    fn new(sctx: &superdb::Context, vec: &Any) -> SortPart {
         let vec = under(vec).clone();
         let typ = vec.typ().under().clone();
+        // Keys are compared by the IDs of their types, but the values in a
+        // super value have types of its context, which may be another one
+        // (e.g., that of a vector builder).
+        let typ = sctx.translate_type(&typ).unwrap_or(typ);
         let id = typ.id();
         let n = vec.len();
         let mut p = SortPart {

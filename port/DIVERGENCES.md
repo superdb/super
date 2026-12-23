@@ -5961,6 +5961,35 @@ lists them as expected differences.
   `pruning_matches_full_scan` in `crates/super/tests/bsup_pruning.rs`.
   Not yet fixed in Go.
 
+## lake: `get`, `deref` and `put` miss rows by the types of their keys (Go bug, fixed in Rust)
+
+- What: a lookup skips the frames and objects whose key range doesn't
+  include the key, but not every range includes all of its keys, so a row
+  that's in the table isn't found, and `put` adds a second row with its key.
+  - A frame's zone map has no bounds for bools, nulls, or type values of
+    more than one type.  It bounds an enum by the index of its symbol and an
+    option by the value inside it, which don't compare with the key as the
+    key's own values do.  If the frame's other keys have bounds, those are
+    the frame's: in a table keyed by `k` that holds `{k:true}` and `{k:5}`,
+    `get(t, true)` finds nothing.
+  - An object's range is in the order the writer sorts keys in, which
+    compares records by their encodings, but the lookup compared them field
+    by field: with `{k:{a:-1}}` and `{k:{a:1}}`, `get(t, {a:-1})` finds
+    nothing, as -1 is encoded as a greater byte than 1.  Rust's writer also
+    defuses keys, so with `{k:{p:"b",q:"s"::any}}` and `{k:{p:"p",q:1::any}}`,
+    it orders them by the types of `q`.
+- Why: Rust's lookup skips a frame only for keys of the types whose bounds
+  cover every value (numbers, strings, bytes, UUIDs, addresses and networks),
+  and only the keys that are in the object's range, by the comparator that the
+  writer sorts them with.
+- Not fixed: a key of a named type of a super type (with `type foo=any`,
+  `1::foo`) sorts by its super type and encoding, so its row is sure to be found
+  only by a key of that type.
+- Where: `Lookup` and `KeyFinder` in `crates/superdb-db/src/ops/lookup.rs`;
+  Go's `runtime/op/lookup.go`.  Tests: `lookup_finds_keys_of_every_type` and
+  `lookup_finds_nested_keys` in `crates/superdb-db/src/ops/tests.rs` and
+  `ztests/db/ztests/lookup-key-types.yaml`.  Not yet fixed in Go.
+
 ## bsup: a pushed-down filter reads the super frames of a file backward (Go bug, fixed in Rust)
 
 - What: a BSUP file of several super frames (e.g., BSUP files

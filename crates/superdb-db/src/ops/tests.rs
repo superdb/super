@@ -110,6 +110,63 @@ fn lookup_reads_only_candidate_frames() {
     );
 }
 
+/// Looking up keys together finds what looking up each one does.
+#[test]
+fn lookup_of_many_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine: Arc<dyn Engine> = Arc::new(FileSystem::new());
+    let root = Root::create(engine, Uri::parse(dir.path().to_str().unwrap()).unwrap()).unwrap();
+    let rctx = Context::new(superdb::Context::new());
+    // Keys of one type and of several, in no order and with gaps.
+    let key_of: [fn(i64) -> String; 7] = [
+        |n| format!("{n}"),
+        |n| {
+            format!(
+                "\"{}{n}\"",
+                ['\u{e9}', 'z', '\u{10000}', 'a'][n as usize / 2 % 4]
+            )
+        },
+        |n| format!("0x{:04x}", (n * 37) as u16),
+        |n| format!("{n}::int32"),
+        |n| format!("{n}.5"),
+        |n| format!("10.{}.{}.0/24", (n + 1000) / 256, (n + 1000) % 256),
+        |n| {
+            if n % 4 == 0 {
+                format!("{n}")
+            } else {
+                format!("\"{n}\"")
+            }
+        },
+    ];
+    for (t, key_of) in key_of.iter().enumerate() {
+        let keys = vec![SortKey::new(Which::Asc, vec!["k".to_string()])];
+        let table = root
+            .create_table(&format!("t{t}"), keys, 0, 7, None, false)
+            .unwrap();
+        let parse = |s: &str| superdb::sup::parse_value(&rctx.sctx, s).unwrap();
+        let rows: Vec<Value> = (-150..150)
+            .map(|n| parse(&format!("{{k:{},n:{n}}}", key_of(n * 2))))
+            .collect();
+        let mut p = VecPuller::new(from_values(&rctx.sctx, &rows).into_iter().collect());
+        let branch = table.open_branch_by_name("main").unwrap();
+        branch.load(&rctx, &mut p, "", "", "").unwrap();
+        let commit = table.lookup_branch_by_name("main").unwrap().commit;
+        let lookup = || Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()]);
+        let keys: Vec<Value> = (0..90)
+            .map(|n| parse(&key_of(n * 7919 % 641 - 320)))
+            .collect();
+        let each: Vec<_> = keys
+            .iter()
+            .map(|k| lookup().get(std::slice::from_ref(k)).unwrap().remove(0))
+            .collect();
+        assert!(each.iter().any(Option::is_some), "{t}");
+        let one = lookup();
+        for (k, keys) in keys.chunks(9).enumerate() {
+            assert_eq!(one.get(keys).unwrap(), each[k * 9..][..keys.len()], "{t}");
+        }
+    }
+}
+
 /// A partition of more objects than a process may have threads or open
 /// files (as compaction or a lister of overlapping objects gives the
 /// scanner): the merge runs on one thread and holds few objects open.
@@ -288,4 +345,412 @@ fn lookup_finds_keys_the_zone_maps_dont_bound() {
         Some(r#"{k:"k00500",content:"message 500"}"#)
     );
     assert_eq!(get("\"zzzz\""), None);
+}
+
+/// Every row is found by its key, whatever the types of the other keys in
+/// its frame and object, which may have bounds when its own doesn't.
+#[test]
+fn lookup_finds_keys_of_every_type() {
+    let keys = [
+        "false",
+        "true",
+        "-7",
+        "5",
+        "300::uint16",
+        "-1.5",
+        "NaN",
+        "2s",
+        "2024-01-01T00:00:00Z",
+        "\"\"",
+        "\"m\"",
+        "0x",
+        "0xff01",
+        "10.0.0.1",
+        "::1",
+        "10.1.0.0/16",
+        "11.0.0.0/8",
+        "00000000-0000-0000-0000-000000000001",
+        "<int64>",
+        "<{a:int64}>",
+        "<string>",
+        "\"a\"::enum(a,b)",
+        "\"b\"::enum(a,b)",
+        "null",
+        "3::port",
+        "\"n\"::name",
+        "false::flag",
+        "<int8>::typ",
+        "7::(int64|string)",
+        "true::(bool|string)",
+        "8::any",
+        "true::any",
+        "some(9)",
+        "some(true)",
+        "{a:-1}",
+        "{a:1}",
+        "{a:2,b:\"x\"}",
+        "{a:true}",
+        "{a:-1.5}",
+        "{a:9.5}",
+        "{a:\"zz\"}",
+        "{a:\"b\"}",
+        "[-1]",
+        "[1,2]",
+        "set[-1]",
+        "map{\"a\":1}",
+        "map{\"a\":-1}",
+        "{p:\"b\",q:\"s\"::any}",
+        "{p:\"p\",q:1::any}",
+        "{p:\"bbb\",q:2::any}",
+        "{p:\"c\",q:{r:-1::any}}::any",
+        "{p:\"n\",q:3::any}::big",
+        "{p:\"o\",q:\"t\"::any}::big",
+        "[1::any,\"x\"::any]",
+        "[\"y\"::any]",
+        "set[-1::any]",
+        "map{\"a\":\"z\"::any}",
+        "map{-3::any:1}",
+        "some({p:-1::any})",
+    ];
+    let types = "type port=uint16\ntype name=string\ntype flag=bool\ntype typ=type\n\
+        type big={p:string,q:any}\n";
+    let mut missed = Vec::new();
+    let mut check = |keys: &[&str], frame_cap: u64| {
+        let engine: Arc<dyn Engine> = Arc::new(crate::storage::MockEngine::new());
+        let root = Root::create(engine, Uri::parse("/lake").unwrap()).unwrap();
+        let rctx = Context::new(superdb::Context::new());
+        let text: String = keys.iter().map(|k| format!("{{k:{k}}}\n")).collect();
+        let vals: Vec<Value> =
+            superdb::sup::Reader::new(&rctx.sctx, (types.to_string() + &text).as_bytes())
+                .map(|v| v.unwrap())
+                .collect();
+        let table = root
+            .create_table(
+                "t",
+                vec![SortKey::new(Which::Asc, vec!["k".to_string()])],
+                0,
+                frame_cap,
+                None,
+                false,
+            )
+            .unwrap();
+        let mut p = VecPuller::new(from_values(&rctx.sctx, &vals).into_iter().collect());
+        table
+            .open_branch_by_name("main")
+            .unwrap()
+            .load(&rctx, &mut p, "", "", "")
+            .unwrap();
+        let commit = table.lookup_branch_by_name("main").unwrap().commit;
+        for (k, v) in keys.iter().zip(&vals) {
+            let lookup = Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()]);
+            let key = v.field("k").unwrap();
+            let row = lookup.get(std::slice::from_ref(key)).unwrap().remove(0);
+            let found =
+                row.is_some_and(|r| lookup.key_id(r.field("k").unwrap()) == lookup.key_id(key));
+            if !found {
+                missed.push(format!("{k} of {keys:?} in frames of {frame_cap}"));
+            }
+        }
+    };
+    for (i, a) in keys.iter().enumerate() {
+        for (j, b) in keys.iter().enumerate().skip(i + 1) {
+            check(&[a, b], 100);
+            check(&[a, b, keys[(i + j) % keys.len()]], 2);
+        }
+    }
+    check(&keys, 1);
+    check(&keys, 3);
+    check(&keys, 100);
+    assert!(
+        missed.is_empty(),
+        "{} missed:\n{}",
+        missed.len(),
+        missed.join("\n")
+    );
+}
+
+/// A small random source, so a failure repeats.
+struct Rand(u64);
+
+/// The named types of the keys that [`Rand::key`] makes.
+const KEY_TYPES: &str =
+    "type big={p:string,q:any} type uni=int64|string type num=int64 type col=enum(a,b)";
+
+impl Rand {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 33) % n
+    }
+
+    /// The SUP text of a random key, nested up to `depth` more levels.
+    fn key(&mut self, depth: u64) -> String {
+        let n = self.below(600) as i64 - 300;
+        let s = ["", "a", "b", "bbb", "\u{e9}"][self.below(5) as usize];
+        let text = match self.below(if depth == 0 { 10 } else { 17 }) {
+            0 | 1 => format!("{n}"),
+            2 => format!("{s:?}"),
+            3 => format!("{n}.5"),
+            4 => format!("{}", n < 0),
+            5 => format!("{n}::(int64|string)"),
+            6 => format!("some({s:?})"),
+            7 => ["null", "<int64>", "<any>"][self.below(3) as usize].to_string(),
+            8 => ["\"a\"::enum(a,b)", "\"b\"::enum(a,b)", "\"b\"::col"][self.below(3) as usize]
+                .to_string(),
+            9 => [
+                format!("{n}::num"),
+                format!("{n}::uni"),
+                format!("{s:?}::uni"),
+            ][self.below(3) as usize]
+                .clone(),
+            10 | 11 => format!("{{p:{},q:{}}}", self.key(depth - 1), self.key(depth - 1)),
+            12 => format!("{{p:{}}}", self.key(depth - 1)),
+            13 => format!("[{},{}]", self.key(depth - 1), self.key(depth - 1)),
+            14 => format!("set[{}]", self.key(depth - 1)),
+            15 => format!("map{{{} : {}}}", self.key(depth - 1), self.key(depth - 1)),
+            _ => format!("{{p:{s:?},q:{}::any}}::big", self.key(0)),
+        };
+        match self.below(3) {
+            0 => format!("{text}::any"),
+            _ => text,
+        }
+    }
+}
+
+/// `v` as a value of a named type over any.  (The SUP reader drops the name.)
+fn name_any(sctx: &superdb::Context, v: Value) -> Value {
+    let v = match v {
+        v @ Value::Super(..) => v,
+        v => {
+            let typ = v.typ(sctx);
+            Value::Super(superdb::Type::ALL, Box::new(v), typ)
+        }
+    };
+    let any = v.typ(sctx);
+    match sctx.lookup_type_named("foo", &any).unwrap() {
+        superdb::Type::Named(foo) => Value::Named(foo, Box::new(v)),
+        typ => panic!("{typ} isn't named"),
+    }
+}
+
+impl Rand {
+    /// Gives some of the values in the key `v` a named type over any.
+    fn name_anys(&mut self, sctx: &superdb::Context, v: &Value) -> Value {
+        let v = match v {
+            Value::Record(fields) => Value::Record(
+                fields
+                    .iter()
+                    .map(|(name, v)| (name.clone(), self.name_anys(sctx, v)))
+                    .collect(),
+            ),
+            v => v.clone(),
+        };
+        if self.below(5) > 0 {
+            return v;
+        }
+        name_any(sctx, v)
+    }
+
+    /// Rows of the keys whose SUP text is `keys`, some with values in them that
+    /// [`Rand::name_anys`] changed.
+    fn rows(&mut self, sctx: &superdb::Context, keys: &[String]) -> Vec<Value> {
+        let rows: String = keys.iter().map(|k| format!("{{k:{k}}}\n")).collect();
+        superdb::sup::Reader::new(sctx, rows.as_bytes())
+            .map(|v| v.unwrap_or_else(|e| panic!("{e}: {rows}")))
+            .map(|v| {
+                let key = self.name_anys(sctx, v.field("k").unwrap());
+                Value::record([("k", key)])
+            })
+            .collect()
+    }
+}
+
+/// Rows are found by random keys of every kind, nested or not, which the writer
+/// sorts by the values in their super values, looked up alone, together, without
+/// the key's named type and with ones that it doesn't have.  Each table also has a
+/// row with no key.
+#[test]
+fn lookup_finds_nested_keys() {
+    let mut rand = Rand(1);
+    let mut missed = Vec::new();
+    for t in 0..400 {
+        let engine: Arc<dyn Engine> = Arc::new(crate::storage::MockEngine::new());
+        let root = Root::create(engine, Uri::parse("/lake").unwrap()).unwrap();
+        let rctx = Context::new(superdb::Context::new());
+        let depth = 1 + rand.below(3);
+        let texts: Vec<String> = (0..2 + rand.below(12)).map(|_| rand.key(depth)).collect();
+        superdb::sup::parse_value(&rctx.sctx, &format!("{KEY_TYPES} 1")).unwrap();
+        let mut vals = rand.rows(&rctx.sctx, &texts);
+        vals.push(Value::record([("x", Value::Int64(1))]));
+        let order = [Which::Asc, Which::Desc][t % 2];
+        let keys = vec![SortKey::new(order, vec!["k".to_string()])];
+        let table = root
+            .create_table("t", keys, 1 + rand.below(6), 2, None, false)
+            .unwrap();
+        for vals in vals.rchunks(5) {
+            let mut p = VecPuller::new(from_values(&rctx.sctx, vals).into_iter().collect());
+            let main = table.open_branch_by_name("main").unwrap();
+            main.load(&rctx, &mut p, "", "", "").unwrap();
+        }
+        let commit = table.lookup_branch_by_name("main").unwrap().commit;
+        let keys: Vec<Value> = vals.iter().filter_map(|v| v.field("k").cloned()).collect();
+        let bares: Vec<Value> = keys
+            .iter()
+            .map(|k| match k {
+                // The writer sorts 1::foo, where foo is any, after every int, so
+                // only a key of type foo finds it.
+                Value::Named(_, v) if !matches!(**v, Value::Super(..)) => (**v).clone(),
+                k => k.clone(),
+            })
+            .collect();
+        let named: Vec<Value> = keys
+            .iter()
+            .map(|k| {
+                // Values of a named type of a super type sort by their
+                // encodings.
+                if matches!(k, Value::Super(..)) {
+                    return k.clone();
+                }
+                let typ = k.typ(&rctx.sctx);
+                let name = format!("t{}", typ.type_id());
+                match rctx.sctx.lookup_type_named(&name, &typ).unwrap() {
+                    superdb::Type::Named(typ) => Value::Named(typ, Box::new(k.clone())),
+                    typ => panic!("{typ} isn't named"),
+                }
+            })
+            .collect();
+        let get = |keys: &[Value]| {
+            let lookup = Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()]);
+            let ids = keys.iter().map(|k| lookup.key_id(k));
+            let rows = lookup.get(keys).unwrap();
+            rows.iter()
+                .zip(ids)
+                .map(|(r, id)| {
+                    r.as_ref()
+                        .is_some_and(|r| lookup.key_id(r.field("k").unwrap()) == id)
+                })
+                .collect::<Vec<bool>>()
+        };
+        let anys: Vec<Value> = keys
+            .iter()
+            .map(|k| match k {
+                Value::Named(_, v) if matches!(**v, Value::Super(..)) => k.clone(),
+                k => name_any(&rctx.sctx, k.clone()),
+            })
+            .collect();
+        let together = get(&keys);
+        for (i, key) in keys.iter().enumerate() {
+            let alone = get(&keys[i..=i])[0];
+            let bare = get(&bares[i..=i])[0];
+            let named = get(&named[i..=i])[0];
+            let any = get(&anys[i..=i])[0];
+            if !(alone && bare && named && any && together[i]) {
+                missed.push(format!("{key:?} of {keys:?}"));
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "{} missed:\n{}",
+        missed.len(),
+        missed[..missed.len().min(10)].join("\n")
+    );
+}
+
+/// Keys looked up together have the objects searched that comparing each of
+/// them with each object finds.
+#[test]
+fn keys_together_are_looked_for_where_each_is() {
+    let mut rand = Rand(2);
+    let (mut searched, mut skipped) = (0, 0);
+    for t in 0..300 {
+        let engine: Arc<dyn Engine> = Arc::new(crate::storage::MockEngine::new());
+        let root = Root::create(engine, Uri::parse("/lake").unwrap()).unwrap();
+        let rctx = Context::new(superdb::Context::new());
+        let order = [Which::Asc, Which::Desc][t % 2];
+        let sort_keys = vec![SortKey::new(order, vec!["k".to_string()])];
+        let table = root
+            .create_table("t", sort_keys, 0, 2, None, false)
+            .unwrap();
+        superdb::sup::parse_value(&rctx.sctx, &format!("{KEY_TYPES} 1")).unwrap();
+        let mut keys = |n: u64| -> Vec<Value> {
+            let mut one = |_| match rand.below(12) {
+                0 => "null".to_string(),
+                1 => ["<int64>", "<{a:string}>", "<any>"][rand.below(3) as usize].to_string(),
+                2 => format!("{:?}::enum(a,b,c)", ["a", "b", "c"][rand.below(3) as usize]),
+                // Integers that are equal as floats.
+                3 => format!("{{p:{}}}", (1u64 << 53) + rand.below(4)),
+                4 => format!("[{}.]", 1u64 << 53),
+                5 => format!("[{}]", (1u64 << 53) + rand.below(4)),
+                n => rand.key(n % 3),
+            };
+            let texts: Vec<String> = (0..n).map(&mut one).collect();
+            rand.rows(&rctx.sctx, &texts)
+        };
+        // An object of one or two keys is often apart from the others, and one of
+        // many overlaps them.
+        for n in [1, 1, 2, 2, 8] {
+            let rows = keys(n);
+            let mut p = VecPuller::new(from_values(&rctx.sctx, &rows).into_iter().collect());
+            let main = table.open_branch_by_name("main").unwrap();
+            main.load(&rctx, &mut p, "", "", "").unwrap();
+        }
+        let commit = table.lookup_branch_by_name("main").unwrap().commit;
+        let lookup = Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()]);
+        for n in [1, 2, 4] {
+            let rows = keys(n);
+            let keys: Vec<&Value> = rows.iter().map(|r| r.field("k").unwrap()).collect();
+            let together = lookup.objects_for(keys.iter().copied());
+            let mut each = vec![false; together.len()];
+            for key in &keys {
+                for (e, one) in each.iter_mut().zip(lookup.objects_for([*key])) {
+                    *e |= one;
+                }
+            }
+            assert_eq!(together, each, "{keys:?}");
+            searched += each.iter().filter(|e| **e).count();
+            skipped += each.iter().filter(|e| !**e).count();
+        }
+    }
+    assert!(
+        searched > 500 && skipped > 500,
+        "{searched} searched, {skipped} skipped"
+    );
+}
+
+/// A key without bounds in zone maps has every frame read only of the objects
+/// whose range it's in.
+#[test]
+fn keys_out_of_an_objects_range_read_no_frames() {
+    let engine: Arc<dyn Engine> = Arc::new(crate::storage::MockEngine::new());
+    let root = Root::create(engine, Uri::parse("/lake").unwrap()).unwrap();
+    let rctx = Context::new(superdb::Context::new());
+    let keys = vec![SortKey::new(Which::Asc, vec!["k".to_string()])];
+    let table = root.create_table("t", keys, 0, 10, None, false).unwrap();
+    let parse = |s: &str| superdb::sup::parse_value(&rctx.sctx, s).unwrap();
+    // An object of 10 frames of ints and one of 2 frames of records.
+    let ints = (0..100).map(|n| format!("{{k:{n}}}"));
+    let records = (0..20).map(|n| format!("{{k:{{a:{n}}}}}"));
+    for rows in [ints.collect::<Vec<_>>(), records.collect()] {
+        let vals: Vec<Value> = rows.iter().map(|r| parse(r)).collect();
+        let mut p = VecPuller::new(from_values(&rctx.sctx, &vals).into_iter().collect());
+        let main = table.open_branch_by_name("main").unwrap();
+        main.load(&rctx, &mut p, "", "", "").unwrap();
+    }
+    let commit = table.lookup_branch_by_name("main").unwrap().commit;
+    for (keys, found, frames) in [
+        (&["5"][..], 1, 1),
+        (&["5", "null"], 1, 1),
+        (&["5", "true", "<int64>", "none::int64", "{b:1}"], 1, 1),
+        (&["5", "95", "{a:7}"], 3, 4),
+        (&["null"], 0, 0),
+    ] {
+        let lookup = Lookup::new(&rctx, table.clone(), commit, vec!["k".to_string()]);
+        let vals: Vec<Value> = keys.iter().map(|k| parse(k)).collect();
+        let rows = lookup.get(&vals).unwrap();
+        assert_eq!(rows.iter().flatten().count(), found, "{keys:?}");
+        assert_eq!(lookup.frames_read(), frames, "{keys:?}");
+    }
 }

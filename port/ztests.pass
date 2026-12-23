@@ -729,6 +729,7 @@ db/ztests/issue-2784.yaml  5e789f33
 db/ztests/load-map-strict.yaml  404b28b6
 db/ztests/load-parquet.yaml  d22755ba
 db/ztests/log.yaml  220ae594
+db/ztests/lookup-key-types.yaml  233cf5f6
 db/ztests/ls-segments.yaml  cff947da
 db/ztests/ls.yaml  b3e48bde
 db/ztests/match-missing-pool-key.yaml  71f6b3e9
@@ -1720,6 +1721,7 @@ runtime/ztests/op/top-order-desc-nulls-first-reverse.yaml  160f703a
 runtime/ztests/op/top-order-desc-nulls-first.yaml  5c0c2658
 runtime/ztests/op/top-order-desc-nulls-last-reverse.yaml  662ee53e
 runtime/ztests/op/top-order-desc-nulls-last.yaml  02f6e43d
+runtime/ztests/op/top-super-types.yaml  5ba54058
 runtime/ztests/op/uniq-subquery.yaml  ca292211
 runtime/ztests/op/uniq.yaml  67aff982
 runtime/ztests/op/unnest-const.yaml/1  eff636f9

@@ -3,18 +3,22 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::mem::discriminant;
 use std::sync::{Arc, Mutex, Weak};
 
 use superdb::Value;
-use superdb::bsup::{OffsetsSeekable, ReadAt, Seekable};
+use superdb::bsup::{OffsetsSeekable, ReadAt, Seekable, compare_floats, compare_nets};
 use superdb_dag::{Nulls, Uuid, Which};
 use superdb_runtime::bsupio::{Pushdown, Reader};
 use superdb_runtime::context::Context;
-use superdb_runtime::expr::{BoxEval, Evaluator};
+use superdb_runtime::expr::sortcmp::{Comparator, SortExpr, SortKeys};
+use superdb_runtime::expr::{BoxEval, Evaluator, SuperChecker, This};
 use superdb_runtime::vio::{BoxPuller, Puller};
 use superdb_vector::loader::FrameLoader;
 use superdb_vector::projection::Projection;
-use superdb_vector::{Any, DynamicValueBuilder, Error as ErrorVec, to_value, to_values};
+use superdb_vector::{
+    Any, DynamicValueBuilder, Error as ErrorVec, from_values, to_value, to_values,
+};
 
 use crate::commits::{View, to_objects};
 use crate::data::Object;
@@ -71,6 +75,7 @@ struct LookupObject {
     stats_ok: bool,
     /// The object has frames without zone maps and is read in full.
     no_stats: bool,
+    /// All of its rows have been read.
     read_all: bool,
     reader: Option<Arc<dyn ReadAt>>,
 }
@@ -80,6 +85,144 @@ struct LookupFrame {
     min: Option<Value>,
     max: Option<Value>,
     read: bool,
+}
+
+/// Keys to look up.
+struct Keys<'a> {
+    /// The keys of each type whose values all have bounds in zone maps (see
+    /// [`superdb::bsup::ZoneMaps`]), in order, so whether any is in the range
+    /// of a frame is found without comparing them all.
+    bounded: Vec<Vec<&'a Value>>,
+    /// The keys that any frame may hold whatever its bounds: the others, and
+    /// those that [`names_super`] is true of.
+    unbounded: KeyFinder,
+}
+
+/// Keys that may be in an object.
+struct ObjectKeys<'a> {
+    /// The keys of each type that zone maps bound, in order.
+    bounded: Vec<&'a [&'a Value]>,
+    /// Whether there are others.
+    unbounded: bool,
+}
+
+impl<'a> Keys<'a> {
+    fn new(rctx: &Arc<Context>, keys: impl IntoIterator<Item = &'a Value>) -> Keys<'a> {
+        let mut bounded: Vec<Vec<&Value>> = Vec::new();
+        let mut unbounded = Vec::new();
+        for key in keys {
+            let val = bare(key);
+            let is_bounded = compare_bounded(val, val).is_some();
+            if !is_bounded || names_super(key) {
+                unbounded.push(key);
+            }
+            if !is_bounded {
+                continue;
+            }
+            let same = |vals: &&mut Vec<&Value>| discriminant(vals[0]) == discriminant(val);
+            match bounded.iter_mut().find(same) {
+                Some(vals) => vals.push(val),
+                None => bounded.push(vec![val]),
+            }
+        }
+        for vals in &mut bounded {
+            vals.sort_unstable_by(|a, b| compare_bounded(a, b).expect("one type"));
+        }
+        Keys {
+            bounded,
+            unbounded: KeyFinder::new(rctx, &unbounded),
+        }
+    }
+}
+
+/// Compares values of one type as a [`ValueCompare`] does, if it's a type
+/// whose values all have bounds in zone maps.
+fn compare_bounded(a: &Value, b: &Value) -> Option<Ordering> {
+    Some(match (a, b) {
+        (Value::Uint8(a), Value::Uint8(b)) => a.cmp(b),
+        (Value::Uint16(a), Value::Uint16(b)) => a.cmp(b),
+        (Value::Uint32(a), Value::Uint32(b)) => a.cmp(b),
+        (Value::Uint64(a), Value::Uint64(b)) => a.cmp(b),
+        (Value::Int8(a), Value::Int8(b)) => a.cmp(b),
+        (Value::Int16(a), Value::Int16(b)) => a.cmp(b),
+        (Value::Int32(a), Value::Int32(b)) => a.cmp(b),
+        (Value::Int64(a), Value::Int64(b))
+        | (Value::Duration(a), Value::Duration(b))
+        | (Value::Timestamp(a), Value::Timestamp(b)) => a.cmp(b),
+        (Value::Float16(a), Value::Float16(b)) | (Value::Float32(a), Value::Float32(b)) => {
+            compare_floats(f64::from(*a), f64::from(*b))
+        }
+        (Value::Float64(a), Value::Float64(b)) => compare_floats(*a, *b),
+        (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
+        (Value::String(a), Value::String(b)) => a.cmp(b),
+        (Value::Uuid(a), Value::Uuid(b)) => a.cmp(b),
+        (Value::Ip(a), Value::Ip(b)) => a.cmp(b),
+        (Value::Net(a, n), Value::Net(b, m)) => compare_nets((a, *n), (b, *m)),
+        _ => return None,
+    })
+}
+
+/// Finds whether any of a list of keys may be in an object by comparing them
+/// with its least and greatest keys in the order that the writer sorts keys in.
+struct KeyFinder {
+    sctx: superdb::Context,
+    cmp: Comparator,
+    /// Sort keys and how many there are.
+    keys: Vec<(SortKeys, u32)>,
+}
+
+impl KeyFinder {
+    fn new(rctx: &Arc<Context>, keys: &[&Value]) -> KeyFinder {
+        let sctx = &rctx.sctx;
+        let this = SortExpr::new(Box::new(This), Which::Asc, Nulls::Last);
+        let mut cmp = Comparator::new(rctx, vec![this]);
+        // A key equals (see `key_id`) one of a named type with its value, but
+        // the writer defuses a key with super values in it (e.g.,
+        // {p:1::any}) only if it isn't of a named type, so the row of such a
+        // key may be where either would be.  So may that of one that
+        // `names_super` is true of.
+        let mut supers = SuperChecker::default();
+        let mut has_super = |k: &Value| bare(k).try_typ(sctx).is_ok_and(|t| supers.check(&t));
+        let fused: Vec<&Value> = keys
+            .iter()
+            .filter(|k| names_super(k) || has_super(k))
+            .copied()
+            .collect();
+        let mut out = Vec::new();
+        let mut add = |vals: Vec<Value>, defuse: bool| {
+            if let Some(vec) = from_values(sctx, &vals) {
+                let sort_keys = match defuse {
+                    true => cmp.eval(&vec),
+                    false => cmp.eval_fused(&vec),
+                };
+                out.push((sort_keys, vec.len()));
+            }
+        };
+        let bares: Vec<Value> = fused.iter().map(|k| bare(k).clone()).collect();
+        add(keys.iter().copied().cloned().collect(), true);
+        add(bares.clone(), true);
+        add(bares, false);
+        KeyFinder {
+            sctx: sctx.clone(),
+            cmp,
+            keys: out,
+        }
+    }
+
+    /// Whether any of the keys may be in `o`.  It stops at the first that may.
+    fn any_in(&mut self, o: &Object) -> bool {
+        if self.keys.is_empty() || says_nothing(o) {
+            return !self.keys.is_empty();
+        }
+        let range = from_values(&self.sctx, &[o.min.clone(), o.max.clone()]).expect("two values");
+        let range = self.cmp.eval(&range);
+        let cmp = &self.cmp;
+        self.keys.iter().any(|(keys, n)| {
+            (0..*n).any(|i| {
+                cmp.compare(&range, 0, keys, i).is_le() && cmp.compare(&range, 1, keys, i).is_ge()
+            })
+        })
+    }
 }
 
 impl Lookup {
@@ -108,6 +251,15 @@ impl Lookup {
         self.state.lock().unwrap().frames_read
     }
 
+    /// Whether each object may hold any of `keys`.
+    #[cfg(test)]
+    pub(crate) fn objects_for<'a>(&self, keys: impl IntoIterator<Item = &'a Value>) -> Vec<bool> {
+        let mut keys = Keys::new(&self.rctx.upgrade().unwrap(), keys);
+        let objects = self.list_objects().unwrap();
+        let may_hold = |o: &LookupObject| self.object_keys(&o.object, &mut keys).is_some();
+        objects.iter().map(may_hold).collect()
+    }
+
     /// Go's `Get`: the row of each of `keys`, or `None` if a key isn't in
     /// the table.
     pub(crate) fn get(&self, keys: &[Value]) -> Result<Vec<Option<Value>>> {
@@ -120,7 +272,7 @@ impl Lookup {
             .map(|(k, _)| k)
             .collect();
         if !missing.is_empty() {
-            self.load(&mut st, &missing)?;
+            self.load(&mut st, missing)?;
             for id in ids
                 .iter()
                 .filter(|id| !st.resolved.contains(*id))
@@ -153,7 +305,7 @@ impl Lookup {
 
     /// Go's `load`: reads the frames that may hold `keys` and aren't read
     /// yet.
-    fn load(&self, st: &mut State, keys: &[&Value]) -> Result<()> {
+    fn load(&self, st: &mut State, keys: Vec<&Value>) -> Result<()> {
         if st.objects.is_none() {
             st.objects = Some(self.list_objects()?);
         }
@@ -167,16 +319,14 @@ impl Lookup {
         &self,
         st: &mut State,
         objects: &mut [LookupObject],
-        keys: &[&Value],
+        keys: Vec<&Value>,
     ) -> Result<()> {
-        let rctx = self
-            .rctx
-            .upgrade()
-            .ok_or_else(|| Error::from(superdb_runtime::context::canceled()))?;
-        for o in objects.iter_mut() {
-            if o.read_all || !self.may_hold(&o.object.min, &o.object.max, keys) {
+        let rctx = self.context()?;
+        let mut keys = Keys::new(&rctx, keys);
+        for o in objects.iter_mut().filter(|o| !o.read_all) {
+            let Some(keys) = self.object_keys(&o.object, &mut keys) else {
                 continue;
-            }
+            };
             self.read_stats(o)?;
             if o.no_stats {
                 let puller = object_reader(&rctx, &self.table, &o.object, Pushdown::default())?;
@@ -184,24 +334,11 @@ impl Lookup {
                 o.read_all = true;
                 continue;
             }
-            let mut offs = Vec::new();
-            let mut picked = Vec::new();
-            for (k, f) in o.frames.iter().enumerate() {
-                if f.read {
-                    continue;
-                }
-                let hold = match (&f.min, &f.max) {
-                    (Some(min), Some(max)) => self.may_hold(min, max, keys),
-                    _ => true,
-                };
-                if hold {
-                    offs.push(f.offset);
-                    picked.push(k);
-                }
-            }
-            if offs.is_empty() {
+            let picked: Vec<usize> = self.unread_frames(o, &keys).collect();
+            if picked.is_empty() {
                 continue;
             }
+            let offs = picked.iter().map(|k| o.frames[*k].offset).collect();
             let reader = o.reader.clone().expect("a reader");
             let frames = OffsetsSeekable::new(Seekable::new(reader), offs);
             let puller = Box::new(Reader::from_frames(
@@ -213,9 +350,33 @@ impl Lookup {
             for k in &picked {
                 o.frames[*k].read = true;
             }
+            o.read_all = o.frames.iter().all(|f| f.read);
             st.frames_read += picked.len();
         }
         Ok(())
+    }
+
+    /// The frames of `o` that aren't read yet and may hold a key of `keys`.
+    fn unread_frames<'a>(
+        &'a self,
+        o: &'a LookupObject,
+        keys: &'a ObjectKeys,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let holds = |f: &LookupFrame| match (&f.min, &f.max) {
+            (Some(min), Some(max)) => {
+                let bounded = &mut keys.bounded.iter();
+                keys.unbounded || bounded.any(|k| !self.in_range(min, max, k).is_empty())
+            }
+            _ => true,
+        };
+        let unread = move |(_, f): &(usize, &LookupFrame)| !f.read && holds(f);
+        o.frames.iter().enumerate().filter(unread).map(|(k, _)| k)
+    }
+
+    fn context(&self) -> Result<Arc<Context>> {
+        self.rctx
+            .upgrade()
+            .ok_or_else(|| Error::from(superdb_runtime::context::canceled()))
     }
 
     /// Go's `listObjects`: the objects at the commit in write order.
@@ -242,39 +403,33 @@ impl Lookup {
             .collect())
     }
 
-    /// Go's `mayHold`: whether a key of `keys` may be in the range
-    /// `[min, max]`.  A null min or max (e.g., of an object whose keys are
-    /// all missing) says nothing, so it may hold any key.
-    fn may_hold(&self, min: &Value, max: &Value, keys: &[&Value]) -> bool {
-        if is_null(min) || is_null(max) {
-            return true;
-        }
-        keys.iter().any(
-            |key| match (self.compare_bound(min, key), self.compare_bound(max, key)) {
-                (Some(lo), Some(hi)) => lo != Ordering::Greater && hi != Ordering::Less,
-                _ => true,
-            },
-        )
+    /// The keys of `keys` that may be in `o`, or `None` if none may.
+    fn object_keys<'a>(&self, o: &Object, keys: &'a mut Keys) -> Option<ObjectKeys<'a>> {
+        let unbounded = keys.unbounded.any_in(o);
+        let bounded: Vec<&[&Value]> = if says_nothing(o) {
+            keys.bounded.iter().map(Vec::as_slice).collect()
+        } else {
+            let in_range = keys
+                .bounded
+                .iter()
+                .map(|k| self.in_range(&o.min, &o.max, k));
+            in_range.filter(|k| !k.is_empty()).collect()
+        };
+        (unbounded || !bounded.is_empty()).then_some(ObjectKeys { bounded, unbounded })
     }
 
-    /// Go's `compareBound`: compares `bound`, the least or greatest key of
-    /// an object or frame, with `key`.  Records compare lexicographically in
-    /// the order of key's fields, matching bound's fields by name, since a
-    /// zone map's bounds of a record key are records of the bounds of each
-    /// of its fields, whose order may differ from key's.  It returns `None`
-    /// if bound lacks a field of key, so it bounds nothing.
-    fn compare_bound(&self, bound: &Value, key: &Value) -> Option<Ordering> {
-        let (Value::Record(key_fields), Value::Record(_)) = (unnamed(key), unnamed(bound)) else {
-            return Some(self.cmp.compare(bound, key));
+    /// The keys of `keys`, which are of one type that zone maps bound and in
+    /// order, in the range `[min, max]` of the keys of an object or frame.
+    fn in_range<'a>(&self, min: &Value, max: &Value, keys: &'a [&'a Value]) -> &'a [&'a Value] {
+        let compare = |bound: &Value, key: &Value| {
+            let same_type = match names_super(bound) {
+                true => None,
+                false => compare_bounded(bare(bound), key),
+            };
+            same_type.unwrap_or_else(|| self.cmp.compare(bound, key))
         };
-        for (name, k) in key_fields {
-            let b = unnamed(bound).field(name)?;
-            match self.compare_bound(b, k)? {
-                Ordering::Equal => {}
-                c => return Some(c),
-            }
-        }
-        Some(Ordering::Equal)
+        let keys = &keys[keys.partition_point(|k| compare(min, k).is_gt())..];
+        &keys[..keys.partition_point(|k| compare(max, k).is_ge())]
     }
 
     /// Go's `readStats`: reads the zone maps of `o`, once.
@@ -374,14 +529,38 @@ fn read_frame_stats(
     Ok(Some(stats))
 }
 
-/// Go's `keyID`: a key's underlying type (named types, unions and super
-/// types removed) and body, so keys are equal if those are.
-pub(crate) fn key_id(sctx: &superdb::Context, key: &Value) -> Vec<u8> {
-    let mut v = key;
+/// `v` with named types, refs, unions and super types removed.
+fn bare(v: &Value) -> &Value {
+    let mut v = v;
     while let Value::Named(_, x) | Value::Union(_, x) | Value::Ref(_, x) | Value::Super(_, x, _) = v
     {
         v = x;
     }
+    v
+}
+
+/// Whether [`bare`] removes a super type from under a named type, as in 1::foo
+/// where foo is any.  The writer doesn't defuse such a key, so it sorts it by
+/// its super type and not by the value that `bare` returns.
+fn names_super(v: &Value) -> bool {
+    let (mut v, mut named) = (v, false);
+    loop {
+        v = match v {
+            Value::Super(..) if named => return true,
+            Value::Named(_, x) => {
+                named = true;
+                x
+            }
+            Value::Union(_, x) | Value::Ref(_, x) | Value::Super(_, x, _) => x,
+            _ => return false,
+        };
+    }
+}
+
+/// Go's `keyID`: a key's underlying type (named types, unions and super
+/// types removed) and body, so keys are equal if those are.
+pub(crate) fn key_id(sctx: &superdb::Context, key: &Value) -> Vec<u8> {
+    let v = bare(key);
     let mut b = Vec::new();
     let id = v.try_typ(sctx).map_or(u32::MAX, |t| t.type_id());
     let mut id = u64::from(id);
@@ -413,6 +592,12 @@ pub(crate) fn unnamed(v: &Value) -> &Value {
         v = x;
     }
     v
+}
+
+/// Whether the range of `o`'s keys may not include them all, as when its least
+/// or greatest is null (e.g., if they're all missing).
+fn says_nothing(o: &Object) -> bool {
+    is_null(&o.min) || is_null(&o.max)
 }
 
 fn is_null(v: &Value) -> bool {
