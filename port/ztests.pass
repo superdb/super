@@ -1313,6 +1313,7 @@ runtime/ztests/expr/set-spread.yaml/2  23835532
 runtime/ztests/expr/shape-by-name.yaml  5e3917f8
 runtime/ztests/expr/shape-cast-array-to-set.yaml  1432807a
 runtime/ztests/expr/shape-cast-arrays.yaml  3367135d
+runtime/ztests/expr/shape-cast-from-union.yaml  47498618
 runtime/ztests/expr/shape-cast-named.yaml  3a629366
 runtime/ztests/expr/shape-cast-set-to-array.yaml  761f2aa9
 runtime/ztests/expr/shape-cast-sets.yaml  f85b1b86

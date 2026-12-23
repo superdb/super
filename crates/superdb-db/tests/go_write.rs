@@ -623,6 +623,41 @@ fn typed_tables_cast() {
     }
 }
 
+/// Loads of values that several members of a union in the table's type
+/// fit, which Go refuses (port/DIVERGENCES.md, "cast: best fit in a union").
+#[test]
+fn typed_tables_union_best_fit() {
+    let Some(bin) = go_super() else { return };
+    let go = Go::new(bin);
+    let r = go.lake("r");
+    let cases = [
+        (
+            "a",
+            "{a:int8|string}",
+            "{a:1}",
+            "{a:1::int8::(int8|string)}",
+        ),
+        (
+            "b",
+            "{a:option(int32|bool)|string}",
+            "{a:some(1)}",
+            "{a:some(1::int32::(int32|bool))::(string|option(int32|bool))}",
+        ),
+    ];
+    for (t, typ, _, _) in cases {
+        r.db(&["create", "-q", "-type", typ, t]);
+    }
+    let db = r.local(no_pred());
+    for (t, typ, data, want) in cases {
+        rust_load(&db, t, "main", data, &dm());
+        assert_eq!(
+            r.lines(&format!("from {t}")),
+            vec![want],
+            "{data} into {typ}"
+        );
+    }
+}
+
 #[test]
 fn delete_and_delete_where() {
     let Some(bin) = go_super() else { return };

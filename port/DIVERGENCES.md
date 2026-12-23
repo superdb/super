@@ -2106,11 +2106,20 @@ lists them as expected differences.
     exactly, or else the first.  "First" is in type order (unsigned
     integers, then signed, each by size), not as written.  A float
     member in which a finite number becomes infinite isn't of its kind.
-    Durations and times are kinds of their own, not numbers.  A member
-    that's a union or an option goes by the value inside.  So
+    Durations and times are kinds of their own, not numbers.  A union
+    or an option, as the value or as the member, goes by the value
+    inside, but an option goes only in a member that keeps it an option:
+    its cast to string is its text.  A none goes in the first option.  So
     `1::(int32|string)` is `1::int32`, `1::(int8|uint8)` is `1::uint8`,
     `1.5::(float32|bool)` is `1.5::float32`, `2.0::(int64|string)` is
     `2`, and `5::(duration|float64)` is `5.`, all errors in Go.
+  - A member that's a union can fit a value that was an error in it
+    before, so a value that fit just one other member can now go in the
+    union, or be an error.  With `type small=int8|string`,
+    `1::(small|duration)` is `1::int8::small`, not `1ns`;
+    `300::(option(int32|string)|float16)` is `some(300::int32)`, not
+    `300.`; and `{a:1,b:[2]}::(map{string:int32|string}|string)` is an
+    error, not a string.
   - Unchanged, as several members fit but none of the value's own kind:
     `1.5::(int64|string)`, `true::(int64|string)`,
     `"5"::(int64|float64)`, `1s::(int64|string)` and
@@ -2139,15 +2148,16 @@ lists them as expected differences.
   members in a probing context (`Context::probe`, which
   `cast_string_to_number` in `cast/number.rs` checks); Go's `toUnion` in
   `runtime/expr/cast/complex.go`.  `union_best_fit`,
-  `union_best_fit_mixed_batches` and `union_best_fit_random` in
-  `cast/tests.rs`; `runtime/ztests/expr/cast/union-best-fit.yaml`; in
+  `union_best_fit_mixed_batches`, `union_best_fit_options` and
+  `union_best_fit_random` in `cast/tests.rs`;
+  `runtime/ztests/expr/cast/union-best-fit.yaml`; in
   `crates/superdb-runtime/tests/cast.rs`, `union_best_fit` checks Rust
   against Go's casts to each member, `go_bugs_fixed` checks the repros,
   and `expected_difference` (`union_fits_match`) lets Rust have a value
   where Go has this error.  Go's infer test `runtime/ztests/op/infer.yaml`
   (the strings cast to `int64|ip`, marked "errors below are a bug in
-  cast") and `runtime/ztests/expr/shape-cast-from-union.yaml` encode
-  Go's refusal.  Not yet fixed in Go.
+  cast") encodes Go's refusal, as `shape-cast-from-union.yaml` did
+  before it was changed here.  Not yet fixed in Go.
 
 ## math: results match Go on arm64
 

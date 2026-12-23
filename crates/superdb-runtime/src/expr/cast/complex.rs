@@ -966,11 +966,16 @@ enum Fit {
 
 impl Fit {
     /// The fit of value `i` of `vec`, whose cast to the member is value `i`
-    /// of `cast`.  If the member is a union or an option, the fit is that of
-    /// the value inside.
+    /// of `cast`.  If either is a union or an option, the fit is that of the
+    /// value inside, except that a cast that takes a value out of its option
+    /// is of another kind (e.g., some("5") cast to string is its text,
+    /// `some("5")`).
     fn of(vec: &Any, cast: &Any, i: u32) -> Fit {
-        let (from, from_slot) = leaf(vec, i);
-        let (to, to_slot) = leaf(cast, i);
+        let (from, from_slot, from_options) = leaf(vec, i);
+        let (to, to_slot, to_options) = leaf(cast, i);
+        if from_options > to_options {
+            return Fit::Other;
+        }
         match (Num::at(from, from_slot), Num::at(to, to_slot)) {
             (Some(Num::F(from)), Some(Num::F(to))) => {
                 if from == to || from.is_nan() {
@@ -1004,9 +1009,14 @@ impl Fit {
     }
 
     /// A bound on the fit of values of type `from` to `member`: none fits
-    /// better.
+    /// better.  [`Fit::of`] isn't called where this is `Other`, so it must
+    /// be right for every type, if only by giving `Own`.
     fn best_possible(from: &Type, member: &Type, depth: usize) -> Fit {
         let (from, member) = (from.under(), member.under());
+        if matches!(from, Type::Option(_) | Type::Union(_)) {
+            // It depends on the value inside, which may be a none.
+            return Fit::Own;
+        }
         match view(member) {
             // Deeper types aren't worth following to skip a cast.
             _ if depth > 3 => Fit::Own,
@@ -1039,8 +1049,9 @@ fn same_kind(a: &Type, b: &Type) -> bool {
 }
 
 /// The vector and slot of the value at `slot` of `vec` with any names,
-/// unions and options removed.
-fn leaf(mut vec: &Any, mut slot: u32) -> (&Any, u32) {
+/// unions and options removed, and the number of options.
+fn leaf(mut vec: &Any, mut slot: u32) -> (&Any, u32, usize) {
+    let mut options = 0;
     loop {
         let d = match vec {
             Any::Dynamic(d) => d,
@@ -1048,11 +1059,14 @@ fn leaf(mut vec: &Any, mut slot: u32) -> (&Any, u32) {
             _ => {
                 (vec, slot) = match vec {
                     Any::Named(v) => (&v.any, slot),
-                    Any::Option(v) => (&v.any, slot),
+                    Any::Option(v) => {
+                        options += 1;
+                        (&v.any, slot)
+                    }
                     Any::Const(v) => (&v.any, 0),
                     Any::Dict(v) => (&v.any, u32::from(v.index[slot as usize])),
                     Any::View(v) => (&v.any, v.index[slot as usize]),
-                    _ => return (vec, slot),
+                    _ => return (vec, slot, options),
                 };
                 continue;
             }
