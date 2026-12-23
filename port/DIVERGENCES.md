@@ -6229,3 +6229,17 @@ merging duplicate members.
 - Where: `crates/superdb-compiler/src/optimizer/mod.rs`
   (`merge_values_pair`, `repeats_computed_field`); the queries are pinned
   in `crates/superdb-compiler/tests/dag_corpus.rs`.
+
+## cast: null to any is a super value (Go bug, fixed in Rust)
+
+- What: Go casts null to `any` as a null of `null|super(all)`, as for a
+  type that doesn't admit null, so a record, array or named type with an
+  `any` part loses its type when that part is null:
+  `super -s -c 'type T={p:any} values typeof(cast({p:null}, <T>))'`
+  gives `<{p:null}>` in Go and `<T>` in Rust, and `cast(null, <any>)`
+  gives `null::(null|super(all))` in Go and `null::any` in Rust.
+- Why: null is a value of `any`, as upcast (`upcast(null, <any>)` is
+  `null::any`) and the SUP literal `null::any` already have it.
+- Where: `crates/superdb-runtime/src/expr/cast/complex.rs` (`cast_one`);
+  Go's `runtime/expr/cast/complex.go` (`castOne`).  Test:
+  `ztests/runtime/ztests/expr/cast/null-any.yaml`.

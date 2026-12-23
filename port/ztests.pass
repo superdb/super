@@ -824,6 +824,7 @@ runtime/ztests/expr/cast/none-option.yaml/5  1d600353
 runtime/ztests/expr/cast/none.yaml/1  f3e2b7d3
 runtime/ztests/expr/cast/none.yaml/2  52503a9e
 runtime/ztests/expr/cast/none.yaml/3  0fb6a5a9
+runtime/ztests/expr/cast/null-any.yaml  06a523b6
 runtime/ztests/expr/cast/null-named.yaml  f5ffdd12
 runtime/ztests/expr/cast/null-to-option.yaml/1  c416c727
 runtime/ztests/expr/cast/null-to-option.yaml/2  21f1b701
