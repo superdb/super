@@ -59,6 +59,14 @@ impl Arith {
 
     /// Go's `eval`: the operator on vectors of one type each.
     fn eval2(&mut self, vecs: &[Any]) -> Any {
+        // Fast path: two float64 or two int64 operands (flat, or a
+        // constant, view or dictionary of flat values) have nothing to
+        // catch, unwrap or coerce.
+        if let (Some(a), Some(b)) = (plain_number_type(&vecs[0]), plain_number_type(&vecs[1]))
+            && a == b
+        {
+            return self.eval_coerced(&vecs[0], &vecs[1], false);
+        }
         if let Some(vec) = catch_first(self.sctx(), CATCH_ALL, vecs, &self.op) {
             return vec;
         }
@@ -250,11 +258,30 @@ impl Evaluator for Arith {
     fn eval(&mut self, this: &Any) -> Any {
         let lhs = self.lhs.eval(this);
         let rhs = self.rhs.eval(this);
+        // (the fast path of eval2, without building the operands' Vec)
+        if let (Some(a), Some(b)) = (plain_number_type(&lhs), plain_number_type(&rhs))
+            && a == b
+        {
+            return self.eval_coerced(&lhs, &rhs, false);
+        }
         apply_all(
             APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
             |vecs| self.eval2(vecs),
             vec![lhs, rhs],
         )
+    }
+}
+
+/// 0 for a vector of float64 values, 1 for int64 values (flat, or a
+/// constant, view or dictionary of them), else `None`.
+fn plain_number_type(vec: &Any) -> Option<u8> {
+    match vec {
+        Any::Float(f) if f.typ == Type::FLOAT64 => Some(0),
+        Any::Int(i) if i.typ == Type::INT64 => Some(1),
+        Any::Const(c) => plain_number_type(&c.any),
+        Any::View(v) => plain_number_type(&v.any),
+        Any::Dict(d) => plain_number_type(&d.any),
+        _ => None,
     }
 }
 

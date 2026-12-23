@@ -85,6 +85,13 @@ pub struct Udf {
     params: Vec<String>,
     depth: usize,
     body: Body,
+    /// The record type of the last call's arguments, by their types: a
+    /// call with arguments of the same types reuses it rather than looking
+    /// it up in the type context (a hash of the field names and types).
+    arg_type: Option<(
+        Vec<superdb_vector::types::Type>,
+        superdb_vector::types::Type,
+    )>,
 }
 
 /// A function's body: compiled, or a copy from a pool.
@@ -140,6 +147,7 @@ impl Udf {
             params: params.to_vec(),
             depth,
             body,
+            arg_type: None,
         }
     }
 
@@ -191,13 +199,25 @@ impl Function for Udf {
         let this: Any = if self.params.is_empty() {
             Null::new(n).into()
         } else {
-            let fields = self
-                .params
+            let types: Vec<_> = args
                 .iter()
-                .zip(args)
-                .map(|(p, arg)| Field::new(p.clone(), arg.typ()))
+                .take(self.params.len())
+                .map(|a| a.typ())
                 .collect();
-            let typ = sctx.must_lookup_type_record(fields);
+            let typ = match &self.arg_type {
+                Some((t, typ)) if *t == types => typ.clone(),
+                _ => {
+                    let fields = self
+                        .params
+                        .iter()
+                        .zip(&types)
+                        .map(|(p, t)| Field::new(p.clone(), t.clone()))
+                        .collect();
+                    let typ = sctx.must_lookup_type_record(fields);
+                    self.arg_type = Some((types, typ.clone()));
+                    typ
+                }
+            };
             Record::new(typ, args.to_vec(), n).into()
         };
         self.eval_body(&this)
