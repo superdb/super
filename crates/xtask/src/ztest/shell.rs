@@ -5,14 +5,14 @@
 
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
+use nix::unistd::{AccessFlags, Pid, access};
 
 /// What a command did.
 #[derive(Debug, Default)]
@@ -47,13 +47,13 @@ pub fn run_shell(
     extraenvs: &[String],
     timeout: Duration,
 ) -> Result<ShellOutput, String> {
+    let path = format!("{}:{}", bindir, std::env::var("PATH").unwrap_or_default());
+    let mut cmd = bash(&path);
     // "-e -o pipefail" ensures a test will fail if any command fails
     // unexpectedly.
-    let mut cmd = Command::new("bash");
     cmd.args(["-e", "-o", "pipefail", "-c", script])
         .current_dir(dir)
         .env_clear();
-    let path = format!("{}:{}", bindir, std::env::var("PATH").unwrap_or_default());
     for (k, v) in env_for_home_dir_and_path(dir, &path) {
         cmd.env(k, v);
     }
@@ -67,6 +67,27 @@ pub fn run_shell(
         cmd.env(k, v);
     }
     run_command(cmd, stdin.map(Stdin::Bytes), timeout)
+}
+
+/// A command that runs the bash in `path`.
+///
+/// Given a path to a program, `Command` uses posix_spawn, but given a name
+/// to look up in the child's PATH, it forks.  A fork copies the runner's
+/// page tables, which takes long when it has loaded many tests.
+fn bash(path: &str) -> Command {
+    let mut cmd = Command::new(find_in_path("bash", path));
+    cmd.arg0("bash");
+    cmd
+}
+
+/// The first executable file named `name` in the absolute directories of
+/// `path`, or if there's none, `name` itself.
+fn find_in_path(name: &str, path: &str) -> PathBuf {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| file.is_file() && access(file, AccessFlags::X_OK).is_ok())
+        .unwrap_or_else(|| name.into())
 }
 
 /// Go's `EnvForHomeDirAndPath`.
@@ -257,5 +278,47 @@ fn go_signal_name(s: Signal) -> &'static str {
         Signal::SIGPIPE => "broken pipe",
         Signal::SIGHUP => "hangup",
         s => s.as_str(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn finds_program_in_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = |dir: &str, mode: u32| {
+            let path = tmp.path().join(dir).join("prog");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+            path
+        };
+        file("not-executable", 0o644);
+        let first = file("first", 0o755);
+        file("second", 0o755);
+        std::fs::create_dir_all(tmp.path().join("directory/prog")).unwrap();
+        let find = |dirs: &[&str]| {
+            let dirs = dirs.iter().map(|d| tmp.path().join(d));
+            let path = std::env::join_paths(dirs).unwrap();
+            find_in_path("prog", path.to_str().unwrap())
+        };
+        assert_eq!(
+            find(&["none", "not-executable", "directory", "first", "second"]),
+            first
+        );
+        assert_eq!(find(&["none", "not-executable"]), Path::new("prog"));
+        assert_eq!(find_in_path("prog", ""), Path::new("prog"));
+    }
+
+    #[test]
+    fn bash_is_given_by_path() {
+        let mut cmd = bash(&std::env::var("PATH").unwrap());
+        assert!(Path::new(cmd.get_program()).is_absolute());
+        let out = cmd.args(["-c", "echo $0"]).output().unwrap();
+        assert_eq!(out.stdout, b"bash\n");
     }
 }
