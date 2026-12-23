@@ -953,12 +953,12 @@ enum Fit {
     Own,
     /// A float for a float, with a loss of precision.
     OwnInexact,
-    /// A float equal to an integer, or an integer for a float.
+    /// A float for an integer or an integer for a float, equal to it.
     Near,
     /// A float for an integer, with a loss of precision.
     NearInexact,
-    /// Another kind, or an infinity for a finite number, which is out of
-    /// the member's range.
+    /// Another kind, an integer for a float that isn't equal to it, or an
+    /// infinity for a finite number, which is out of the member's range.
     Other,
     /// The cast fails.
     No,
@@ -981,7 +981,13 @@ impl Fit {
                     Fit::OwnInexact
                 }
             }
-            (Some(Num::F(_)), Some(_)) => Fit::Near,
+            (Some(Num::F(from)), Some(to)) => {
+                if from.fract() == 0.0 && from as i128 == to.to_i128() {
+                    Fit::Near
+                } else {
+                    Fit::Other
+                }
+            }
             (Some(from), Some(Num::F(to))) => {
                 if to.is_infinite() {
                     Fit::Other

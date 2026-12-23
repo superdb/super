@@ -1591,10 +1591,11 @@ const INTS: &[&str] = &[
 /// [`UNIONS`], is expected to give (port/DIVERGENCES.md, "cast: best fit
 /// in a union"): Go's cast, unless that is Go's error casting to the
 /// union, in which case the value cast to the one member its cast to
-/// succeeds for, or of several, the first integer member for an integer or
-/// else the float member (and the other way around for a float), or that
-/// error if there are none.  (No union here has two float members, which
-/// `union_best_fit_random` in `cast/tests.rs` checks.)
+/// succeeds for.  Of several, it's the first integer member for an integer,
+/// or else the float member; for a float, it's the float member, or else the
+/// first integer member equal to it; and if there are none, it's that error.
+/// (No union here has two float members, which `union_best_fit_random` in
+/// `cast/tests.rs` checks.)
 fn best_fit_oracle(u: &str) -> String {
     let cast = format!("a::({u})");
     let mut members: Vec<&str> = u.split('|').collect();
@@ -1636,6 +1637,14 @@ fn best_fit_oracle(u: &str) -> String {
             .map(|m| format!("when {} then (a::{m})::({u}) ", fit(m)))
             .collect()
     };
+    let equal_ints: String = members
+        .iter()
+        .filter(|m| INTS.contains(m))
+        .map(|m| {
+            let fit = fit(m);
+            format!("when {fit} and (a::{m})::float64 == under(a)::float64 then (a::{m})::({u}) ")
+        })
+        .collect();
     let pick = |firsts: String| match firsts.as_str() {
         "" => cast.clone(),
         _ => format!("(case {firsts}else {cast} end)"),
@@ -1645,7 +1654,7 @@ fn best_fit_oracle(u: &str) -> String {
         kind_in(INTS),
         pick(first(INTS) + &first(&floats)),
         kind_in(&floats),
-        pick(first(&floats) + &first(INTS)),
+        pick(first(&floats) + &equal_ints),
     );
     format!(
         "case when is_error(a) then {cast} \

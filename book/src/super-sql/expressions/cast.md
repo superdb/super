@@ -150,7 +150,7 @@ several, then the best fit is a member of the value's own kind:
 * for an integer, the first integer type whose range includes it or, if there is
   none, a floating-point type, and
 * for a floating-point number, a floating-point type or, if there is none, the
-  first integer type whose range includes its integer part.
+  first integer type that represents the number exactly.
 
 Here, "first" is in the order of the types' IDs in the
 [BSUP format](../../formats/bsup.md), where unsigned integers come before signed
@@ -163,7 +163,7 @@ If a value fits several members but none is of its own kind, the cast is an erro
 Durations and times aren't numbers here: each is its own kind.
 
 For example, numbers become the number types here, not strings, but a boolean could
-be either an integer or a string, so it's an error:
+be either a number or a string, so it's an error:
 ```mdtest-spq
 # spq
 values this::(int32|float32|string)
@@ -177,6 +177,18 @@ true
 1.5::float32::(int32|float32|string)
 5000000000.::float32::(int32|float32|string)
 error({message:"cannot cast to int32|float32|string",on:true})
+```
+
+Without a floating-point type, only a whole number becomes an integer:
+```mdtest-spq
+# spq
+values this::(int64|string)
+# input
+2.0
+1.5
+# expected output
+2::(int64|string)
+error({message:"cannot cast to int64|string",on:1.5})
 ```
 
 A string that looks like a number or an address becomes one if just one member fits:

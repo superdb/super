@@ -447,8 +447,8 @@ fn complex() {
     assert_eq!(cast1("1", "int64|string"), "1::(int64|string)");
     assert_eq!(cast1(r#""1""#, "int64|missing"), "1::(int64|missing)");
     assert_eq!(
-        cast1("true", "int64|string"),
-        r#"error({message:"cannot cast to int64|string",on:true})"#
+        cast1("1.5", "int64|string"),
+        r#"error({message:"cannot cast to int64|string",on:1.5})"#
     );
     assert_eq!(cast1("1", "option(int64)"), "some(1)");
 
@@ -741,7 +741,25 @@ fn union_best_fit() {
         ),
         ("NaN", "float32|string", "NaN::float32::(float32|string)"),
         ("+Inf", "float32|string", "+Inf::float32::(float32|string)"),
-        ("1.5", "int64|string", "1::(int64|string)"),
+        ("2.", "int64|string", "2::(int64|string)"),
+        (
+            "2.",
+            "uint8|int64|float32",
+            "2.::float32::(uint8|int64|float32)",
+        ),
+        // But only an integer equal to it.
+        (
+            "1.5",
+            "int64|string",
+            "error({message:\"cannot cast to int64|string\",on:1.5})",
+        ),
+        (
+            "1.5",
+            "iu|ip",
+            "error({message:\"cannot cast to iu|ip\",on:1.5})",
+        ),
+        // Unless that's the only member it fits.
+        ("1.5", "int64|ip", "1::(int64|ip)"),
         // A finite number isn't in the range of a float type that makes it
         // infinite.
         (
@@ -960,7 +978,7 @@ fn union_best_fit_mixed_batches() {
                 err("uint8|int8", "\"2020-01-01\""),
                 err("uint8|int8", "\"word1\""),
                 err("uint8|int8", "\"1.2.3.4\""),
-                "1::uint8::(uint8|int8)".into(),
+                err("uint8|int8", "1.5"),
                 "null::(uint8|int8|null)".into(),
             ],
         ),
@@ -995,12 +1013,84 @@ fn union_best_fit_mixed_batches() {
     );
 }
 
+/// A float goes in an integer member, when it fits several members and none
+/// is a float, only if they're equal, whatever else is in its batch.
+#[test]
+fn union_best_fit_float_to_integer() {
+    let ok = |v: &str| format!("{v}::(int64|string)");
+    let err = |v: &str| format!("error({{message:\"cannot cast to int64|string\",on:{v}}})");
+    let cases = [
+        ("2.", ok("2")),
+        ("1.5", err("1.5")),
+        ("-2.", ok("-2")),
+        ("-1.5", err("-1.5")),
+        ("0.", ok("0")),
+        ("-0.", ok("0")),
+        ("0.5", err("0.5")),
+        ("5e-324", err("5e-324")),
+        // Past 2^53, where every float is an integer.
+        ("4503599627370495.5", err("4.5035996273704955e+15")),
+        ("9007199254740994.", ok("9007199254740994")),
+        // The limits of an int64.
+        ("9223372036854774784.", ok("9223372036854774784")),
+        ("-9223372036854775808.", ok("-9223372036854775808")),
+        ("3.::float32", ok("3")),
+        ("2.5::float16", err("2.5::float16")),
+        ("7::int8", ok("7")),
+        ("\"2.\"", ok("\"2.\"")),
+        ("true", err("true")),
+    ];
+    // The first cases are the float64s.
+    const FLOAT64S: usize = 12;
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    let typ = parse_type(sctx, "int64|string").unwrap();
+    for (v, want) in &cases {
+        assert_eq!(&cast1(v, "int64|string"), want, "{v} alone");
+        let vec = Const::new(singleton(&rctx, v), 3).into();
+        assert_eq!(
+            &format_at(&cast_vec(&rctx, &vec, &typ), 2),
+            want,
+            "{v} const"
+        );
+    }
+    // A float past the range, a NaN or an infinity fits only the string.
+    for v in [
+        "9223372036854775808.",
+        "-1e+19",
+        "1e+300",
+        "NaN",
+        "+Inf",
+        "-Inf",
+    ] {
+        let got = cast1(v, "int64|string");
+        assert!(
+            got.starts_with('"') && got.ends_with("::(int64|string)"),
+            "{got}"
+        );
+    }
+    // The float64s, in one vector, and then everything.
+    for n in [FLOAT64S, cases.len()] {
+        for start in 0..n {
+            let mut b = DynamicValueBuilder::new();
+            let order: Vec<usize> = (0..3 * n).map(|i| (i + start) % n).collect();
+            for &k in &order {
+                b.write_value(sctx, &parse_value(sctx, cases[k].0).unwrap());
+            }
+            let got = cast_vec(&rctx, &b.build(sctx), &typ);
+            for (i, &k) in order.iter().enumerate() {
+                assert_eq!(format_at(&got, i as u32), cases[k].1, "{}", cases[k].0);
+            }
+        }
+    }
+}
+
 /// The tag of the member of a union of `types` that a cast of `val` picks,
 /// by a plain statement of the rule: the value's own type; then the one
 /// member its cast succeeds for; then, of several, the first integer for an
 /// integer, or else the first float equal to it, or else the first float
-/// (and floats before integers for a float), never an infinity for a finite
-/// number.
+/// (and, for a float, floats and then the first integer equal to it), never
+/// an infinity for a finite number.
 fn best_fit_rule(val: &str, types: &[Type]) -> Option<usize> {
     /// Whether a number is an integer, and its value as a float and as an
     /// integer.
@@ -1050,7 +1140,10 @@ fn best_fit_rule(val: &str, types: &[Type]) -> Option<usize> {
         })
         .filter(|n| f.is_infinite() || !n.2.is_infinite())
         .collect();
-    let int = nums.iter().find(|n| n.1).map(|n| n.0);
+    let int = nums
+        .iter()
+        .find(|n| n.1 && (from_int || n.2 == f))
+        .map(|n| n.0);
     let exact = nums
         .iter()
         .find(|n| {
@@ -1094,6 +1187,16 @@ fn union_best_fit_random() {
         "7::int16",
         "18446744073709551615::uint64",
         "0.",
+        "-0.",
+        "2.",
+        "-2.",
+        "9007199254740994.",
+        "9223372036854774784.",
+        "9223372036854775808.",
+        "-9223372036854775808.",
+        "18446744073709551616.",
+        "2.::float32",
+        "-Inf",
         "1.5",
         "1.1",
         "-2.5",

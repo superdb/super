@@ -2101,19 +2101,20 @@ lists them as expected differences.
     `5.5::(int64|float64)` and `"[1]"::(string|ip)`.
   - When several members fit, an integer goes in the first integer
     member it's in range of, or else in a float member; a float goes in
-    a float member, or else in the first integer member it's in range
-    of.  Of several float members, it's the first that holds the number
+    a float member, or else in the first integer member that is equal to
+    it.  Of several float members, it's the first that holds the number
     exactly, or else the first.  "First" is in type order (unsigned
     integers, then signed, each by size), not as written.  A float
     member in which a finite number becomes infinite isn't of its kind.
     Durations and times are kinds of their own, not numbers.  A member
     that's a union or an option goes by the value inside.  So
     `1::(int32|string)` is `1::int32`, `1::(int8|uint8)` is `1::uint8`,
-    `1.5::(float32|bool)` is `1.5::float32`, `1.5::(int64|string)` is
-    `1`, and `5::(duration|float64)` is `5.`, all errors in Go.
+    `1.5::(float32|bool)` is `1.5::float32`, `2.0::(int64|string)` is
+    `2`, and `5::(duration|float64)` is `5.`, all errors in Go.
   - Unchanged, as several members fit but none of the value's own kind:
-    `true::(int64|string)`, `"5"::(int64|float64)`, `1s::(int64|string)`
-    and `1e300::(float32|string)` are errors in both.
+    `1.5::(int64|string)`, `true::(int64|string)`,
+    `"5"::(int64|float64)`, `1s::(int64|string)` and
+    `1e300::(float32|string)` are errors in both.
   - A sole fit is any cast that succeeds, lossy ones included:
     `1.5::(int64|ip)` gives `1`, `1e300::(float32|ip)` gives `+Inf`
     and `"5.5"::(duration|ip|net)` gives `5ns`.

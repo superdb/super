@@ -599,6 +599,7 @@ fn typed_tables_cast() {
         ("sql", "{s:\"a\"}\n"),
         ("sql", "{x:null}\n"),
         ("sql", "{x:1,q:2}\n"),
+        ("u", "{y:1.5}\n"),
         ("u", "{y:true}\n"),
         ("typed", "1\n"),
     ];

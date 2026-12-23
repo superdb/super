@@ -1,7 +1,8 @@
 # A value that several members of a union fit goes in a member of its own
 # kind: an integer in the first integer type it's in range of, or else in a
-# float type, and a float in a float type, or else in an integer type.  It's
-# an error if no member that fits is of the value's kind.
+# float type, and a float in a float type, or else in an integer type if it's
+# equal to an integer.  It's an error if no member that fits is of the value's
+# kind.
 spq: cast(this, <int8|int32|float32|string>)
 
 input: |
@@ -28,7 +29,8 @@ output: |
 
 # Unsigned types come before signed ones in type order.
 spq: |
-  values 1::(int8|uint8), -1::(int8|uint8), 1.5::(int64|string),
+  values 1::(int8|uint8), -1::(int8|uint8), 2.0::(int64|string),
+    1.5::(int64|string), 1.5::(int64|ip),
     16777216::(float32|float64), 16777217::(float32|float64),
     5::(duration|float64), true::(int64|string), "5"::(int64|float64),
     1s::(int64|string)
@@ -36,7 +38,9 @@ spq: |
 output: |
   1::uint8::(uint8|int8)
   -1::int8::(uint8|int8)
-  1::(int64|string)
+  2::(int64|string)
+  error({message:"cannot cast to int64|string",on:1.5})
+  1::(int64|ip)
   16777216.::float32::(float32|float64)
   16777217.::(float32|float64)
   5.::(duration|float64)
@@ -61,3 +65,27 @@ output: |
   type small=int8|string
   {a:80::port::(port|string),b:[1::int32,"x"],c:5::int8::small::(small|int32)}
   {a:"-1"::(port|string),b:[2::int32]::[int32|string],c:300::int32::(small|int32)}
+
+---
+
+# A float goes in an integer type only if they're equal, or if it fits
+# nothing else, value by value.
+spq: cast(this, <int64|string>)
+
+input: |
+  2.
+  1.5
+  -0.
+  9007199254740994.
+  1e19
+  NaN
+  3
+
+output: |
+  2::(int64|string)
+  error({message:"cannot cast to int64|string",on:1.5})
+  0::(int64|string)
+  9007199254740994::(int64|string)
+  "1e+19"::(int64|string)
+  "NaN"::(int64|string)
+  3::(int64|string)
