@@ -2,25 +2,28 @@
 
 The original version of SuperDB was developed in Go so Go clients
 can easily access client libraries from the packages that comprise
-the Go implementation.
+the Go implementation.  SuperDB is now developed in Rust, and v0.6.0 is the
+last version with the Go packages, so they may not work with later versions
+of SuperDB.
 
 ## Installation
 
-SuperDB is currently structured as a standard Go module so it's
+SuperDB v0.6.0 is structured as a standard Go module so it's
 easy to import into other Go projects straight from the GitHub repo.
 
 Some of the key packages are:
 
-* [super](https://pkg.go.dev/github.com/superdb/super) - Super values and types
-* [sup](https://pkg.go.dev/github.com/superdb/super/sup) - SUP support
-* [sio](https://pkg.go.dev/github.com/superdb/super/sio) - I/O interfaces for super-structured data following the Reader/Writer patterns
-* [sio/bsupio](https://pkg.go.dev/github.com/superdb/super/sio/bsupio) - BSUP reader/writer
-* [sio/supio](https://pkg.go.dev/github.com/superdb/super/sio/supio) - SUP reader/writer
-* [db/api](https://pkg.go.dev/github.com/superdb/super/db/api) - interact with a SuperDB database
+* [super](https://pkg.go.dev/github.com/superdb/super@v0.6.0) - Super values and types
+* [sup](https://pkg.go.dev/github.com/superdb/super@v0.6.0/sup) - SUP support
+* [sio](https://pkg.go.dev/github.com/superdb/super@v0.6.0/sio) - I/O interfaces for super-structured data following the Reader/Writer patterns
+* [sio/bsupio](https://pkg.go.dev/github.com/superdb/super@v0.6.0/sio/bsupio) - BSUP reader/writer
+* [sio/supio](https://pkg.go.dev/github.com/superdb/super@v0.6.0/sio/supio) - SUP reader/writer
+* [db/api](https://pkg.go.dev/github.com/superdb/super@v0.6.0/db/api) - interact with a SuperDB database
+* [api/client](https://pkg.go.dev/github.com/superdb/super@v0.6.0/api/client) - interact with a SuperDB database service
 
-To install in your local Go project, simply run:
+To install in your local Go project, which needs Go 1.27 or later, simply run:
 ```
-go get github.com/superdb/super@main
+go get github.com/superdb/super@v0.6.0
 ```
 
 ## Examples
@@ -68,7 +71,7 @@ cd example
 go mod init example
 cat > main.go
 # [paste from above]
-go get github.com/superdb/super@main
+go get github.com/superdb/super@v0.6.0
 go mod tidy
 ```
 To run type:
@@ -78,7 +81,7 @@ echo '{s:"hello"}{x:123}{s:"world"}' | go run .
 which produces
 ```
 "hello"
-error("missing")
+missing
 "world"
 ```
 
@@ -108,9 +111,11 @@ import (
 	"github.com/superdb/super"
 	"github.com/superdb/super/api/client"
 	"github.com/superdb/super/compiler/srcfiles"
+	"github.com/superdb/super/db/api"
 	"github.com/superdb/super/pkg/storage"
-	"github.com/superdb/super/sup"
+	"github.com/superdb/super/runtime"
 	"github.com/superdb/super/sbuf"
+	"github.com/superdb/super/sup"
 )
 
 func main() {
@@ -122,7 +127,15 @@ func main() {
 		log.Fatalln(err)
 	}
 	ctx := context.TODO()
-	db := client.NewConnectionTo(uri.String())
+	var db runtime.Database
+	if api.IsRemote(uri.String()) {
+		db = client.NewConnectionTo(uri.String())
+	} else {
+		db, err = api.OpenLocalDB(ctx, nil, uri.String())
+		if err != nil {
+			log.Fatalln(err)
+		}
+	}
 	q, err := db.Query(ctx, super.NewContext(), srcfiles.Plain("from Demo"))
 	if err != nil {
 		log.Fatalln(err)
@@ -154,31 +167,28 @@ go run . ./scratch
 which should output
 ```
 "hello, world"
+missing
 "good bye"
-error("missing")
 ```
-Note that the order of data has changed because the database stores data
-in a sorted order.  Since we did not specify a "sort key" when we created
-the database, it ends up sorting the data by `this`.
 
 ### Database Service Reader
 
-We can use the same code above to talk to a SuperDB servuce.  All we do is
+We can use the same code above to talk to a SuperDB service.  All we do is
 give it the URI of the service, which by default is on port 9867.
 
 To try this out, first run a SuperDB service on the scratch database we created
 above:
 ```
-super db serve -db ./scratch
+super db serve ./scratch
 ```
-Finally, in another local shell, run the Go program and specify the service
-endpoint we just created:
+Finally, in another local shell in the same `example` directory, run the Go
+program and specify the service endpoint we just created:
 ```
 go run . http://localhost:9867
 ```
 and you should again get this result:
 ```
 "hello, world"
+missing
 "good bye"
-error("missing")
 ```

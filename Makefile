@@ -26,7 +26,7 @@ build:
 # Install super in $(BINDIR) as `super`.  This shadows Go's super if
 # $(BINDIR) comes first in PATH; see install-superust.
 install:
-	cargo install --path crates/super
+	cargo install --locked --bin super --path crates/super
 
 # Install super in $(BINDIR) as `superust`, alongside Go's super.
 install-superust: build

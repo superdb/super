@@ -97,7 +97,7 @@ the use of the `grok` function, review the tips below.
 
 4. The Grok implementation for Logstash uses the
    [Oniguruma](https://github.com/kkos/oniguruma) regular expressions library
-   while SuperSQL's `grok` uses Go's [regexp](https://pkg.go.dev/regexp) and
+   while SuperSQL's `grok` uses
    [RE2 syntax](https://github.com/google/re2/wiki/Syntax). These
    implementations share the same basic syntax which should suffice for most
    parsing needs. But per a detailed

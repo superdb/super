@@ -25,18 +25,21 @@ brew install super
 
 ## Building From Source
 
-With Go installed, you can easily build `super` from source:
+With Rust installed, you can easily build the latest `super` from source:
 
 ```bash
-go install github.com/superdb/super/cmd/super@main
+cargo install --locked --bin super --git https://github.com/superdb/super --rev origin/main super
 ```
 
-This installs the `super` binary in your `$GOPATH/bin`.
+This installs the `super` binary in `$HOME/.cargo/bin`.
 
 >[!TIP]
-> If you don't have Go installed, download and install it from the
-> [Go install page](https://golang.org/doc/install). Go 1.27 or later is
-> required.
+> If you don't have Rust installed, download and install it with
+> [rustup](https://rustup.rs). The current stable version of Rust is
+> required, along with a C compiler.
+
+If you'd like to work on `super` itself, see the
+[contributing guide](https://github.com/superdb/super/blob/main/CONTRIBUTING.md#development).
 
 ## Try It
 

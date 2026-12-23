@@ -49,7 +49,7 @@ seq 10000 | super -s -c 'dcount(this)' -
 ```
 =>
 ```mdtest-output
-10004
+9912
 ```
 
 Count of values in buckets grouped by key:

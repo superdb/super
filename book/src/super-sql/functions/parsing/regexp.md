@@ -41,5 +41,5 @@ values regexp("bar", this)
 # input
 "foo"
 # expected output
-[]
+[]::[string]
 ```

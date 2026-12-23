@@ -389,9 +389,9 @@ lists them as expected differences.
   `decorate` with `empty` false, so the type is taken to be implied by
   the value.  Rust passes whether the container is empty, as
   `formatValue` does.
-  The book's functions/parsing/regexp.md example shows Go's `[]` for
-  `regexp("bar", "foo")`, whose type is `[string]`; Rust gives
-  `[]::[string]` (the book example fails in `cargo xtask mdtest`).
+  For the book's functions/parsing/regexp.md example
+  `regexp("bar", "foo")`, whose type is `[string]`, Go gives `[]` and
+  Rust gives `[]::[string]`.
 - Where: `crates/superdb/src/sup/formatter.rs`
   (`Fmt::value_and_decorate`); Go's `sup/formatter.go`.  The SUP harness
   computes Go's output from Rust's for these.  Not yet fixed in Go.
@@ -2347,8 +2347,7 @@ lists them as expected differences.
   per-type tables or self-delimiting keys, in Go and in the port.
   Since the hashed bytes differ, so do estimates: the book's
   aggregates/dcount.md example `seq 10000 | super -s -c 'dcount(this)' -`
-  shows Go's 10004, and Rust gives 9912 (the book example fails in
-  `cargo xtask mdtest`).
+  gives 10004 in Go and 9912 in Rust.
 - Where: `crates/superdb-runtime/src/expr/agg/dcount.rs`; Go's
   `runtime/expr/agg/dcount.go`.  Not yet fixed in Go.
 
