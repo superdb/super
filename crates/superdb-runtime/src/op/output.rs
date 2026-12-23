@@ -40,6 +40,20 @@ impl Output {
             label: label.to_string(),
         }
     }
+
+    /// Sends the next vector from the parent to the outputs, and returns
+    /// false at end of stream.
+    fn send_next(&mut self) -> Result<bool> {
+        let Some(vec) = self.parent.pull(false)? else {
+            return Ok(false);
+        };
+        if let Some(vec) = drop_plain_nones(vec)
+            && let Some(outputs) = &self.outputs
+        {
+            outputs.send(&self.rctx, &self.label, vec)?;
+        }
+        Ok(true)
+    }
 }
 
 impl Puller for Output {
@@ -47,15 +61,14 @@ impl Puller for Output {
         if done {
             return self.parent.pull(true);
         }
-        loop {
-            let Some(vec) = self.parent.pull(false)? else {
-                return Ok(None);
-            };
-            if let Some(vec) = drop_plain_nones(vec)
-                && let Some(outputs) = &self.outputs
-            {
-                outputs.send(&self.rctx, &self.label, vec)?;
-            }
-        }
+        while self.send_next()? {}
+        Ok(None)
+    }
+
+    /// Sends one vector, so the mux can return it before this pulls the
+    /// next.  Otherwise a query's whole output would wait in memory.
+    #[cfg(feature = "single-thread")]
+    fn pump(&mut self) -> Result<bool> {
+        self.send_next()
     }
 }
