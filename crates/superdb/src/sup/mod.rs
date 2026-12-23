@@ -334,11 +334,36 @@ pub fn format_float_g(v: f64, single: bool) -> String {
 
 pub(crate) use literal::format_duration;
 
+/// Whether `v` can be a tie for [`shortest_tie`], cheaply: a tie at n
+/// digits is an exact value of n + 1 <= 18 significant digits.  With `v` =
+/// m x 2^-k, m odd, the exact value has the digits of m x 5^k, at least
+/// those of 5^k, which has 19 digits for k = 26.  So a float with more than
+/// 25 fractional bits (most of them) has no tie, and the exact formatting
+/// of `shortest_tie` (n + 40 digits, the cost of every float to string
+/// conversion) is needed only for the others.
+fn may_tie(v: f64) -> bool {
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i32;
+    let mut mant = bits & ((1 << 52) - 1);
+    if exp != 0 {
+        mant |= 1 << 52;
+    }
+    if mant == 0 {
+        return true;
+    }
+    // v = mant x 2^e2, with mant odd
+    let e2 = exp.max(1) - 1075 + mant.trailing_zeros() as i32;
+    e2 >= -25
+}
+
 /// Go's shortest formatting rounds the exact value to the shortest digits
 /// that read back as the value, half to even when both neighbors do,
 /// where Rust's rounds half up.  Returns Go's digits and exponent of `v`
 /// with `n` significant digits if they differ from Rust's.
 fn shortest_tie(v: f64, single: bool, n: usize) -> Option<(String, i32)> {
+    if !may_tie(v) {
+        return None;
+    }
     // The exact value to well past any tie: a tie at n digits is an exact
     // value of n + 1 digits ending in 5.
     let exact = format!("{:.*e}", n + 40, v.abs());
