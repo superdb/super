@@ -66,14 +66,16 @@ impl Function for Concat {
         if vecs.is_empty() {
             return Const::new_string("", n).into();
         }
+        // The bytes of the values, as Go concatenates them (no UTF-8
+        // decoding of each value).
         let mut out = StringVec::new_empty(n);
-        let mut b = String::new();
+        let mut b: Vec<u8> = Vec::new();
         for i in 0..n {
             b.clear();
             for vec in &vecs {
-                b.push_str(&string_value(vec, i));
+                b.extend_from_slice(crate::expr::compare::bytes_of(vec, i));
             }
-            out.append(&b);
+            out.append_bytes(&b);
         }
         out.into()
     }
@@ -112,18 +114,18 @@ impl Function for Join {
         }
         let mut out = StringVec::new_empty(0);
         let inner = superdb_vector::inner(splits);
-        let mut b = String::new();
+        let mut b: Vec<u8> = Vec::new();
         for i in 0..splits.len() {
-            let separator = sep_vec.map(|v| string_value(v, i));
+            let separator = sep_vec.map(|v| crate::expr::compare::bytes_of(v, i));
             let (start, end) = list_offset(splits, i);
             b.clear();
             for off in start..end {
                 if off > start {
-                    b.push_str(separator.as_deref().unwrap_or(""));
+                    b.extend_from_slice(separator.unwrap_or(b""));
                 }
-                b.push_str(&string_value(inner, off));
+                b.extend_from_slice(crate::expr::compare::bytes_of(inner, off));
             }
-            out.append(&b);
+            out.append_bytes(&b);
         }
         out.into()
     }
