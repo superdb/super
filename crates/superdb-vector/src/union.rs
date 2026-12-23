@@ -368,9 +368,18 @@ fn missing_length(runlens: &[u32]) -> u32 {
 
 /// Go's `FlattenUnions`: `d` with any union vectors replaced by their
 /// vectors, with tags rewritten so each slot points directly to a leaf
-/// vector.
+/// vector.  An empty vector of a union type, which no slot points to, is
+/// replaced by an empty vector of each member type (Go panics on one,
+/// e.g., from spreading an empty array of a fused union).
 pub fn flatten_unions(d: &Arc<Dynamic>) -> Arc<Dynamic> {
-    if !d.values.iter().any(|v| matches!(v, Any::Union(_))) {
+    let empty_union = |v: &Any| {
+        !matches!(v, Any::Dynamic(_)) && v.is_empty() && matches!(v.typ(), Type::Union(_))
+    };
+    if !d
+        .values
+        .iter()
+        .any(|v| matches!(v, Any::Union(_)) || empty_union(v))
+    {
         return d.clone();
     }
     let mut bases = vec![0u32; d.values.len()];
@@ -382,6 +391,10 @@ pub fn flatten_unions(d: &Arc<Dynamic>) -> Arc<Dynamic> {
             let flat = flatten_unions(u.dynamic());
             new_values.extend(flat.values.iter().cloned());
             unions[i] = Some(flat);
+        } else if empty_union(val) {
+            let typ = val.typ();
+            let members = union_types(&typ).iter().cloned();
+            new_values.extend(members.map(|t| Any::from(Empty::new(t))));
         } else {
             new_values.push(val.clone());
         }

@@ -778,6 +778,7 @@ runtime/ztests/expr/array-bounds-2.yaml  c2e9f658
 runtime/ztests/expr/array-bounds.yaml  24efb405
 runtime/ztests/expr/array-expr.yaml/1  f8ee065c
 runtime/ztests/expr/array-expr.yaml/2  af5e44ac
+runtime/ztests/expr/array-spread-empty-union.yaml  d1d258a8
 runtime/ztests/expr/array-spread-union.yaml  0ab60041
 runtime/ztests/expr/array-spread.yaml/1  49526fee
 runtime/ztests/expr/array-spread.yaml/2  cd41c120

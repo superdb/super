@@ -6243,3 +6243,18 @@ merging duplicate members.
 - Where: `crates/superdb-runtime/src/expr/cast/complex.rs` (`cast_one`);
   Go's `runtime/expr/cast/complex.go` (`castOne`).  Test:
   `ztests/runtime/ztests/expr/cast/null-any.yaml`.
+
+## array and set expressions: spreading an empty array of a union panics (Go bug, fixed in Rust)
+
+- What: Go panics (`MustLookupTypeUnion`) on an array or set expression
+  that spreads an empty list whose element type is a union next to other
+  values, e.g.
+  `super -s -c 'values [1, 2.5], []::[float64] | fuse | values ["a", ...this]'`.
+  The empty list's values are an empty vector of the union type, which
+  `FlattenUnions` keeps as one member of the new union.  Rust replaces it
+  with an empty vector of each member type, so the second value is
+  `["a"]::[int64|float64|string]`, as an empty list of one type adds that
+  type.
+- Where: `crates/superdb-vector/src/union.rs` (`flatten_unions`); Go's
+  `vector/union.go` (`FlattenUnions`).  Test:
+  `ztests/runtime/ztests/expr/array-spread-empty-union.yaml`.
