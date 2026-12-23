@@ -1315,8 +1315,8 @@ impl FrameLoader {
                 subtypes,
                 ..
             } => {
-                let (loader, has_type_values) = self.subtypes_loader(subtypes, need)?;
                 if types_only {
+                    let (loader, has_type_values) = self.subtypes_loader(subtypes, need)?;
                     // Typeof and kind need only the subtypes, except that a
                     // path to a missing value gives missing, for which the
                     // tags of the values' union are needed, and the kind of
@@ -1355,6 +1355,7 @@ impl FrameLoader {
                     return Ok(Super::with_loader(&self.sctx, typ, loader, vec).into());
                 }
                 if *all {
+                    let loader = self.types_loader(subtypes)?;
                     let vec = self.project(values, projection)?;
                     return Ok(
                         Super::with_loader(&self.sctx, self.sctx.super_all(), loader, vec).into(),
@@ -1369,6 +1370,7 @@ impl FrameLoader {
                     // of its data so load all of it.
                     projection = &ALL;
                 }
+                let loader = self.types_loader(subtypes)?;
                 let vec = self.project(values, projection)?;
                 let typ = self.sctx.lookup_type_super(&vec.typ())?;
                 Super::with_loader(&self.sctx, typ, loader, vec).into()

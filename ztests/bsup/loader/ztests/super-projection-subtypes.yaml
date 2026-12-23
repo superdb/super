@@ -1,0 +1,21 @@
+# Reading a field of a super value (here, commit.collection) needs only the
+# field's data, so the super value's subtypes shouldn't be loaded.
+script: |
+  super -o d.bsup d.json
+  super -stats -s -c 'values ok(commit.collection)' d.bsup
+
+inputs:
+  - name: d.json
+    data: |
+      {"kind":"commit","commit":{"rev":"r1","collection":"a"}}
+      {"kind":"identity","identity":{"did":"e"}}
+      {"kind":"commit","commit":{"collection":"b","rev":"r2"}}
+
+outputs:
+  - name: stdout
+    data: |
+      "a"
+      "b"
+  - name: stderr
+    data: |
+      {bytes_scanned:438,values_scanned:3,frames_scanned:1,frames_skipped_search_filter:0,frames_skipped_meta_filter:0,frames_skipped_data_filter:0,values_skipped_data_filter:0,meta_bytes_loaded:124,data_bytes_loaded:34,type_bytes_loaded:92}
