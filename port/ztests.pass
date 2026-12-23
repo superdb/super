@@ -986,6 +986,9 @@ runtime/ztests/expr/function/downcast.yaml/6  6e0bde7d
 runtime/ztests/expr/function/downcast.yaml/7  9227b01a
 runtime/ztests/expr/function/downcast.yaml/8  84466c5d
 runtime/ztests/expr/function/downcast.yaml/9  1b0fcaec
+runtime/ztests/expr/function/erf.yaml/1  a4436f7b
+runtime/ztests/expr/function/erf.yaml/2  e50de71e
+runtime/ztests/expr/function/erf.yaml/3  14a1fbd4
 runtime/ztests/expr/function/error.yaml  e20bff20
 runtime/ztests/expr/function/exp.yaml  c42014bc
 runtime/ztests/expr/function/flatten.yaml/1  091f4b50
@@ -1061,6 +1064,10 @@ runtime/ztests/expr/function/paths.yaml/2  38184777
 runtime/ztests/expr/function/paths.yaml/3  80fc24eb
 runtime/ztests/expr/function/position.yaml  a811a9ff
 runtime/ztests/expr/function/pow.yaml  600cce45
+runtime/ztests/expr/function/random.yaml/1  5a517d30
+runtime/ztests/expr/function/random.yaml/2  dc4be7f6
+runtime/ztests/expr/function/random.yaml/3  33441684
+runtime/ztests/expr/function/random.yaml/4  0114b5c5
 runtime/ztests/expr/function/regexp-replace.yaml  323007b2
 runtime/ztests/expr/function/replace.yaml  82950a3f
 runtime/ztests/expr/function/round.yaml  7f0e12e0

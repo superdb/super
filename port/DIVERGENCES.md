@@ -6285,3 +6285,14 @@ merging duplicate members.
   (`lift_into_par_paths`); Go's `compiler/optimizer/parallelize.go`
   (`liftIntoParPaths`).  Test:
   `ztests/compiler/ztests/par-ordered-aggs-merge.yaml`.
+
+## functions: erf, erfc and random are not in Go
+
+- What: `erf`, `erfc` and `random(seed)` exist in Rust only, so Go
+  rejects their queries with "no such function".
+- Why: added in Rust.  `erf` and `erfc` port Go's `math.Erf` and
+  `math.Erfc`, so their results are Go's to the last bit.
+- Where: `crates/superdb-runtime/src/expr/function/math.rs` and
+  `math/gomath.rs`.  Their ztests are script tests, since Go compiles the
+  queries of spq tests, and their book examples are pinned in
+  `crates/superdb-compiler/tests/dag_corpus.rs`.

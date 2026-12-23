@@ -734,6 +734,32 @@ const EXPECTED: &[Pin] = &[
             "cannot use regular expression with from operator on local file system at line 1, column 15:",
         ),
     },
+    // The examples of the book's pages for functions that Go doesn't have.
+    Pin {
+        query: "values {in:this, erf:erf(this)}\n",
+        why: "functions: erf, erfc and random are not in Go",
+        rust: Rust::Sup("tag:\"erf\""),
+    },
+    Pin {
+        query: "values {in:this, erfc:erfc(this), one_minus_erf:1 - erf(this)}\n",
+        why: "functions: erf, erfc and random are not in Go",
+        rust: Rust::Sup("tag:\"erfc\""),
+    },
+    Pin {
+        query: "values {z:this, p:erfc(abs(this) / sqrt(2))}\n",
+        why: "functions: erf, erfc and random are not in Go",
+        rust: Rust::Sup("tag:\"erfc\""),
+    },
+    Pin {
+        query: "values random(this)\n",
+        why: "functions: erf, erfc and random are not in Go",
+        rust: Rust::Sup("tag:\"random\""),
+    },
+    Pin {
+        query: "count {v:this, i}\n| sort random(42*1000 + i)\n| values v\n",
+        why: "functions: erf, erfc and random are not in Go",
+        rust: Rust::Sup("tag:\"random\""),
+    },
 ];
 
 /// Pins for the parallelized DAG that differ from those in

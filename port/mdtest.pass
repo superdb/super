@@ -295,6 +295,9 @@ book/src/super-sql/functions/math/atan.md:26  8a78558c
 book/src/super-sql/functions/math/atan2.md:27  4d3e0ab5
 book/src/super-sql/functions/math/ceil.md:22  68375ee3
 book/src/super-sql/functions/math/cos.md:23  2feb06fe
+book/src/super-sql/functions/math/erf.md:31  611c8747
+book/src/super-sql/functions/math/erfc.md:29  0c82daf9
+book/src/super-sql/functions/math/erfc.md:46  81b4d913
 book/src/super-sql/functions/math/exp.md:26  f2c90ba3
 book/src/super-sql/functions/math/floor.md:22  eef7e564
 book/src/super-sql/functions/math/greatest.md:33  31d60c21
@@ -310,6 +313,8 @@ book/src/super-sql/functions/math/log.md:42  975138f2
 book/src/super-sql/functions/math/pi.md:25  bbb5d355
 book/src/super-sql/functions/math/pi.md:38  e92c2626
 book/src/super-sql/functions/math/pow.md:20  332050cf
+book/src/super-sql/functions/math/random.md:48  0d56c75a
+book/src/super-sql/functions/math/random.md:65  e7e2972e
 book/src/super-sql/functions/math/round.md:20  9e31e70b
 book/src/super-sql/functions/math/round.md:39  9da6f4ca
 book/src/super-sql/functions/math/sin.md:23  b977dc60

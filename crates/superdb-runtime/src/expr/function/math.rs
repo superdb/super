@@ -15,6 +15,10 @@
 //! | [`network`]   | `networkof.go`, `cidrmatch.go`                             |
 //! | [`compare`]   | sam `compare.go`, `CompareValues` in sam `sort.go`         |
 //! | [`greatest`]  | sam `math.go` (`reducer`)                                  |
+//!
+//! `erf`, `erfc` and `random` aren't in Go: `erf` and `erfc` are Go's
+//! `math.Erf` and `math.Erfc` wrapped like `exp`, and `random` is
+//! [`Random`].
 
 use std::sync::Arc;
 
@@ -49,11 +53,14 @@ pub(super) fn lookup(rctx: &Arc<Context>, name: &str) -> Option<Spec> {
         "atan2" => Spec::new(Atan2::new(rctx), 2, 2),
         "ceil" => Spec::unary(Ceil::new(rctx)),
         "cos" => unary("cos", gomath::cos),
+        "erf" => unary("erf", gomath::erf),
+        "erfc" => unary("erfc", gomath::erfc),
         "exp" => unary("exp", gomath::exp),
         "floor" => Spec::unary(Floor::new(rctx)),
         "log" => Spec::unary(Log::new(rctx)),
         "pi" => Spec::new(Pi, 0, 0),
         "pow" => Spec::new(Pow::new(rctx), 2, 2),
+        "random" => Spec::unary(Random::new(rctx)),
         "round" => Spec::unary(Round::new(rctx)),
         "sin" => unary("sin", gomath::sin),
         "sqrt" => Spec::unary(Sqrt::new(rctx)),
@@ -421,6 +428,103 @@ impl Function for Pow {
     }
 }
 
+/// `random(seed)`: a float64 in [0, 1) that is a function of the number
+/// `seed` alone, so a query gives the same values however its input is
+/// split into batches or spread over threads, and on every run.  The
+/// seed is a position in the SplitMix64 sequence seeded with 0:
+/// `random(s)` is its output number `s+1` (see [`random_of`]), with the
+/// top 53 bits scaled to [0, 1).  So `random(0)`, `random(1)`, ... are
+/// that sequence, which passes BigCrush, and `random(seed*1000 + i)` for
+/// `i` in 0..999 gives each seed its own run of it.
+///
+/// An integer seed is taken as its 64 bits (two's complement for a
+/// negative one, so `random(-1)` is `random(18446744073709551615::uint64)`),
+/// and an integral float in int64's range as that integer, so
+/// `random(2.)` is `random(2)`.  Another float is taken as its IEEE bits,
+/// so it collides with the integer with those bits (`random(0.5)` is
+/// `random(4602678819172646912)`), and a float16 or float32 seed is
+/// widened to float64 first, so `random(0.1::float32)` isn't
+/// `random(0.1)`.  NaN and ±Inf seeds are errors.
+pub struct Random {
+    rctx: Arc<Context>,
+}
+
+impl Random {
+    fn new(rctx: &Arc<Context>) -> Random {
+        Random { rctx: rctx.clone() }
+    }
+}
+
+impl Function for Random {
+    fn call(&mut self, args: &[Any]) -> Any {
+        let sctx = &self.rctx.sctx;
+        if let Some(vec) = catch_first(sctx, CATCH_ALL, args, "random") {
+            return vec;
+        }
+        let arg = under(&args[0]);
+        if !is_numeric(arg.typ().id()) {
+            return ErrorVec::new_wrapped(sctx, "random: not a number", arg).into();
+        }
+        if !has_number_values(arg) {
+            return unsupported_values(&self.rctx, "random", arg);
+        }
+        let mut errs = Vec::new();
+        let mut floats = Vec::with_capacity(arg.len() as usize);
+        for i in 0..arg.len() {
+            let seed = match arg.kind() {
+                Kind::Float => {
+                    let v = float_value(arg, i);
+                    if !v.is_finite() {
+                        errs.push(i);
+                        continue;
+                    }
+                    float_seed(v)
+                }
+                Kind::Uint => uint_value(arg, i),
+                _ => int_value(arg, i) as u64,
+            };
+            floats.push(random_of(seed));
+        }
+        let out: Any = Float::new(Type::FLOAT64, floats).into();
+        if !errs.is_empty() {
+            let err = ErrorVec::new_wrapped(sctx, "random: illegal argument", &pick(arg, &errs));
+            return combine(&out, &errs, err.into());
+        }
+        out
+    }
+}
+
+/// The seed of [`Random`] for the finite float `v`.
+fn float_seed(v: f64) -> u64 {
+    const TWO63: f64 = 9223372036854775808.0;
+    if v.fract() == 0.0 && (-TWO63..TWO63).contains(&v) {
+        // -0. is 0.
+        return v as i64 as u64;
+    }
+    v.to_bits()
+}
+
+/// Output number `seed+1` (mod 2^64) of SplitMix64 seeded with 0
+/// (Steele, Lea and Flood, "Fast splittable pseudorandom number
+/// generators", OOPSLA 2014; the constants are Vigna's `splitmix64.c`),
+/// as a float64 in [0, 1).  SplitMix64's state after `n` steps is `n`
+/// times its increment, so any output is computed directly.  Seed -1 is
+/// output number 0, the state 0, whose output is 0, so `random(-1)` is 0.
+pub(crate) fn random_of(seed: u64) -> f64 {
+    (splitmix64(seed.wrapping_add(1).wrapping_mul(GOLDEN_GAMMA)) >> 11) as f64
+        * (1.0 / (1u64 << 53) as f64)
+}
+
+/// SplitMix64's increment.
+const GOLDEN_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// SplitMix64's output function for the state `z`.
+fn splitmix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
 /// Go's `Round`.
 pub struct Round {
     rctx: Arc<Context>,
@@ -745,5 +849,187 @@ mod tests {
             function::new(&r, "pi", 1).err().unwrap().to_string(),
             "too many arguments"
         );
+    }
+
+    #[test]
+    fn erf_erfc() {
+        let r = rctx();
+        let v = vec_of(
+            &r,
+            &[
+                "0",
+                "-0.",
+                "0.5",
+                "-0.5",
+                "1",
+                "-1",
+                "3",
+                "-3",
+                "6",
+                "-6",
+                "1e-300",
+                "1::int8",
+                "1::uint64",
+                "NaN",
+                "+Inf",
+                "-Inf",
+                "null",
+                "\"1\"",
+                "error(1)",
+            ],
+        );
+        assert_eq!(
+            call(&r, "erf", vec![v.clone()]),
+            [
+                "0.",
+                "-0.",
+                "0.5204998778130465",
+                "-0.5204998778130465",
+                "0.8427007929497149",
+                "-0.8427007929497149",
+                "0.9999779095030014",
+                "-0.9999779095030014",
+                "1.",
+                "-1.",
+                "1.1283791670955126e-300",
+                "0.8427007929497149",
+                "0.8427007929497149",
+                "NaN",
+                "1.",
+                "-1.",
+                "null",
+                "error({message:\"erf: not a number\",on:\"1\"})",
+                "error({message:\"erf: error value encountered\",on:error(1)})"
+            ]
+        );
+        assert_eq!(
+            call(&r, "erfc", vec![v]),
+            [
+                "1.",
+                "1.",
+                "0.4795001221869535",
+                "1.5204998778130465",
+                "0.15729920705028513",
+                "1.8427007929497148",
+                "2.2090496998585438e-05",
+                "1.9999779095030015",
+                "2.151973671249891e-17",
+                "2.",
+                "1.",
+                "0.15729920705028513",
+                "0.15729920705028513",
+                "NaN",
+                "0.",
+                "2.",
+                "null",
+                "error({message:\"erfc: not a number\",on:\"1\"})",
+                "error({message:\"erfc: error value encountered\",on:error(1)})"
+            ]
+        );
+    }
+
+    #[test]
+    fn random_values() {
+        let r = rctx();
+        // random(0) is the first output of SplitMix64 seeded with 0,
+        // 0xe220a8397b1dcdaf, and random(-1) its state-0 output, 0.
+        assert_eq!(
+            super::random_of(0),
+            (0xe220_a839_7b1d_cdafu64 >> 11) as f64 / (1u64 << 53) as f64
+        );
+        assert_eq!(super::random_of(u64::MAX), 0.0);
+        let v = vec_of(
+            &r,
+            &[
+                "0",
+                "2",
+                "2.",
+                "-0.",
+                "2::uint8",
+                "-1",
+                "18446744073709551615::uint64",
+                "0.5",
+                "NaN",
+                "-Inf",
+                "null",
+                "\"1\"",
+                "error(1)",
+            ],
+        );
+        let out = call(&r, "random", vec![v]);
+        assert_eq!(out[0], out[3], "random(-0.) is random(0)");
+        assert_eq!(out[1], out[2], "random(2.) is random(2)");
+        assert_eq!(out[1], out[4], "random(2::uint8) is random(2)");
+        assert_eq!(out[5], "0.");
+        assert_eq!(out[5], out[6], "random(-1) is random(2^64-1)");
+        assert_ne!(out[0], out[7]);
+        assert_eq!(
+            out[8..],
+            [
+                "error({message:\"random: illegal argument\",on:NaN})",
+                "error({message:\"random: illegal argument\",on:-Inf})",
+                "null",
+                "error({message:\"random: not a number\",on:\"1\"})",
+                "error({message:\"random: error value encountered\",on:error(1)})"
+            ]
+        );
+        // The documented collisions.
+        let v = vec_of(&r, &["0.5", "4602678819172646912", "0.1::float32", "0.1"]);
+        let out = call(&r, "random", vec![v]);
+        assert_eq!(out[0], out[1]);
+        assert_ne!(out[2], out[3]);
+        // A constant seed gives a constant.
+        let c = const_of(&r, "7", 3);
+        let out = call(&r, "random", vec![c]);
+        assert!(out.iter().all(|x| *x == out[0]));
+    }
+
+    /// random over 10^5 consecutive seeds: in [0, 1), uniform by a χ²
+    /// test on 100 bins, with uniform moments, and with no correlation
+    /// between neighboring seeds.
+    #[test]
+    fn random_distribution() {
+        const N: usize = 100_000;
+        const BINS: usize = 100;
+        let xs: Vec<f64> = (0..N as u64 + 1).map(super::random_of).collect();
+        assert!(xs.iter().all(|&x| (0.0..1.0).contains(&x)));
+        let mut counts = [0usize; BINS];
+        for &x in &xs[..N] {
+            counts[(x * BINS as f64) as usize] += 1;
+        }
+        let e = (N / BINS) as f64;
+        let chi2: f64 = counts.iter().map(|&c| (c as f64 - e).powi(2) / e).sum();
+        // The 99.9th percentile of χ² with 99 degrees of freedom is 148.2.
+        assert!(chi2 < 148.2, "chi2 {chi2}");
+        let n = N as f64;
+        let mean = xs[..N].iter().sum::<f64>() / n;
+        let var = xs[..N].iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+        // The standard error of the mean is sqrt(1/12/N) ≈ 0.0009, and
+        // of the variance about 0.0002.
+        assert!((mean - 0.5).abs() < 0.004, "mean {mean}");
+        assert!((var - 1.0 / 12.0).abs() < 0.001, "var {var}");
+        let cov = (0..N)
+            .map(|i| (xs[i] - mean) * (xs[i + 1] - mean))
+            .sum::<f64>()
+            / n;
+        let corr = cov / var;
+        // The standard error of the correlation is 1/sqrt(N) ≈ 0.003.
+        assert!(corr.abs() < 0.015, "corr {corr}");
+        // Seeds spaced as in random(seed*1000 + i) are no more related.
+        let ys: Vec<f64> = (0..N as u64).map(|s| super::random_of(s * 1000)).collect();
+        let my = ys.iter().sum::<f64>() / n;
+        let cyz = (0..N - 1)
+            .map(|i| (ys[i] - my) * (ys[i + 1] - my))
+            .sum::<f64>()
+            / n;
+        assert!((cyz / var).abs() < 0.015, "corr {}", cyz / var);
+    }
+
+    #[test]
+    fn random_max() {
+        // The largest value is 1 - 2^-53, never 1.
+        let top = (u64::MAX >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
+        assert!(top < 1.0);
+        assert_eq!(top, 1.0 - f64::EPSILON / 2.0);
     }
 }
