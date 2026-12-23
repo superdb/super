@@ -83,9 +83,7 @@ fn new_builder(typ: &Type) -> Box<dyn Builder> {
                 // different keys, which Go's are not.
                 generic(
                     |v| match v {
-                        Any::Float(f) => {
-                            Cow::Owned(f.values.iter().map(|&x| FloatKey(x)).collect())
-                        }
+                        Any::Float(f) => Cow::Borrowed(FloatKey::slice(&f.values)),
                         _ => panic!("vbuild: not a float vector: {}", v.go_type()),
                     },
                     move |vals: Vec<FloatKey>| {
@@ -268,7 +266,21 @@ type ValuesOf<E> = for<'a> fn(&'a Any) -> Cow<'a, [E]>;
 /// not, so Go turns a -0 that shares a constant or dict with 0 into 0
 /// (port/DIVERGENCES.md, "vbuild and BSUP: -0 becomes 0").
 #[derive(Clone, Copy, Debug)]
+#[repr(transparent)]
 pub(crate) struct FloatKey(pub(crate) f64);
+
+impl FloatKey {
+    /// `vals` as keys, without copying them.  A copy would cost the
+    /// length of the whole vector each time a builder writes a view of a
+    /// few of its values, so a collect of many small views of one large
+    /// vector (e.g., `[unnest this]` over the rows of a batch) would take
+    /// time quadratic in the batch.
+    fn slice(vals: &[f64]) -> &[FloatKey] {
+        // SAFETY: FloatKey is a repr(transparent) wrapper of f64, so a
+        // slice of f64 has the layout of a slice of FloatKey.
+        unsafe { std::slice::from_raw_parts(vals.as_ptr().cast::<FloatKey>(), vals.len()) }
+    }
+}
 
 impl PartialEq for FloatKey {
     fn eq(&self, other: &FloatKey) -> bool {
