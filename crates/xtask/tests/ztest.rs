@@ -19,7 +19,7 @@ fn testdata() -> PathBuf {
 }
 
 fn run_tree(root: &Path, super_bin: &Path) -> Vec<(String, Outcome)> {
-    let cases = runner::load(root).unwrap();
+    let cases = runner::load(root, &[]).unwrap();
     let spq = ExternalSuper {
         super_path: super_bin.to_path_buf(),
         env: vec![],
@@ -484,7 +484,7 @@ fn cli_check_without_rustfs() {
         "script: |\n  source s3.sh\n  echo ok\ninputs:\n  - name: s3.sh\n    data: \"\"\noutputs:\n  - name: stdout\n    data: |\n      ok\n",
     )
     .unwrap();
-    let cases = runner::load(&cli.tree).unwrap();
+    let cases = runner::load(&cli.tree, &[]).unwrap();
     let mut pass = String::new();
     for id in ["ztests/pass.yaml", "ztests/s3.yaml"] {
         let case = cases.iter().find(|c| c.id == id).unwrap();
