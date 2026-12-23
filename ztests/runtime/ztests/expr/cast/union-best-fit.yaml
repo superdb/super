@@ -89,3 +89,17 @@ output: |
   "1e+19"::(int64|string)
   "NaN"::(int64|string)
   3::(int64|string)
+
+---
+
+# A member that holds a value with its own type comes first.
+spq: |
+  values 1::(option(int8)|option(int64)), 1::(int8|option(int64)),
+    some(7)::(option(int8|bool)|option(int64|null)),
+    300::(option(int8|int16)|option(int32))
+
+output: |
+  some(1)::(option(int8)|option(int64))
+  some(1)::(int8|option(int64))
+  some(7::(int64|null))::(option(int8|bool)|option(int64|null))
+  some(300::int32)::(option(int32)|option(int8|int16))

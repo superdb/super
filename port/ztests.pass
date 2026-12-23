@@ -853,6 +853,7 @@ runtime/ztests/expr/cast/union-best-fit.yaml/1  75ff85a4
 runtime/ztests/expr/cast/union-best-fit.yaml/2  592b0894
 runtime/ztests/expr/cast/union-best-fit.yaml/3  a34dc88c
 runtime/ztests/expr/cast/union-best-fit.yaml/4  7317a3cb
+runtime/ztests/expr/cast/union-best-fit.yaml/5  f662390b
 runtime/ztests/expr/cast/union-best-match.yaml  ac7b7f0f
 runtime/ztests/expr/cast/union-nested-named.yaml  38dc1dff
 runtime/ztests/expr/compare-array.yaml/1  66f6c908
@@ -1539,7 +1540,7 @@ runtime/ztests/op/fuse.yaml/7  33a11233
 runtime/ztests/op/fuse.yaml/8  ac236e56
 runtime/ztests/op/fuse.yaml/9  b1bb6c54
 runtime/ztests/op/head-zero.yaml  715cf3c4
-runtime/ztests/op/infer-unchanged.yaml  ba02f6df
+runtime/ztests/op/infer-unchanged.yaml  1cbadefe
 runtime/ztests/op/infer.yaml/1  a321d97e
 runtime/ztests/op/infer.yaml/2  9f311164
 runtime/ztests/op/infer.yaml/3  48dae6ed

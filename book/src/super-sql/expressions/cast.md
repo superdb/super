@@ -146,7 +146,8 @@ e.g., so that any JSON value may be cast to a recursive JSON type like
 
 Otherwise, a value fits a member type if casting the value to that type succeeds.
 If the value fits just one member, then the best fit is that member.  If it fits
-several, then the best fit is a member of the value's own kind:
+several, then the best fit is an option or union member that holds the value with
+its own type.  If there is none, it's a member of the value's own kind:
 * for an integer, the first integer type whose range includes it or, if there is
   none, a floating-point type, and
 * for a floating-point number, a floating-point type or, if there is none, the

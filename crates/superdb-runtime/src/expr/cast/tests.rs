@@ -1257,14 +1257,68 @@ fn union_best_fit_options() {
     );
 }
 
+/// A member that holds a value with its own type comes before others of its
+/// kind, however deep the value is in it.
+#[test]
+fn union_best_fit_own_type() {
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    for (name, typ) in [
+        ("port", "uint16"),
+        ("small", "int8|string"),
+        ("big", "int64|string"),
+    ] {
+        let typ = parse_type(sctx, typ).unwrap();
+        sctx.lookup_type_named(name, &typ).unwrap();
+    }
+    for (val, typ, want) in [
+        (
+            "some(7)",
+            "option(int8|bool)|option(int64|null)",
+            "some(7::(int64|null))",
+        ),
+        ("1", "option(int8)|option(int64)", "some(1)"),
+        ("1", "int8|option(int64)", "some(1)"),
+        ("1", "small|big", "1::big"),
+        ("some(1)", "option(small)|option(big)", "some(1::big)"),
+        ("300", "option(uint16)|option(big)", "some(300::big)"),
+        (
+            "1.5::float32",
+            "option(float16)|option(float32)",
+            "some(1.5::float32)",
+        ),
+        ("7::port", "option(uint8)|option(uint16)", "some(7::uint16)"),
+        ("7::port", "option(uint16)|option(port)", "some(7::port)"),
+        ("7::uint16", "option(uint8)|option(port)", "some(7::port)"),
+        ("true", "option(int8)|option(bool)", "some(true)"),
+        // A none holds no value of any type.
+        (
+            "none::int64",
+            "option(int8|bool)|option(int64|null)",
+            "none::(int8|bool)",
+        ),
+    ] {
+        let to = parse_type(sctx, typ).unwrap();
+        let member = parse_value(sctx, want).unwrap();
+        let mut b = DynamicValueBuilder::new();
+        b.write_value(sctx, &member);
+        let want = cast_vec(&rctx, &b.build(sctx), &to);
+        let mut b = DynamicValueBuilder::new();
+        b.write_value(sctx, &parse_value(sctx, val).unwrap());
+        let got = cast_vec(&rctx, &b.build(sctx), &to);
+        assert_eq!(format_at(&got, 0), format_at(&want, 0), "{val}::({typ})");
+    }
+}
+
 /// The tag of the member of a union of `types` that a cast of `val` picks,
 /// by a plain statement of the rule: the value's own type; then the one
-/// member its cast succeeds for; then, of several, the first integer for an
+/// member its cast succeeds for; then, of several, one of the value's own
+/// type, first by name, inside an option; then the first integer for an
 /// integer, or else the first float equal to it, or else the first float
 /// (and, for a float, floats and then the first integer equal to it), never
 /// an infinity for a finite number.  A value in an option goes only in an
 /// option.
-fn best_fit_rule(val: &str, types: &[Type]) -> Option<usize> {
+fn best_fit_rule(rctx: &Context, val: &str, types: &[Type]) -> Option<usize> {
     /// Whether a number is an integer, and its value as a float and as an
     /// integer.
     fn number(typ: &Type, val: &str) -> Option<(bool, f64, i128)> {
@@ -1289,8 +1343,8 @@ fn best_fit_rule(val: &str, types: &[Type]) -> Option<usize> {
         }
     }
     let is_time = |t: &Type| [Type::DURATION, Type::TIMESTAMP].contains(t);
-    let rctx = rctx();
-    let from = singleton(&rctx, val).typ();
+    let vec = singleton(rctx, val);
+    let from = vec.typ();
     if let Some(tag) = types.iter().position(|t| *t == from) {
         return Some(tag);
     }
@@ -1300,10 +1354,7 @@ fn best_fit_rule(val: &str, types: &[Type]) -> Option<usize> {
     let mut casts: Vec<(usize, String)> = types
         .iter()
         .enumerate()
-        .map(|(tag, t)| {
-            let t = t.under();
-            (tag, cast1(val, &superdb::sup::format_type(t)))
-        })
+        .map(|(tag, t)| (tag, format_at(&cast_vec(rctx, &vec, t.under()), 0)))
         .filter(|(_, cast)| !cast.starts_with("error"))
         .collect();
     if let [(tag, _)] = casts[..] {
@@ -1313,12 +1364,21 @@ fn best_fit_rule(val: &str, types: &[Type]) -> Option<usize> {
         // Only an option keeps the value inside.
         casts.retain(|(tag, _)| types[*tag].is_option_type());
     }
-    let from = inside(&from);
-    let same = casts.iter().find(|(tag, _)| inside(&types[*tag]) == from);
-    let num = |t: &Type, s: &str| if is_time(t) { None } else { number(t, s) };
-    let Some((from_int, f, i)) = num(from, val) else {
-        return same.map(|(tag, _)| *tag);
+    // The type inside an option with its name.
+    let named = |t: &Type| match t.under() {
+        Type::Option(inner) => (**inner).clone(),
+        _ => t.clone(),
     };
+    let by_name = casts
+        .iter()
+        .find(|(tag, _)| named(&types[*tag]) == named(&from));
+    let from = inside(&from);
+    let same = by_name.or(casts.iter().find(|(tag, _)| inside(&types[*tag]) == from));
+    if let Some((tag, _)) = same {
+        return Some(*tag);
+    }
+    let num = |t: &Type, s: &str| if is_time(t) { None } else { number(t, s) };
+    let (from_int, f, i) = num(from, val)?;
     let nums: Vec<(usize, bool, f64, i128)> = casts
         .iter()
         .filter(|(tag, _)| {
@@ -1413,6 +1473,9 @@ fn union_best_fit_random() {
         "some(\"x\")",
         "some(true)",
         "some(1s)",
+        "7::port",
+        "some(7::port)",
+        "some(1.5::float32)",
     ];
     const MEMBERS: &[&str] = &[
         "uint8",
@@ -1436,7 +1499,11 @@ fn union_best_fit_random() {
         "real",
         "option(int8)",
         "option(int32)",
+        "option(int64)",
+        "option(uint16)",
+        "option(port)",
         "option(float32)",
+        "option(float64)",
         "option(string)",
         "option(bool)",
         "option(duration)",
@@ -1470,7 +1537,7 @@ fn union_best_fit_random() {
         }
         let got = cast_vec(&rctx, &b.build(sctx), &typ);
         for (i, v) in vals.iter().enumerate() {
-            let want = match best_fit_rule(v, &types) {
+            let want = match best_fit_rule(&rctx, v, &types) {
                 Some(tag) => {
                     let member = cast_vec(&rctx, &singleton(&rctx, v), &types[tag]);
                     format_at(&cast_vec(&rctx, &member, &typ), 0)

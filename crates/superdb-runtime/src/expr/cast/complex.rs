@@ -612,7 +612,7 @@ impl ComplexCaster<'_> {
                 }
                 let fit = match possible {
                     Fit::Other => Fit::Other,
-                    _ => Fit::of(vec, &cast, i),
+                    _ => Fit::of(vec, &cast, i, possible),
                 };
                 if fit == Fit::Other && b.0 == Fit::Other {
                     b.1 = MANY;
@@ -949,6 +949,10 @@ impl ComplexCaster<'_> {
 /// own, not numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Fit {
+    /// The value's own type.
+    Same,
+    /// The value's own type but for its name.
+    SameUnder,
     /// The value's own kind (for a float, a float that is equal to it).
     Own,
     /// A float for a float, with a loss of precision.
@@ -969,12 +973,20 @@ impl Fit {
     /// of `cast`.  If either is a union or an option, the fit is that of the
     /// value inside, except that a cast that takes a value out of its option
     /// is of another kind (e.g., some("5") cast to string is its text,
-    /// `some("5")`).
-    fn of(vec: &Any, cast: &Any, i: u32) -> Fit {
-        let (from, from_slot, from_options) = leaf(vec, i);
-        let (to, to_slot, to_options) = leaf(cast, i);
+    /// `some("5")`).  `possible` is the bound on it from
+    /// [`Fit::best_possible`].
+    fn of(vec: &Any, cast: &Any, i: u32, possible: Fit) -> Fit {
+        let (from_named, from, from_slot, from_options) = leaf(vec, i);
+        let (to_named, to, to_slot, to_options) = leaf(cast, i);
         if from_options > to_options {
             return Fit::Other;
+        }
+        if possible == Fit::Same && from.typ() == to.typ() {
+            return if from_named.map(Any::typ) == to_named.map(Any::typ) {
+                Fit::Same
+            } else {
+                Fit::SameUnder
+            };
         }
         match (Num::at(from, from_slot), Num::at(to, to_slot)) {
             (Some(Num::F(from)), Some(Num::F(to))) => {
@@ -1010,25 +1022,27 @@ impl Fit {
 
     /// A bound on the fit of values of type `from` to `member`: none fits
     /// better.  [`Fit::of`] isn't called where this is `Other`, so it must
-    /// be right for every type, if only by giving `Own`.
+    /// be right for every type, if only by giving `Same`.
     fn best_possible(from: &Type, member: &Type, depth: usize) -> Fit {
         let (from, member) = (from.under(), member.under());
         if matches!(from, Type::Option(_) | Type::Union(_)) {
             // It depends on the value inside, which may be a none.
-            return Fit::Own;
+            return Fit::Same;
         }
         match view(member) {
             // Deeper types aren't worth following to skip a cast.
-            _ if depth > 3 => Fit::Own,
+            _ if depth > 3 => Fit::Same,
             TypeView::Union(types) => types
                 .iter()
                 .map(|t| Fit::best_possible(from, t, depth + 1))
                 .min()
-                .unwrap_or(Fit::Own),
+                .unwrap_or(Fit::Same),
             TypeView::Option(inner) => Fit::best_possible(from, inner, depth + 1),
             _ => {
                 let (f, m) = (from.id(), member.id());
-                if is_integer(f) && is_integer(m) || is_float(f) && is_float(m) {
+                if from == member {
+                    Fit::Same
+                } else if is_integer(f) && is_integer(m) || is_float(f) && is_float(m) {
                     Fit::Own
                 } else if is_integer(f) && is_float(m) || is_float(f) && is_integer(m) {
                     Fit::Near
@@ -1049,24 +1063,33 @@ fn same_kind(a: &Type, b: &Type) -> bool {
 }
 
 /// The vector and slot of the value at `slot` of `vec` with any names,
-/// unions and options removed, and the number of options.
-fn leaf(mut vec: &Any, mut slot: u32) -> (&Any, u32, usize) {
+/// unions and options removed, the vector of its named type if it has one,
+/// and the number of options.
+fn leaf(mut vec: &Any, mut slot: u32) -> (Option<&Any>, &Any, u32, usize) {
     let mut options = 0;
+    let mut named = None;
     loop {
         let d = match vec {
             Any::Dynamic(d) => d,
-            Any::Union(u) => u.dynamic(),
+            Any::Union(u) => {
+                named = None;
+                u.dynamic()
+            }
             _ => {
                 (vec, slot) = match vec {
-                    Any::Named(v) => (&v.any, slot),
+                    Any::Named(v) => {
+                        named = named.or(Some(vec));
+                        (&v.any, slot)
+                    }
                     Any::Option(v) => {
+                        named = None;
                         options += 1;
                         (&v.any, slot)
                     }
                     Any::Const(v) => (&v.any, 0),
                     Any::Dict(v) => (&v.any, u32::from(v.index[slot as usize])),
                     Any::View(v) => (&v.any, v.index[slot as usize]),
-                    _ => return (vec, slot, options),
+                    _ => return (named, vec, slot, options),
                 };
                 continue;
             }

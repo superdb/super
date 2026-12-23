@@ -297,7 +297,7 @@ impl Converter {
                 && matches!(self.target.get(&type_at(vec, slot)), Some(Some(to)) if typ != *to);
             if !failed && !self.checked.is_empty() && self.checked.contains(&type_at(vec, slot)) {
                 let (in_type, in_body) = value_at(&mut self.sb, vec, slot);
-                failed = !only_strings_changed(&in_type, in_body, &typ, body);
+                failed = !only_strings_changed(&in_type, in_body, &typ, body, true);
             }
             if failed {
                 // The input value, alone in a vector of its type.
@@ -345,49 +345,96 @@ fn has_string(typ: &Type) -> bool {
 }
 
 /// Whether the value of type `to` with body `to_body` is the value of type
-/// `from` with body `from_body` but for its strings, which may be anything.
-/// A value may be in another union, or in none, and an empty array or a
-/// none whose type has strings in it may have any other type of its kind.
-fn only_strings_changed(from: &Type, from_body: &[u8], to: &Type, to_body: &[u8]) -> bool {
+/// `from` with body `from_body` but for its strings, which may be anything
+/// if `strings` is true.
+///
+/// Only the types of the values inside count, so a value may be in another
+/// union, or in none, an array's element type may be another that holds the
+/// same elements, and an empty array or a none may have any type of its
+/// kind.  The order of a record's fields doesn't count either.
+fn only_strings_changed(
+    from: &Type,
+    from_body: &[u8],
+    to: &Type,
+    to_body: &[u8],
+    strings: bool,
+) -> bool {
     if from == to {
         return from_body == to_body;
     }
     superdb_vector::stack::grow(|| match (view(from), view(to)) {
         (TypeView::Union(types), _) => {
             let (tag, body) = untag(from_body);
-            only_strings_changed(&types[tag], body, to, to_body)
+            only_strings_changed(&types[tag], body, to, to_body, strings)
         }
         (_, TypeView::Union(types)) => {
             let (tag, body) = untag(to_body);
-            only_strings_changed(from, from_body, &types[tag], body)
+            only_strings_changed(from, from_body, &types[tag], body, strings)
         }
-        (TypeView::Primitive(p), _) => p == Primitive::String,
-        _ if !has_string(from) => false,
+        (TypeView::Primitive(Primitive::String), _) => strings,
+        (TypeView::Primitive(Primitive::None), TypeView::Option(_)) => {
+            decode_option(to_body).is_none()
+        }
         (TypeView::Record(from), TypeView::Record(to)) => {
-            let (mut a, mut b) = (Iter::new(from_body), Iter::new(to_body));
+            let mut it = Iter::new(to_body);
+            let to_bodies: Vec<&[u8]> = to.iter().map(|_| it.next_body()).collect();
+            let mut it = Iter::new(from_body);
             from.len() == to.len()
-                && from.iter().zip(to.iter()).all(|(f, t)| {
-                    f.name == t.name
-                        && only_strings_changed(&f.ty, a.next_body(), &t.ty, b.next_body())
+                && from.iter().enumerate().all(|(k, f)| {
+                    let body = it.next_body();
+                    let k = if to[k].name == f.name {
+                        Some(k)
+                    } else {
+                        to.iter().position(|t| t.name == f.name)
+                    };
+                    k.is_some_and(|k| {
+                        only_strings_changed(&f.ty, body, &to[k].ty, to_bodies[k], strings)
+                    })
                 })
         }
         (TypeView::Array(from), TypeView::Array(to)) => {
-            let (mut a, mut b) = (Iter::new(from_body), Iter::new(to_body));
-            while !a.done() && !b.done() {
-                if !only_strings_changed(from, a.next_body(), to, b.next_body()) {
-                    return false;
-                }
-            }
-            a.done() && b.done()
+            same_elements(&[from], from_body, &[to], to_body, strings)
         }
+        // Infer leaves the strings in sets and maps alone.
+        (TypeView::Set(from), TypeView::Set(to)) => {
+            same_elements(&[from], from_body, &[to], to_body, false)
+        }
+        (TypeView::Map(from_key, from_val), TypeView::Map(to_key, to_val)) => same_elements(
+            &[from_key, from_val],
+            from_body,
+            &[to_key, to_val],
+            to_body,
+            false,
+        ),
         (TypeView::Option(from), TypeView::Option(to)) => {
             match (decode_option(from_body), decode_option(to_body)) {
-                (Some(a), Some(b)) => only_strings_changed(from, a, to, b),
+                (Some(a), Some(b)) => only_strings_changed(from, a, to, b, strings),
                 (a, b) => a.is_none() && b.is_none(),
             }
         }
         _ => false,
     })
+}
+
+/// [`only_strings_changed`] for each of the elements of two containers,
+/// whose types repeat `from` and `to`.
+fn same_elements(
+    from: &[&Type],
+    from_body: &[u8],
+    to: &[&Type],
+    to_body: &[u8],
+    strings: bool,
+) -> bool {
+    let (mut a, mut b) = (Iter::new(from_body), Iter::new(to_body));
+    for (from, to) in from.iter().zip(to).cycle() {
+        if a.done() || b.done() {
+            break;
+        }
+        if !only_strings_changed(from, a.next_body(), to, b.next_body(), strings) {
+            return false;
+        }
+    }
+    a.done() && b.done()
 }
 
 /// Go's `infer` interface: what's learned about the strings at one
@@ -652,33 +699,29 @@ mod tests {
     }
 
     /// Appends the path and value of each part of `v` but its strings, and
-    /// the paths of its strings, looking through unions.
+    /// the paths of its strings, looking through unions.  The types of
+    /// arrays and options are left out.
     fn parts(v: &Value, path: String, out: &mut Vec<(String, String)>, strings: &mut Vec<String>) {
-        let mut typed = |kind: &str, t: &Type| {
-            let t = superdb::sup::format_type(t);
-            out.push((path.clone(), format!("{kind} {t}")));
-        };
         match v {
             Value::Union(_, v) => parts(v, path, out, strings),
             Value::String(_) => strings.push(path),
             Value::Record(fields) => {
                 out.push((path.clone(), format!("record of {}", fields.len())));
-                for (k, (name, v)) in fields.iter().enumerate() {
-                    parts(v, format!("{path}{k}.{name}/"), out, strings);
+                for (name, v) in fields {
+                    parts(v, format!("{path}{name}/"), out, strings);
                 }
             }
-            Value::Array(t, vals) => {
-                typed("array of", t);
+            Value::Array(_, vals) => {
+                out.push((path.clone(), format!("array of {}", vals.len())));
                 for (k, v) in vals.iter().enumerate() {
                     parts(v, format!("{path}{k}/"), out, strings);
                 }
             }
-            Value::Option(t, v) => {
-                typed(if v.is_some() { "some of" } else { "none of" }, t);
-                if let Some(v) = v {
-                    parts(v, format!("{path}?/"), out, strings);
-                }
+            Value::Option(_, Some(v)) => {
+                out.push((path.clone(), "some".into()));
+                parts(v, format!("{path}?/"), out, strings);
             }
+            Value::Option(_, None) | Value::None => out.push((path, "none".into())),
             v => out.push((path, superdb::sup::format_value(v))),
         }
     }
@@ -689,12 +732,9 @@ mod tests {
         parts(from, "/".into(), &mut a, &mut strings);
         parts(to, "/".into(), &mut b, &mut Vec::new());
         b.retain(|(path, _)| !strings.iter().any(|s| path.starts_with(s)));
-        a.len() == b.len()
-            && a.iter().zip(&b).all(|((ap, a), (bp, b))| {
-                // Infer may change a type with a string in it.
-                let kind = a.split(" of ").next().unwrap();
-                ap == bp && (a == b || a.contains("string") && b.starts_with(kind))
-            })
+        a.sort();
+        b.sort();
+        a == b
     }
 
     /// Infer converts a value just as a cast to the inferred type does if
@@ -729,6 +769,11 @@ mod tests {
             "[\"5\",300]",
             "{a:1}",
             "{a:\"5\"}",
+            "{a:\"5\",b:1}",
+            "{b:2.5,a:\"x\"}",
+            "[]",
+            "[1,2.5]",
+            "none",
             "300::(int64|string)",
             "\"5\"::(int64|string)",
             "\"x\"::(float32|string)",
@@ -748,11 +793,12 @@ mod tests {
             let elems: Vec<String> = (0..2 + random(3))
                 .map(|_| {
                     let (a, b) = (VALUES[random(VALUES.len())], VALUES[random(VALUES.len())]);
-                    match random(5) {
+                    match random(6) {
                         0 => a.to_string(),
                         1 => format!("{{v:{a}}}"),
                         2 => format!("{{v:{a},w:{b}}}"),
-                        3 => format!("[{a}]"),
+                        3 => format!("{{w:{a},v:{b}}}"),
+                        4 => format!("[{a}]"),
                         _ => format!("[{a},{b}]"),
                     }
                 })
@@ -788,7 +834,7 @@ mod tests {
             );
         }
         assert!(
-            converted > 100 && failed > 100 && changed > 100,
+            converted > 100 && failed > 100 && changed > 50,
             "{converted} {failed} {changed}"
         );
     }

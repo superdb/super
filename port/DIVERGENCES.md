@@ -2099,12 +2099,16 @@ lists them as expected differences.
     are all errors in Go; Rust gives `200::uint8::(uint8|int8)`,
     `"5"::(string|ip)`, `true::(bool|ip)`, `1s::(duration|ip)`,
     `5.5::(int64|float64)` and `"[1]"::(string|ip)`.
-  - When several members fit, an integer goes in the first integer
-    member it's in range of, or else in a float member; a float goes in
-    a float member, or else in the first integer member that is equal to
-    it.  Of several float members, it's the first that holds the number
-    exactly, or else the first.  "First" is in type order (unsigned
-    integers, then signed, each by size), not as written.  A float
+  - When several members fit, a member that holds the value with its own
+    type (in an option or a union that is a member, since a member that
+    is the type itself is found before this) comes first, by name if
+    the type has one, so `1::(option(int8)|option(int64))` is `some(1)`.
+    Otherwise an integer goes in the first integer member it's in range
+    of, or else in a float member; a float goes in a float member, or
+    else in the first integer member that is equal to it.  Of several
+    float members, it's the first that holds the number exactly, or else
+    the first.  "First" is in type order (unsigned integers, then
+    signed, each by size), not as written.  A float
     member in which a finite number becomes infinite isn't of its kind.
     Durations and times are kinds of their own, not numbers.  A union
     or an option, as the value or as the member, goes by the value
@@ -2113,7 +2117,8 @@ lists them as expected differences.
     `none::int64`, goes in the first option, but one without a type is
     cast as in Go.  So `1::(int32|string)` is `1::int32`,
     `1::(int8|uint8)` is `1::uint8`, `1.5::(float32|bool)` is
-    `1.5::float32`, `2.0::(int64|string)` is `2`, and `5::(duration|float64)` is `5.`, all errors in Go.
+    `1.5::float32`, `2.0::(int64|string)` is `2`, and
+    `5::(duration|float64)` is `5.`, all errors in Go.
   - A member that's a union can fit a value that was an error in it
     before, so a value that fit just one other member can now go in the
     union, or be an error.  With `type small=int8|string`,
@@ -2149,8 +2154,8 @@ lists them as expected differences.
   members in a probing context (`Context::probe`, which
   `cast_string_to_number` in `cast/number.rs` checks); Go's `toUnion` in
   `runtime/expr/cast/complex.go`.  `union_best_fit`,
-  `union_best_fit_mixed_batches`, `union_best_fit_options` and
-  `union_best_fit_random` in `cast/tests.rs`;
+  `union_best_fit_mixed_batches`, `union_best_fit_options`,
+  `union_best_fit_own_type` and `union_best_fit_random` in `cast/tests.rs`;
   `runtime/ztests/expr/cast/union-best-fit.yaml`; in
   `crates/superdb-runtime/tests/cast.rs`, `union_best_fit` checks Rust
   against Go's casts to each member, `go_bugs_fixed` checks the repros,
@@ -4039,7 +4044,12 @@ lists them as expected differences.
 
   gives `[["x"],["2.5","5"],[true]]` in Go, where 2.5 is now a string.
   Rust gives infer's error ("inference cast failed"), with the original
-  value, if anything but a string would change its value or type.
+  value, if a value inside that isn't a string would change: a different
+  value, a different type of its own (1 to `1.`), or text.  A record's
+  fields must be the same but may be in another order.  A value may
+  be in another union, an array's element type may be another that holds
+  the same elements (`[1]` as `[int64|float64]`), and an empty array or
+  a none may have any type of its kind.
 - Where: `crates/superdb-runtime/src/op/infer.rs`
   (`only_strings_changed`); Go's `convert` in `runtime/op/infer.go`.
   Checked by `only_strings_change` in `op/infer.rs` and
