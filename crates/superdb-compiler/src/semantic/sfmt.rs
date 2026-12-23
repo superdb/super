@@ -1273,7 +1273,9 @@ impl Canon {
     }
 
     fn binary(&mut self, e: &ast::BinaryExpr, parent: &str) {
-        match e.op.as_str() {
+        // The parser keeps IN and LIKE in the case they were written in.
+        let op = &e.op.to_lowercase();
+        match op.as_str() {
             "." => {
                 if !is_this(&e.lhs) {
                     self.expr(Some(&e.lhs), "");
@@ -1281,20 +1283,20 @@ impl Canon {
                 }
                 self.expr(Some(&e.rhs), "");
             }
-            "and" | "or" | "in" => {
-                let parens = needs_parens(parent, &e.op);
+            "and" | "or" | "in" | "not in" | "like" | "not like" => {
+                let parens = needs_parens(parent, op);
                 self.maybe_write("(", parens);
-                self.expr(Some(&e.lhs), &e.op);
-                self.write(&format!(" {} ", e.op));
-                self.expr(Some(&e.rhs), &e.op);
+                self.expr(Some(&e.lhs), op);
+                self.write(&format!(" {op} "));
+                self.expr(Some(&e.rhs), op);
                 self.maybe_write(")", parens);
             }
             _ => {
-                let parens = needs_parens(parent, &e.op);
+                let parens = needs_parens(parent, op);
                 self.maybe_write("(", parens);
-                self.expr(Some(&e.lhs), &e.op);
-                self.write(&e.op);
-                self.expr(Some(&e.rhs), &e.op);
+                self.expr(Some(&e.lhs), op);
+                self.write(op);
+                self.expr(Some(&e.rhs), op);
                 self.maybe_write(")", parens);
             }
         }
@@ -1409,8 +1411,19 @@ fn is_bool(e: &ast::Expr) -> bool {
         E::Primitive(e) => e.typ == "bool",
         E::UnaryExpr(e) => is_bool(&e.operand),
         E::BinaryExpr(e) => matches!(
-            e.op.as_str(),
-            "and" | "or" | "in" | "==" | "!=" | "<" | "<=" | ">" | ">="
+            e.op.to_lowercase().as_str(),
+            "and"
+                | "or"
+                | "in"
+                | "not in"
+                | "like"
+                | "not like"
+                | "=="
+                | "!="
+                | "<"
+                | "<="
+                | ">"
+                | ">="
         ),
         E::CondExpr(e) => is_bool(&e.then) && is_bool(&e.else_),
         E::CallExpr(e) => {
@@ -1446,7 +1459,7 @@ fn precedence(op: &str) -> i32 {
         "^" => 2,
         "*" | "/" | "%" => 3,
         "+" | "-" => 4,
-        "<" | "<=" | ">" | ">=" | "==" | "!=" | "in" => 5,
+        "<" | "<=" | ">" | ">=" | "==" | "!=" | "in" | "not in" | "like" | "not like" => 5,
         "and" => 6,
         "or" => 7,
         _ => 100,
