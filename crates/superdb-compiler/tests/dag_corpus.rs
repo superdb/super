@@ -148,7 +148,7 @@ fn check(
         .flatten()
         .zip(texts)
         .map(|(r, text)| match r {
-            Outcome::SameDag | Outcome::SameError if is_pinned(text, optimize, parallel) => {
+            Outcome::SameDag | Outcome::SameError if is_pinned(text, optimize) => {
                 Outcome::Mismatch(
                     "a pinned query now matches Go (remove its pin)".into(),
                     String::new(),
@@ -241,18 +241,18 @@ fn compare(sup: &std::ffi::OsStr, query: &str, optimize: bool, parallel: usize) 
     if !out.status.success() {
         let go_err = String::from_utf8_lossy(&out.stderr).into_owned();
         return match rust {
-            Ok(v) if go_err.starts_with("panic:") => match expected(query, optimize, parallel) {
+            Ok(v) if go_err.starts_with("panic:") => match expected(query, optimize) {
                 Some(pin) => pin.check_holds(&v),
                 None => Outcome::Mismatch(
                     "Go panics, Rust accepts".into(),
                     go_err.lines().next().unwrap().to_string(),
                 ),
             },
-            Ok(v) => match expected(query, optimize, parallel) {
+            Ok(v) => match expected(query, optimize) {
                 Some(pin) => pin.check_holds(&v),
                 None => Outcome::Mismatch("Go rejects, Rust accepts".into(), go_err),
             },
-            Err(e) if go_err.starts_with("panic:") => match expected(query, optimize, parallel) {
+            Err(e) if go_err.starts_with("panic:") => match expected(query, optimize) {
                 Some(pin) => match pin.check_errors(&e.to_string()) {
                     Outcome::Expected(_) => {
                         Outcome::GoPanics(go_err.lines().next().unwrap().to_string())
@@ -268,7 +268,7 @@ fn compare(sup: &std::ffi::OsStr, query: &str, optimize: bool, parallel: usize) 
                 let rust_err = format!("{e}\n");
                 if rust_err == go_err {
                     Outcome::SameError
-                } else if let Some(pin) = expected(query, optimize, parallel) {
+                } else if let Some(pin) = expected(query, optimize) {
                     pin.check_errors(&rust_err)
                 } else {
                     Outcome::Mismatch(
@@ -292,7 +292,7 @@ fn compare(sup: &std::ffi::OsStr, query: &str, optimize: bool, parallel: usize) 
             v
         }
         Err(e) => {
-            if let Some(pin) = expected(query, optimize, parallel) {
+            if let Some(pin) = expected(query, optimize) {
                 return pin.check_errors(&e.to_string());
             }
             let e = e.to_string();
@@ -327,7 +327,18 @@ fn compare(sup: &std::ffi::OsStr, query: &str, optimize: bool, parallel: usize) 
     if diffs.is_empty() {
         return Outcome::Expected(UNORDERED);
     }
-    if let Some(pin) = expected(query, optimize, parallel) {
+    // Go parallelizes a file scan whose values the query needs in order.
+    // Rust doesn't, so its DAG is the optimized one, which
+    // `optimized_dag_matches_go` checks.
+    if parallel > 1
+        && diffs
+            .iter()
+            .any(|(path, g, _)| path.ends_with(".kind") && g == "ScatterOp")
+        && matches!(rust_dag(query, true, 1), Ok(v) if v == rust_val)
+    {
+        return Outcome::Expected(ORDERED_SCAN);
+    }
+    if let Some(pin) = expected(query, optimize) {
         return pin.check_dag(&diffs);
     }
     if diffs.len() < n {
@@ -358,6 +369,11 @@ fn is_time(s: &str) -> bool {
 /// The DIVERGENCES.md section of the scans Rust reads in order and Go
 /// doesn't.
 const UNORDERED: &str = "optimizer: an unordered scan changes the results of head, tail, uniq, distinct and sort (Go bug, fixed in Rust)";
+
+/// The DIVERGENCES.md section of the file scans Go parallelizes and Rust
+/// doesn't.
+const ORDERED_SCAN: &str =
+    "optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)";
 
 /// Splits an error message into its errors: a line with a position
 /// (" at line N, column M:") and the two lines that show it, or a line
@@ -736,33 +752,6 @@ const EXPECTED: &[Pin] = &[
     },
 ];
 
-/// Pins for the parallelized DAG that differ from those in
-/// [`EXPECTED_OPTIMIZED`]: the same Go bugs, seen in a parallel path.
-const EXPECTED_PARALLELIZED: &[Pin] = &[
-    Pin {
-        query: "from 'x.json' | sort a | tail 2000000",
-        why: "optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)",
-        rust: Rust::Dags(&[
-            (".body[1].paths[0][0].exprs[0].order", "\"desc\"", "\"asc\""),
-            (".body[1].paths[1][0].exprs[0].order", "\"desc\"", "\"asc\""),
-            (".body[2].exprs[0].order", "\"desc\"", "\"asc\""),
-        ]),
-    },
-    Pin {
-        query: "from 'x.json' | skip 3 | count()",
-        why: "optimizer: skip runs in each parallel path (Go bug)",
-        // Go's scatter of skip and a partial count, combine and count
-        // are Rust's skip and count.
-        rust: Rust::Dags(&[
-            (".body[1].kind", "ScatterOp", "SkipOp"),
-            (".body[2].kind", "CombineOp", "AggregateOp"),
-            (".body[3].kind", "AggregateOp", "ValuesOp"),
-            (".body[4].kind", "ValuesOp", "OutputOp"),
-            (".body.len", "6", "5"),
-        ]),
-    },
-];
-
 /// Pins for the optimized DAG that differ from those in [`EXPECTED`]: the
 /// same Go bugs, seen after the optimizer has moved things around.
 const EXPECTED_OPTIMIZED: &[Pin] = &[
@@ -1013,24 +1002,21 @@ fn pinned_queries() -> impl Iterator<Item = &'static str> {
     EXPECTED
         .iter()
         .chain(EXPECTED_OPTIMIZED)
-        .chain(EXPECTED_PARALLELIZED)
         .map(|p| p.query)
         .chain(SUBQUERY_NAMES.iter().map(|(q, _)| *q))
 }
 
 /// Whether `query` is pinned for the DAG compared: an optimized-only pin
 /// doesn't apply to the unoptimized DAG.
-fn is_pinned(query: &str, optimize: bool, parallel: usize) -> bool {
-    expected(query, optimize, parallel).is_some() || SUBQUERY_NAMES.iter().any(|(q, _)| *q == query)
+fn is_pinned(query: &str, optimize: bool) -> bool {
+    expected(query, optimize).is_some() || SUBQUERY_NAMES.iter().any(|(q, _)| *q == query)
 }
 
-/// The pin for `query`: in [`EXPECTED_PARALLELIZED`] for the
-/// parallelized DAG or in [`EXPECTED_OPTIMIZED`] for the optimized (or
+/// The pin for `query`: in [`EXPECTED_OPTIMIZED`] for the optimized (or
 /// parallelized) DAG, if it's there, and otherwise in [`EXPECTED`].
-fn expected(query: &str, optimize: bool, parallel: usize) -> Option<&'static Pin> {
-    let par = EXPECTED_PARALLELIZED.iter().filter(|_| parallel > 1);
+fn expected(query: &str, optimize: bool) -> Option<&'static Pin> {
     let opt = EXPECTED_OPTIMIZED.iter().filter(|_| optimize);
-    par.chain(opt).chain(EXPECTED).find(|p| p.query == query)
+    opt.chain(EXPECTED).find(|p| p.query == query)
 }
 
 /// A query whose result differs from Go's because of a Go bug that

@@ -50,6 +50,11 @@ struct Case {
 /// doesn't.
 const UNORDERED: &str = "optimizer: an unordered scan changes the results of head, tail, uniq, distinct and sort (Go bug, fixed in Rust)";
 
+/// The DIVERGENCES.md section of the file scans Go parallelizes and Rust
+/// doesn't.
+const ORDERED_SCAN: &str =
+    "optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)";
+
 const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
     Case {
         name,
@@ -304,7 +309,7 @@ const CASES: &[Case] = &[
         )
     },
     Case {
-        rust_drops_unordered: true,
+        expected_stdout_diff: Some(ORDERED_SCAN),
         ..case(
             "compile-C-P",
             &["compile", "-C", "-P", "2", "from a.sup | sort a"],

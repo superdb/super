@@ -43,7 +43,12 @@ impl Optimizer<'_> {
                 // operators into the parallel branches when possible,
                 // e.g., to parallelize aggregations etc.
                 (front_len, self.parallelize_seq_scan(rest, concurrency)?)
-            } else if let Op::FileScan(_) = &seq[0] {
+            } else if let Op::FileScan(scan) = &seq[0]
+                && scan.pushdown.unordered
+            {
+                // The paths take the scan's vectors as they come, so the
+                // order of its values mustn't matter (e.g., a sort is
+                // stable).  Go parallelizes any file scan.
                 (1, self.parallelize_file_scan(&seq[1..], concurrency)?)
             } else {
                 (0, None)
