@@ -414,8 +414,8 @@ compiler/sfmt/ztests/null.yaml  3109e07a
 compiler/sfmt/ztests/optional-field.yaml  3600f9ba
 compiler/sfmt/ztests/output.yaml  ee4a2f2e
 compiler/sfmt/ztests/parallel.yaml  992d7965
-compiler/sfmt/ztests/precedence-dag.yaml  a26f4628
-compiler/sfmt/ztests/precedence.yaml  2a6c6b44
+compiler/sfmt/ztests/precedence-dag.yaml  fd91d933
+compiler/sfmt/ztests/precedence.yaml  346bdb01
 compiler/sfmt/ztests/sql.yaml  80c64aaf
 compiler/sfmt/ztests/switch.yaml  7578660a
 compiler/sfmt/ztests/top.yaml  9e3a44cd
@@ -622,7 +622,7 @@ compiler/ztests/sql/order-by-scope.yaml  b18028a4
 compiler/ztests/sql/pg-order-by-aliased.yaml  f28a608e
 compiler/ztests/sql/pipe-ambiguity.yaml  4b5ef9d1
 compiler/ztests/sql/postgresql-types.yaml  4d1f50fa
-compiler/ztests/sql/precedence.yaml  9b534561
+compiler/ztests/sql/precedence.yaml  e7b18bda
 compiler/ztests/sql/readme-query.yaml  a0314c8a
 compiler/ztests/sql/schema-to-type.yaml  f75e0674
 compiler/ztests/sql/scope-errors.yaml  4fb0850c
