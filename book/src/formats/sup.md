@@ -488,7 +488,8 @@ has type `missing`.
 
 The none value is represented by the string `none` and
 has type `none`.  When decorated with a type that is not `none`,
-it is an [option value](#249-option-value).
+it is an [option value](#249-option-value), except that `none::any` is
+a [super value](#248-super-value) whose value is none.
 
 ### 2.7 Type Declarations
 

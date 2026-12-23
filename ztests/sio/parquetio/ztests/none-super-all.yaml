@@ -1,0 +1,14 @@
+# The none of an option of super(all) is written as a null.  Another value of
+# one can't be written.  (One in a named type isn't defused.)
+script: |
+  super -f parquet -o t.parquet -c "values {a:[1,none::super(all)],f?:none::super(all)}"
+  super -s t.parquet
+  ! super -f parquet -o t.parquet -c "type T={f?:super(all)} values {t:{f?:1}::T}"
+
+outputs:
+  - name: stdout
+    data: |
+      {a:[1,null],f:null}
+  - name: stderr
+    data: |
+      parquetio: unsupported type: super(all)

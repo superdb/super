@@ -527,6 +527,35 @@ lists them as expected differences.
   `sup/analyzer.rs` (`build`); Go's `sup/analyzer.go`.  The SUP harness
   lists the cases as known differences.  Not yet fixed in Go.
 
+## none, options and `super(all)` (Go bugs)
+
+- What: a value of type `super(all)` can hold none or an option value,
+  which an option can't hold.  Go gets these cases of that, and of
+  `option(super(all))`, wrong:
+  - Go's SUP reader reads `none::super(all)` as a super value that holds
+    none, as it does `none::any`, rather than as the none of
+    `option(super(all))`, which is what `super -s` writes it for.  So
+    `{f:none::super(all)}` reads back as `{f:none}`.
+  - Go's `SuperDefuse` panics on an option of a super value that holds
+    none or an option (`some(none::any)`, `{f?:some(1)::any}`), and so
+    on `{f?:none::super(all)}` in SUP.  Rust defuses the option to the
+    super value's value (none and `{f?:1}`).
+  - Go's fuser makes `super(option(all))` of `option(super(all))` and
+    another option type, so `values {f?:none::super(all)},{f?:1} |
+    superfuse` gives an error for the second value ("cannot upcast to
+    {f:super(option(all))}").  Rust makes `super(option(super(all)))`.
+  - Go's Arrow and Parquet writers fail on the none of
+    `option(super(all))` ("unsupported type: super(all)").  Rust writes
+    it as a null, and an array of it and values of one other type as an
+    array of that type.  Both fail on another value of that type, which
+    only a named type keeps from being defused.
+- Where: `crates/superdb/src/sup/analyzer.rs` (`convert_value_inner`),
+  `crates/superdb-runtime/src/expr/superdefuse.rs` (`defuse_option`),
+  `crates/superdb/src/value.rs` (`Defuser::defuse`),
+  `crates/superdb/src/fuser.rs` (`no_super`) and
+  `crates/superdb-sio/src/arrowio/fromvec.rs` (`nullable_union`,
+  `arrow_field`, `build_field`).  Not fixed in Go.
+
 ## SUP float formatting at the int64 limits
 
 - What: Go's SUP formats a float as an integer and a period when

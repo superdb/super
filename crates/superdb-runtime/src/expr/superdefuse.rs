@@ -190,8 +190,14 @@ impl SuperDefuse {
                     _ => vec![some.clone()],
                 };
                 for vec in somes {
-                    let typ = sctx.lookup_type_option(&vec.typ());
-                    vecs.push(OptionVec::new_some(typ, vec).into());
+                    vecs.push(match vec.kind() {
+                        // A super value can hold these but an option can't.
+                        Kind::Missing | Kind::None | Kind::Option => vec,
+                        _ => {
+                            let typ = sctx.lookup_type_option(&vec.typ());
+                            OptionVec::new_some(typ, vec).into()
+                        }
+                    });
                 }
             }
             if let Some(none) = none {
@@ -206,7 +212,7 @@ impl SuperDefuse {
             }
             if tags.is_empty() {
                 // Only somes, of more than one type.
-                return Dynamic::new(some_tags.unwrap_or_default(), vecs).into();
+                return merge_same_types(&Dynamic::new(some_tags.unwrap_or_default(), vecs).into());
             }
             // Map each some to the vector for its type and each none to the
             // last vector.

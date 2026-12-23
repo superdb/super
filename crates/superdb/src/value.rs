@@ -796,6 +796,14 @@ impl Defuser<'_> {
             // super(all) in it.
             Value::Option(t, Some(v)) => {
                 let v = self.defuse(v);
+                // A super value can hold these but an option can't.
+                let mut under = &v;
+                while let Value::Named(_, x) | Value::Ref(_, x) = under {
+                    under = x;
+                }
+                if matches!(under, Value::Missing | Value::None | Value::Option(..)) {
+                    return v;
+                }
                 let t = match sctx {
                     Some(sctx) => v.typ(sctx),
                     None => t.clone(),

@@ -1,0 +1,20 @@
+# As for any other type, none::super(all) is the none of option(super(all)).
+# A super value that holds none is none::any.  (The SUP is in strings since
+# Go, which other tests compare with on ztests' inputs, panics on it.)
+spq: typeof(parse_sup(this))
+
+input: |
+  "none::super(all)"
+  "{f:none::super(all)}"
+  "{f?:none::super(all)}"
+  "[none::super(all),some(1::any)]"
+  "type nothing=none none::nothing::super(all)"
+  "{f:none::any}"
+
+output: |
+  <option(super(all))>
+  <{f?:super(all)}>
+  <{f?:super(all)}>
+  <[option(int64)|option(super(all))]>
+  <option(super(all))>
+  <{f:none}>

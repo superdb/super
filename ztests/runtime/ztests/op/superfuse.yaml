@@ -221,3 +221,12 @@ input: |
 output: |
   {y:1}
   123
+
+---
+
+# An option of super(all) stays one when fused with another option.
+spq: values {f?:none::super(all)},{f?:1} | superfuse | values typeof(this)
+
+output: |
+  <{f?:super(all)}>
+  <{f?:int64}>

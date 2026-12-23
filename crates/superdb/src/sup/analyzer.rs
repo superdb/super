@@ -167,6 +167,11 @@ impl<'a> Analyzer<'a> {
             AstValue::Decorated(val, typ) => {
                 let decorator = self.convert_type(typ)?;
                 let v = self.convert_value(val)?;
+                // This is the none of option(super(all)).  A super value
+                // holding none is none::any.
+                if matches!(v, Typed::None(_)) && decorator.is_super_all() {
+                    return Ok(Typed::Option(self.lookup_option(&decorator)?, None));
+                }
                 self.decorate(v, &decorator)
             }
             AstValue::Primitive(name, text) => self.convert_primitive(name, text),

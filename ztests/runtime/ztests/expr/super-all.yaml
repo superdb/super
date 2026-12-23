@@ -28,3 +28,22 @@ input: &input |
   <string>
 
 output: *input
+
+---
+
+# A super value in an option can hold none or another option, which the
+# option itself can't.  (See sup/ztests/none-super-all.yaml for why the
+# input is strings.)
+spq: superdefuse(parse_sup(this))
+
+input: |
+  "[some(none::any),some(1::any)]"
+  "{f?:none::any}"
+  "{f?:some(1)::any}"
+  "{f?:1::any}"
+
+output: |
+  [none,some(1)]
+  {f:none}
+  {f?:1}
+  {f?:1}

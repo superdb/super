@@ -58,9 +58,12 @@ pub(crate) fn nullable_union(typ: &Type) -> Option<usize> {
     // picked, which is garbage or a panic (port/DIVERGENCES.md).  Here an
     // option of a type with the member's Arrow type holds values of it; a
     // union with an option of another Arrow type is no nullable union.
+    // Only nones of an option of super(all) can be written (see build_field).
     if let Some(k) = which
-        && u.iter()
-            .any(|t| option_inner(t).is_some_and(|inner| !same_arrow_type(inner, &u[k])))
+        && u.iter().any(|t| {
+            option_inner(t)
+                .is_some_and(|inner| !inner.is_super_all() && !same_arrow_type(inner, &u[k]))
+        })
     {
         return None;
     }
@@ -104,6 +107,10 @@ pub(crate) fn arrow_field(name: &str, typ: &Type) -> Result<Field, Unsupported> 
     if let TypeView::Option(inner) = view(typ.under()) {
         opt = true;
         typ = inner;
+        if typ.is_super_all() {
+            // Only nones can be written (see build_field).
+            typ = &Type::NONE;
+        }
     }
     let nullable;
     if let Some(which) = nullable_union(typ) {
@@ -378,6 +385,7 @@ pub(crate) fn build_field(f: &Field, typ: &Type, vec: &Any) -> Result<ArrayRef, 
         };
         return o.apply(|tags, some, _none| match some {
             None => null_array(f.data_type(), len),
+            Some(_) if inner.is_super_all() => Err(Error::new("unsupported type: super(all)")),
             Some(some) if tags.is_empty() => build_field(f, inner, some),
             Some(some) => {
                 let arr = build_field(f, inner, some)?;

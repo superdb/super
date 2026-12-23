@@ -965,6 +965,14 @@ mod tests {
                 "{x?:1}",
                 "<{x?:int64}>",
             ),
+            // A super value can hold none and an option, but an option can't.
+            ("{x?:none::any}", "{x:none}", "<{x:none}>"),
+            ("{x?:some(1)::any}", "{x?:1}", "<{x?:int64}>"),
+            (
+                "{x?:none::(int64|none)::any}",
+                "{x?:none::(int64|none)}",
+                "<{x?:int64|none}>",
+            ),
         ];
         for (text, want, want_type) in cases {
             let sctx = Context::new();

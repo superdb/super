@@ -1322,6 +1322,7 @@ runtime/ztests/expr/subquery-empty.yaml/1  c0bdf234
 runtime/ztests/expr/subquery-empty.yaml/2  58a231f2
 runtime/ztests/expr/super-all.yaml/1  af76b174
 runtime/ztests/expr/super-all.yaml/2  a497fd01
+runtime/ztests/expr/super-all.yaml/3  42af7107
 runtime/ztests/expr/type-any.yaml  678f3a09
 runtime/ztests/expr/type-assertion.yaml/1  f004593f
 runtime/ztests/expr/type-assertion.yaml/10  120bf0d5
@@ -1653,6 +1654,7 @@ runtime/ztests/op/sort/unnest.yaml  33284d83
 runtime/ztests/op/superfuse.yaml/1  3840db18
 runtime/ztests/op/superfuse.yaml/10  d7894c6e
 runtime/ztests/op/superfuse.yaml/11  8071c35a
+runtime/ztests/op/superfuse.yaml/12  3c4d2067
 runtime/ztests/op/superfuse.yaml/2  d5bc73e6
 runtime/ztests/op/superfuse.yaml/3  eb7dd023
 runtime/ztests/op/superfuse.yaml/4  2f948d77
@@ -1970,6 +1972,7 @@ sio/parquetio/ztests/combine.yaml  8e00d929
 sio/parquetio/ztests/decimal.yaml  5e02af57
 sio/parquetio/ztests/issue-7220.yaml  cef7a4e2
 sio/parquetio/ztests/non-record.yaml  0cdcf6ba
+sio/parquetio/ztests/none-super-all.yaml  932188ab
 sio/parquetio/ztests/nones.yaml  2a98f15a
 sio/parquetio/ztests/null-only-union.yaml  21f741b5
 sio/parquetio/ztests/read.yaml  e62ac06b
@@ -2060,6 +2063,7 @@ sup/ztests/named-none.yaml/4  3662d510
 sup/ztests/named-primitive.yaml  83aa8e2d
 sup/ztests/negative-duration.yaml  30d09546
 sup/ztests/no-trailing-newline.yaml  f364ba92
+sup/ztests/none-super-all.yaml  9e9c49f0
 sup/ztests/option-of-option.yaml/1  d81d550e
 sup/ztests/option-of-option.yaml/2  374cd2b2
 sup/ztests/option-of-option.yaml/3  e0098d0b

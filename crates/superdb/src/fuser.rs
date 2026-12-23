@@ -543,7 +543,8 @@ fn union_has_any(t: &Type) -> bool {
 
 fn no_super(t: &Type) -> Type {
     crate::stack::grow(|| match t {
-        Type::Super(inner) => (**inner).clone(),
+        // No value has type all.
+        Type::Super(inner) if **inner != Type::ALL => (**inner).clone(),
         _ => t.clone(),
     })
 }
