@@ -136,7 +136,28 @@ impl Abs {
                 let v = int_abs(&typ, int_value(vec, 0));
                 Const::new_int(typ, v, vec.len()).into()
             }
-            Any::View(v) => pick(&self.abs(&v.any), &v.index),
+            // A view of flat values (an unnested array, a subquery's input)
+            // can look into a vector many times its length: only the viewed
+            // slots.
+            Any::View(v) => match &v.any {
+                Any::Float(f) => {
+                    let floats = v
+                        .index
+                        .iter()
+                        .map(|&i| f.values[i as usize].abs())
+                        .collect();
+                    new_float(&f.typ, floats)
+                }
+                Any::Int(iv) => {
+                    let ints = v
+                        .index
+                        .iter()
+                        .map(|&i| int_abs(&iv.typ, iv.values[i as usize]))
+                        .collect();
+                    Int::new(iv.typ.clone(), ints).into()
+                }
+                _ => pick(&self.abs(&v.any), &v.index),
+            },
             Any::Dict(d) => Dict::new(self.abs(&d.any), d.index.clone(), d.counts.clone()).into(),
             Any::Int(v) => {
                 let ints = v.values.iter().map(|&x| int_abs(&v.typ, x)).collect();
@@ -239,7 +260,18 @@ impl Rounder {
                 let v = (self.f)(float_value(vec, 0));
                 new_const_float(&vec.typ(), v, vec.len())
             }
-            Any::View(v) => pick(&self.round(&v.any), &v.index),
+            // Only the viewed slots of a view of floats (see `Abs::abs`).
+            Any::View(v) => match &v.any {
+                Any::Float(f) => {
+                    let floats = v
+                        .index
+                        .iter()
+                        .map(|&i| (self.f)(f.values[i as usize]))
+                        .collect();
+                    new_float(&f.typ, floats)
+                }
+                _ => pick(&self.round(&v.any), &v.index),
+            },
             Any::Dict(d) => Dict::new(self.round(&d.any), d.index.clone(), d.counts.clone()).into(),
             Any::Float(v) => {
                 let floats = v.values.iter().map(|&v| (self.f)(v)).collect();
