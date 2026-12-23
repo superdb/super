@@ -1,4 +1,4 @@
-//! rungen for user-defined functions, `map` and materialized queries
+//! rungen for user-defined functions, `map`, `iterate` and materialized queries
 //! (Go's `compileVamUDFCall`, `compileVamMapCallExpr` and
 //! `compileMaterializedScan`, with the parts of `init` that set them up).
 //!
@@ -14,6 +14,7 @@ use superdb_dag as dag;
 use super::Builder;
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
+use crate::expr::iterate::IterateCall;
 use crate::expr::mapcall::MapCall;
 use crate::expr::udf::{BodyPool, Udf};
 use crate::op::materialized::Materialized;
@@ -153,6 +154,21 @@ impl Builder {
         };
         let lambda = self.compile_call(lambda)?;
         Ok(Box::new(MapCall::new(&self.rctx, e, lambda)))
+    }
+
+    /// `iterate` (not in Go).
+    pub(super) fn compile_iterate_call(&mut self, it: &dag::IterateCallExpr) -> Result<BoxEval> {
+        let e = self.compile_expr_opt(&it.expr)?;
+        let Some(lambda) = &it.lambda else {
+            return Err(Error::new("null expression not allowed"));
+        };
+        let max = u64::try_from(it.max)
+            .ok()
+            .filter(|&m| m >= 1)
+            .ok_or_else(|| Error::new("iterate: max rounds must be positive"))?;
+        let lambda = self.compile_call(lambda)?;
+        let done = it.done.as_ref().map(|d| self.compile_call(d)).transpose()?;
+        Ok(Box::new(IterateCall::new(&self.rctx, e, lambda, max, done)))
     }
 
     /// Go's `compileMaterializedScan`: a scan of the materialized query

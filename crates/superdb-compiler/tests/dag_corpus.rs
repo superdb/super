@@ -760,6 +760,36 @@ const EXPECTED: &[Pin] = &[
         why: "functions: erf, erfc and random are not in Go",
         rust: Rust::Sup("tag:\"random\""),
     },
+    // With no input, this is null, so iterate's f is checked on null, as
+    // map's argument is.
+    Pin {
+        query: "fn half(x): x > 1 ? x / 2 : x\nvalues iterate(this, &half, 100)\n",
+        why: "functions: iterate is not in Go",
+        rust: Rust::Errors(
+            "iterate: function must return the type of its argument: it returns int64|null for null at line 2, column 22:",
+        ),
+    },
+    Pin {
+        query: "fn half(x): x > 1 ? x / 2 : x\nvalues iterate(this, &half, 3)\n",
+        why: "functions: iterate is not in Go",
+        rust: Rust::Errors(
+            "iterate: function must return the type of its argument: it returns int64|null for null at line 2, column 22:",
+        ),
+    },
+    Pin {
+        query: "fn newton(s): {a:s.a, x:(s.x + s.a / s.x) / 2.}\nfn close(s): abs(s.x * s.x - s.a) < 1e-9\nvalues iterate({a:this, x:this}, &newton, 100, &close).x\n",
+        why: "functions: iterate is not in Go",
+        rust: Rust::Errors(
+            "iterate: function must return the type of its argument: it returns {a:null,x:float64|null} for {a:null,x:null} at line 3, column 34:",
+        ),
+    },
+    Pin {
+        query: "values iterate(this, lambda s: set[...s, ...map(s, lambda x: (x * 2) % 7)], 10)\n",
+        why: "functions: iterate is not in Go",
+        rust: Rust::Errors(
+            "in function called from iterate: map entity must be an array or set at line 1, column 49:\niterate: function must return the type of its argument: it returns set[any] for null at line 1, column 22:",
+        ),
+    },
 ];
 
 /// Pins for the parallelized DAG that differ from those in

@@ -81,6 +81,7 @@ pub enum Expr {
     TypeAssert(TypeAssertExpr),
     Match(MatchExpr),
     MapCall(MapCallExpr),
+    IterateCall(IterateCallExpr),
     Map(MapExpr),
     Primitive(PrimitiveExpr),
     Record(RecordExpr),
@@ -110,6 +111,7 @@ stack_safe!(Expr {
     TypeAssert,
     Match,
     MapCall,
+    IterateCall,
     Map,
     Primitive,
     Record,
@@ -238,6 +240,20 @@ pub struct MapCallExpr {
     pub node: Node,
     pub expr: BExpr,
     pub lambda: CallExpr,
+}
+
+/// `iterate(expr, &f, max)` or `iterate(expr, &f, max, &done)`: applies
+/// `f` to its own result, starting from `expr`, until the result stops
+/// changing (or `done` of it is true), at most `max` times.  `lambda` and
+/// `done` are calls of `f` and `done` on `this`, which is the current
+/// value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IterateCallExpr {
+    pub node: Node,
+    pub expr: BExpr,
+    pub lambda: CallExpr,
+    pub max: i64,
+    pub done: Option<CallExpr>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,6 +402,7 @@ impl Expr {
             Expr::TypeAssert(e) => e.node,
             Expr::Match(e) => e.node,
             Expr::MapCall(e) => e.node,
+            Expr::IterateCall(e) => e.node,
             Expr::Map(e) => e.node,
             Expr::Primitive(e) => e.node,
             Expr::Record(e) => e.node,

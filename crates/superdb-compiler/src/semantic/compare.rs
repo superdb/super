@@ -192,6 +192,17 @@ fn eq_expr_inner(aexpr: &Expr, bexpr: &Expr) -> bool {
                 && a.lambda.tag == b.lambda.tag
                 && eq_exprs(&a.lambda.args, &b.lambda.args)
         }
+        (Expr::IterateCall(a), Expr::IterateCall(b)) => {
+            eq_expr(&a.expr, &b.expr)
+                && a.lambda.tag == b.lambda.tag
+                && eq_exprs(&a.lambda.args, &b.lambda.args)
+                && a.max == b.max
+                && match (&a.done, &b.done) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a.tag == b.tag && eq_exprs(&a.args, &b.args),
+                    _ => false,
+                }
+        }
         (Expr::Map(a), Expr::Map(b)) => {
             a.entries.len() == b.entries.len()
                 && a.entries

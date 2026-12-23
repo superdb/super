@@ -6296,3 +6296,13 @@ merging duplicate members.
   `math/gomath.rs`.  Their ztests are script tests, since Go compiles the
   queries of spq tests, and their book examples are pinned in
   `crates/superdb-compiler/tests/dag_corpus.rs`.
+
+## functions: iterate is not in Go
+
+- What: the experimental `iterate(x, &f, max)` and
+  `iterate(x, &f, max, &done)` exist in Rust only, so Go rejects their
+  queries with "no such function".
+- Why: added in Rust.
+- Where: `crates/superdb-runtime/src/expr/iterate.rs`, the checker's
+  `ck_iterate_type`.  Its ztests are script tests, and its book examples
+  are pinned in `crates/superdb-compiler/tests/dag_corpus.rs`.

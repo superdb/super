@@ -260,6 +260,10 @@ book/src/super-sql/functions/generics/is_ok.md:47  0e91586b
 book/src/super-sql/functions/generics/is_ok.md:58  f8938168
 book/src/super-sql/functions/generics/is_ok.md:69  d9537e27
 book/src/super-sql/functions/generics/is_ok.md:80  4d6f23b8
+book/src/super-sql/functions/generics/iterate.md:101  b23da033
+book/src/super-sql/functions/generics/iterate.md:50  a4834d20
+book/src/super-sql/functions/generics/iterate.md:68  bd238aef
+book/src/super-sql/functions/generics/iterate.md:84  e585ab51
 book/src/super-sql/functions/generics/len.md:116  6cb54909
 book/src/super-sql/functions/generics/len.md:52  c2ba20f6
 book/src/super-sql/functions/generics/len.md:83  5e2a4bde

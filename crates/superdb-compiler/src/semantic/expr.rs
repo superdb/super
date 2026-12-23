@@ -17,6 +17,14 @@ use super::{Translator, bad_type, functions};
 use crate::ast::{self, Loc};
 use superdb_dag::Uuid;
 
+/// The largest number of rounds `iterate` may be given.
+pub const ITERATE_MAX_ROUNDS: i64 = 1_000_000;
+
+/// Whether `typ` is an integer type (signed or unsigned).
+fn is_integer_type(typ: &Type) -> bool {
+    super::coerce::is_integer(typ.under().id())
+}
+
 impl Translator {
     pub fn expr(&mut self, e: &ast::Expr, in_type: &Type) -> (sem::Expr, Type) {
         super::grow(|| self.expr_inner(e, in_type))
@@ -1390,6 +1398,7 @@ impl Translator {
                 );
             }
             "map" => return self.sem_map_call(call, args, arg_types),
+            "iterate" => return self.sem_iterate_call(call, args, arg_types),
             "grep" => {
                 if let Err(err) = functions::check_arg_count(nargs, 2, 2) {
                     self.error(call.loc, err);
@@ -1492,6 +1501,141 @@ impl Translator {
             );
         }
         (e, rt)
+    }
+
+    /// `iterate(x, &f, max)` and `iterate(x, &f, max, &done)` (see
+    /// [`sem::IterateCallExpr`]).  `f` and `done` are called on `this`,
+    /// the current value, as `map` calls its function on each element.
+    /// `max` must be a constant integer from 1 to [`ITERATE_MAX_ROUNDS`],
+    /// and `f` must return the type of its argument.
+    fn sem_iterate_call(
+        &mut self,
+        call: &ast::CallExpr,
+        args: Vec<sem::Expr>,
+        arg_types: Vec<Type>,
+    ) -> (sem::Expr, Type) {
+        if args.len() != 3 && args.len() != 4 {
+            self.error(call.loc, "iterate requires three or four arguments");
+            return (sem::Expr::bad(), self.unknown());
+        }
+        let sem::Expr::FuncRef(r) = &args[1] else {
+            self.error(
+                call.args[1].loc(),
+                "second argument to iterate must be a function",
+            );
+            return (sem::Expr::bad(), self.unknown());
+        };
+        let f_id = r.id.clone();
+        let done_id = match args.get(3) {
+            None => None,
+            Some(sem::Expr::FuncRef(r)) => Some(r.id.clone()),
+            Some(_) => {
+                self.error(
+                    call.args[3].loc(),
+                    "fourth argument to iterate must be a function",
+                );
+                return (sem::Expr::bad(), self.unknown());
+            }
+        };
+        let max = match self.maybe_eval(&args[2], true) {
+            Some(v) if is_integer_type(&v.typ) && !v.is_null() => {
+                let n = v.as_int();
+                // An unsigned value too big for an int64 is negative here.
+                if (1..=ITERATE_MAX_ROUNDS).contains(&n) {
+                    n
+                } else {
+                    self.error(
+                        call.args[2].loc(),
+                        format!("iterate: max rounds must be from 1 to {ITERATE_MAX_ROUNDS}"),
+                    );
+                    return (sem::Expr::bad(), self.unknown());
+                }
+            }
+            _ => {
+                self.error(
+                    call.args[2].loc(),
+                    "iterate: max rounds must be a constant integer",
+                );
+                return (sem::Expr::bad(), self.unknown());
+            }
+        };
+        let in_type = arg_types[0].clone();
+        let this = || sem::new_this(call.args[1].loc(), Vec::new());
+        self.push_errs();
+        let (f, f_type) = self.resolve_call(
+            call.args[1].loc(),
+            &f_id,
+            vec![this()],
+            std::slice::from_ref(&in_type),
+        );
+        let errs = self.pop_errs();
+        for err in errs {
+            self.error(
+                err.loc,
+                format!("in function called from iterate: {}", err.err),
+            );
+        }
+        let typ = match self.ck_iterate_type(&in_type, &f_type) {
+            Ok(t) => t,
+            Err(err) => {
+                self.error(call.args[1].loc(), err);
+                return (sem::Expr::bad(), self.unknown());
+            }
+        };
+        let sem::Expr::Call(lambda) = &f else {
+            if !matches!(f, sem::Expr::Bad(_)) {
+                self.error(
+                    call.args[1].loc(),
+                    "second argument to iterate must be a function",
+                );
+            }
+            return (sem::Expr::bad(), self.unknown());
+        };
+        let done = match done_id {
+            None => None,
+            Some(id) => {
+                self.push_errs();
+                let (d, d_type) = self.resolve_call(
+                    call.args[3].loc(),
+                    &id,
+                    vec![this()],
+                    std::slice::from_ref(&in_type),
+                );
+                let errs = self.pop_errs();
+                for err in errs {
+                    self.error(
+                        err.loc,
+                        format!("in function called from iterate: {}", err.err),
+                    );
+                }
+                if let Err(err) = self.ck_iterate_done_type(&d_type) {
+                    self.error(call.args[3].loc(), err);
+                    return (sem::Expr::bad(), self.unknown());
+                }
+                let sem::Expr::Call(d) = &d else {
+                    if !matches!(d, sem::Expr::Bad(_)) {
+                        self.error(
+                            call.args[3].loc(),
+                            "fourth argument to iterate must be a function",
+                        );
+                    }
+                    return (sem::Expr::bad(), self.unknown());
+                };
+                Some(d.clone())
+            }
+        };
+        let mut args = args;
+        let expr = args.swap_remove(0);
+        (
+            sem::Expr::IterateCall(sem::IterateCallExpr {
+                node: call.loc,
+                expr: Box::new(expr),
+                lambda: lambda.clone(),
+                max,
+                done,
+            }),
+            typ,
+        )
     }
 
     fn sem_extract_expr(
