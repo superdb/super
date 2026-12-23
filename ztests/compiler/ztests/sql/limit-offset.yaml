@@ -9,6 +9,8 @@ script: |
   echo // ===
   super compile -C -O 'select this from /dev/null offset 1 limit 1'
   echo // ===
+  super compile -C -O 'select this from /dev/null order by this limit 1 offset 2'
+  echo // ===
   ! super compile -C -O 'select this from /dev/null offset -1 limit "foo"'
 
 outputs:
@@ -41,6 +43,13 @@ outputs:
       | values {out:{that:this}}
       | skip 1
       | head 1
+      | values out
+      | output main
+      // ===
+      file /dev/null
+      | values {in:this,out:{that:this}}
+      | top 3 in asc nulls last
+      | skip 2
       | values out
       | output main
       // ===

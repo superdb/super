@@ -767,6 +767,17 @@ const EXPECTED_PARALLELIZED: &[Pin] = &[
 /// same Go bugs, seen after the optimizer has moved things around.
 const EXPECTED_OPTIMIZED: &[Pin] = &[
     Pin {
+        query: "WITH T(x,y) AS (\n    VALUES (1,1), (2,2), (3,2)\n)\nSELECT x\nFROM T\nORDER BY x\nOFFSET 1\nLIMIT 2\n",
+        why: "optimizer: `sort | skip | head` becomes a `top` and `skip`",
+        // Go's sort, skip and head are Rust's top and skip.
+        rust: Rust::Dags(&[
+            (".body[4].kind", "SortOp", "TopOp"),
+            (".body[6].kind", "HeadOp", "ValuesOp"),
+            (".body[7].kind", "ValuesOp", "OutputOp"),
+            (".body.len", "9", "8"),
+        ]),
+    },
+    Pin {
         query: "from 'a.json' | where is(a, <int64>) | values a",
         why: "optimizer: typeof, kind and is load only the types they need",
         rust: Rust::Dags(&[

@@ -1,0 +1,112 @@
+# A sort, skip, and head become a top and skip unless the head is 0 or the top's
+# limit would be more than 10000.
+script: |
+  super compile -C -O 'sort this | skip 2 | head 3'
+  echo ===
+  super compile -C -O 'sort -r a, b desc, c nulls first | skip 2 | head 3' in.sup
+  echo ===
+  super compile -C -O 'sort -r | skip 2 | head 3'
+  echo ===
+  super compile -C -O 'sort this | skip 2 | head 0'
+  echo ===
+  super compile -C -O 'sort this | skip 9999 | head 1'
+  echo ===
+  super compile -C -O 'sort this | skip 10000 | head 1'
+  echo ===
+  super compile -C -O 'sort this | skip 1 | head 9223372036854775807'
+  echo ===
+  super compile -C -O 'sort this | skip 9223372036854775807 | head 1'
+  echo ===
+  super compile -C -O 'sort this | skip 2 | tail 3'
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:1,b:1,c:1}
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | top 5 this asc nulls last
+      | skip 2
+      | output main
+      ===
+      file in.sup format sup type {a:int64,b:int64,c:int64}
+      | top 5 a desc nulls last, b asc nulls last, c desc nulls first
+      | skip 2
+      | output main
+      ===
+      null
+      | top -r 5
+      | skip 2
+      | output main
+      ===
+      null
+      | sort this asc nulls last
+      | skip 2
+      | head 0
+      | output main
+      ===
+      null
+      | top 10000 this asc nulls last
+      | skip 9999
+      | output main
+      ===
+      null
+      | sort this asc nulls last
+      | skip 10000
+      | head 1
+      | output main
+      ===
+      null
+      | sort this asc nulls last
+      | skip 1
+      | head 9223372036854775807
+      | output main
+      ===
+      null
+      | sort this asc nulls last
+      | skip 9223372036854775807
+      | head 1
+      | output main
+      ===
+      null
+      | sort this asc nulls last
+      | skip 2
+      | tail 3
+      | output main
+
+---
+
+# Values with equal keys stay in input order.
+script: |
+  super -s -c 'sort k | skip 1 | head 3' in.sup
+  echo ===
+  super -s -c 'sort k | skip 4 | head 3' in.sup
+  echo ===
+  super -s -c 'sort k | skip 5 | head 3' in.sup
+  echo ===
+  super -s -c 'select v from in.sup order by k desc limit 2 offset 1'
+
+inputs:
+  - name: in.sup
+    data: |
+      {k:2,v:"a"}
+      {k:1,v:"b"}
+      {k:2,v:"c"}
+      {k:1,v:"d"}
+      {k:2,v:"e"}
+
+outputs:
+  - name: stdout
+    data: |
+      {k:1,v:"d"}
+      {k:2,v:"a"}
+      {k:2,v:"c"}
+      ===
+      {k:2,v:"e"}
+      ===
+      ===
+      {v:"c"}
+      {v:"e"}
