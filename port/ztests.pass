@@ -854,6 +854,8 @@ runtime/ztests/expr/cast/union-best-fit.yaml/2  592b0894
 runtime/ztests/expr/cast/union-best-fit.yaml/3  a34dc88c
 runtime/ztests/expr/cast/union-best-fit.yaml/4  7317a3cb
 runtime/ztests/expr/cast/union-best-fit.yaml/5  f662390b
+runtime/ztests/expr/cast/union-best-fit.yaml/6  8fbae6e6
+runtime/ztests/expr/cast/union-best-fit.yaml/7  5142f225
 runtime/ztests/expr/cast/union-best-match.yaml  ac7b7f0f
 runtime/ztests/expr/cast/union-nested-named.yaml  38dc1dff
 runtime/ztests/expr/compare-array.yaml/1  66f6c908

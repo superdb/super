@@ -180,6 +180,16 @@ true
 error({message:"cannot cast to int32|float32|string",on:true})
 ```
 
+An option that holds the value with its own type comes before a smaller integer:
+```mdtest-spq
+# spq
+values 1::(int8|option(int64))
+# input
+
+# expected output
+some(1)::(int8|option(int64))
+```
+
 Without a floating-point type, only a whole number becomes an integer:
 ```mdtest-spq
 # spq

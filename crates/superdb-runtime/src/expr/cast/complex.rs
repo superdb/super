@@ -1151,6 +1151,13 @@ fn const_of(sctx: &superdb::Context, vec: &Any, n: u32) -> Any {
         Any::Missing(_) => Missing::new(n).into(),
         _ => {
             if vec.typ().id() < superdb::FIRST_COMPLEX_ID {
+                if matches!(vec, Any::View(_) | Any::Const(_) | Any::Dict(_)) {
+                    // A constant's value must be flat, but a value picked
+                    // from a union, say, is in a view.
+                    let mut b = Builder::new();
+                    let (typ, body) = value_at(&mut b, vec, 0);
+                    return Const::from_value(sctx, &typ, body, n).into();
+                }
                 return Const::new(vec.clone(), n).into();
             }
             // Only primitive values may be constants so a complex value is

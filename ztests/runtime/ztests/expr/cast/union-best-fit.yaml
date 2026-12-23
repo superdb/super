@@ -103,3 +103,40 @@ output: |
   some(1)::(int8|option(int64))
   some(7::(int64|null))::(option(int8|bool)|option(int64|null))
   some(300::int32)::(option(int32)|option(int8|int16))
+
+---
+
+# The result of casting a constant to a union can be cast and used like any
+# other value.
+spq: |
+  put p:=8080::(uint16|string)
+  | where p::int64 > 80
+  | values {
+      int:(7::(int32|string))::int64,
+      float:(1.5::(float32|string))::float64,
+      string:(7::(int8|bool))::string,
+      ip:(7::(int32|ip))::int64,
+      field:p::int64+1,
+      under:under(p),
+      array:[p,p]::[int64],
+      equal:p::int64==8080,
+      abs:abs(p::int64)
+    }
+
+input: |
+  {x:1}
+
+output: |
+  {int:7,float:1.5,string:"7",ip:7,field:8081,under:8080::uint16,array:[8080,8080],equal:true,abs:8080}
+
+---
+
+spq: |
+  aggregate sum:=sum((7::(int32|string))::int64), max:=max((1.5::(float32|string))::float64), collect:=collect((7::(int8|bool))::string)
+
+input: |
+  1
+  2
+
+output: |
+  {sum:14,max:1.5,collect:["7","7"]}

@@ -64,7 +64,7 @@ fn to1(val: &str, typ: &str) -> String {
 }
 
 /// Go's `checkConsts`: checks that every const in `vec` has a primitive
-/// type.
+/// type and is over a flat vector.
 fn check_consts(vec: &Any) {
     match vec {
         Any::Const(c) => {
@@ -72,6 +72,10 @@ fn check_consts(vec: &Any) {
                 c.any.typ().id() < superdb::FIRST_COMPLEX_ID,
                 "const of complex type {}",
                 c.any.typ()
+            );
+            assert!(
+                !matches!(c.any, Any::View(_) | Any::Dict(_) | Any::Const(_)),
+                "const over a vector that isn't flat"
             );
             check_consts(&c.any);
         }
@@ -1307,6 +1311,112 @@ fn union_best_fit_own_type() {
         b.write_value(sctx, &parse_value(sctx, val).unwrap());
         let got = cast_vec(&rctx, &b.build(sctx), &to);
         assert_eq!(format_at(&got, 0), format_at(&want, 0), "{val}::({typ})");
+    }
+}
+
+/// Every pair of casts of a constant gives what it does for the same value
+/// in a flat vector.
+#[test]
+fn casts_of_constants() {
+    const VALUES: &[&str] = &[
+        "7",
+        "300::int16",
+        "1.5",
+        "2.",
+        "\"5\"",
+        "\"x\"",
+        "true",
+        "1.2.3.4",
+        "1s",
+        "null",
+        "none::int64",
+        "some(7)",
+        "some(\"5\")",
+        "7::port",
+        "7::(int64|string)",
+        "7::int8::small",
+        "{a:7}",
+        "{a:some(\"5\")}",
+        "[7,\"5\"]",
+        "set[1,2]",
+        "map{\"a\":7}",
+        "error(\"x\")",
+    ];
+    const TYPES: &[&str] = &[
+        "int8",
+        "int64",
+        "uint16",
+        "float32",
+        "float64",
+        "string",
+        "bool",
+        "bytes",
+        "ip",
+        "duration",
+        "port",
+        "small",
+        "nested",
+        "option(int64)",
+        "option(small)",
+        "int32|string",
+        "int32|ip",
+        "float32|string",
+        "option(int8)|option(int64)",
+        "small|duration",
+        "{a:int32|string}",
+        "{a:float64}|string",
+        "[int32|string]",
+        "[float64]",
+        "set[int8]",
+        "map{string:int32|string}",
+        "map{string:float64}",
+        "error(string)",
+    ];
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    for (name, typ) in [
+        ("port", "uint16"),
+        ("small", "int8|string"),
+        ("nested", "small|bool"),
+    ] {
+        let typ = parse_type(sctx, typ).unwrap();
+        sctx.lookup_type_named(name, &typ).unwrap();
+    }
+    let types: Vec<Type> = TYPES.iter().map(|t| parse_type(sctx, t).unwrap()).collect();
+    for v in VALUES {
+        let one = singleton(&rctx, v);
+        // A literal's constant may be of a complex type, but a cast makes
+        // none.
+        let primitive = one.typ().id() < superdb::FIRST_COMPLEX_ID;
+        let check = |vec: &Any| {
+            if primitive {
+                check_consts(vec);
+            }
+        };
+        let flat = {
+            let val = parse_value(sctx, v).unwrap();
+            let mut b = new_value_builder(&val.typ(sctx));
+            for _ in 0..3 {
+                b.write(&encode_value(&val));
+            }
+            b.build(sctx)
+        };
+        let constant: Any = Const::new(one, 3).into();
+        for (a, first) in TYPES.iter().zip(&types) {
+            let constant = cast_vec(&rctx, &constant, first);
+            let flat = cast_vec(&rctx, &flat, first);
+            check(&constant);
+            assert_eq!(format_all(&constant), format_all(&flat), "{v}::({a})");
+            for (b, second) in TYPES.iter().zip(&types) {
+                let constant = cast_vec(&rctx, &constant, second);
+                check(&constant);
+                assert_eq!(
+                    format_all(&constant),
+                    format_all(&cast_vec(&rctx, &flat, second)),
+                    "{v}::({a})::({b})"
+                );
+            }
+        }
     }
 }
 
