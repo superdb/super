@@ -1267,10 +1267,20 @@ fn record_elems_fields_and_spread(
     Some((fields, spread))
 }
 
+/// The largest limit of a top that replaces a sort, since top doesn't spill
+/// to disk.
+const MAX_TOP_LIMIT: i64 = 1048576;
+
+/// The largest limit of a top that replaces a sort, skip, and head.  With a
+/// larger one, top can be slower than the sort since it keeps the skipped
+/// values too.
+const MAX_TOP_SKIP_LIMIT: i64 = 10000;
+
 fn replace_sort_and_head_or_tail_with_top(mut seq: Seq) -> Seq {
     walk_seq(
         &mut seq,
         &mut SeqFn(|seq: &mut Seq| {
+            swap_skip_and_head_after_sort(seq);
             // Rebuild the seq in one pass (Go removes each head or tail
             // from the slice, which is quadratic in a long seq).
             let mut ops = std::mem::take(seq).into_iter().peekable();
@@ -1287,10 +1297,9 @@ fn replace_sort_and_head_or_tail_with_top(mut seq: Seq) -> Seq {
                         continue;
                     }
                 };
-                if limit > 1048576 {
-                    // Limit memory consumption since top doesn't spill to
-                    // disk.  (Go reverses the sort's order for a tail
-                    // before it gets here.  See port/DIVERGENCES.md.)
+                if limit > MAX_TOP_LIMIT {
+                    // (Go reverses the sort's order for a tail before it
+                    // gets here.  See port/DIVERGENCES.md.)
                     seq.push(op);
                     continue;
                 }
@@ -1317,6 +1326,22 @@ fn replace_sort_and_head_or_tail_with_top(mut seq: Seq) -> Seq {
         }),
     );
     seq
+}
+
+/// Turns each `sort | skip m | head n` in `seq` into the equivalent
+/// `sort | head m+n | skip m`, whose sort and head become a top, if m+n is
+/// at most [`MAX_TOP_SKIP_LIMIT`].
+fn swap_skip_and_head_after_sort(seq: &mut Seq) {
+    for i in 2..seq.len() {
+        let [Op::SortOp(_), Op::SkipOp(skip), Op::HeadOp(head)] = &mut seq[i - 2..=i] else {
+            continue;
+        };
+        // Leave head 0 alone since it reads no input.  m+n might overflow.
+        if head.count > 0 && head.count <= MAX_TOP_SKIP_LIMIT - skip.count {
+            head.count += skip.count;
+            seq.swap(i - 1, i);
+        }
+    }
 }
 
 /// Walks `seq` backward, setting each file scan's `Pushdown.unordered` to

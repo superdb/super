@@ -2613,6 +2613,19 @@ lists them as expected differences.
   The runtime's tests run DAGs that Go compiles, so `tests/sort.rs`
   avoids `sort | tail`.
 
+## optimizer: `sort | skip | head` becomes a `top` and `skip`
+
+- What: Rust rewrites `sort | skip m | head n` (e.g., `ORDER BY ...
+  LIMIT n OFFSET m`) as `top m+n | skip m` when n > 0 and m+n is at
+  most 10000.  Go leaves it a full sort.
+- Why: `top` keeps only m+n values.  It keeps values with equal keys in
+  input order, as `sort` does, so the results are the same.  For a larger
+  m+n, `top` can be slower than the sort.
+- Where: `replace_sort_and_head_or_tail_with_top` in
+  `crates/superdb-compiler/src/optimizer/mod.rs`; tested by
+  `compiler/ztests/sort-skip-head-to-top.yaml`.  Go has this in
+  superdb/super#7848, which wasn't merged.
+
 ## joins: full joins drop unmatched rows (Go bug, fixed in Rust)
 
 - What: Go's full joins don't emit all the unmatched rows.  The hash

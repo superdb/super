@@ -453,7 +453,7 @@ compiler/ztests/fn-no-parens.yaml  276f598a
 compiler/ztests/fork-after-fork-demand.yaml  91cc83d0
 compiler/ztests/fork-from-and-pass.yaml  9194dcdd
 compiler/ztests/fork-from.yaml  2b65bab2
-compiler/ztests/fork-top.yaml/1  43e1a42a
+compiler/ztests/fork-top.yaml/1  20e060ad
 compiler/ztests/fork-top.yaml/2  322fab64
 compiler/ztests/from-delim.yaml  75c86381
 compiler/ztests/from-error.yaml  9b406263
@@ -529,6 +529,8 @@ compiler/ztests/script-format.yaml  876118f5
 compiler/ztests/script.yaml  0c3249f0
 compiler/ztests/search-regexp-not-glob.yaml  f098573b
 compiler/ztests/search-type-value.yaml  1d1b3126
+compiler/ztests/sort-skip-head-to-top.yaml/1  dcf34fc6
+compiler/ztests/sort-skip-head-to-top.yaml/2  d09c35e0
 compiler/ztests/sql/agg-all.yaml  f02987ea
 compiler/ztests/sql/agg-distinct.yaml  690ff93e
 compiler/ztests/sql/agg-dups.yaml  91647cb4
@@ -600,7 +602,7 @@ compiler/ztests/sql/like-patterns.yaml  a8aa4255
 compiler/ztests/sql/like.yaml/1  72293ac5
 compiler/ztests/sql/like.yaml/2  c895868d
 compiler/ztests/sql/like.yaml/3  88f7669c
-compiler/ztests/sql/limit-offset.yaml  18859fd5
+compiler/ztests/sql/limit-offset.yaml  edbfa445
 compiler/ztests/sql/limit-zero.yaml  4cf784d9
 compiler/ztests/sql/multi-column-subquery.yaml  060edcbf
 compiler/ztests/sql/no-file-cross-join.yaml  010e933d
