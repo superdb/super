@@ -15,6 +15,7 @@
 //! Go panics on malformed data found while loading; here [`FrameLoader::load`]
 //! returns an error.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use superdb::bsup::{
@@ -24,7 +25,7 @@ use superdb::bsup::{
 use superdb::{Error, Result};
 
 use crate::bitvec::Bits;
-use crate::projection::{Projection, ProjectionNode};
+use crate::projection::{Projection, ProjectionNode, TypeNeed};
 use crate::scode::{Addr, Prefix, decode_net};
 use crate::types::{
     Context, Field, ID_TYPE_COMPLEX, Primitive, Type, TypeDefs, TypeIdMap, TypeView, type_under,
@@ -978,12 +979,13 @@ impl FrameLoader {
             TypeView::Union(_) | TypeView::Option(_) => projection.clone(),
             TypeView::Error(_) => Projection::all(),
             _ if *under == Type::MISSING || *under == Type::NONE => Projection::all(),
-            _ => types_only(),
+            _ => types_projection(TypeNeed::Tags),
         })
     }
 
     fn project_shadow(&self, s: &Shadow, projection: &Projection) -> Result<Any> {
-        let types_only = projection.types_only();
+        let need = projection.only_types();
+        let types_only = need.is_some();
         Ok(match s {
             Shadow::Int {
                 node,
@@ -1203,7 +1205,7 @@ impl FrameLoader {
                 values,
                 cache,
             } => {
-                if types_only {
+                if types_only && need != Some(TypeNeed::Downcast) {
                     // The type of an array doesn't depend on its offsets but
                     // if the elements contain a super value, the data is
                     // needed to compute the type of the superdefused value.
@@ -1229,7 +1231,7 @@ impl FrameLoader {
                 values,
                 cache,
             } => {
-                if types_only {
+                if need.is_some_and(|n| n <= TypeNeed::Tags) {
                     let typ = self.vector_type(node.type_id)?;
                     if !has_super(&typ) {
                         return Ok(TypeOnly::new(typ, node.length).into());
@@ -1253,7 +1255,7 @@ impl FrameLoader {
                 values,
             } => {
                 let typ = self.sctx.lookup_type_enum(symbols.clone());
-                if types_only {
+                if types_only && need != Some(TypeNeed::Downcast) {
                     return Ok(TypeOnly::new(typ, node.length).into());
                 }
                 let Shadow::Uint {
@@ -1313,7 +1315,45 @@ impl FrameLoader {
                 subtypes,
                 ..
             } => {
-                let loader = self.types_loader(subtypes)?;
+                let (loader, has_type_values) = self.subtypes_loader(subtypes, need)?;
+                if types_only {
+                    // Typeof and kind need only the subtypes, except that a
+                    // path to a missing value gives missing, for which the
+                    // tags of the values' union are needed, and the kind of
+                    // a type value depends on its value, which is in only
+                    // unions and options.  Otherwise, the values are
+                    // downcast to their subtypes, which for super(all)
+                    // decodes them.
+                    let typ = if *all {
+                        Type::BYTES
+                    } else {
+                        self.vector_type(values.type_id())?
+                    };
+                    let shallow = need == Some(TypeNeed::Shallow);
+                    let vec = if shallow && !has_type_values && !has_missing(&typ) {
+                        TypeOnly::new(typ, values.len()).into()
+                    } else if *all {
+                        self.project(values, &ALL)?
+                    } else if !shallow {
+                        self.project(values, &types_projection(TypeNeed::Downcast))?
+                    } else {
+                        match &**values {
+                            Shadow::Union {
+                                node,
+                                tags,
+                                values,
+                                cache,
+                            } if !has_type_values => self.union_tags(*node, tags, values, cache)?,
+                            _ => self.project(values, &types_projection(TypeNeed::Tags))?,
+                        }
+                    };
+                    let typ = if *all {
+                        self.sctx.super_all()
+                    } else {
+                        self.sctx.lookup_type_super(&vec.typ())?
+                    };
+                    return Ok(Super::with_loader(&self.sctx, typ, loader, vec).into());
+                }
                 if *all {
                     let vec = self.project(values, projection)?;
                     return Ok(
@@ -1321,7 +1361,7 @@ impl FrameLoader {
                     );
                 }
                 let mut projection = projection;
-                if !projection.nodes().is_empty() && !types_only {
+                if !projection.nodes().is_empty() {
                     if !projection.has_types() {
                         return self.project(values, projection);
                     }
@@ -1329,8 +1369,6 @@ impl FrameLoader {
                     // of its data so load all of it.
                     projection = &ALL;
                 }
-                // If only the type is needed, the values are projected for
-                // their types and the subtypes are loaded lazily.
                 let vec = self.project(values, projection)?;
                 let typ = self.sctx.lookup_type_super(&vec.typ())?;
                 Super::with_loader(&self.sctx, typ, loader, vec).into()
@@ -1344,6 +1382,18 @@ impl FrameLoader {
                 let typ = self.vector_type(node.type_id)?;
                 if !matches!(typ, Type::Option(_)) {
                     return Err(loader_error("option vector of a type not an option"));
+                }
+                let inner;
+                let mut projection = projection;
+                if need == Some(TypeNeed::Shallow) {
+                    if !has_super(&typ) {
+                        // The type is the same whether a value is some or
+                        // none, so the tags aren't needed.
+                        return Ok(TypeOnly::new(typ, node.length).into());
+                    }
+                    // Typeof defuses the values of an option.
+                    inner = types_projection(TypeNeed::Tags);
+                    projection = &inner;
                 }
                 let vec = self.project(values, projection)?;
                 if vec.kind() == Kind::None {
@@ -1421,7 +1471,7 @@ impl FrameLoader {
         } else if projection.has_types() {
             // Build the whole record with any field not in the projection
             // projected for its type only.
-            let only = types_only();
+            let only = types_projection(projection.types_need().unwrap());
             for (name, f) in names.iter().zip(fields) {
                 let proj = projection.lookup(name).unwrap_or(&only);
                 let v = self.project(f, proj)?;
@@ -1450,26 +1500,23 @@ impl FrameLoader {
         cache: &Cache<Arc<Vec<u32>>>,
         projection: &Projection,
     ) -> Result<Any> {
+        if projection.types_only() && projection.types_need() == Some(TypeNeed::Shallow) {
+            let typ = self.vector_type(node.type_id)?;
+            if !has_super(&typ) && !has_missing(&typ) {
+                // The type is the same whatever a value's member, so the
+                // tags aren't needed.  (Typeof gives the type of the member
+                // of a union with a super type, and a path to a union with
+                // missing gives its missing values as missing.)
+                return Ok(TypeOnly::new(typ, node.length).into());
+            }
+        }
         let mut vecs = values
             .iter()
             .map(|v| self.project(v, projection))
             .collect::<Result<Vec<_>>>()?;
         let types: Vec<Type> = vecs.iter().map(Any::typ).collect();
-        let raw = cache.get(|| Ok(Arc::new(self.frame.read_uint32s(tags)?)))?;
         let lens: Vec<u32> = vecs.iter().map(Any::len).collect();
-        // The tags are run-length encoded if the union as written has two
-        // members (a projection may change the number of members of its
-        // type).
-        let tags = if values.len() == 2 {
-            let (tags, ones) = tags_from_rle(&raw, node.length)?;
-            if ones != lens[1] {
-                return Err(loader_error("union runs don't match its values"));
-            }
-            Arc::new(tags)
-        } else {
-            raw
-        };
-        check_tags(&tags, node.length, &lens)?;
+        let tags = self.load_union_tags(node, tags, &lens, cache)?;
         if types.iter().any(|t| matches!(t, Type::Union(_))) {
             // A projection made a member a union (e.g., a named union of
             // int64 and string, whose name a projection of fields drops),
@@ -1509,6 +1556,62 @@ impl FrameLoader {
         }
         let utyp = self.sctx.must_lookup_type_union(&types);
         Ok(Union::new(utyp, unwrap_or_clone(tags), vecs).into())
+    }
+
+    /// A union with its tags but, other than for its missing values, only
+    /// the types of its members as written, even of those whose types
+    /// depend on their data.
+    fn union_tags(
+        &self,
+        node: Node,
+        tags: &Segment,
+        values: &[Shadow],
+        cache: &Cache<Arc<Vec<u32>>>,
+    ) -> Result<Any> {
+        let vecs = values
+            .iter()
+            .map(|v| {
+                let typ = self.vector_type(v.type_id())?;
+                if typ == Type::MISSING {
+                    return self.project(v, &ALL);
+                }
+                Ok(TypeOnly::new(typ, v.len()).into())
+            })
+            .collect::<Result<Vec<Any>>>()?;
+        let types: Vec<Type> = vecs.iter().map(Any::typ).collect();
+        if has_duplicates(&types) || types.iter().any(|t| matches!(t, Type::Union(_))) {
+            let shallow = types_projection(TypeNeed::Shallow);
+            return self.project_union(node, tags, values, cache, &shallow);
+        }
+        let lens: Vec<u32> = vecs.iter().map(Any::len).collect();
+        let tags = self.load_union_tags(node, tags, &lens, cache)?;
+        let typ = self.sctx.must_lookup_type_union(&types);
+        Ok(Union::new(typ, unwrap_or_clone(tags), vecs).into())
+    }
+
+    /// The tags of a union whose members have lengths `lens`.
+    fn load_union_tags(
+        &self,
+        node: Node,
+        tags: &Segment,
+        lens: &[u32],
+        cache: &Cache<Arc<Vec<u32>>>,
+    ) -> Result<Arc<Vec<u32>>> {
+        let raw = cache.get(|| Ok(Arc::new(self.frame.read_uint32s(tags)?)))?;
+        // The tags are run-length encoded if the union as written has two
+        // members (a projection may change the number of members of its
+        // type).
+        let tags = if lens.len() == 2 {
+            let (tags, ones) = tags_from_rle(&raw, node.length)?;
+            if ones != lens[1] {
+                return Err(loader_error("union runs don't match its values"));
+            }
+            Arc::new(tags)
+        } else {
+            raw
+        };
+        check_tags(&tags, node.length, lens)?;
+        Ok(tags)
     }
 
     fn uints(
@@ -1591,6 +1694,28 @@ impl FrameLoader {
         Ok(BytesTable::new(offs, b))
     }
 
+    /// The loader of the subtypes of a super vector and, if `need` is
+    /// shallow, whether any of its values is a type value.
+    fn subtypes_loader(
+        &self,
+        t: &TypeValueShadow,
+        need: Option<TypeNeed>,
+    ) -> Result<(Arc<dyn TypesLoader>, bool)> {
+        let loader = self.types_loader(t)?;
+        if need != Some(TypeNeed::Shallow) {
+            return Ok((loader, false));
+        }
+        let tmap = self.type_id_map()?;
+        let ids: HashSet<u32> = t.load_ids(&self.frame)?.iter().copied().collect();
+        for id in ids {
+            let id = tmap.lookup_id(id).expect("checked by types_loader");
+            if *type_under(&self.sctx.lookup_type(id)?) == Type::TYPE {
+                return Ok((loader, true));
+            }
+        }
+        Ok((loader, false))
+    }
+
     /// The loader of the types of a type value or super vector shadow.
     fn types_loader(&self, t: &TypeValueShadow) -> Result<Arc<dyn TypesLoader>> {
         let tmap = self.type_id_map()?;
@@ -1646,8 +1771,8 @@ impl ShadowLoader<'_> {
 static ALL: Projection = Projection::all();
 
 /// The projection for a value whose type is needed but not its data.
-fn types_only() -> Projection {
-    Projection::of(vec![ProjectionNode::types()])
+fn types_projection(need: TypeNeed) -> Projection {
+    Projection::of(vec![ProjectionNode::types(need)])
 }
 
 fn unwrap_or_clone<T: Clone>(a: Arc<T>) -> T {
@@ -1718,6 +1843,11 @@ fn has_super(typ: &Type) -> bool {
     })
 }
 
+/// True if `typ` is a union with missing.
+fn has_missing(typ: &Type) -> bool {
+    matches!(view(typ), TypeView::Union(types) if types.contains(&Type::MISSING))
+}
+
 /// Returns `p` without the nodes of the fields that the records of `s`
 /// don't have, which a projection of them would give as missing fields:
 /// a rename from such a field, or of a field to one of the guard's paths
@@ -1758,12 +1888,18 @@ fn prune_absent(p: &Projection, s: &Shadow) -> Projection {
         }
         let mut nodes = Vec::with_capacity(p.len());
         for n in p.nodes() {
-            if n.types || n.assert {
+            if n.types.is_some() || n.assert {
                 nodes.push(n.clone());
                 continue;
             }
             let Some(k) = names.iter().position(|name| *name == n.name) else {
-                // The field isn't there.
+                // The field isn't there.  Beside a type node, it wouldn't
+                // be made up, and a member of a union that isn't a record
+                // needs the node: a path into an error gives the error, so
+                // it needs the error's data.
+                if p.has_types() {
+                    nodes.push(n.clone());
+                }
                 continue;
             };
             let mut n = n.clone();

@@ -24,8 +24,8 @@ use crate::types::{
 };
 use crate::{
     Any, Array, Bool, Bytes, BytesTable, Const, Dict, Dynamic, Empty, Enum, Error, Float, Int, Ip,
-    Map, Missing, Named, Net, NoneVec, Null, OptionVec, Record, Set, StringVec, Super, TypeValue,
-    Uint, Union, Uuid, pick, push_view_or_const,
+    Map, Missing, Named, Net, NoneVec, Null, OptionVec, Record, Set, StringVec, Super, TypeOnly,
+    TypeValue, Uint, Union, Uuid, pick, push_view_or_const,
 };
 
 /// The most values a dict may have, as each is indexed by a byte.
@@ -43,7 +43,54 @@ pub trait Builder: Send {
 
 /// Go's `vbuild.New`: a builder of vectors of type `typ`.
 pub fn new(typ: &Type) -> Box<dyn Builder> {
-    crate::stack::grow(|| new_builder(typ))
+    crate::stack::grow(|| {
+        Box::new(TypedBuilder {
+            typ: typ.clone(),
+            builder: new_builder(typ),
+            len: 0,
+            type_only: false,
+        })
+    })
+}
+
+/// A builder that builds a [`TypeOnly`] vector if any of the vectors
+/// written is one, as when an operator makes the types of values the same
+/// whose data the query doesn't need, so a scan didn't load it.
+struct TypedBuilder {
+    typ: Type,
+    builder: Box<dyn Builder>,
+    len: u32,
+    type_only: bool,
+}
+
+impl Builder for TypedBuilder {
+    fn write(&mut self, vec: &Any) {
+        self.len += vec.len();
+        let plain = match vec {
+            Any::NoRip(r) => &r.any,
+            _ => vec,
+        };
+        self.type_only |= matches!(plain, Any::TypeOnly(_)) && !plain.is_empty();
+        if !self.type_only {
+            self.builder.write(vec);
+        }
+    }
+
+    fn build(&mut self) -> Any {
+        if self.type_only {
+            return TypeOnly::new(self.typ.clone(), self.len).into();
+        }
+        self.builder.build()
+    }
+}
+
+impl Drop for TypedBuilder {
+    fn drop(&mut self) {
+        // Every nested builder is one of these, so this guards them all.
+        crate::stack::drop_parts(|| {
+            std::mem::replace(&mut self.builder, Box::new(EmptyBuilder(self.typ.clone())))
+        });
+    }
 }
 
 fn new_builder(typ: &Type) -> Box<dyn Builder> {

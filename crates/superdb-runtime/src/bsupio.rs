@@ -542,7 +542,10 @@ impl Decoder {
             return Ok(Some(Null::new(index.len() as u32).into()));
         }
         let vec = match filtered {
-            Some(vec) if projection.is_empty() || self.filter_loads_all => vec,
+            // An empty projection isn't enough to pass on the filter's vector:
+            // it may have only types, and an operator such as drop needs the
+            // data of the values it's given (to defuse them).
+            Some(vec) if self.filter_loads_all => vec,
             _ => load(projection)?,
         };
         if index.is_empty() {
@@ -615,7 +618,7 @@ fn covered_projection(
         }
         let mut nodes = Vec::new();
         for n in p.nodes() {
-            if n.types || n.assert {
+            if n.types.is_some() || n.assert {
                 // A test of the bounds' types: kept only if everything
                 // here is covered.
                 return bounds_cover(path).then(|| p.clone());
@@ -641,7 +644,7 @@ fn covered_projection(
     let mut nodes = Vec::new();
     for n in projection.nodes() {
         match n.name.as_str() {
-            "min" | "max" if !n.types && !n.assert => {
+            "min" | "max" if n.types.is_none() && !n.assert => {
                 if let Some(proj) = restrict(&n.proj, fused, &mut Vec::new(), in_paths) {
                     nodes.push(ProjectionNode::field(n.name.clone(), proj));
                 }

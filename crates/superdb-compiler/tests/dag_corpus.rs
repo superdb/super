@@ -767,6 +767,18 @@ const EXPECTED_PARALLELIZED: &[Pin] = &[
 /// same Go bugs, seen after the optimizer has moved things around.
 const EXPECTED_OPTIMIZED: &[Pin] = &[
     Pin {
+        query: "from 'a.json' | where is(a, <int64>) | values a",
+        why: "optimizer: typeof, kind and is load only the types they need",
+        rust: Rust::Dags(&[
+            (".body[0].pushdown.data_filter.projection.len", "1", "0"),
+            (
+                ".body[0].pushdown.data_filter.type_projection.len",
+                "0",
+                "1",
+            ),
+        ]),
+    },
+    Pin {
         query: "from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y",
         why: "optimizer: a filter on a join input of one operator panics (Go bug)",
         // The filter is pushed into the left input, after its scan.

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::Uuid;
 use crate::expr::{Expr, SortExpr};
-use crate::field::{AssertPath, GuardPath, Path};
+use crate::field::{AssertPath, GuardPath, Path, TypePath};
 use crate::marshal::{go_interface, go_struct};
 use crate::typedefs::TypeDefs;
 
@@ -448,6 +448,11 @@ go_struct! {
         /// paths, outer ones first.  They're not part of Go's DAG, so a
         /// DAG read from Go has none.
         pub guard_projection: Vec<GuardPath>,
+        /// How much of each type is needed, for the paths in
+        /// `type_projection` and for those that expressions reach through
+        /// them.  A DAG without them (e.g., Go's) loads more than is
+        /// needed.
+        pub type_paths: Vec<TypePath>,
     }
 }
 
@@ -457,5 +462,9 @@ go_struct! {
         pub projection: Vec<Path> => "projection",
         pub type_projection: Vec<Path> => "type_projection",
         pub expr: Option<Expr> => "expr",
+    }
+    rust_only {
+        /// See [`Pushdown::type_paths`].
+        pub type_paths: Vec<TypePath>,
     }
 }

@@ -844,7 +844,7 @@ impl Guards {
             return;
         }
         for n in p.nodes() {
-            if !n.types && !n.assert {
+            if n.types.is_none() && !n.assert {
                 self.at(std::slice::from_ref(&n.name)).add(&n.proj);
             }
         }

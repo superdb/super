@@ -1156,6 +1156,17 @@ fn record_builder() {
 }
 
 #[test]
+fn merge_type_only() {
+    let int = |n| Any::from(TypeOnly::new(Type::INT64, n));
+    let data = Const::new_int(Type::INT64, 5, 3).into();
+    let merged = crate::merge(&[0, 1, 1, 0, 1], &[int(2), data]);
+    assert_eq!(
+        (merged.go_type(), merged.len(), merged.typ()),
+        ("TypeOnly", 5, Type::INT64)
+    );
+}
+
+#[test]
 fn empty_typeonly_named_labeled() {
     let sctx = Context::new();
     let rt = sctx.must_lookup_type_record(vec![Field::new("a", Type::INT64)]);
@@ -1249,6 +1260,36 @@ fn to_values_too_deep() {
     let err = to_values(&vec).unwrap_err().to_string();
     assert!(err.contains("nested too deeply"), "{err}");
     crate::stack::grow(|| drop(v));
+}
+
+/// Builders nest as deeply as their types, so writing to, building with and
+/// dropping one mustn't overflow a thread's stack.
+#[test]
+fn vbuild_deep() {
+    let depth = superdb::MAX_DEPTH - 1;
+    let nests: [fn(&Type) -> Type; 4] = [
+        |t| tx().lookup_type_array(t),
+        |t| {
+            tx().lookup_type_record(vec![Field::new("a", t.clone())])
+                .unwrap()
+        },
+        |t| tx().lookup_type_map(&Type::STRING, t),
+        |t| tx().lookup_type_error(t),
+    ];
+    for nest in nests {
+        let typ = (0..depth).fold(Type::INT64, |t, _| nest(&t));
+        std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || {
+                drop(vbuild::new(&typ));
+                let vec = vbuild::new(&typ).build();
+                assert_eq!(vec.typ(), typ);
+                vbuild::new(&typ).write(&vec);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }
 
 #[test]

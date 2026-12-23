@@ -746,7 +746,12 @@ impl Builder {
         p: &superdb_dag::op::Pushdown,
     ) -> Result<crate::bsupio::Pushdown> {
         use std::sync::{Arc, Mutex};
-        use superdb_vector::projection::{AssertPath, Projection};
+        use superdb_vector::projection::{AssertPath, Projection, TypeNeed};
+        let type_need = |need| match need {
+            superdb_dag::TypeNeed::Shallow => TypeNeed::Shallow,
+            superdb_dag::TypeNeed::Tags => TypeNeed::Tags,
+            superdb_dag::TypeNeed::Deep => TypeNeed::Deep,
+        };
         let mut asserts = Vec::with_capacity(p.assert_projection.len());
         for a in &p.assert_projection {
             asserts.push(AssertPath {
@@ -764,16 +769,23 @@ impl Builder {
             &p.type_projection,
             Projection::unflatten_asserts(&asserts),
         );
+        for t in &p.type_paths {
+            projection = projection.insert_type_need(&t.path, type_need(t.need));
+        }
         for g in &p.guard_projection {
             projection = projection.insert_guard(&g.path, g.non_record, g.has.clone());
         }
         let filter_projection = |f: &superdb_dag::op::ScanFilter| {
-            Projection::maybe(
+            let mut projection = Projection::maybe(
                 f.has_projection,
                 &f.projection,
                 &f.type_projection,
                 Projection::all(),
-            )
+            );
+            for t in &f.type_paths {
+                projection = projection.insert_type_need(&t.path, type_need(t.need));
+            }
+            projection
         };
         // Go's concurrent pullers each compile the filter; here each of
         // the readers' threads may evaluate one at once.

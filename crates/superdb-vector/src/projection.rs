@@ -54,6 +54,28 @@ pub struct Guard {
     pub inner: Projection,
 }
 
+/// How much of a value's type a type node of a [`Projection`] needs.  Each
+/// need includes the ones before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TypeNeed {
+    /// The type of the value itself, as typeof gives it, but not the types
+    /// of the values in its unions and options.
+    Shallow,
+    /// The types of the values in the value too, which under and a type
+    /// assertion reveal, and what's needed to defuse it: the tags of its
+    /// unions and options and the data of its super values and of its
+    /// containers of them.
+    Tags,
+    /// Also the data of its maps, whose keys a path through the value may
+    /// name.
+    Deep,
+    /// What downcasting the values of a super value to their subtypes
+    /// needs.  Unlike for the others, the data of arrays and sets is needed
+    /// since the types of their elements may change, even if there's only
+    /// one: an empty array may be downcast to one of none.
+    Downcast,
+}
+
 /// A node of a [`Projection`] (Go's `field.ProjectionNode`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectionNode {
@@ -61,8 +83,8 @@ pub struct ProjectionNode {
     pub name: String,
     /// The projection of the field's value.
     pub proj: Projection,
-    /// True for a type node.
-    pub types: bool,
+    /// What's needed for a type node.
+    pub types: Option<TypeNeed>,
     /// True for an assertion node, whose asserted type has the ID
     /// `type_id`: a DAG type ID in a DAG and a type ID of the query's
     /// context at runtime.
@@ -82,9 +104,9 @@ impl ProjectionNode {
     }
 
     /// A type node.
-    pub fn types() -> ProjectionNode {
+    pub fn types(need: TypeNeed) -> ProjectionNode {
         ProjectionNode {
-            types: true,
+            types: Some(need),
             ..ProjectionNode::default()
         }
     }
@@ -235,7 +257,7 @@ impl Projection {
     fn insert_type_path(mut self, path: &[String]) -> Projection {
         let Some((first, rest)) = path.split_first() else {
             if !self.has_types() {
-                self.push(ProjectionNode::types());
+                self.push(ProjectionNode::types(TypeNeed::Deep));
             }
             return self;
         };
@@ -257,10 +279,40 @@ impl Projection {
         self
     }
 
+    /// Sets what the type node at `path` needs, adding the node if there
+    /// isn't one and not all of the data there is already needed.  (A type
+    /// node otherwise needs `Deep`.)
+    pub fn insert_type_need(self, path: &[String], need: TypeNeed) -> Projection {
+        let mut p = self.insert_type_path(path);
+        let mut q = &mut p;
+        for name in path {
+            match q.index(name) {
+                Some(i) => q = &mut q.node_mut(i).proj,
+                None => return p,
+            }
+        }
+        if let Some(i) = q.nodes().iter().position(|n| n.types.is_some()) {
+            q.node_mut(i).types = Some(need);
+        }
+        p
+    }
+
+    /// Sets what every type node needs, other than those of assertions.
+    fn with_type_need(mut self, need: TypeNeed) -> Projection {
+        for n in self.0.iter_mut().flatten() {
+            if n.types.is_some() {
+                n.types = Some(need);
+            } else if !n.assert {
+                n.proj = std::mem::take(&mut n.proj).with_type_need(need);
+            }
+        }
+        self
+    }
+
     fn index(&self, name: &str) -> Option<usize> {
         self.nodes()
             .iter()
-            .position(|n| !n.types && !n.assert && n.name == name)
+            .position(|n| n.types.is_none() && !n.assert && n.name == name)
     }
 
     /// Go's `Lookup`: the projection of the node named `name`.
@@ -270,7 +322,12 @@ impl Projection {
 
     /// Go's `HasTypes`: true if there's a type node.
     pub fn has_types(&self) -> bool {
-        self.nodes().iter().any(|n| n.types)
+        self.types_need().is_some()
+    }
+
+    /// What the type node, if there is one, needs.
+    pub fn types_need(&self) -> Option<TypeNeed> {
+        self.nodes().iter().find_map(|n| n.types)
     }
 
     /// Go's `HasAsserts`: true if there's an assertion node.
@@ -285,7 +342,26 @@ impl Projection {
 
     /// Go's `TypesOnly`: true if the projection is just a type node.
     pub fn types_only(&self) -> bool {
-        self.len() == 1 && self.nodes()[0].types
+        self.len() == 1 && self.has_types()
+    }
+
+    /// What's needed of the type of a value if the projection needs none of
+    /// its data: as for the type node if that's all there is, and otherwise
+    /// at least `Deep` for the paths through the value to other types.
+    pub fn only_types(&self) -> Option<TypeNeed> {
+        fn only(p: &Projection) -> bool {
+            crate::stack::grow(|| {
+                p.has_types()
+                    && p.nodes()
+                        .iter()
+                        .all(|n| n.types.is_some() || !n.assert && only(&n.proj))
+            })
+        }
+        let need = self.types_need()?;
+        if self.len() == 1 {
+            return Some(need);
+        }
+        only(self).then_some(need.max(TypeNeed::Deep))
     }
 
     /// Go's `NoTypes`: the projection with each node that needs only types
@@ -323,8 +399,8 @@ impl Projection {
                 // Don't bother comparing assertion nodes.
                 return false;
             }
-            if qn.types {
-                if !self.has_types() {
+            if qn.types.is_some() {
+                if self.types_need() < qn.types {
                     return false;
                 }
                 continue;
@@ -334,7 +410,7 @@ impl Projection {
                 .nodes()
                 .iter()
                 .rev()
-                .find(|n| !n.types && n.name == qn.name);
+                .find(|n| n.types.is_none() && n.name == qn.name);
             match p {
                 Some(p) if p.proj.contains(&qn.proj) => {}
                 _ => return false,
@@ -423,7 +499,7 @@ impl Projection {
     pub fn paths(&self) -> Vec<Path> {
         let mut paths = Vec::new();
         for n in self.nodes() {
-            if n.types || n.assert {
+            if n.types.is_some() || n.assert {
                 continue;
             }
             if !n.proj.nodes().is_empty() && !n.proj.has_types() && !n.proj.has_asserts() {
@@ -444,7 +520,7 @@ impl Projection {
     pub fn has_types_anywhere(&self) -> bool {
         self.nodes()
             .iter()
-            .any(|n| n.types || n.assert || n.proj.has_types_anywhere())
+            .any(|n| n.types.is_some() || n.assert || n.proj.has_types_anywhere())
     }
 
     /// Go's `FlattenAsserts`: the assertion nodes, which the other nodes
@@ -472,7 +548,7 @@ impl Projection {
     ) -> Projection {
         let mut out = Projection::all();
         for n in self.nodes() {
-            if n.types {
+            if n.types.is_some() {
                 type_fields.push(path.to_vec());
             } else if n.assert {
                 out.push(n.clone());
@@ -569,6 +645,9 @@ fn unflatten_asserts(asserts: &[AssertPath], parent: i64) -> Projection {
                 &a.type_projection,
                 unflatten_asserts(asserts, i as i64),
             )
+            // An assertion looks at the types of a value's unions and
+            // options but not at the keys of its maps.
+            .with_type_need(TypeNeed::Tags)
         } else {
             Projection::all()
         };
@@ -611,7 +690,7 @@ mod tests {
             "b",
             Projection::of(vec![ProjectionNode::assertion(
                 2,
-                Projection::of(vec![ProjectionNode::types()]),
+                Projection::of(vec![ProjectionNode::types(TypeNeed::Deep)]),
             )]),
         ));
         let p = Projection::of(vec![
@@ -714,5 +793,35 @@ mod tests {
         assert!(Projection::all().contains(&a));
         assert!(!a.contains(&Projection::all()));
         assert!(a.contains(&Projection::none()));
+    }
+
+    #[test]
+    fn shallow_types() {
+        let types = |paths: &[Path]| Projection::maybe(true, &[], paths, Projection::all());
+        let deep = types(&[path(&["a"]), path(&["b", "c"])]);
+        let p = deep
+            .clone()
+            .insert_type_need(&path(&["b", "c"]), TypeNeed::Shallow);
+        let need = |p: &Projection, name| p.lookup(name).unwrap().types_need();
+        assert_eq!(need(&p, "a"), Some(TypeNeed::Deep));
+        let c = p.lookup("b").unwrap().lookup("c").unwrap();
+        assert_eq!(c.types_need(), Some(TypeNeed::Shallow));
+        assert!(c.types_only());
+        // The whole type includes the shallow one but not the reverse.
+        assert!(deep.contains(&p) && !p.contains(&deep));
+        assert_eq!(c.only_types(), Some(TypeNeed::Shallow));
+        assert_eq!(p.only_types(), None);
+        // A path through a type node adds one and needs more there.
+        let q = Projection::none()
+            .insert_type_need(&[], TypeNeed::Shallow)
+            .insert_type_need(&path(&["a"]), TypeNeed::Shallow);
+        assert_eq!(q.lookup("a").unwrap(), c);
+        assert_eq!(q.only_types(), Some(TypeNeed::Deep));
+        // All of the data has the type.
+        let q = Projection::new(&[path(&["a"])]);
+        for p in ["a", "a.b"] {
+            let p = q.clone().insert_type_need(&dotted(p), TypeNeed::Deep);
+            assert_eq!(p, q);
+        }
     }
 }

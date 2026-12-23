@@ -21,9 +21,11 @@ bsup/loader/ztests/projection.yaml  fb1ab5ae
 bsup/loader/ztests/record-copy.yaml  3207a75d
 bsup/loader/ztests/set-copy.yaml  1131372d
 bsup/loader/ztests/super-projection.yaml  744659b4
+bsup/loader/ztests/type-only-defuse.yaml  42bc113c
 bsup/loader/ztests/type-only-dict.yaml  2afd9a9d
 bsup/loader/ztests/type-only-materialize.yaml  c564c082
 bsup/loader/ztests/type-only-option-super.yaml  98930aaf
+bsup/loader/ztests/type-only-shallow.yaml  753cbb37
 bsup/loader/ztests/type-only-union-merge.yaml  7ee4231d
 bsup/loader/ztests/type-only.yaml  f4b5d73e
 bsup/loader/ztests/union-copy.yaml  f784ce82
@@ -514,6 +516,7 @@ compiler/ztests/pragma.yaml  4cf38849
 compiler/ztests/pruner-in.yaml  3254f81c
 compiler/ztests/pruner-regexp.yaml  6fd7f7da
 compiler/ztests/pruner.yaml  717cc3cb
+compiler/ztests/pushdown-types.yaml  b11878b2
 compiler/ztests/quoted-type.yaml  9a54c52b
 compiler/ztests/record-dup-field.yaml  58e68460
 compiler/ztests/record-literal.yaml  a5c054e9

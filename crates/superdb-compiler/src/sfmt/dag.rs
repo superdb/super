@@ -842,7 +842,7 @@ impl CanonDag {
         self.ret();
         self.open("");
         self.open(which);
-        self.project(&sf.projection, &sf.type_projection, &[]);
+        self.project(&sf.projection, &sf.type_projection, &sf.type_paths, &[]);
         self.write(" (");
         self.ret();
         self.expr(Some(e), "");
@@ -858,7 +858,12 @@ impl CanonDag {
             self.write(" unordered");
         }
         if p.has_projection {
-            self.project(&p.projection, &p.type_projection, &p.assert_projection);
+            self.project(
+                &p.projection,
+                &p.type_projection,
+                &p.type_paths,
+                &p.assert_projection,
+            );
         }
         self.scan_filter("meta-filter", p.meta_filter.as_ref());
         self.scan_filter("search-filter", p.search_filter.as_ref());
@@ -869,26 +874,37 @@ impl CanonDag {
         &mut self,
         fields: &[dag::Path],
         type_fields: &[dag::Path],
+        type_paths: &[dag::TypePath],
         asserts: &[dag::AssertPath],
     ) {
-        let items = self.projection_items(fields, type_fields, asserts, -1);
+        let items = self.projection_items(fields, type_fields, type_paths, asserts, -1);
         self.write(&format!(" project [{}]", items.join(",")));
     }
 
     /// Returns the items of a projection whose assertions have `parent` in
-    /// `asserts` (see Go's `field.AssertPath`).  An assertion is shown as
+    /// `asserts` (see Go's `field.AssertPath`).  A path projected for its
+    /// type is shown as typeof(path) or, if only its shallow type is needed
+    /// and nothing in it, as shallowtypeof(path).  An assertion is shown as
     /// path.(T) followed by the items of its projection in brackets unless
     /// it needs all of the data.
     fn projection_items(
         &mut self,
         fields: &[dag::Path],
         type_fields: &[dag::Path],
+        type_paths: &[dag::TypePath],
         asserts: &[dag::AssertPath],
         parent: i64,
     ) -> Vec<String> {
         let mut ss: Vec<String> = fields.iter().map(path_string).collect();
         for f in type_fields {
-            ss.push(format!("typeof({})", path_string(f)));
+            let mut needs = type_paths.iter().filter(|t| t.path.starts_with(f));
+            let shallow = needs
+                .next()
+                .is_some_and(|t| t.need == dag::TypeNeed::Shallow)
+                && needs.next().is_none()
+                && !fields.iter().any(|p| p.starts_with(f));
+            let which = if shallow { "shallowtypeof" } else { "typeof" };
+            ss.push(format!("{which}({})", path_string(f)));
         }
         for (i, a) in asserts.iter().enumerate() {
             if a.parent != parent {
@@ -896,8 +912,13 @@ impl CanonDag {
             }
             let mut s = format!("{}.({})", path_string(&a.path), self.type_name(a.type_id));
             if a.has_projection {
-                let items =
-                    self.projection_items(&a.projection, &a.type_projection, asserts, i as i64);
+                let items = self.projection_items(
+                    &a.projection,
+                    &a.type_projection,
+                    &[],
+                    asserts,
+                    i as i64,
+                );
                 s += &format!("[{}]", items.join(","));
             }
             ss.push(s);

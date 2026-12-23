@@ -27,6 +27,7 @@ fn file_scan(format: &str) -> dag::Op {
             type_projection: vec![],
             assert_projection: vec![],
             guard_projection: Vec::new(),
+            type_paths: Vec::new(),
             data_filter: None,
             meta_filter: None,
             search_filter: None,

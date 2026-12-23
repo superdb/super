@@ -40,7 +40,7 @@ pub mod typedefs;
 mod uuid;
 
 pub use expr::*;
-pub use field::{AssertPath, Chain, ChainElem, GuardPath, Path};
+pub use field::{AssertPath, Chain, ChainElem, GuardPath, Path, TypeNeed, TypePath};
 pub use marshal::Marshal;
 pub use op::*;
 pub use order::{Nulls, Which};

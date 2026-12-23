@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use superdb_dag::{Assignment, Expr, Op, RecordElem, Seq, SortExpr, VectorElem};
+use superdb_dag::{Assignment, Expr, Op, RecordElem, Seq, SortExpr, TypeNeed, VectorElem};
 
 use super::demand::{self as dm, Demand};
 use crate::semantic::grow;
@@ -57,13 +57,8 @@ pub(super) fn demand_for_expr(expr: Option<&Expr>) -> Demand {
 #[derive(Default)]
 struct DemandAnalyzer {
     table: DemandTable,
-    /// True if the values flowing into the op being analyzed reach an
-    /// operator that materializes them (e.g., sort), in which case the
-    /// demand for them can't be type-only.  A materializing operator sees
-    /// all of the fields of its input values, including those demanded
-    /// only for their types by other operators upstream of it or on other
-    /// paths.
-    materializing: bool,
+    /// What the values flowing into the op being analyzed reach.
+    reaches: Reaches,
     /// True if the values out of the op being analyzed aren't read, only
     /// counted (e.g., `values a | count()`), and `next_unread` if that's
     /// so for its input too.  Put and rename need no guard then, since
@@ -71,6 +66,29 @@ struct DemandAnalyzer {
     /// itself, and so the scan's projection and `-C`, are Go's.)
     output_unread: bool,
     next_unread: bool,
+}
+
+/// The kinds of operators that values flow into, on any path.
+#[derive(Clone, Copy, Default)]
+struct Reaches {
+    /// True if the values flowing into the op being analyzed reach an
+    /// operator that materializes them (e.g., sort), in which case the
+    /// demand for them can't be type-only.  A materializing operator sees
+    /// all of the fields of its input values, including those demanded
+    /// only for their types by other operators upstream of it or on other
+    /// paths.
+    materializing: bool,
+    /// True if they reach an operator that defuses them (e.g., drop), in
+    /// which case the demand for them can't be shallow, for the same
+    /// reason.
+    defusing: bool,
+}
+
+impl Reaches {
+    fn add(&mut self, r: Reaches) {
+        self.materializing |= r.materializing;
+        self.defusing |= r.defusing;
+    }
 }
 
 impl DemandAnalyzer {
@@ -93,16 +111,20 @@ impl DemandAnalyzer {
             match op {
                 // The input values don't flow through these operators.
                 Op::AggregateOp(_) | Op::UnnestOp(_) | Op::ValuesOp(_) => {
-                    self.materializing = false
+                    self.reaches = Reaches::default()
                 }
                 Op::HashJoinOp(_)
                 | Op::InferOp(_)
                 | Op::MergeOp(_)
                 | Op::SortOp(_)
-                | Op::TopOp(_) => self.materializing = true,
+                | Op::TopOp(_) => self.reaches.materializing = true,
+                Op::DropOp(_) | Op::PutOp(_) | Op::RenameOp(_) => self.reaches.defusing = true,
                 _ => {}
             }
-            if self.materializing {
+            if self.reaches.defusing {
+                out = out.into_iter().map(dm::without_shallow).collect();
+            }
+            if self.reaches.materializing {
                 out = out.into_iter().map(dm::without_types).collect();
             }
             out
@@ -110,18 +132,18 @@ impl DemandAnalyzer {
     }
 
     /// Returns the demand for the input of `path`, which is one of several
-    /// paths whose input values are shared (e.g., by a fork), and sets
-    /// `materializing` if they reach a materializing operator on the path.
+    /// paths whose input values are shared (e.g., by a fork), and
+    /// adds what they reach on the path to `reaches`.
     fn demand_for_path(
         &mut self,
         path: &[Op],
         downstream: Demand,
-        materializing: &mut bool,
+        reaches: &mut Reaches,
     ) -> Demand {
-        let save = self.materializing;
+        let save = self.reaches;
         let d = dm::union(self.demand_for_seq(path, vec![downstream]));
-        *materializing = *materializing || self.materializing;
-        self.materializing = save;
+        reaches.add(self.reaches);
+        self.reaches = save;
         d
     }
 
@@ -133,12 +155,12 @@ impl DemandAnalyzer {
             // is the union of the paths' demands.
             Op::ForkOp(o) => {
                 let mut d = dm::none();
-                let mut materializing = false;
+                let mut reaches = Reaches::default();
                 for (i, p) in o.paths.iter().enumerate() {
-                    let pd = self.demand_for_path(p, pick(i), &mut materializing);
+                    let pd = self.demand_for_path(p, pick(i), &mut reaches);
                     d = dm::union2(d, pd);
                 }
-                self.materializing = materializing;
+                self.reaches = reaches;
                 vec![d]
             }
             Op::HashJoinOp(o) => {
@@ -164,26 +186,32 @@ impl DemandAnalyzer {
             }
             Op::ScatterOp(o) => {
                 let mut d = dm::none();
-                let mut materializing = false;
+                let mut reaches = Reaches::default();
                 for (i, p) in o.paths.iter().enumerate() {
-                    let pd = self.demand_for_path(p, pick(i), &mut materializing);
+                    let pd = self.demand_for_path(p, pick(i), &mut reaches);
                     d = dm::union2(d, pd);
                 }
-                self.materializing = materializing;
+                self.reaches = reaches;
                 vec![d]
             }
             Op::SwitchOp(o) => {
                 let mut d = self.demand_for_expr(o.expr.as_ref());
-                let mut materializing = false;
+                let mut reaches = Reaches::default();
                 for (i, c) in o.cases.iter().enumerate() {
                     d = dm::union2(d, self.demand_for_expr(c.expr.as_ref()));
-                    let pd = self.demand_for_path(&c.path, pick(i), &mut materializing);
+                    let pd = self.demand_for_path(&c.path, pick(i), &mut reaches);
                     d = dm::union2(d, pd);
                 }
-                self.materializing = materializing;
+                self.reaches = reaches;
                 vec![d]
             }
-            _ => vec![self.demand_for_simple_op(op, dm::union(downstreams))],
+            _ => {
+                let mut d = self.demand_for_simple_op(op, dm::union(downstreams));
+                for path in changed_paths(op) {
+                    d = dm::through(d, &path);
+                }
+                vec![d]
+            }
         }
     }
 
@@ -345,8 +373,9 @@ impl DemandAnalyzer {
         grow(|| match expr {
             Expr::AggExpr(e) => {
                 if e.name == "fuse" || e.name == "superfuse" {
-                    // These depend only on the types of their argument.
-                    if let Some(d) = type_demand(e.expr.as_ref()) {
+                    // These depend only on what typeof gives for their
+                    // argument.
+                    if let Some(d) = type_demand(e.expr.as_ref(), TypeNeed::Shallow) {
                         return dm::union2(d, self.demand_for_expr(e.filter.as_ref()));
                     }
                 }
@@ -360,9 +389,17 @@ impl DemandAnalyzer {
             }
             Expr::CallExpr(e) => {
                 if is_type_func(e)
-                    && let Some(d) = type_demand(e.args.first())
+                    && let Some(d) = type_demand(e.args.first(), TypeNeed::Shallow)
                 {
                     return d;
+                }
+                if e.tag == "is"
+                    && let [val, typ] = &e.args[..]
+                    && let Some(d) = type_demand(Some(val), TypeNeed::Tags)
+                {
+                    // Like a type assertion, is looks inside the unions and
+                    // options of its first argument.
+                    return dm::union2(d, self.demand_for_expr(Some(typ)));
                 }
                 let mut d = dm::none();
                 for arg in &e.args {
@@ -443,10 +480,9 @@ impl DemandAnalyzer {
             }
             Expr::SubqueryExpr(e) => {
                 // The body's input values don't flow past it.
-                let save = self.materializing;
-                self.materializing = false;
+                let save = std::mem::take(&mut self.reaches);
                 let d = dm::union(self.demand_for_seq(&e.body, vec![dm::all()]));
-                self.materializing = save;
+                self.reaches = save;
                 d
             }
             Expr::ThisExpr(e) => chain_demand(&e.chain, dm::all()),
@@ -542,18 +578,27 @@ fn chain_demand(chain: &[superdb_dag::ChainElem], inner: Demand) -> Demand {
 /// Returns the demand for the type of `expr` if the type depends only on
 /// the types of paths of this (and on the tags of their unions and options,
 /// which a type-only projection loads), e.g., a path, under applied to a
-/// path, or a field of either.
-fn type_demand(expr: Option<&Expr>) -> Option<Demand> {
+/// path, or a field of either.  `need` is how much is needed of the type of
+/// `expr` itself: for a path, that's all, but under needs the tags of its
+/// argument, and a field of a value, which may be a key of a map, whatever
+/// the value has.
+fn type_demand(expr: Option<&Expr>, mut need: TypeNeed) -> Option<Demand> {
     let mut expr = expr?;
     // Go recurses through the calls and dots; this loops.
     loop {
         match expr {
-            Expr::ThisExpr(e) => return Some(chain_demand(&e.chain, dm::types_only())),
-            Expr::CallExpr(e) if e.tag == "under" && e.args.len() == 1 => expr = &e.args[0],
+            Expr::ThisExpr(e) => return Some(chain_demand(&e.chain, dm::types_only(need))),
+            Expr::CallExpr(e) if e.tag == "under" && e.args.len() == 1 => {
+                need = need.max(TypeNeed::Tags);
+                expr = &e.args[0];
+            }
             // The type of a field of a value depends only on the type of
             // the value, e.g., typeof(under(this).a), since a type-only
             // projection of a record has all of its fields.
-            Expr::DotExpr(e) => expr = e.lhs.as_ref()?,
+            Expr::DotExpr(e) => {
+                need = TypeNeed::Deep;
+                expr = e.lhs.as_ref()?;
+            }
             _ => return None,
         }
     }
@@ -635,6 +680,17 @@ fn unrename(path: &[String], assignments: &[Assignment]) -> Option<Vec<Vec<Strin
         }
     }
     Some(vec![p])
+}
+
+/// The static paths of the values that `op` changes in place.
+fn changed_paths(op: &Op) -> Vec<Vec<String>> {
+    let exprs = match op {
+        Op::DropOp(o) => o.args.iter().map(Some).collect(),
+        Op::PutOp(o) => assignment_lvals(&o.args, false),
+        Op::RenameOp(o) => assignment_lvals(&o.args, true),
+        _ => return Vec::new(),
+    };
+    exprs.into_iter().filter_map(this_path).collect()
 }
 
 /// Returns the paths changed by `assignments`, which are the LHSs and, if

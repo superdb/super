@@ -1,0 +1,28 @@
+# typeof() and kind() of a path need only the shallow type of its value,
+# for which the tags of options and unions aren't loaded, while under() and
+# is() need the types inside them.
+script: |
+  super -o in.bsup in.sup
+  super -s -c "values {ta:typeof(a),tu:typeof(u),tn:typeof(n),ka:kind(a),ku:kind(u)}" in.bsup
+  super -s -c "values {ta:typeof(under(a)),tu:typeof(under(u)),tn:typeof(under(under(n)))}" in.bsup
+  super -s -c "values {ia:is(a, <int64>),iu:is(u, <string>),in:is(n, <string>)}" in.bsup
+  super -s -c "where is(n, <string>) | count()" in.bsup
+
+inputs:
+  - name: in.sup
+    data: |
+      type U=int64|string
+      {a?:1,u:1::(int64|string),n:1::U}
+      {a?:none::int64,u:"x"::(int64|string),n:"y"::U}
+
+outputs:
+  - name: stdout
+    data: |
+      type U=int64|string
+      {ta:<option(int64)>,tu:<int64|string>,tn:<U>,ka:"option",ku:"union"}
+      {ta:<option(int64)>,tu:<int64|string>,tn:<U>,ka:"option",ku:"union"}
+      {ta:<int64>,tu:<int64>,tn:<int64>}
+      {ta:<none>,tu:<string>,tn:<string>}
+      {ia:true,iu:false,in:false}
+      {ia:false,iu:true,in:true}
+      1
