@@ -80,6 +80,7 @@ cmd/super/db/ztests/blank-help.yaml  25e3f60c
 cmd/super/db/ztests/detach.yaml  30865657
 cmd/super/db/ztests/init-hint.yaml  6d924262
 cmd/super/db/ztests/init-requires-path.yaml  261fd54b
+cmd/super/db/ztests/mcp-folders.yaml  701a4ece
 cmd/super/db/ztests/mcp-include.yaml  848b939c
 cmd/super/db/ztests/mcp.yaml  229f0c9c
 cmd/super/db/ztests/no-db-location.yaml  7ff07a41
@@ -715,6 +716,11 @@ db/ztests/deref.yaml  3c488383
 db/ztests/deterministic-merge.yaml  5340609b
 db/ztests/dirs.yaml  ef2986fe
 db/ztests/drop.yaml  5600a418
+db/ztests/folders-drop.yaml  fdb5e2c7
+db/ztests/folders-ls.yaml  ba5091a3
+db/ztests/folders-names.yaml  b66aa8c9
+db/ztests/folders-query.yaml  718833fd
+db/ztests/folders-sql.yaml  4a387396
 db/ztests/from-pattern.yaml  403c0738
 db/ztests/get.yaml  87308e82
 db/ztests/import-check.yaml  068d1108
@@ -1821,10 +1827,13 @@ service/ztests/curl-stats.yaml  1496205a
 service/ztests/curl-tsv.yaml  86b53cfe
 service/ztests/debug.yaml  a9135819
 service/ztests/default-format.yaml  74527423
+service/ztests/delete-name.yaml  4c7c9843
 service/ztests/delete-where-invalid.yaml  69d62925
 service/ztests/delete-where.yaml  c93c3d48
 service/ztests/delete.yaml  f1a7ac2a
-service/ztests/drop.yaml  7a9737c3
+service/ztests/drop.yaml  6695f948
+service/ztests/folders-urls.yaml  edf0f216
+service/ztests/folders.yaml  feace1c1
 service/ztests/from-pattern.yaml  1c5be256
 service/ztests/get-empty-pool.yaml  583cf55a
 service/ztests/ignore-trailing-slash.yaml  c5a8b2a0

@@ -449,8 +449,20 @@ fn scripts_match_go() {
     for (k, script) in SCRIPTS.iter().enumerate() {
         let g = go.lake(&format!("g{k}"));
         let r = go.lake(&format!("r{k}"));
-        let gr = g.script(script).masked();
+        let mut gr = g.script(script).masked();
         let rr = rust_script(db_env(&r), script).masked();
+        if script.starts_with("CREATE TABLE HEAD") {
+            // The rules for table names are newer than the pinned Go
+            // (port/DIVERGENCES.md, "db: table folders").
+            let (old, new) = (
+                r#"table cannot be named "HEAD""#,
+                r#"invalid table name "HEAD": name is reserved"#,
+            );
+            assert_eq!(gr.err.as_deref(), Some(old));
+            gr.err = Some(new.into());
+            let quoted = |s: &str| s.replace('"', "\\\"");
+            gr.lines[0] = gr.lines[0].replace(&quoted(old), &quoted(new));
+        }
         if std::env::var_os("SHOW").is_some() {
             eprintln!("{script}\n{gr:#?}\n{:#?}", g.state());
         }

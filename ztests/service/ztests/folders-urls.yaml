@@ -1,0 +1,61 @@
+# Tables whose names need escaping in a URL can be used through the service,
+# and a path with an unescaped "/" doesn't reach a table in a folder.  "a+b/x"
+# is used before "a b/x" exists, so using the wrong one of them fails.
+script: |
+  source service.sh
+  for t in 'a+b/x' 'a b/x' 'a%2Fb/x' 'a?b/x#y' 'é/ü' x/branch/main x/stats; do
+    echo "=== $t"
+    super db create -q "$t"
+    echo '{a:1}' | super db load -q -use "$t" -
+    super db vacuum -f -use "$t"
+  done
+  echo === unescaped
+  curl -s -o /dev/null -w '%{http_code}\n' -X DELETE $DB_URL/table/x/branch/main
+  curl -s -o /dev/null -w '%{http_code}\n' $DB_URL/table/x/stats
+  curl -s -o /dev/null -w '%{http_code}\n' -X DELETE $DB_URL/table/x/stats
+  echo === escaped
+  curl -s -o /dev/null -w '%{http_code}\n' $DB_URL/table/x%2Fstats/stats
+  curl -s -w '%{http_code}\n' -X DELETE "$DB_URL/table/x%2Fstats?name=x"
+  curl -s -w '%{http_code}\n' -X DELETE "$DB_URL/table/x%2Fstats?name=x%2Fstats"
+  super db ls -f bsup | super -s -c 'values name' -
+  echo === drop -r
+  super db create -q 'q&a/b+c=100% é#?;d'
+  super db drop -f -r 'q&a'
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    regexp: |
+      === a\+b/x
+      vacuumed 0 objects
+      === a b/x
+      vacuumed 0 objects
+      === a%2Fb/x
+      vacuumed 0 objects
+      === a\?b/x#y
+      vacuumed 0 objects
+      === é/ü
+      vacuumed 0 objects
+      === x/branch/main
+      vacuumed 0 objects
+      === x/stats
+      vacuumed 0 objects
+      === unescaped
+      404
+      404
+      405
+      === escaped
+      200
+      .*"x: table not found with ID [0-9a-f-]{36}".*
+      404
+      204
+      "a b/x"
+      "a%2Fb/x"
+      "a\+b/x"
+      "a\?b/x#y"
+      "x/branch/main"
+      "é/ü"
+      === drop -r
+      table deleted: q&a/b\+c=100% é#\?;d

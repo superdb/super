@@ -1,0 +1,50 @@
+# DELETE /table/{table} with the query parameter "name" deletes the table only
+# if that's its name, even if the parameter is empty.  A name that can't be
+# decoded is a bad request.
+script: |
+  source service.sh
+  super db create -q a/t
+  id=$(super db ls -f bsup | super -f line -c 'values id' -)
+  for t in $id a%2Ft; do
+    for q in name name= name=wrong name=a%2Ft%20 name=%zz name=100% 'x=1&name='; do
+      curl -s -o /dev/null -w "$q %{http_code}\n" -X DELETE "$DB_URL/table/$t?$q"
+    done
+  done
+  curl -s -X DELETE "$DB_URL/table/a%2Ft?name=%zz"
+  echo
+  super db ls -f bsup | super -s -c 'values name' -
+  echo === deleted
+  curl -s -w '%{http_code}\n' -X DELETE "$DB_URL/table/$id?name=a%2Ft"
+  super db create -q a/t
+  curl -s -w '%{http_code}\n' -X DELETE "$DB_URL/table/a%2Ft?name=a%2Ft"
+  super db create -q a/t
+  curl -s -w '%{http_code}\n' -X DELETE "$DB_URL/table/a%2Ft?x=1"
+  super db ls
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      name 404
+      name= 404
+      name=wrong 404
+      name=a%2Ft%20 404
+      name=%zz 400
+      name=100% 400
+      x=1&name= 404
+      name 404
+      name= 404
+      name=wrong 404
+      name=a%2Ft%20 404
+      name=%zz 400
+      name=100% 400
+      x=1&name= 404
+      {"type":"Error","kind":"invalid operation","error":"invalid query param \"name\": invalid URL escape in \"%zz\""}
+
+      "a/t"
+      === deleted
+      204
+      204
+      204

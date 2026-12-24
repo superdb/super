@@ -18,7 +18,7 @@ use crate::commits::sup_error;
 use crate::compiler::{ChildContext, Compiler, Query};
 use crate::database::{CommitMessage, Database, Progress, QueryResults, Ts};
 use crate::dbid::parse_id;
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::root::{BranchMeta, Root};
 use crate::storage::{Uri, new_local_engine};
 use crate::table::Table;
@@ -176,6 +176,10 @@ impl Database for Local {
         self.root.remove_table(table)
     }
 
+    fn remove_table_named(&self, _ctx: &Arc<Context>, table: Uuid, name: &str) -> Result<()> {
+        self.root.remove_table_named(table, name)
+    }
+
     fn rename_table(&self, _ctx: &Arc<Context>, table: Uuid, name: &str) -> Result<()> {
         if name.is_empty() {
             return Err(Error::other("no table provided"));
@@ -303,8 +307,18 @@ impl Database for Local {
 
 /// Runs `query` on `db` and returns its values.
 fn query_values(db: &dyn Database, query: &str) -> Result<Vec<Value>> {
+    query_values_with_args(db, query, None)
+}
+
+/// [`query_values`] with the constant `args` (see
+/// [`Database::query_with_args`]).
+fn query_values_with_args(
+    db: &dyn Database,
+    query: &str,
+    args: Option<&[String]>,
+) -> Result<Vec<Value>> {
     let ctx = Context::new(superdb::Context::new());
-    let mut q = db.query(&ctx, &plain(query))?;
+    let mut q = db.query_with_args(&ctx, &plain(query), args)?;
     let mut vals = Vec::new();
     let r = (|| -> Result<()> {
         while let Some(vec) = q.pull(false)? {
@@ -328,12 +342,19 @@ fn query_values(db: &dyn Database, query: &str) -> Result<Vec<Value>> {
 
 /// Go's `LookupTableByName`: the config of the table named `name`.
 pub fn lookup_table_by_name(db: &dyn Database, name: &str) -> Result<tables::Config> {
-    let vals = query_values(db, &format!("from :tables | name == '{name}'"))?;
+    let vals = query_values_with_args(
+        db,
+        "from :tables | name == args[0]",
+        Some(&[name.to_string()]),
+    )?;
     match vals.as_slice() {
-        [] => Err(Error::other(format!(
-            "{}: table not found",
-            superdb_sio::go_quote(name.as_bytes())
-        ))),
+        [] => Err(Error::new(
+            ErrorKind::TableNotFound,
+            format!(
+                "{}: table not found",
+                superdb_sio::go_quote(name.as_bytes())
+            ),
+        )),
         [v] => <tables::Config as crate::journal::Entry>::decode(v),
         _ => Err(Error::other(format!(
             "internal error: multiple tables found with same name: {name}"
@@ -347,6 +368,56 @@ pub fn get_tables(db: &dyn Database) -> Result<Vec<tables::Config>> {
         .iter()
         .map(<tables::Config as crate::journal::Entry>::decode)
         .collect()
+}
+
+/// What a name given to `super db ls` or `super db drop` refers to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableOrFolder {
+    Table(Uuid),
+    /// The tables in the folder and the folders beneath it, by name.
+    Folder(Vec<tables::Config>),
+}
+
+/// Go's `LookupTableOrFolder`: the table or folder `name`, which is a
+/// table's ID or name or, if it isn't or it ends with `/`, a folder's name.
+pub fn lookup_table_or_folder(db: &dyn Database, name: &str) -> Result<TableOrFolder> {
+    table_or_folder(get_tables(db)?, name)
+}
+
+fn table_or_folder(configs: Vec<tables::Config>, name: &str) -> Result<TableOrFolder> {
+    let not_found = |msg: String| Err(Error::new(ErrorKind::TableNotFound, msg));
+    let (folder, only_folder) = match name.strip_suffix('/') {
+        Some(folder) => (folder, true),
+        None => (name, false),
+    };
+    // Like `Database::table_id`, this prefers the table with an ID to one
+    // that has the ID for a name.
+    let id = parse_id(folder).ok();
+    let table = configs
+        .iter()
+        .find(|c| Some(c.id) == id)
+        .or_else(|| configs.iter().find(|c| c.name == folder))
+        .map(|c| c.id);
+    if let Some(table) = table
+        && !only_folder
+    {
+        return Ok(TableOrFolder::Table(table));
+    }
+    let mut inside: Vec<_> = configs
+        .into_iter()
+        .filter(|c| tables::is_in_folder(&c.name, folder))
+        .collect();
+    if !inside.is_empty() {
+        inside.sort_by(|a, b| a.name.cmp(&b.name));
+        return Ok(TableOrFolder::Folder(inside));
+    }
+    if !only_folder {
+        return not_found(format!("{name}: table not found"));
+    }
+    if table.is_some() {
+        return not_found(format!("{name}: folder not found ({folder} is a table)"));
+    }
+    not_found(format!("{name}: folder not found"))
 }
 
 /// Go's `LookupTableByID`: the config of table `id`.
@@ -413,5 +484,51 @@ pub fn get_commit(db: &dyn Database, table: &str, revision: &str) -> Result<Comm
         _ => Err(Error::other(format!(
             "internal error: multiple commits found with same id: {commit}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tables_and_folders() {
+        let config = |name: &str| tables::Config::new(name, vec![], 0, 0);
+        let mut configs: Vec<_> = ["n/z", "n2", "n/a/b", "n/a-", "m/n/x", "z/", "/r"]
+            .map(config)
+            .to_vec();
+        let n2 = configs[1].id;
+        // A table named with another's ID.
+        configs.push(config(&n2.to_string()));
+        let lookup = |name: &str| match table_or_folder(configs.clone(), name) {
+            Ok(TableOrFolder::Table(id)) => Ok(vec![id.to_string()]),
+            Ok(TableOrFolder::Folder(list)) => Ok(list.into_iter().map(|c| c.name).collect()),
+            Err(e) => {
+                assert_eq!(e.kind(), ErrorKind::TableNotFound);
+                Err(e.to_string())
+            }
+        };
+        for folder in ["n", "n/"] {
+            assert_eq!(lookup(folder).unwrap(), ["n/a-", "n/a/b", "n/z"]);
+        }
+        assert_eq!(lookup("n/a").unwrap(), ["n/a/b"]);
+        assert_eq!(lookup("n2").unwrap(), [n2.to_string()]);
+        assert_eq!(lookup(&n2.to_string()).unwrap(), [n2.to_string()]);
+        for (name, want) in [
+            ("x", "x: table not found"),
+            ("x/", "x/: folder not found"),
+            ("n2/", "n2/: folder not found (n2 is a table)"),
+            ("n/z/", "n/z/: folder not found (n/z is a table)"),
+            // Go lists n/ for this.
+            ("n//", "n//: folder not found"),
+            // The tables "z/" and "/r", which can't be made now, are in
+            // no folder.
+            ("z", "z: table not found"),
+            ("z/", "z/: folder not found"),
+            ("/", "/: folder not found"),
+            ("", ": table not found"),
+        ] {
+            assert_eq!(lookup(name).unwrap_err(), want);
+        }
     }
 }

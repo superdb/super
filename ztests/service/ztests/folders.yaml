@@ -1,0 +1,73 @@
+# Table folders through the service: name errors reach the client with their
+# messages, ls and drop work on folders, and names with quotes work.
+script: |
+  source service.sh
+  for t in netflow/events netflow/sub/x netflow2 "it's"; do
+    super db create -q "$t"
+  done
+  ! super db create -q a//b
+  ! super db create -q netflow
+  ! super db create -q netflow/events/x
+  ! super db create -q netflow/events
+  ! super db rename netflow2 netflow
+  ! super db rename netflow2 ../x
+  super db rename -q netflow2 netflow/events2
+  echo === ls
+  super db ls -f bsup netflow | super -s -c 'values name' -
+  echo ===
+  super db ls -f bsup netflow/sub/ | super -s -c 'values name' -
+  ! super db ls nosuch/
+  super db ls "it's"
+  echo === drop
+  ! super db drop -f netflow
+  super db drop -f -r netflow
+  super db drop -f "it's"
+  super db ls
+  echo === http
+  post() { curl -s -o /dev/null -w '%{http_code}\n' -d "{\"name\":\"$1\"}" $DB_URL/table; }
+  post x/y
+  post x/y
+  post x
+  post x/y/z
+  post a//b
+  post HEAD
+  post ''
+  curl -s -w ' %{http_code}\n' -X PUT -d '{"name":"x"}' $DB_URL/table/x%2Fy
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stdout
+    data: |
+      === ls
+      "netflow/events"
+      "netflow/events2"
+      "netflow/sub/x"
+      ===
+      "netflow/sub/x"
+      it's@main commit 00000000-0000-0000-0000-000000000000 (HEAD)
+      === drop
+      table deleted: netflow/events
+      table deleted: netflow/events2
+      table deleted: netflow/sub/x
+      table deleted: it's
+      === http
+      200
+      409
+      400
+      400
+      400
+      400
+      400
+       204
+  - name: stderr
+    data: |
+      status code 400: invalid table name "a//b": name contains an empty segment (//)
+      status code 400: netflow: table and folder names conflict: "netflow/" is a folder (it contains table "netflow/events")
+      status code 400: netflow/events/x: table and folder names conflict: "netflow/events" is a table so it cannot also be a folder
+      table exists
+      status code 400: netflow: table and folder names conflict: "netflow/" is a folder (it contains table "netflow/events")
+      status code 400: invalid table name "../x": name contains a ".." segment
+      nosuch/: folder not found
+      netflow: not a table but a folder of 3 tables (use "super db drop -r netflow" to delete the folder)

@@ -228,18 +228,10 @@ impl Root {
         typ: Option<&Type>,
         sql: bool,
     ) -> Result<Table> {
-        if name == "HEAD" {
-            return Err(Error::other(format!(
-                "table cannot be named {}",
-                superdb_sio::go_quote(name.as_bytes())
-            )));
-        }
-        if self.tables.lookup_by_name(name).is_some() {
-            return Err(Error::new(
-                ErrorKind::TableExists,
-                format!("{name}: table already exists"),
-            ));
-        }
+        tables::validate_name(name)?;
+        // The add below checks again, atomically; this avoids making
+        // storage for a table that can't be added.
+        self.tables.check_new(name)?;
         let mut config = tables::Config::new(name, sort_keys, object_cap, frame_cap);
         if let Some(typ) = typ {
             config.typ =
@@ -287,13 +279,41 @@ impl Root {
     pub fn remove_table(&self, id: Uuid) -> Result<()> {
         let config = self.tables.lookup_by_id(id)?;
         self.tables.remove(&config)?;
+        self.remove_storage(&config)
+    }
+
+    /// Removes table `id` as [`Root::remove_table`] does, but only if its
+    /// name is `name` when the removal commits, failing with
+    /// [`ErrorKind::TableNotFound`] if it isn't.
+    pub fn remove_table_named(&self, id: Uuid, name: &str) -> Result<()> {
+        let not_found = || {
+            Error::new(
+                ErrorKind::TableNotFound,
+                format!("{name}: table not found with ID {id}"),
+            )
+        };
+        let config = self
+            .tables
+            .find_by_id(id)?
+            .filter(|c| c.name == name)
+            .ok_or_else(not_found)?;
+        self.tables.remove(&config).map_err(|e| match e.kind() {
+            ErrorKind::Constraint | ErrorKind::TableNotFound => not_found(),
+            _ => e,
+        })?;
+        self.remove_storage(&config)
+    }
+
+    /// Deletes the storage of the table of `config`, whose removal from
+    /// the tables journal has committed.
+    fn remove_storage(&self, config: &tables::Config) -> Result<()> {
         // Other processes may have the table cached; with no entry in the
         // tables journal it's unreachable for them.
         self.forget_table(config.id);
         // Its storage goes only if the journal definitely hasn't the table
         // (by ID: a rename keeps it) once the drop has committed.
         match self.tables.find_by_id(config.id) {
-            Ok(None) => table::remove_table(&self.engine, &self.path, &config),
+            Ok(None) => table::remove_table(&self.engine, &self.path, config),
             Ok(Some(_)) => Err(Error::new(
                 ErrorKind::Uncertain,
                 format!(
@@ -313,6 +333,7 @@ impl Root {
 
     /// Go's `RenameTable`.
     pub fn rename_table(&self, id: Uuid, new_name: &str) -> Result<()> {
+        tables::validate_name(new_name)?;
         self.tables.rename(id, new_name)
     }
 
@@ -424,4 +445,4 @@ impl Root {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

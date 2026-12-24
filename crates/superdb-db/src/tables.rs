@@ -1,6 +1,8 @@
 //! The lake's tables: their configs, kept in the journal `tables/` at the
 //! lake's root (Go's `db/tables`).
 
+mod names;
+
 use std::sync::Arc;
 
 use superdb::{Marshal, Marshaler, Timestamp, Type, Value};
@@ -11,6 +13,7 @@ use superdb_sio::go_quote;
 use crate::error::{Error, ErrorKind, Result};
 use crate::journal::{self, Entry, Fields, Store as JournalStore};
 use crate::storage::{Engine, Uri};
+pub use names::{is_in_folder, validate_name};
 
 /// The default number of bytes of a data object (Go's
 /// `data.DefaultObjectCap`).
@@ -284,25 +287,34 @@ impl Store {
         self.all().ok()?.into_iter().find(|c| c.name == name)
     }
 
-    /// Adds a table, failing with [`ErrorKind::KeyExists`] if its name is
-    /// taken (Go's `Add`).
+    /// Checks that a new table can be named `name`, failing as
+    /// [`Store::add`] would now.
+    pub fn check_new(&self, name: &str) -> Result<()> {
+        self.store
+            .check(|tables| names::check_available(tables, name, None))
+    }
+
+    /// Adds a table (Go's `Add`), failing with [`ErrorKind::TableExists`]
+    /// or [`ErrorKind::FolderConflict`] if its name is taken.
     pub fn add(&self, config: Config) -> Result<()> {
-        self.store.insert(config)
+        let name = config.name.clone();
+        self.store
+            .insert_checked(config, |tables| names::check_available(tables, &name, None))
     }
 
     /// Renames the table with ID `id` (Go's `Rename`), failing with
-    /// [`ErrorKind::TableExists`] or [`ErrorKind::TableNotFound`].
+    /// [`ErrorKind::TableExists`], [`ErrorKind::FolderConflict`] or
+    /// [`ErrorKind::TableNotFound`].
     pub fn rename(&self, id: Uuid, new_name: &str) -> Result<()> {
         let mut config = self.lookup_by_id(id)?;
         let old_name = std::mem::replace(&mut config.name, new_name.to_string());
-        match self.store.move_entry(&old_name, config) {
-            Err(e) if e.kind() == ErrorKind::KeyExists => Err(Error::new(
-                ErrorKind::TableExists,
-                format!("{new_name}: table already exists"),
-            )),
-            Err(e) if e.kind() == ErrorKind::NoSuchKey => Err(not_found(id)),
-            r => r,
-        }
+        self.store.move_entry(&old_name, config, |tables| {
+            // Another table may have taken the old name since the lookup.
+            if tables.get(&old_name).is_none_or(|c| c.id != id) {
+                return Err(not_found(id));
+            }
+            names::check_available(tables, new_name, Some(id))
+        })
     }
 
     /// Removes the table `config` names, if it still has `config`'s ID
@@ -388,7 +400,7 @@ type "journal.Add"={entry:"tables.Config"}
                 .add(Config::new("t1", vec![], 0, 0))
                 .unwrap_err()
                 .kind(),
-            ErrorKind::KeyExists
+            ErrorKind::TableExists
         );
         assert_eq!(store.lookup_by_name("t1").unwrap(), t1);
         assert!(store.lookup_by_name("t3").is_none());
@@ -403,6 +415,18 @@ type "journal.Add"={entry:"tables.Config"}
             (e.kind(), e.to_string()),
             (ErrorKind::TableExists, "t2: table already exists".into())
         );
+        store.rename(t1.id, "t3").unwrap();
+        // The store itself rejects folder conflicts, as only its checks
+        // are atomic with the change.
+        for name in ["t2/x", "t2/x/y"] {
+            let e = store.add(Config::new(name, vec![], 0, 0)).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::FolderConflict);
+            let e = store.rename(t1.id, name).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::FolderConflict);
+        }
+        store.rename(t1.id, "t3/x").unwrap();
+        let e = store.add(Config::new("t3", vec![], 0, 0)).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::FolderConflict);
         store.rename(t1.id, "t3").unwrap();
         let names: Vec<_> = store.all().unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, ["t2", "t3"]);

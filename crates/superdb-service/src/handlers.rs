@@ -401,9 +401,18 @@ pub(crate) async fn branch_merge(c: Arc<Core>, w: Writer, r: Request) -> Respons
 }
 
 pub(crate) async fn table_delete(c: Arc<Core>, w: Writer, r: Request) -> Response {
+    let name = tri!(r.optional_query_param(&w, "name"));
     let id = tri!(table_id(&c, &r, &w).await);
     let root = c.root.clone();
-    let res = tri!(blocking(&c, &w, &r.id, move || root.remove_table(id)).await);
+    let res = tri!(
+        blocking(&c, &w, &r.id, move || {
+            match name {
+                None => root.remove_table(id),
+                Some(name) => root.remove_table_named(id, &name),
+            }
+        })
+        .await
+    );
     if let Err(e) = res {
         return w.error(e.into());
     }

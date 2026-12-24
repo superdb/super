@@ -4,14 +4,16 @@
 //! (P4-10) runs `superdb_service::mcp` on standard input and output.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use superdb_client::Connection;
 use superdb_client::api::{AUTH_METHOD_AUTH0, AUTH_METHOD_NONE, AuthMethodAuth0Details};
 use superdb_client::auth0::{self, Store};
-use superdb_db::api::is_remote;
+use superdb_db::api::{TableOrFolder, get_tables, is_remote, lookup_table_or_folder};
 use superdb_db::database::Database;
 use superdb_db::dbid::{self, Committish};
+use superdb_db::{ErrorKind, tables};
 use superdb_sio::uri::Uri;
 
 use super::flags::{self, CommitFlags, ERR_NO_HEAD, TableFlags};
@@ -338,7 +340,7 @@ impl BranchCmd {
         if self.output.opts().format == "db" {
             *self.output.db_head.borrow_mut() = head.branch.clone();
         }
-        query_to_output(db, &self.output, &query)
+        query_to_output(db, &self.output, &query, None)
     }
 }
 
@@ -581,39 +583,108 @@ impl Sub for Detach {
 pub fn drop_spec() -> Spec {
     sub_spec::<Drop>(
         "drop",
-        "drop table",
-        "delete a table from a database",
+        "drop [-r] table|folder/",
+        "delete a table or a folder of tables from a database",
         "\nSee https://superdb.org/command/db.html#super-db-drop\n",
     )
 }
 
 struct Drop {
     force: Rc<Cell<bool>>,
+    recursive: Rc<Cell<bool>>,
 }
 
 impl Sub for Drop {
     fn new(fs: &mut FlagSet) -> Drop {
         Drop {
             force: fs.bool_var("f", false, "do not prompt for confirmation"),
+            recursive: fs.bool_var("r", false, "delete all tables in a folder"),
         }
     }
 
     fn run(&self, d: &Db, args: &[String]) -> Result<(), Error> {
         d.init(&[])?;
-        let [name] = args else {
-            return Err("a single table name must be specified".into());
+        let mut name = match args {
+            [name] if !name.is_empty() => name.clone(),
+            _ => return Err("a single table or folder name must be specified".into()),
         };
+        if self.recursive.get() && !name.ends_with('/') {
+            name.push('/');
+        }
         let db = d.flags.open()?;
-        let id = table_id(&*db, name)?;
+        let tables = match lookup_table_or_folder(&*db, &name).map_err(err)? {
+            TableOrFolder::Table(id) => {
+                self.confirm(&format!("table {}", superdb_sio::go_quote(name.as_bytes())))?;
+                db.remove_table(&new_context(), id).map_err(err)?;
+                say(d.flags.quiet(), format!("table deleted: {name}"));
+                return Ok(());
+            }
+            TableOrFolder::Folder(tables) => tables,
+        };
+        let count = format!("{} table{}", tables.len(), plural(tables.len()));
+        let Some(folder) = name.strip_suffix('/') else {
+            return Err(format!(
+                "{name}: not a table but a folder of {count} (use \"super db drop -r {name}\" to delete the folder)"
+            )
+            .into());
+        };
+        self.confirm(&format!(
+            "{count} in folder {}",
+            superdb_sio::go_quote(name.as_bytes())
+        ))?;
+        // Read the folder again, since its tables may have changed during the
+        // prompt.  drop_from_folder checks once more as it deletes, but a
+        // service from before table folders ignores that check.
+        let confirmed: HashSet<_> = tables.into_iter().map(|c| c.id).collect();
+        let mut tables = get_tables(&*db).map_err(err)?;
+        tables.retain(|c| confirmed.contains(&c.id) && tables::is_in_folder(&c.name, folder));
+        tables.sort_by(|a, b| a.name.cmp(&b.name));
+        for table in tables {
+            if let Some(name) = drop_from_folder(&*db, folder, table)? {
+                say(d.flags.quiet(), format!("table deleted: {name}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop {
+    fn confirm(&self, what: &str) -> Result<(), Error> {
         if !self.force.get() {
             confirm(&format!(
-                "Are you sure you want to delete table {}? There is no going back... [y|n]",
-                superdb_sio::go_quote(name.as_bytes())
+                "Are you sure you want to delete {what}? There is no going back... [y|n]"
             ))?;
         }
-        db.remove_table(&new_context(), id).map_err(err)?;
-        say(d.flags.quiet(), format!("table deleted: {name}"));
         Ok(())
+    }
+}
+
+/// Drops `table` if it's still in `folder`, returning the name it had, or
+/// `None` if it was dropped or moved out of the folder since it was looked
+/// up.
+fn drop_from_folder(
+    db: &dyn Database,
+    folder: &str,
+    mut table: tables::Config,
+) -> Result<Option<String>, Error> {
+    loop {
+        let e = match db.remove_table_named(&new_context(), table.id, &table.name) {
+            Ok(()) => return Ok(Some(table.name)),
+            Err(e) => e,
+        };
+        if matches!(e.kind(), ErrorKind::TableNotFound | ErrorKind::NotExist) {
+            let current = get_tables(db).map_err(err)?;
+            match current.into_iter().find(|c| c.id == table.id) {
+                None => return Ok(None),
+                Some(c) if !tables::is_in_folder(&c.name, folder) => return Ok(None),
+                Some(c) if c.name != table.name => {
+                    table = c;
+                    continue;
+                }
+                Some(_) => {}
+            }
+        }
+        return Err(err(e.wrap(&table.name)));
     }
 }
 
@@ -718,7 +789,7 @@ impl Sub for Log {
         if self.output.opts().format == "db" {
             *self.output.db_head.borrow_mut() = head.branch.clone();
         }
-        query_to_output(&*db, &self.output, &query)
+        query_to_output(&*db, &self.output, &query, None)
     }
 }
 
@@ -727,8 +798,8 @@ impl Sub for Log {
 pub fn ls_spec() -> Spec {
     sub_spec::<Ls>(
         "ls",
-        "ls [options] [table]",
-        "list tables in a database or branches in a table",
+        "ls [options] [table|folder]",
+        "list tables in a database or folder or branches in a table",
         "\nSee https://superdb.org/command/db.html#super-db-ls\n",
     )
 }
@@ -746,21 +817,33 @@ impl Sub for Ls {
     }
 
     fn run(&self, d: &Db, args: &[String]) -> Result<(), Error> {
-        let table = match args {
+        let name = match args {
             [] => None,
-            [t] => Some(t),
+            [name] => Some(name),
             _ => return Err("too many arguments".into()),
         };
         d.init(&[&|| self.output.init()])?;
         let db = d.flags.open()?;
-        let query = match table {
-            None => "from :tables".to_string(),
-            Some(t) if t.contains('\'') => {
-                return Err("table name may not contain quote characters".into());
-            }
-            Some(t) => format!("from '{t}':branches"),
+        let Some(name) = name else {
+            return query_to_output(&*db, &self.output, "from :tables", None);
         };
-        query_to_output(&*db, &self.output, &query)
+        if name.is_empty() {
+            return Err("no table name given".into());
+        }
+        match lookup_table_or_folder(&*db, name).map_err(err)? {
+            TableOrFolder::Table(id) => {
+                query_to_output(&*db, &self.output, &format!("from '{id}':branches"), None)
+            }
+            TableOrFolder::Folder(_) => {
+                let prefix = format!("{}/", name.strip_suffix('/').unwrap_or(name));
+                query_to_output(
+                    &*db,
+                    &self.output,
+                    "from :tables | where position(name, args[0]) == 1 | sort name",
+                    Some(&[prefix]),
+                )
+            }
+        }
     }
 }
 
@@ -1248,5 +1331,47 @@ impl Sub for Vacuum {
             format!("{verb} {} object{}", oids.len(), plural(oids.len())),
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tables that change after `drop` lists them again are dropped only if
+    /// they're still in the folder.
+    #[test]
+    fn drop_from_changed_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lake = tmp.path().join("lake");
+        let db = superdb_db::api::create_local_db(
+            lake.to_str().unwrap(),
+            &superdb_db::exec::new_compiler_for_db,
+        )
+        .unwrap();
+        let ctx = new_context();
+        for name in ["f/a", "f/b", "f/c", "f/d"] {
+            db.create_table(&ctx, name, &Default::default(), 0, 0, None, false)
+                .unwrap();
+        }
+        let mut listed = get_tables(&db).unwrap();
+        listed.sort_by(|a, b| a.name.cmp(&b.name));
+        db.rename_table(&ctx, listed[1].id, "kept").unwrap();
+        db.rename_table(&ctx, listed[2].id, "f/sub/c").unwrap();
+        db.remove_table(&ctx, listed[3].id).unwrap();
+        let dropped: Vec<_> = listed
+            .into_iter()
+            .map(|c| drop_from_folder(&db, "f", c).unwrap())
+            .collect();
+        assert_eq!(
+            dropped,
+            [Some("f/a".into()), None, Some("f/sub/c".into()), None]
+        );
+        let left: Vec<_> = get_tables(&db)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(left, ["kept"]);
     }
 }

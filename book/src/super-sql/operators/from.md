@@ -180,6 +180,17 @@ When a single table is specified without a `commit` option, or
 when using a regular expression, the tip of the `main` branch
 of each table is accessed.
 
+A table in a [folder](../../command/db.md#folders) is named by its full
+`/`-separated name, e.g., `from netflow/events`,
+`from "netflow/events"`, or `from netflow/events@main`.  A name must be
+quoted if it is not an unquoted [text entity](../queries.md#text-entity), so
+`from netflow/2025` needs no quotes but `from "netflow/flows-2025"` does.
+In a SQL `FROM` clause, the default alias of such a table is the last segment
+of its name up to the segment's first `.`, e.g., `events` for both
+`netflow/events` and `netflow/events.v2`.  A glob matches tables in a folder and
+in the folders beneath it, e.g., `from netflow/*` reads `netflow/events`
+and `netflow/sub/flows` but not `netflow2/events`.
+
 It is an error to specify a format option when the entity is
 is a table.
 
