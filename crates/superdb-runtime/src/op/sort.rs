@@ -602,6 +602,26 @@ mod tests {
         assert_eq!(drain(&mut s).unwrap(), Vec::<i64>::new());
     }
 
+    /// Types of different contexts may have the same ID, and the same type
+    /// may have different IDs.
+    #[test]
+    fn sorts_types_of_different_contexts() {
+        use crate::expr::merge::tests::{sups, vec_of};
+        let (a, b) = (rctx(), rctx());
+        let arrays = vec_of(&a.sctx, &["[3]", "[1]"]);
+        let errs = vec_of(&b.sctx, &["error(\"y\")", "error(\"x\")"]);
+        let more = vec_of(&b.sctx, &["[2]", "[0]"]);
+        assert_eq!(arrays.typ().id(), errs.typ().id());
+        assert_ne!(arrays.typ().id(), more.typ().id());
+        let mut s = sort(Streams::boxed(vec![vec![errs, arrays, more]]), Which::Asc);
+        let mut out = Vec::new();
+        while let Some(vec) = s.pull(false).unwrap() {
+            out.extend(sups(&vec));
+        }
+        let want = ["[0]", "[1]", "[2]", "[3]", "error(\"x\")", "error(\"y\")"];
+        assert_eq!(out, want);
+    }
+
     #[test]
     fn done_passes_upstream() {
         let (parent, log) = Streams::new(vec![vec![ints(&[3, 1])], vec![ints(&[2, 0])]]);

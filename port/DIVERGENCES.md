@@ -3169,6 +3169,22 @@ lists them as expected differences.
   (`unwrap_spread`); Go's `runtime/expr/arrayexpr.go`.  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
 
+## array and set expressions: spreading an empty list of a union type panics (Go bug, fixed in Rust)
+
+- What: Go panics on a spread of empty arrays or sets whose element type
+  is a union next to an element of another type:
+
+      echo '{a:[1,"s"]} {a:[]}' | super -s -c 'fuse | values [...a,0.1]' -
+
+  The elements are an empty vector (or, for `...a[:0]`, a view) of type
+  `int64|string`, not a union vector, so `FlattenUnions` leaves it and
+  `NewUnionFromDynamic` asks for a union with a union member.  Rust
+  flattens it to an empty vector of each member type, giving `[0.1]::[int64|float64|string]` for the empty
+  array, the type both give without the `fuse`.
+- Where: `crates/superdb-vector/src/union.rs` (`flatten_unions`); Go's
+  `vector/union.go`.  Checked by the ztest
+  `list-spread-empty-union.yaml`.
+
 ## index and dot: a lookup in a map with error keys panics (Go bug, fixed in Rust)
 
 - What: Go panics on an index or field access of a map whose keys are
