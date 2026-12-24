@@ -45,7 +45,8 @@
 //! with Go there (see [`go_comparable`]).
 //!
 //! Each test checks one random input of 1,000 values, or several of a few
-//! thousand with SUPER_TEST_SCALE=full.
+//! thousand with SUPER_TEST_SCALE=full.  With quick, each runs a third of
+//! the pairs of a filter and keys, so that two of the six tests run each.
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.  Set AGGREGATE_RANDOM_DUMP to a
@@ -644,9 +645,10 @@ fn run_chunked(
 
 /// Checks the queries of every function, filter and key on `input` (see
 /// the module comment).  `ints` says whether the input's values are all
-/// integers, so sums don't depend on their order.  Returns the
-/// differences found.
-fn check_input(sup: &Path, seed: u64, input: &str, ints: bool) -> Vec<String> {
+/// integers, so sums don't depend on their order.  At the quick scale, only
+/// the `third` (0, 1 or 2) of the pairs of a filter and keys is checked.
+/// Returns the differences found.
+fn check_input(sup: &Path, seed: u64, input: &str, ints: bool, third: usize) -> Vec<String> {
     let mut rng = Rng(seed ^ 0x5eed);
     let mut failures = Vec::new();
     let full_input = format!("{DECLS}{input}");
@@ -658,8 +660,12 @@ fn check_input(sup: &Path, seed: u64, input: &str, ints: bool) -> Vec<String> {
     let go_run = |q: &str, input: &str, procs: usize| {
         run_go(sup, &["-s", "-c", q, "-"], input, procs).map(|o| normalize(go_lines(o)))
     };
-    for filter in FILTERS {
-        for by in BYS {
+    let quick = superdb_testutil::scale() == superdb_testutil::Scale::Quick;
+    for (i, filter) in FILTERS.iter().enumerate() {
+        for (j, by) in BYS.iter().enumerate() {
+            if quick && (i + j) % 3 != third {
+                continue;
+            }
             // Every function at once on the Rust runtime.
             let q = query(FUNCS, filter, by);
             let ctx = format!("seed {seed}, query: {q}");
@@ -980,8 +986,8 @@ fn is_result_name(name: &str) -> bool {
 
 /// Generates an input of `n` values from `xs` for each seed and checks
 /// it, the seeds in parallel.  Only the first seed runs, on 1,000 values,
-/// except with SUPER_TEST_SCALE=full.
-fn check(xs: &[&str], seeds: &[u64], n: usize, ints: bool) {
+/// except with SUPER_TEST_SCALE=full.  (See [`check_input`] for `third`.)
+fn check(xs: &[&str], seeds: &[u64], n: usize, ints: bool, third: usize) {
     let Some(sup) = go_super() else {
         return;
     };
@@ -998,7 +1004,7 @@ fn check(xs: &[&str], seeds: &[u64], n: usize, ints: bool) {
                     let path = Path::new(&dir).join(format!("seed-{seed}.sup"));
                     std::fs::write(path, format!("{DECLS}{input}")).unwrap();
                 }
-                let f = check_input(sup, seed, &input, ints);
+                let f = check_input(sup, seed, &input, ints, third);
                 failures.lock().unwrap().extend(f);
             });
         }
@@ -1014,30 +1020,30 @@ fn check(xs: &[&str], seeds: &[u64], n: usize, ints: bool) {
 
 #[test]
 fn random_ints() {
-    check(INTS, &[1, 2], 3000, true);
+    check(INTS, &[1, 2], 3000, true, 0);
 }
 
 #[test]
 fn random_unsigned() {
-    check(UNSIGNED, &[3], 2500, true);
+    check(UNSIGNED, &[3], 2500, true, 1);
 }
 
 #[test]
 fn random_numbers() {
-    check(NUMBERS, &[4, 5], 3000, false);
+    check(NUMBERS, &[4, 5], 3000, false, 2);
 }
 
 #[test]
 fn random_finite() {
-    check(FINITE, &[9], 3000, false);
+    check(FINITE, &[9], 3000, false, 0);
 }
 
 #[test]
 fn random_strings_and_bools() {
-    check(STRINGS_AND_BOOLS, &[6], 2500, false);
+    check(STRINGS_AND_BOOLS, &[6], 2500, false, 1);
 }
 
 #[test]
 fn random_mixed() {
-    check(MIXED, &[7, 8], 3000, false);
+    check(MIXED, &[7, 8], 3000, false, 2);
 }

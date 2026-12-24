@@ -15,8 +15,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use superdb_dag as dag;
 use superdb_runtime::exec::{Environment, Query};
@@ -466,10 +466,22 @@ fn joins_match_go() {
         eprintln!("SUPER not set: skipping");
         return;
     };
-    let failures: Vec<String> = CASES
-        .iter()
-        .filter_map(|&(q, l, r, dynamic)| check(&sup, q, l, r, dynamic).err())
-        .collect();
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(&(q, l, r, dynamic)) =
+                    CASES.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    if let Err(e) = check(&sup, q, l, r, dynamic) {
+                        failures.lock().unwrap().push(e);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 

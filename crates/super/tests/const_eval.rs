@@ -130,7 +130,7 @@ fn const_eval_matches_go() {
     make_db(go, home.path());
     let mut queries: Vec<String> = CASES.iter().map(|s| s.to_string()).collect();
     queries.extend(GO_BUGS.iter().map(|(q, ..)| q.to_string()));
-    let n = superdb_testutil::scaled(40, 400);
+    let n = superdb_testutil::scaled3(15, 40, 400);
     for seed in 0..n {
         queries.push(random_query(&mut Rng::new(seed)));
     }

@@ -591,7 +591,7 @@ fn json_inputs() {
             c.reference = reference;
         }
     }
-    for seed in [11, 12] {
+    for &seed in superdb_testutil::scaled3(&[11][..], &[11, 12], &[11, 12]) {
         check_all(&sup, &queries, &json_input(2000, seed), "json");
     }
 }

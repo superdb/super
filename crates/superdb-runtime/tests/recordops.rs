@@ -603,7 +603,7 @@ fn random_records() {
 
 #[test]
 fn random_records_other_seed() {
-    if !superdb_testutil::full_scale() {
+    if superdb_testutil::scale() != superdb_testutil::Scale::Full {
         return;
     }
     let input = random_input(1200, 77, LIKE_GO);

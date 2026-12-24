@@ -1248,12 +1248,13 @@ fn key_values(keys: &str) -> String {
 
 #[test]
 fn fuzz_sort_top_uniq() {
-    check_all(fuzz_cases(17, 12), &[]);
+    check_all(fuzz_cases(17, superdb_testutil::scaled3(4, 12, 12)), &[]);
 }
 
 /// The reference is Go's sort in memory: Go's spilled sort orders keys
 /// of different types differently (see port/DIVERGENCES.md).
 #[test]
 fn fuzz_sort_top_uniq_spilled() {
-    with_mem_max(1, || check_all(fuzz_cases(29, 12), &[]));
+    let ninputs = superdb_testutil::scaled3(4, 12, 12);
+    with_mem_max(1, || check_all(fuzz_cases(29, ninputs), &[]));
 }

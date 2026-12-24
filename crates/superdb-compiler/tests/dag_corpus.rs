@@ -83,6 +83,11 @@ fn run(optimize: bool, parallel: usize) {
         src.display()
     );
     let mut queries = corpus::ztest_queries(&src);
+    // At the quick scale, only the optimized DAGs, which the others share
+    // most of, are of every query.
+    if !optimize || parallel > 1 {
+        superdb_testutil::sample(&mut queries, 5, |q| q.source.clone());
+    }
     queries.extend(corpus::book_queries(Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../.."

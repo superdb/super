@@ -406,26 +406,33 @@ fn masks() {
 }
 
 #[test]
-fn shared_lakes() {
+fn shared_lakes_go_first() {
+    shared_lakes(0);
+}
+
+#[test]
+fn shared_lakes_rust_first() {
+    shared_lakes(1);
+}
+
+fn shared_lakes(first: usize) {
     let Some(go) = go() else { return };
-    for first in [0, 1] {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
-        let bins = [go.as_str(), RUST];
-        let init = run(bins[first], dir, &args(&["init", "-q", "lake"]), None);
-        assert!(init.ok, "{init:?}");
-        for (k, step) in script().iter().enumerate() {
-            let bin = bins[(k + first) % 2];
-            let a = (step.args)(bin, dir);
-            let out = run(bin, dir, &a, step.stdin);
-            let who = if bin == RUST { "Rust" } else { "Go" };
-            let go_view = view(&go, dir);
-            let rust_view = view(RUST, dir);
-            assert_eq!(
-                go_view, rust_view,
-                "Go's view (left) and Rust's of the lake after {who} ran {a:?}: {out:?}"
-            );
-        }
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let bins = [go.as_str(), RUST];
+    let init = run(bins[first], dir, &args(&["init", "-q", "lake"]), None);
+    assert!(init.ok, "{init:?}");
+    for (k, step) in script().iter().enumerate() {
+        let bin = bins[(k + first) % 2];
+        let a = (step.args)(bin, dir);
+        let out = run(bin, dir, &a, step.stdin);
+        let who = if bin == RUST { "Rust" } else { "Go" };
+        let go_view = view(&go, dir);
+        let rust_view = view(RUST, dir);
+        assert_eq!(
+            go_view, rust_view,
+            "Go's view (left) and Rust's of the lake after {who} ran {a:?}: {out:?}"
+        );
     }
 }
 

@@ -5,8 +5,8 @@
 //! query thread and on a decoding thread are both covered.
 //!
 //! Two kinds of test per format: random mutations (400 cases per format,
-//! 4,000 with SUPER_TEST_SCALE=full, or FUZZ_CASES), and a sweep of every
-//! byte of the metadata.  FUZZ_TIMEOUT sets the seconds a read may take
+//! 4,000 with SUPER_TEST_SCALE=full, 100 with quick, or FUZZ_CASES), and a
+//! sweep of every byte of the metadata.  FUZZ_TIMEOUT sets the seconds a read may take
 //! before it's a hang (60); FUZZ_ERRORS prints the errors seen.
 
 use std::sync::mpsc;
@@ -230,7 +230,7 @@ fn fuzz(format: &'static str, seed: u64) {
     let n = std::env::var("FUZZ_CASES")
         .ok()
         .and_then(|n| n.parse().ok())
-        .unwrap_or(superdb_testutil::scaled(400, 4000));
+        .unwrap_or(superdb_testutil::scaled3(100, 400, 4000));
     let cases: Vec<(String, Vec<u8>)> = (0..n)
         .map(|i| {
             (
@@ -291,8 +291,11 @@ fn corrupt_arrows() {
 }
 
 /// Every byte of each seed's metadata regions (its first and last KB,
-/// and for Arrow the header of each message), changed a few ways.
+/// and for Arrow the header of each message), changed a few ways.  At the
+/// quick scale, each place is changed one way in one of the seeds: their
+/// metadata is laid out alike.
 fn sweep(format: &'static str) {
+    let quick = superdb_testutil::scale() == superdb_testutil::Scale::Quick;
     let mut cases = Vec::new();
     for (k, seed) in seeds(format).iter().enumerate() {
         let len = seed.len();
@@ -310,10 +313,16 @@ fn sweep(format: &'static str) {
         places.sort();
         places.dedup();
         for &i in &places {
+            if quick && i % KINDS != k {
+                continue;
+            }
             for (t, f) in [|b: u8| b.wrapping_add(1), |b: u8| b ^ 0x80, |_| 0xff]
                 .iter()
                 .enumerate()
             {
+                if quick && i / KINDS % 3 != t {
+                    continue;
+                }
                 let mut b = seed.clone();
                 b[i] = f(b[i]);
                 cases.push((format!("seed {k} byte {i} change {t}"), b));

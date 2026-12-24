@@ -1,0 +1,154 @@
+name: Nightly
+
+# The tests too slow for every pull request (test.yaml runs those): every
+# random case (SUPER_TEST_SCALE=full; see PORT.md) on Linux, compared with
+# Go's super, and on macOS and Windows; the runtime's single-threaded build;
+# and the engine for browsers, with the book built around it.  A failure on
+# main goes to Slack through notify-main-failure.yaml.
+#
+# Each Linux job builds Go's super at the commit in port/SUPER_PIN, unless a
+# run by hand names another.  By hand: Actions > Nightly > Run workflow, or
+# `gh workflow run nightly.yaml --ref <branch>`.
+
+on:
+  schedule:
+    - cron: '25 8 * * *'
+  workflow_dispatch:
+    inputs:
+      super_ref:
+        description: 'Go commit, tag, or refs/pull/<number>/head of superdb/super to compare against (default: port/SUPER_PIN)'
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  SUPER_TEST_SCALE: full
+
+jobs:
+  # The oldest Rust that superdb supports, with the newest versions of its
+  # dependencies that support it, so this can fail with no change here.
+  msrv:
+    uses: ./.github/workflows/msrv.yaml
+    with:
+      super_ref: ${{ inputs.super_ref }}
+
+  # The workspace's tests in jobs balanced by test time at full scale; "rest"
+  # takes every crate not named, so a new crate is tested without changing
+  # this.
+  workspace:
+    name: workspace (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - group: runtime
+          crates: -p superdb-runtime
+        - group: compiler
+          crates: -p superdb-compiler -p superdb-dag
+        - group: formats
+          crates: -p superdb-sio -p xtask
+        - group: rest
+          crates: --workspace --exclude superdb-runtime --exclude superdb-compiler --exclude superdb-dag --exclude superdb-sio --exclude xtask
+    steps:
+    - uses: actions/checkout@v5
+    - uses: ./.github/actions/go-super
+      with:
+        ref: ${{ inputs.super_ref }}
+    - uses: ./.github/actions/rust
+      with:
+        cache: nightly-${{ matrix.group }}
+    # The S3 tests skip without it.
+    - run: make bin/rustfs
+    # The memory every 30 seconds, so a runner that dies (as one out of
+    # memory does, with no output from the tests) leaves a trace in the log.
+    - name: Test
+      run: |
+        (while sleep 30; do echo "memory: $(free -m | awk '/^Mem:/ {print $3 " MB used, " $7 " MB available"}')"; done) &
+        cargo run --quiet -p testrun -- ${{ matrix.crates }}
+
+  # The runtime's tests on its single-threaded build, compared with Go.
+  single-thread:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v5
+    - uses: ./.github/actions/go-super
+      with:
+        ref: ${{ inputs.super_ref }}
+    - uses: ./.github/actions/rust
+      with:
+        cache: nightly-single-thread
+    - run: make test-single-thread SUPER="$SUPER"
+
+  # The engine for browsers (crates/superdb-wasm) and the book, whose
+  # playground runs it: builds the module (with wasm-bindgen and binaryen's
+  # wasm-opt, as the book's Makefile does), builds the book with mdbook, and
+  # runs every book example through the module in Node, checking its
+  # output against the native super's, and the module's JavaScript API tests
+  # (make test-wasm).  No Go is needed.  (The book's examples also run on
+  # the native super in test.yaml's quick job.)
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BINARYEN_VERSION: version_123
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - uses: ./.github/actions/rust
+      with:
+        targets: wasm32-unknown-unknown
+        cache: wasm
+
+    # wasm-bindgen-cli must be the version crates/superdb-wasm pins.
+    - name: Install wasm-bindgen, binaryen, and mdbook
+      run: |
+        version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/superdb-wasm/Cargo.toml)
+        mkdir -p "$HOME/.local/bin"
+        cargo install wasm-bindgen-cli --version "$version" --locked
+        curl -sSLf "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN_VERSION/binaryen-$BINARYEN_VERSION-x86_64-linux.tar.gz" |
+          tar -xz -C "$HOME/.local"
+        ln -s "$HOME/.local/binaryen-$BINARYEN_VERSION/bin/wasm-opt" "$HOME/.local/bin/wasm-opt"
+        curl -sSLf https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz |
+          tar -xz -C "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Build the book
+      run: make book
+
+    - name: Test the WebAssembly build
+      run: make test-wasm
+
+  # macOS and Windows as in test.yaml, with every random case.
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v5
+    - uses: ./.github/actions/rust
+      with:
+        cache: tests
+    - run: cargo run --quiet -p testrun -- --workspace
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    steps:
+    - uses: actions/checkout@v5
+    - uses: ./.github/actions/rust
+      with:
+        cache: tests
+    - shell: bash
+      run: .github/test-windows.sh

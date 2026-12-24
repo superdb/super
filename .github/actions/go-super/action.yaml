@@ -1,0 +1,42 @@
+name: Build Go's super
+description: >-
+  Builds Go's super, which the tests compare with, in go-super/ and sets SUPER
+  (the binary) and SUPER_SRC (its source) for the steps that follow.  It
+  builds the commit in port/SUPER_PIN, which stays in this repository's
+  history, unless ref names another.
+inputs:
+  ref:
+    description: Commit, tag, or refs/pull/<number>/head of superdb/super
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+  - name: Choose the super commit
+    id: super
+    shell: bash
+    env:
+      SUPER_REF: ${{ inputs.ref }}
+    run: echo "ref=${SUPER_REF:-$(cat port/SUPER_PIN)}" >> "$GITHUB_OUTPUT"
+
+  - name: Check out super
+    uses: actions/checkout@v5
+    with:
+      repository: superdb/super
+      ref: ${{ steps.super.outputs.ref }}
+      path: go-super
+      # Tags are needed for the version super reports.
+      fetch-depth: 0
+
+  - uses: actions/setup-go@v6
+    with:
+      go-version-file: go-super/go.mod
+      cache-dependency-path: go-super/go.sum
+
+  - name: Build super
+    shell: bash
+    run: |
+      make -C go-super build
+      go-super/dist/super -version
+      echo "SUPER=$GITHUB_WORKSPACE/go-super/dist/super" >> "$GITHUB_ENV"
+      echo "SUPER_SRC=$GITHUB_WORKSPACE/go-super" >> "$GITHUB_ENV"

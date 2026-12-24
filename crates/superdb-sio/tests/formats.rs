@@ -368,11 +368,11 @@ fn random_record(rng: &mut Rng, zeek_only: bool, depth: usize) -> String {
 }
 
 /// The writer test cases: SUP text of a few values each, 300 random ones
-/// (1,500 with SUPER_TEST_SCALE=full) and a few hand-written ones.
+/// (1,500 with SUPER_TEST_SCALE=full, 100 with quick) and a few hand-written ones.
 fn writer_cases() -> Vec<(String, String)> {
     let mut rng = Rng(0x5eed_1234_abcd_0001);
     let mut out = Vec::new();
-    for i in 0..superdb_testutil::scaled(300, 1500) {
+    for i in 0..superdb_testutil::scaled3(100, 300, 1500) {
         let zeek_only = i % 3 != 0;
         let n = rng.below(4) + 1;
         let mut text = String::new();
@@ -1312,6 +1312,7 @@ fn detection_matches_go() {
         return;
     };
     let mut cases = ztest_inputs(&env.src);
+    superdb_testutil::sample(&mut cases, 5, |c| c.name.clone());
     cases.extend(ambiguous_cases());
     cases.extend(reader_cases(&env).into_iter().map(|c| ReadCase {
         format: "auto".into(),

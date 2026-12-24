@@ -13,11 +13,12 @@
 #
 # A run that isn't for a tag is a dry run: it builds, packages and checks
 # everything the same way but signs nothing and publishes nothing.  Its
-# archives are kept as the run's "release" artifact.  Dry runs happen for
-# pull requests that change the release or what goes into it (the crates
-# and Cargo.lock), and by hand (Actions > Release > Run workflow, or `gh
-# workflow run release.yaml --ref <branch>`, once this file is on the
-# default branch).
+# archives are kept as the run's "release" artifact.  Dry runs happen
+# nightly, by hand (Actions > Release > Run workflow, or `gh workflow run
+# release.yaml --ref <branch>`), and for pull requests that change the
+# release, the dependencies or a build script, which can break one
+# platform's build.  Those skip the gate, since test.yaml tests every pull
+# request (and checks that the release build compiles on Linux).
 #
 # Only the publish job, which runs only for a tag, sees the signing and
 # publishing secrets: they belong to the "release" environment, which
@@ -27,6 +28,8 @@
 name: Release
 
 on:
+  schedule:
+    - cron: '25 9 * * *'
   push:
     tags:
       - 'v*'
@@ -36,7 +39,8 @@ on:
       - release/**
       - Cargo.toml
       - Cargo.lock
-      - crates/**
+      - crates/*/Cargo.toml
+      - crates/*/build.rs
       - port/patches/**
   workflow_dispatch:
 
@@ -89,16 +93,14 @@ jobs:
           echo "publish=$publish"
         } >> "$GITHUB_OUTPUT"
 
-  # The gate is what `make test-ci` checks, in two jobs as test.yaml runs
-  # it.  This one runs `make test-release`: fmt, clippy and the tests,
-  # without Go's super, so the comparisons with Go don't run.  (Go's release
-  # ran fmt, vet, the unit tests and the system and heavy tests the same
-  # way, on Linux only.)
+  # The gate is what `make test-ci` checks, in two jobs.  This one runs
+  # `make test-release`: fmt, clippy and the tests, without Go's super, so
+  # the comparisons with Go don't run.  (Go's release ran fmt, vet, the unit
+  # tests and the system and heavy tests the same way, on Linux only.)
   gate:
     needs: version
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    env:
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
     - uses: actions/checkout@v5
     - name: Install Rust
@@ -110,12 +112,12 @@ jobs:
         save-if: false
     - run: make test-release
 
-  # The ztests and the book's examples, as test.yaml's ztest job runs
-  # them: the ztests still need Go's super, built at port/SUPER_PIN, to
-  # compile their queries, and mdtest go-vets the book's Go examples in
-  # the Go tree checked out there.
+  # The ztests and the book's examples: the ztests still need Go's super,
+  # built at port/SUPER_PIN, to compile their queries, and mdtest go-vets
+  # the book's Go examples in the Go tree checked out there.
   gate-ztest:
     needs: version
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v5
@@ -278,10 +280,11 @@ jobs:
         retention-days: 7
 
   # A dry run's packaging: the unsigned binaries, packaged as a release's
-  # are, kept as the run's "release" artifact.
+  # are, kept as the run's "release" artifact.  A pull request's gate is
+  # skipped, which without !failure() would skip this too.
   package:
     needs: [version, gate, gate-ztest, build]
-    if: needs.version.outputs.publish != 'true'
+    if: ${{ !failure() && !cancelled() && needs.version.outputs.publish != 'true' }}
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}

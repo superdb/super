@@ -47,7 +47,8 @@ fn corpus_round_trip() {
         "{} doesn't hold the ztests",
         src.display()
     );
-    let ztests = corpus::ztest_queries(&src);
+    let mut ztests = corpus::ztest_queries(&src);
+    superdb_testutil::sample(&mut ztests, 5, |q| q.source.clone());
     let book = corpus::book_queries(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")));
     let valid = corpus::line_queries(
         &src.join("compiler/parser/valid.spq"),

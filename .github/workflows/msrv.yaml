@@ -1,0 +1,61 @@
+name: Oldest Rust
+
+# Tests the superdb crate on the oldest Rust it supports, for test.yaml and
+# nightly.yaml.  Since this crate reads what Go's super writes and Go's super
+# reads what this crate writes, the tests also run against test data made
+# fresh by Go's super, and with that super reading the crate's output.
+
+on:
+  workflow_call:
+    inputs:
+      super_ref:
+        description: The Go super to compare against (see actions/go-super)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  superdb:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v5
+
+    # The oldest Rust that superdb supports (rust-version in
+    # crates/superdb/Cargo.toml), with the newest versions of its dependencies
+    # that support it.  The lockfile is made with the runner's stable Rust,
+    # since older Cargo can't choose versions by rust-version.
+    #
+    # Other crates in the workspace may need newer Rust, and Cargo loads the
+    # manifest of every workspace member even with -p superdb, so a member on
+    # a newer edition or with a newer manifest key breaks Rust 1.75 before any
+    # test runs.  generate-lockfile would also resolve every member's
+    # dependencies for 1.75.  So this narrows the workspace's members to
+    # superdb in the checkout (keeping [workspace.package], which superdb
+    # inherits) before making the lockfile, and the test steps below run in
+    # that narrowed workspace.
+    - name: Install Rust
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/superdb/Cargo.toml)
+        sed -i 's|^members = .*|members = ["crates/superdb"]|' Cargo.toml
+        grep -x 'members = \["crates/superdb"\]' Cargo.toml
+        rustup toolchain install "$version" --profile minimal
+        CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo generate-lockfile
+        echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+
+    - name: Test with the saved test data
+      run: |
+        cargo --version
+        cargo test -p superdb --no-fail-fast
+
+    - uses: ./.github/actions/go-super
+      with:
+        ref: ${{ inputs.super_ref }}
+
+    - name: Make the test data with super
+      run: sh crates/superdb/tests/data/gen.sh
+
+    # SUPER also lets the tests in crates/superdb/tests/super.rs run this build.
+    - name: Test with super's test data
+      run: cargo test -p superdb --no-fail-fast

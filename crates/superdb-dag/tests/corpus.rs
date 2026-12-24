@@ -147,6 +147,7 @@ fn corpus() {
             Err(e) => bad_files.push(format!("{}: {e}", f.display())),
         }
     }
+    superdb_testutil::sample(&mut tests, 5, |t| t.name());
 
     let jobs: Vec<(usize, usize)> = (0..tests.len())
         .flat_map(|t| (0..MODES.len()).map(move |m| (t, m)))
