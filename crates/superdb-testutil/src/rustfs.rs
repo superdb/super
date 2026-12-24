@@ -64,10 +64,10 @@ impl Rustfs {
     /// It gets a free port, which it binds when it starts, so another
     /// process can take the port first (other tests' servers and proxies,
     /// and other test runs on the machine, bind ports all the time).  Then
-    /// rustfs exits with "Address in use", and this starts it again on
-    /// another port.  Until it exits, a server already on the port may
-    /// answer: with a secret key of its own, this server is the only one
-    /// whose answers count as ready.
+    /// rustfs exits with "Address in use" ("Address already in use" on
+    /// macOS), and this starts it again on another port.  Until it exits, a
+    /// server already on the port may answer: with a secret key of its own,
+    /// this server is the only one whose answers count as ready.
     ///
     /// # Panics
     ///
@@ -132,7 +132,7 @@ impl Rustfs {
             };
             match fs.wait_ready() {
                 Ok(()) => return Ok(fs),
-                Err(log) if log.contains("Address in use") && tries < 10 => tries += 1,
+                Err(log) if log.contains("in use") && tries < 10 => tries += 1,
                 Err(log) => return Err(format!("rustfs didn't start: {log}")),
             }
         }
