@@ -26,6 +26,9 @@ pub struct Context {
     udf_bodies: AtomicUsize,
     /// The values that subqueries evaluated several at a time.
     batched_subquery_rows: AtomicUsize,
+    /// The most bytes of values that a step of a subquery got or gave for
+    /// several values at a time.
+    batched_subquery_bytes: AtomicUsize,
     /// Whether this is a context of [`Context::probe`].
     probing: bool,
     /// What [`Context::flush`] calls (Go's `flushers`).
@@ -59,6 +62,7 @@ impl Context {
             unsupported: Mutex::new(None),
             udf_bodies: AtomicUsize::new(0),
             batched_subquery_rows: AtomicUsize::new(0),
+            batched_subquery_bytes: AtomicUsize::new(0),
             probing: false,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
@@ -82,6 +86,7 @@ impl Context {
             unsupported: Mutex::new(None),
             udf_bodies: AtomicUsize::new(0),
             batched_subquery_rows: AtomicUsize::new(0),
+            batched_subquery_bytes: AtomicUsize::new(0),
             probing: true,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
@@ -127,6 +132,22 @@ impl Context {
     /// with others, not alone, for tests.
     pub fn batched_subquery_rows(&self) -> usize {
         self.batched_subquery_rows.load(Ordering::Relaxed)
+    }
+
+    /// Counts `size` bytes that a step of a subquery got, or its body gave,
+    /// for `n` values at once.
+    pub(crate) fn count_subquery_bytes(&self, n: u32, size: usize) {
+        if n > 1 {
+            self.batched_subquery_bytes
+                .fetch_max(size, Ordering::Relaxed);
+        }
+    }
+
+    /// The most bytes of values that a step of a subquery got, or its body
+    /// gave, for several values at once, for tests (see
+    /// [`Any::value_size`](superdb_vector::Any::value_size)).
+    pub fn batched_subquery_bytes(&self) -> usize {
+        self.batched_subquery_bytes.load(Ordering::Relaxed)
     }
 
     /// Registers `f` to write changes the query has made but not yet

@@ -7,6 +7,7 @@
 //! rename renames them.  This module has the helpers they share for taking
 //! such maps apart and putting them back together.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use superdb::Field;
@@ -17,6 +18,20 @@ use superdb_vector::{
 };
 
 use super::listexpr::merge_into_one;
+
+thread_local! {
+    static SHARED_TYPES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many times this thread has rebuilt a vector of maps whose type, that of
+/// the values in all of them, may not be the type that each would get alone.
+pub(crate) fn shared_map_types() -> u64 {
+    SHARED_TYPES.get()
+}
+
+fn count_shared_type() {
+    SHARED_TYPES.set(SHARED_TYPES.get() + 1);
+}
 
 /// Go's `stringKeyedMap`: `vec` as a map vector if it's a map with string
 /// keys (under any named types, views and constants).
@@ -109,8 +124,9 @@ impl ValuesBuilder {
     }
 
     /// Go's `build`: the values, which are a union if they have more than
-    /// one type, or an empty vector of type `typ` if there are none.
-    pub fn build(self, sctx: &Context, typ: &Type) -> Any {
+    /// one type, or an empty vector of type `typ` if there are none.  They
+    /// are the values of the maps whose offsets are `offsets`.
+    pub fn build(self, sctx: &Context, typ: &Type, offsets: &[u32]) -> Any {
         let mut remap = vec![0u32; self.vecs.len()];
         let mut vecs = Vec::new();
         for (k, vec) in self.vecs.iter().enumerate() {
@@ -120,6 +136,9 @@ impl ValuesBuilder {
             remap[k] = vecs.len() as u32;
             vecs.push(pick(vec, &self.idxs[k]));
         }
+        if !self.is_type_of_each(&vecs, &remap, typ, offsets) {
+            count_shared_type();
+        }
         match vecs.len() {
             0 => return Empty::new(typ.clone()).into(),
             1 => return vecs.pop().expect("one vector"),
@@ -127,6 +146,45 @@ impl ValuesBuilder {
         }
         let tags = self.tags.iter().map(|&t| remap[t as usize]).collect();
         merge_into_one(sctx, tags, vecs)
+    }
+
+    /// Whether each of the maps would get values of the same type if built
+    /// alone: whether each has values of all the types, those of `vecs`, or
+    /// none if that's `typ`.
+    fn is_type_of_each(&self, vecs: &[Any], remap: &[u32], typ: &Type, offsets: &[u32]) -> bool {
+        if offsets.len() <= 2 || vecs.is_empty() {
+            return true;
+        }
+        let mut types: Vec<Type> = Vec::new();
+        let kinds: Vec<usize> = vecs
+            .iter()
+            .map(|v| {
+                let t = v.typ();
+                types.iter().position(|u| *u == t).unwrap_or_else(|| {
+                    types.push(t);
+                    types.len() - 1
+                })
+            })
+            .collect();
+        // The last map with a value of each type.
+        let mut last = vec![usize::MAX; types.len()];
+        offsets.windows(2).enumerate().all(|(row, w)| {
+            if w[0] == w[1] {
+                return types == std::slice::from_ref(typ);
+            }
+            if types.len() == 1 {
+                return true;
+            }
+            let mut found = 0;
+            for &tag in &self.tags[w[0] as usize..w[1] as usize] {
+                let kind = kinds[remap[tag as usize] as usize];
+                if last[kind] != row {
+                    last[kind] = row;
+                    found += 1;
+                }
+            }
+            found == types.len()
+        })
     }
 }
 
@@ -263,7 +321,7 @@ pub fn put_map(sctx: &Context, m: &Map, names: &[String], vecs: &[Any]) -> Any {
         }
         offsets.push(keys.len());
     }
-    let values = b.build(sctx, &m.values.typ());
+    let values = b.build(sctx, &m.values.typ(), &offsets);
     new_map_like(sctx, m, offsets, keys, values)
 }
 
@@ -322,7 +380,11 @@ pub fn rebuild_map(
     for key in keys {
         key_vec.append(key);
     }
-    let values = b.build(sctx, &m.values.typ());
+    let values = b.build(sctx, &m.values.typ(), &offsets);
+    if offsets.len() > 2 && values.typ() != m.values.typ() {
+        // Alone, a map that doesn't change isn't rebuilt.
+        count_shared_type();
+    }
     new_map_like(sctx, m, offsets, key_vec, values)
 }
 

@@ -127,10 +127,10 @@ impl Unnester {
     /// The number of values each value of `vec`, from [`Unnester::eval`],
     /// unnests to, without unnesting it.  It's an estimate only for values
     /// that `flatten` must defuse first.
-    pub(super) fn lengths(&self, vec: &Any) -> Vec<u32> {
+    pub(super) fn lengths(&self, vec: &Any) -> Vec<usize> {
         let field = (!self.field.is_empty()).then_some(self.field.as_str());
         (0..vec.len())
-            .map(|slot| unnested_len(vec, slot, field))
+            .map(|slot| unnested_len(vec, slot, field) as usize)
             .collect()
     }
 

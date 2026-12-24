@@ -143,10 +143,30 @@ fn value(rng: &mut Rng, kind: &str) -> String {
     let floats = [
         "0.1", "0.2", "0.3", "1e16", "-1e16", "3.3", "-0.", "NaN", "0.7", "1.5",
     ];
+    let zeros = ["0.", "-0.", "1.", "-1."];
     let strings = ["\"a\"", "\"b\"", "\"\"", "\"foo bar\"", "\"1\""];
     match kind {
         "int" => rng.pick(&ints).to_string(),
         "float" => rng.pick(&floats).to_string(),
+        "zero" => rng.pick(&zeros).to_string(),
+        "map" => {
+            let keys = ["x", "id", "k"];
+            let n = rng.below(4);
+            let entries: Vec<String> = (keys.iter().take(n))
+                .map(|k| {
+                    let kind = rng.pick(&["int", "string"]);
+                    format!("\"{k}\":{}", value(rng, kind))
+                })
+                .collect();
+            let typ = rng.pick(&["int64|string", "int64|string", "bool|int64|string"]);
+            format!("map{{{}}}::map{{string:{typ}}}", entries.join(","))
+        }
+        "map record" => format!("{{x:{},y:{}}}", value(rng, "map"), value(rng, "int")),
+        "record map" => match rng.below(3) {
+            0 => format!("map{{\"k\":{}}}", value(rng, "varied record")),
+            1 => format!("map{{\"k\":{},\"x\":1}}", value(rng, "record")),
+            _ => format!("map{{\"x\":{}}}", value(rng, "record")),
+        },
         "string" => rng.pick(&strings).to_string(),
         "nullable" => match rng.below(3) {
             0 => "null".into(),
@@ -193,6 +213,10 @@ fn value(rng: &mut Rng, kind: &str) -> String {
                 "option",
                 "super",
                 "ints",
+                "zero",
+                "map",
+                "map record",
+                "record map",
             ]);
             match rng.below(12) {
                 0 => "error(\"bad\")".into(),
@@ -237,10 +261,15 @@ fn records(rng: &mut Rng, n: usize, varied: bool) -> String {
         "option",
         "super",
         "any",
+        "zero",
+        "map",
+        "map record",
+        "record map",
     ];
     let mut out = "type myint=int64\ntype mystr=string\n".to_string();
     let kinds = if varied { KINDS } else { &KINDS[..5] };
     let (a, b) = (rng.pick(kinds), rng.pick(KINDS));
+    let c = rng.pick(&["float", "float", "zero"]);
     for id in 0..n {
         let (a, b) = if varied && rng.below(3) == 0 {
             (rng.pick(KINDS), rng.pick(KINDS))
@@ -256,7 +285,7 @@ fn records(rng: &mut Rng, n: usize, varied: bool) -> String {
             _ => format!("a:{}", array(rng, a)),
         });
         fields.push(format!("b:{}", array(rng, b)));
-        fields.push(format!("c:{}", array(rng, "float")));
+        fields.push(format!("c:{}", array(rng, c)));
         fields.push(format!(
             "m:{}",
             array(rng, if varied { "ints" } else { "floats" })
@@ -579,8 +608,22 @@ fn body(rng: &mut Rng, depth: usize) -> String {
                 rng.pick(&["<", "==", ">=", "!="]),
                 expr(rng, 0)
             ),
-            7 => format!("put x:={}", expr(rng, depth)),
-            8 => rng.pick(&["drop x", "rename z:=x", "drop id"]).to_string(),
+            7 => format!(
+                "put {}:={}",
+                rng.pick(&["x", "x", "q", "k.x"]),
+                expr(rng, depth)
+            ),
+            8 => rng
+                .pick(&[
+                    "drop x",
+                    "rename z:=x",
+                    "drop id",
+                    "drop k.x",
+                    "rename k.z:=k.x",
+                    "drop x.k",
+                    "rename x.z:=x.k",
+                ])
+                .to_string(),
             9 => "unnest this".into(),
             10 => rng
                 .pick(&["head 1", "sort this", "tail 2", "uniq", "pass"])
@@ -816,6 +859,7 @@ fn never_batched() {
         "values len([unnest a | where now() > 2024-01-01T00:00:00Z])",
         "values len([unnest a | values {x:this} | put y:=uuid()])",
         "fn f(x): (g(x)) fn g(x): ({x,u:uuid()})\nvalues len([unnest a | values f(this)])",
+        "fn a(x): (b(x)) fn b(x): (c(x)) fn c(x): (d(x)) fn d(x): (e(x)) fn e(x): (g(x)) fn g(x): ({x,u:uuid()})\nvalues len([unnest a | values a(this)])",
         "values [unnest a | sort this]",
         "values [unnest a | head 1]",
         "values (unnest a | count() by this | collect(this))",
@@ -826,10 +870,16 @@ fn never_batched() {
 
 /// Runs `query` on `input` a vector at a time.
 fn run_sup(query: &str, input: &str) -> (Vec<String>, usize) {
+    let (out, rctx) = run_bytes(query, input.as_bytes());
+    (out, rctx.batched_subquery_rows())
+}
+
+/// The output of `query` on `input` and the context it ran in.
+fn run_bytes(query: &str, input: &[u8]) -> (Vec<String>, Arc<superdb_runtime::Context>) {
     let (decls, body) = query.split_once('\n').unwrap_or(("", query));
     let main = compile(&format!("{decls} from 'in' | {body}")).unwrap();
     let mut env = Environment::new();
-    env.add_source("in", input.as_bytes().to_vec());
+    env.add_source("in", input.to_vec());
     let rctx = superdb_runtime::Context::new(superdb::Context::new());
     let mut q = Query::new(&rctx, Arc::new(env), &main).unwrap();
     let mut f = superdb::sup::Formatter::new();
@@ -839,7 +889,7 @@ fn run_sup(query: &str, input: &str) -> (Vec<String>, usize) {
             out.extend(to_values(vec).unwrap().iter().map(|v| f.format(v)));
         }
     }
-    (out, rctx.batched_subquery_rows())
+    (out, rctx)
 }
 
 /// A recursion through subqueries ends for each value alone: when its
@@ -865,9 +915,9 @@ fn recursion() {
     let tree = "{n:1,c:[{n:2,c:[]},{n:3,c:[{n:4,c:[]}]}]}";
     let (got, batched) = run_sup(
         "fn leaves(x): (len(x.c) == 0 ? 1 : (unnest x.c | values leaves(this) | sum(this)))\nvalues leaves(this)",
-        &format!("{tree} {{n:9,c:[]}} {tree}"),
+        &format!("{tree} {{n:9,c:[]}} {tree} {tree} {tree}"),
     );
-    assert_eq!(got, ["2", "1", "2"]);
+    assert_eq!(got, ["2", "1", "2", "2", "2"]);
     assert!(batched > 0);
 }
 
@@ -905,6 +955,90 @@ fn large_unnests() {
         let batched = check(q, &inputs(&sup));
         assert!(batched.as_ref().is_ok_and(|&n| n > 0), "{q}: {batched:?}");
     }
+}
+
+/// The values that a step gets for several input values at once are few
+/// enough to hold, whatever came before them and however much larger than the
+/// input a step makes them.  A step's own output may be a few times larger.
+#[test]
+fn bounded_runs() {
+    const LIMIT: usize = 1 << 18;
+    let strings: String = (0..9000)
+        .map(|k| {
+            format!(
+                "{{w:\"{}\"}}\n",
+                "y".repeat(if k < 6000 { 1 } else { 1000 })
+            )
+        })
+        .collect();
+    // Records of about the same size, the later ones with more elements.
+    let records: String = (0..400)
+        .map(|id| {
+            let (n, pad) = if id < 200 { (1, 940) } else { (60, 0) };
+            let vals = vec!["{x:1}"; n].join(",");
+            format!("{{id:{id},a:[{vals}],s:\"{}\"}}\n", "y".repeat(pad))
+        })
+        .collect();
+    let numbers: String = (0..3000)
+        .map(|id| format!("{{id:{id},a:[{}1]}}\n", "1,".repeat(id % 400)))
+        .collect();
+    let eight = "f'{w}{w}{w}{w}{w}{w}{w}{w}'";
+    let many = format!("[{}]", ["this"; 64].join(","));
+    for (query, input, most) in [
+        // The size of the values jumps after thousands of small ones.
+        (
+            format!("values (values {eight} | values len(this))"),
+            &strings,
+            LIMIT,
+        ),
+        (format!("values (values {eight})"), &strings, 2 * LIMIT),
+        (
+            format!("values (values {eight} | values {{w:this}} | values {eight})"),
+            &strings,
+            2 * LIMIT,
+        ),
+        // Each element gets a copy of its array.
+        (
+            "values (unnest x:=a with all:=this | collect(this) | values len(this))".to_string(),
+            &records,
+            LIMIT,
+        ),
+        (
+            "values (unnest x:=a with all:=this | values {all} | count())".to_string(),
+            &records,
+            LIMIT,
+        ),
+        // Each element grows.
+        (
+            format!("values (unnest a | values {many} | where len(this) > 0 | count())"),
+            &numbers,
+            LIMIT,
+        ),
+    ] {
+        let input = to_bsup(input);
+        let (_, rctx) = run_bytes(&query, &input);
+        let bytes = rctx.batched_subquery_bytes();
+        assert!(bytes <= most, "{query}: {bytes} bytes");
+        assert!(bytes > LIMIT / 100, "{query}: {bytes} bytes");
+        let batched = check(&query, &[input]);
+        assert!(
+            batched.as_ref().is_ok_and(|&n| n > 0),
+            "{query}: {batched:?}"
+        );
+    }
+}
+
+/// In SQL, a subquery without a result is null, not none.
+#[test]
+fn sql_empty() {
+    let input = b"{a:[[1]]} {a:[]} {a:[[2]]} {a:[]} {a:[]}";
+    let main = compile("SELECT (unnest a) AS r FROM 'in'").unwrap();
+    let (want, _) = run(&main, input, SubqueryMode::Serial);
+    let nulls = want.as_ref().unwrap().iter().filter(|v| v.contains("Null"));
+    assert_eq!(nulls.count(), 3, "{want:?}");
+    let (got, batched) = run(&main, input, SubqueryMode::Vector);
+    assert_eq!(got, want);
+    assert!(batched > 0);
 }
 
 /// Values that would give other results if evaluated together, each on input
@@ -947,6 +1081,59 @@ fn values_apart() {
         (
             "values (unnest a | c:=collect(this) | values map(c, lambda x: x > 1 ? x : \"a\"))",
             "{a:[2,3]} {a:[1,2]} {a:[0]}".to_string(),
+        ),
+        // Put, drop and rename give a map the type of the values in it.
+        (
+            "values (unnest a | put q:=true)",
+            "{a:[map{\"k\":1}::M]} {a:[map{\"k\":\"s\"}::M]} {a:[map{\"k\":2}::M]}"
+                .replace('M', "map{string:int64|string}"),
+        ),
+        (
+            "values (unnest a | drop d)",
+            "{a:[map{\"k\":1,\"d\":\"s\"}]} {a:[map{\"k\":\"s\",\"d\":1}]} {a:[map{\"k\":1,\"d\":\"s\"}]}"
+                .to_string(),
+        ),
+        // The first map has no key to drop, so it keeps its type.
+        (
+            "values (unnest a | drop d)",
+            "{a:[map{\"k\":1,\"j\":\"s\"}::M]} {a:[map{\"k\":1,\"j\":\"s\"}::M]} {a:[map{\"k\":\"s\",\"j\":1,\"d\":2}::M]}"
+                .replace('M', "map{string:bool|int64|string}"),
+        ),
+        // An empty map keeps its type.
+        (
+            "values (unnest a | put k:=(where false))",
+            "{a:[map{\"k\":1}::M]} {a:[map{\"k\":1}::M]} {a:[map{\"k\":2,\"j\":1}::M]} {a:[map{\"k\":3}::M]}"
+                .replace('M', "map{string:int64|string}"),
+        ),
+        (
+            "values (unnest a | drop d)",
+            "{a:[map{\"d\":1}::M]} {a:[map{\"d\":1}::M]} {a:[map{\"d\":1,\"k\":1}::M]}"
+                .replace('M', "map{string:int64|string}"),
+        ),
+        (
+            "values (unnest a | rename k.y:=k.x)",
+            "{a:[map{\"k\":{x:1}}]} {a:[map{\"k\":{x:\"s\"}}]} {a:[map{\"k\":{x:2}}]}".to_string(),
+        ),
+        (
+            "values (unnest a | put m.q:=true)",
+            "{a:[{m:map{\"k\":1}::M}]} {a:[{m:map{\"k\":\"s\"}::M}]} {a:[{m:map{\"k\":2}::M}]}"
+                .replace('M', "map{string:int64|string}"),
+        ),
+        // Of 0. and -0., min and max give the first, in the order of a
+        // dictionary if they're in one.
+        (
+            "values (unnest c | min(this), max(this), n:=min(distinct this))",
+            "{c:[-0.,1.]} {c:[1.,0.,-0.]} {c:[1.,0.,-0.]} {c:[0.,-1.,-0.]}".to_string(),
+        ),
+        (
+            "values (unnest c | values this > -5 ? this : 3.3 | min(this))",
+            "{c:[-7.,-0.,1e16,1.]} {c:[0.1,0.,-0.,-7.,-7.]} {c:[-0.,0.,0.1]} {c:[-7.,1e16,0.1,0.1,-0.]}"
+                .to_string(),
+        ),
+        (
+            "values (unnest c | values floor(this) | min(this))",
+            "{c:[0.1,-7.,0.1,-7.],m:[0.]} {c:[-7.,0.1,-1e16],m:[1.]} {c:[3.3,-0.,0.,0.1],m:[1.]} {c:[1.,0.,-0.],m:[2.]} {c:[-0.,1.],m:[1.]}"
+                .to_string(),
         ),
         // Filtered down to one array in a run of several values.
         (

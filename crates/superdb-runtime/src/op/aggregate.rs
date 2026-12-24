@@ -899,7 +899,9 @@ impl Segmented {
         let agg = &self.aggs[i];
         let vec = strip_no_rip(&vals[i]);
         let name = agg.name.as_str();
-        if name == "count" && !agg.distinct {
+        // Min and max ignore distinct.
+        let distinct = agg.distinct && !matches!(name, "min" | "max");
+        if name == "count" && !distinct {
             return Some(Bulk::Ripped);
         }
         if agg.order_sensitive {
@@ -908,7 +910,7 @@ impl Segmented {
             // other types.
             if let Any::Dynamic(d) = vec
                 && name != "collect_map"
-                && !agg.distinct
+                && !distinct
                 && d.values.iter().all(|v| is_plain(&mut self.defuse, v))
             {
                 return Some(Bulk::Whole(vec.clone()));
@@ -923,7 +925,7 @@ impl Segmented {
                 || self.aggs[j].order_sensitive
                 || has_plain_segments(&mut self.defuse, strip_no_rip(v), rids)
         });
-        if agg.distinct || !matches!(name, "sum" | "avg" | "min" | "max" | "and" | "or") {
+        if distinct || !matches!(name, "sum" | "avg" | "min" | "max" | "and" | "or") {
             return others_plain
                 .then(|| plain_segments(&mut self.defuse, vec, rids))?
                 .map(Bulk::Whole);
@@ -951,6 +953,15 @@ impl Segmented {
         }
         if name == "avg" || name == "sum" && is_float {
             return self.exact.then_some(Bulk::RippedSharedApart);
+        }
+        if is_float {
+            // Of 0. and -0., these keep the first, in the order of a
+            // dictionary if the values are in one.
+            return if self.exact {
+                Some(Bulk::RippedSharedApart)
+            } else {
+                (!has_negative_zero(vec)).then_some(Bulk::Ripped)
+            };
         }
         Some(Bulk::Ripped)
     }
@@ -1036,6 +1047,22 @@ fn is_plain(defuse: &mut SuperDefuse, vec: &Any) -> bool {
         && !defuse.has_super(&vec.typ())
 }
 
+/// Whether `vec` may have the float -0.
+fn has_negative_zero(vec: &Any) -> bool {
+    let is = |v: &f64| *v == 0.0 && v.is_sign_negative();
+    match under(vec) {
+        Any::Float(v) => v.values.iter().any(is),
+        Any::Const(v) => has_negative_zero(&v.any),
+        Any::Dict(v) => has_negative_zero(&v.any),
+        Any::View(v) => match under(&v.any) {
+            Any::Float(f) => v.index.iter().any(|&i| is(&f.values[i as usize])),
+            any => has_negative_zero(any),
+        },
+        Any::Dynamic(v) => v.values.iter().any(has_negative_zero),
+        _ => false,
+    }
+}
+
 /// Whether slots of `vec` share values.
 fn is_shared(vec: &Any) -> bool {
     matches!(under(vec), Any::Const(_) | Any::Dict(_))
@@ -1114,6 +1141,32 @@ mod tests {
             ScalarAggregate::new(&rctx, parent, aggs, names, Vec::new(), false, false).unwrap();
         assert!(s.pull(false).unwrap().is_some());
         IN_ORDER_RIPS.with(|c| c.get())
+    }
+
+    /// Whether [`Segmented`] adds the floats `vec`, of segments `rids`,
+    /// without having each segment evaluated alone.
+    fn sums_floats(vec: &Any, rids: &[u32], exact: bool) -> bool {
+        let rctx = Context::new(superdb::Context::new());
+        let names = [vec!["sum".to_string()]];
+        let mut s = Segmented::new(&rctx, vec![agg(&rctx, "sum")], &names, exact).unwrap();
+        s.eval(Some(vec), Some(rids.to_vec()), 2).is_ok()
+    }
+
+    #[test]
+    fn floats_added_out_of_order() {
+        use superdb_vector::Float;
+        let floats = |v: &[f64]| -> Any { Float::new(Type::FLOAT64, v.to_vec()).into() };
+        let parts = |tags: &[u32]| -> Any {
+            let vals = vec![floats(&[0.7, 1e16]), floats(&[0.1, -1e16])];
+            superdb_vector::Dynamic::new(tags.to_vec(), vals).into()
+        };
+        let flat = floats(&[0.7, 1e16, 0.1, -1e16]);
+        assert!(sums_floats(&flat, &[0, 1, 1, 1], true));
+        // They might be in constants if each segment were evaluated alone.
+        assert!(!sums_floats(&flat, &[0, 1, 1, 1], false));
+        // The vectors are added one after another.
+        assert!(sums_floats(&parts(&[0, 0, 1, 1]), &[0, 0, 1, 1], true));
+        assert!(!sums_floats(&parts(&[0, 1, 0, 1]), &[0, 1, 1, 1], true));
     }
 
     #[test]

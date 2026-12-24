@@ -12,7 +12,6 @@
 //! same steps.
 
 use std::collections::HashMap;
-use std::mem::size_of_val;
 use std::sync::Arc;
 
 use superdb_vector::{
@@ -25,26 +24,26 @@ use super::subquery::{MULTIPLE_VALUES, build_dynamic};
 use super::unnest::Unnester;
 use super::values::map_values;
 use crate::context::Context;
+use crate::expr::mapspread::shared_map_types;
 use crate::expr::merge::merge_same_types;
 use crate::expr::{BoxEval, Evaluator};
 
-/// The number of input values evaluated first.  Later runs have more
-/// values, if what they hold is small (see [`VectorSubquery::next_run`]).
-const FIRST_RUN: u32 = 8;
-/// The most input values in the first run of a vector after the first, whose
-/// values may be larger than those of the vectors before it.
-const MAX_FIRST_RUN: u32 = 512;
-/// How many times larger a run may be than the one before.
-const GROWTH: u32 = 8;
-/// The bytes of values a step of a run should output at most.
-const RUN_BYTES: usize = 1 << 20;
-/// The number of values in one input value's evaluation from which it's best
-/// done alone: what evaluating many at once saves is a cost per input value,
-/// which is small next to that of this many values.
+/// The most bytes of values from more than one input value that a step gets
+/// at once (see [`Any::value_size`]).
+const RUN_BYTES: usize = 1 << 18;
+/// The number of values from which one input value's unnest is done alone:
+/// what evaluating many at once saves is a cost per input value, which is
+/// small next to that of this many values.
 const ALONE_VALUES: usize = 512;
-/// The values an unnest outputs at most at once, unless they come from one
-/// input value.
-const RUN_VALUES: usize = 1 << 16;
+/// How many times more input values a run may have than the one before.
+const GROWTH: usize = 8;
+/// The most input values in the first run of a vector, whose values may give
+/// more than those of the vectors before it.
+const MAX_FIRST_RUN: usize = 512;
+/// How many times larger than all before it an input value may be without
+/// being evaluated alone, to see how much larger what the steps make of it
+/// is.
+const LARGER: usize = 4;
 
 /// The values an operator outputs for a vector and the slots of that vector
 /// they came from, in increasing order.
@@ -67,6 +66,8 @@ pub(crate) fn compose(a: Option<Vec<u32>>, b: Option<Vec<u32>>) -> Option<Vec<u3
 pub(crate) enum Step {
     Filter(BoxEval),
     Values(Vec<BoxEval>),
+    /// A put, drop or rename.
+    Reshape(BoxEval),
     Unnest(Unnester),
     Aggregate(Segmented),
 }
@@ -89,12 +90,16 @@ pub(crate) struct VectorSubquery {
     depth: usize,
     /// Whether to evaluate one input value at a time.
     one_row: bool,
-    /// The number of input values to evaluate next.
-    rows: u32,
-    /// The bytes that the largest output of a step held in this run.
-    peak: usize,
-    /// The number of values in the longest output of a step in this run.
-    longest: usize,
+    /// The most input values to evaluate next.
+    rows: usize,
+    /// The size of the largest input value so far.
+    largest: usize,
+    /// How many times larger than the input values the values between steps
+    /// lately were, at least 1.
+    expansion: f64,
+    /// The size of the values between two steps of this run where they were
+    /// largest, if it's needed.
+    peak: Option<usize>,
 }
 
 impl VectorSubquery {
@@ -113,20 +118,35 @@ impl VectorSubquery {
             ordered,
             depth: depth.max(1),
             one_row,
-            rows: FIRST_RUN,
-            peak: 0,
-            longest: 0,
+            rows: 1,
+            largest: 0,
+            expansion: 1.0,
+            peak: None,
         }
     }
 
-    /// The number of input values to evaluate after a run of `n`.
-    fn next_run(&self, n: u32) -> u32 {
-        if self.longest >= n as usize * ALONE_VALUES {
-            return 1;
+    /// How many of the next input values, whose sizes are `sizes`, to evaluate
+    /// at once, and their total size.
+    fn next_run(&self, sizes: &[usize]) -> (usize, usize) {
+        let most = (RUN_BYTES / self.depth) as f64 / self.expansion;
+        let (mut n, mut total) = (0, 0);
+        for &size in sizes.iter().take(self.rows) {
+            if n > 0 && ((total + size) as f64 > most || size > self.largest * LARGER) {
+                break;
+            }
+            n += 1;
+            total += size;
         }
-        let fit = n as usize * (RUN_BYTES / self.depth) / self.peak.max(1);
-        let most = (RUN_VALUES / self.depth).min(self.rows.saturating_mul(GROWTH) as usize);
-        fit.min(most).max(1) as u32
+        (n, total)
+    }
+
+    /// Notes what a run of input values of total size `size`, the largest of
+    /// size `largest`, showed.
+    fn learn(&mut self, size: usize, largest: usize) {
+        let expansion = self.peak.unwrap_or(0) as f64 / size.max(1) as f64;
+        self.expansion = expansion.max(self.expansion / 2.0).max(1.0);
+        self.largest = self.largest.max(largest);
+        self.rows = self.rows.saturating_mul(GROWTH);
     }
 
     /// Evaluates the steps from `first` on the values `vec`, which came from
@@ -142,6 +162,21 @@ impl VectorSubquery {
         outs: &mut Vec<Any>,
     ) -> Result<(), OneRow> {
         for k in first..self.steps.len() {
+            if let Some(v) = &vec {
+                let limit = RUN_BYTES / self.depth;
+                let size = self.measure(v, n);
+                if n > 1 && size > limit {
+                    let parts = split(&v.value_sizes(), rids.as_deref(), n, limit, usize::MAX);
+                    if parts.len() > 1 {
+                        let vec = vec.take().expect("a vector");
+                        return self.run_parts(parts, |s, part| {
+                            let vec = part.pick(&vec);
+                            s.run(k, vec, part.rids_of(rids.as_deref()), part.len(), outs)
+                        });
+                    }
+                }
+                self.rctx.count_subquery_bytes(n, size);
+            }
             let mapped = match (&mut self.steps[k], vec.take()) {
                 (Step::Aggregate(agg), vec) => {
                     let vec = agg.eval(vec.as_ref(), rids.take(), n)?;
@@ -150,17 +185,24 @@ impl VectorSubquery {
                 (_, None) => None,
                 (Step::Filter(e), Some(vec)) => map_filter(e, vec),
                 (Step::Values(exprs), Some(vec)) => map_values(exprs, &vec),
+                (Step::Reshape(e), Some(vec)) => {
+                    let before = shared_map_types();
+                    let mapped = map_values(std::slice::from_mut(e), &vec);
+                    if n > 1 && shared_map_types() != before {
+                        return Err(OneRow);
+                    }
+                    mapped
+                }
                 (Step::Unnest(u), Some(vec)) => {
                     let lists = u.eval(&vec);
                     drop(vec);
                     if n > 1 {
                         let lengths = u.lengths(&lists);
-                        let parts = split(&lengths, rids.as_deref(), n, RUN_VALUES / self.depth);
+                        let parts = split(&lengths, rids.as_deref(), n, usize::MAX, ALONE_VALUES);
                         if parts.len() > 1 {
-                            let total: usize = lengths.iter().map(|&len| len as usize).sum();
-                            self.peak = self.peak.max(total * size_of::<u64>());
-                            self.longest = self.longest.max(total);
-                            return self.run_parts(k, &lists, rids, parts, outs);
+                            return self.run_parts(parts, |s, part| {
+                                s.run_unnested(k, &lists, rids.as_deref(), part, outs)
+                            });
                         }
                     }
                     u.map(&lists, n > 1)
@@ -170,12 +212,6 @@ impl VectorSubquery {
                 rids = None;
                 continue;
             };
-            if !self.one_row {
-                // What an aggregation outputs is new, even in a view.
-                let new = matches!(self.steps[k], Step::Aggregate(_));
-                self.peak = self.peak.max(owned_size(&mapped.vec, new));
-                self.longest = self.longest.max(mapped.vec.len() as usize);
-            }
             // The slots of just one input value don't matter.
             rids = if n > 1 {
                 compose(rids, mapped.from)
@@ -183,6 +219,10 @@ impl VectorSubquery {
                 None
             };
             vec = Some(mapped.vec);
+        }
+        if let Some(vec) = &vec {
+            let size = self.measure(vec, n);
+            self.rctx.count_subquery_bytes(n, size);
         }
         if n > 1 && !self.ordered && vec.as_ref().is_some_and(has_types) {
             // A Subquery's result has its vectors in the order of their first
@@ -194,41 +234,59 @@ impl VectorSubquery {
         Ok(())
     }
 
-    /// Finishes a run from step `k`, an unnest, whose values to unnest are
-    /// `lists`, one part at a time.
-    fn run_parts(
+    /// Runs the steps after step `k`, an unnest, on the values that those of
+    /// `lists` in `part` unnest to.
+    fn run_unnested(
         &mut self,
         k: usize,
         lists: &Any,
-        rids: Option<Vec<u32>>,
-        parts: Vec<Part>,
+        rids: Option<&[u32]>,
+        part: &Part,
         outs: &mut Vec<Any>,
     ) -> Result<(), OneRow> {
-        for part in parts {
-            let n = part.rids.end - part.rids.start;
-            let slots: Vec<u32> = part.slots.clone().collect();
-            let Step::Unnest(u) = &mut self.steps[k] else {
-                unreachable!("only an unnest is split");
-            };
-            let mapped = if slots.is_empty() {
-                None
-            } else {
-                u.map(&pick(lists, &slots), n > 1)
-            };
-            let (vec, rids) = match mapped {
-                Some(m) if n == 1 => (Some(m.vec), None),
-                Some(m) => {
-                    let rids = slots
-                        .iter()
-                        .map(|&s| rids.as_ref().map_or(s, |r| r[s as usize]) - part.rids.start)
-                        .collect();
-                    (Some(m.vec), compose(Some(rids), m.from))
-                }
-                None => (None, None),
-            };
-            self.run(k + 1, vec, rids, n, outs)?;
+        let Step::Unnest(u) = &mut self.steps[k] else {
+            unreachable!("step {k} is an unnest");
+        };
+        let n = part.len();
+        let mapped = part.pick(lists).and_then(|lists| u.map(&lists, n > 1));
+        let (vec, rids) = match mapped {
+            Some(m) if n == 1 => (Some(m.vec), None),
+            Some(m) => (Some(m.vec), compose(part.rids_of(rids), m.from)),
+            None => (None, None),
+        };
+        self.run(k + 1, vec, rids, n, outs)
+    }
+
+    /// Runs each of `parts`, whose values are between the same steps in all.
+    fn run_parts(
+        &mut self,
+        parts: Vec<Part>,
+        mut run: impl FnMut(&mut VectorSubquery, &Part) -> Result<(), OneRow>,
+    ) -> Result<(), OneRow> {
+        let before = self.peak;
+        let mut total = 0;
+        for part in &parts {
+            self.peak = before.map(|_| 0);
+            run(self, part)?;
+            total += self.peak.unwrap_or(0);
         }
+        self.peak = before.map(|peak| peak.max(total));
         Ok(())
+    }
+
+    /// The size of `vec`, values between two steps that came from `n` input
+    /// values, or 0 if it isn't needed.
+    fn measure(&mut self, vec: &Any, n: u32) -> usize {
+        let Some(peak) = &mut self.peak else {
+            return 0;
+        };
+        if n == 1 && *peak >= RUN_BYTES {
+            // It's clear that values like this one are best alone.
+            return 0;
+        }
+        let size = vec.value_size(0..vec.len());
+        *peak = size.max(*peak);
+        size
     }
 
     /// The result for each of `n` input values, given the values the body
@@ -293,33 +351,39 @@ impl Evaluator for VectorSubquery {
         let mut outs = Vec::new();
         let mut start = 0;
         self.rows = self.rows.min(MAX_FIRST_RUN);
+        let sizes = if n > 1 && !self.one_row {
+            this.value_sizes()
+        } else {
+            Vec::new()
+        };
         while start < n {
             if let Err(err) = self.rctx.err() {
                 return ErrorVec::new_string(&self.rctx.sctx, err.message(), n).into();
             }
-            let len = if self.one_row {
-                1
+            let sizes = sizes.get(start as usize..).unwrap_or_default();
+            let (len, size) = if self.one_row || n == 1 {
+                (1, 0)
             } else {
-                self.rows.min(n - start)
+                self.next_run(sizes)
             };
-            let input = if len == n {
+            let input = if len as u32 == n {
                 this.clone()
             } else {
-                pick(this, &(start..start + len).collect::<Vec<_>>())
+                pick(this, &(start..start + len as u32).collect::<Vec<_>>())
             };
-            (self.peak, self.longest) = (0, 0);
+            self.peak = (size > 0).then_some(0);
             let done = outs.len();
-            if let Err(OneRow) = self.run(0, Some(input), None, len, &mut outs) {
+            if let Err(OneRow) = self.run(0, Some(input), None, len as u32, &mut outs) {
                 // Later vectors most likely have such values too, so don't
                 // try them all twice.
                 self.one_row = true;
                 outs.truncate(done);
                 continue;
             }
-            self.rctx.count_subquery_run(len);
-            start += len;
-            if !self.one_row {
-                self.rows = self.next_run(len);
+            self.rctx.count_subquery_run(len as u32);
+            start += len as u32;
+            if self.peak.is_some() {
+                self.learn(size, sizes[..len].iter().copied().max().unwrap_or(0));
             }
         }
         join(outs, n)
@@ -455,33 +519,6 @@ fn push_parts<'a>(vec: &'a Any, todo: &mut Vec<&'a Any>) {
     }
 }
 
-/// An estimate of the bytes `vec` holds, not counting the values that a
-/// constant or dictionary or, unless `views`, a view refers to, which it
-/// usually shares with the input.
-fn owned_size(vec: &Any, views: bool) -> usize {
-    let mut size = 0;
-    let mut todo = vec![vec];
-    while let Some(vec) = todo.pop() {
-        size += match vec {
-            Any::View(v) => size_of_val(&v.index[..]),
-            Any::Dict(v) => v.index.len(),
-            Any::Const(_) => 0,
-            Any::Array(v) => size_of_val(&v.offsets[..]),
-            Any::Set(v) => size_of_val(&v.offsets[..]),
-            Any::Map(v) => size_of_val(&v.offsets[..]),
-            Any::Dynamic(v) => size_of_val(&v.tags[..]),
-            Any::Union(v) => v.len() as usize * size_of::<u32>(),
-            Any::Record(_) | Any::Error(_) | Any::Named(_) => 0,
-            Any::Super(_) | Any::Option(_) | Any::NoRip(_) => 0,
-            vec => vec.heap_size(),
-        };
-        if views || !matches!(vec, Any::View(_)) {
-            push_parts(vec, &mut todo);
-        }
-    }
-    size
-}
-
 /// Adjacent input values of a run and the slots of a vector that came from
 /// them.
 struct Part {
@@ -489,42 +526,62 @@ struct Part {
     slots: std::ops::Range<u32>,
 }
 
-/// Splits the `n` input values of a run into parts that unnest to at most
-/// `limit` values each or that have one input value, where slot k, from input
-/// value `rids[k]`, unnests to `lengths[k]` values.
-fn split(lengths: &[u32], rids: Option<&[u32]>, n: u32, limit: usize) -> Vec<Part> {
-    let mut parts = Vec::new();
-    let mut part = Part {
-        rids: 0..n,
-        slots: 0..0,
-    };
-    // The values of the part so far, and of its last input value.
-    let (mut size, mut last_size) = (0, 0);
-    let mut last_start = 0;
-    let rid = |slot: usize| rids.map_or(slot as u32, |r| r[slot]);
-    for (slot, &len) in lengths.iter().enumerate() {
-        if slot == 0 || rid(slot) != rid(slot - 1) {
-            last_start = slot as u32;
-            last_size = 0;
-        }
-        size += len as usize;
-        last_size += len as usize;
-        if size > limit && last_start > part.slots.start {
-            // Start a new part at this slot's input value.
-            let start = rid(slot);
-            parts.push(Part {
-                rids: part.rids.start..start,
-                slots: part.slots.start..last_start,
-            });
-            part = Part {
-                rids: start..n,
-                slots: last_start..last_start,
-            };
-            size = last_size;
-        }
+impl Part {
+    /// The number of input values.
+    fn len(&self) -> u32 {
+        self.rids.end - self.rids.start
     }
-    part.slots.end = lengths.len() as u32;
-    parts.push(part);
+
+    /// The values of `vec` in this part, if any.
+    fn pick(&self, vec: &Any) -> Option<Any> {
+        let slots: Vec<u32> = self.slots.clone().collect();
+        (!slots.is_empty()).then(|| pick(vec, &slots))
+    }
+
+    /// The input values, counting from the part's first, that the values in
+    /// this part came from, or `None` if there's just one.
+    fn rids_of(&self, rids: Option<&[u32]>) -> Option<Vec<u32>> {
+        (self.len() > 1).then(|| {
+            let rid = |s: u32| rids.map_or(s, |r| r[s as usize]);
+            self.slots
+                .clone()
+                .map(|s| rid(s) - self.rids.start)
+                .collect()
+        })
+    }
+}
+
+/// Splits the `n` input values of a run into parts of total size `limit` at
+/// most or that have one input value, as one of size `alone` or more does,
+/// where slot k, from input value `rids[k]`, has size `sizes[k]`.
+fn split(sizes: &[usize], rids: Option<&[u32]>, n: u32, limit: usize, alone: usize) -> Vec<Part> {
+    let rid = |slot: usize| rids.map_or(slot as u32, |r| r[slot]);
+    let mut parts = Vec::new();
+    let (mut first, mut first_slot) = (0, 0);
+    // The size of the part so far, and of its last input value.
+    let (mut total, mut last) = (0, 0);
+    let mut slot = 0;
+    while slot < sizes.len() {
+        let (this, start) = (rid(slot), slot);
+        let mut size = 0;
+        while slot < sizes.len() && rid(slot) == this {
+            size += sizes[slot];
+            slot += 1;
+        }
+        if start > first_slot && (total + size > limit || size >= alone || last >= alone) {
+            parts.push(Part {
+                rids: first..this,
+                slots: first_slot as u32..start as u32,
+            });
+            (first, first_slot, total) = (this, start, 0);
+        }
+        total += size;
+        last = size;
+    }
+    parts.push(Part {
+        rids: first..n,
+        slots: first_slot as u32..sizes.len() as u32,
+    });
     parts
 }
 
@@ -533,8 +590,8 @@ mod tests {
     use super::*;
 
     /// The input values and slots of each part of [`split`].
-    fn parts(lengths: &[u32], rids: Option<&[u32]>, n: u32) -> Vec<[u32; 4]> {
-        split(lengths, rids, n, 10)
+    fn parts(sizes: &[usize], rids: Option<&[u32]>, n: u32) -> Vec<[u32; 4]> {
+        split(sizes, rids, n, 10, 15)
             .iter()
             .map(|p| [p.rids.start, p.rids.end, p.slots.start, p.slots.end])
             .collect()
@@ -555,6 +612,12 @@ mod tests {
             [[0, 3, 0, 1], [3, 6, 1, 2]]
         );
         assert_eq!(parts(&[], Some(&[]), 4), [[0, 4, 0, 0]]);
+        // An input value with enough values is alone, as is what's between
+        // two of them.
+        assert_eq!(
+            parts(&[1, 15, 1, 1, 16], None, 5),
+            [[0, 1, 0, 1], [1, 2, 1, 2], [2, 4, 2, 4], [4, 5, 4, 5]]
+        );
     }
 
     #[test]

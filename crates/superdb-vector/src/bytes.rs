@@ -78,6 +78,11 @@ impl BytesTable {
         size_of_val(&self.offsets[..]) + self.bytes.len()
     }
 
+    /// The number of bytes in the values at `slots`.
+    pub(crate) fn byte_count(&self, slots: std::ops::Range<u32>) -> usize {
+        (self.offsets[slots.end as usize] - self.offsets[slots.start as usize]) as usize
+    }
+
     /// Go's `NewBytesTable`: `offsets` has one more element than the table
     /// has values.
     pub fn new(offsets: Vec<u32>, bytes: Vec<u8>) -> BytesTable {

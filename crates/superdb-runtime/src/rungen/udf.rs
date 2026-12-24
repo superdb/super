@@ -7,7 +7,7 @@
 //! names its function by tag, and a lambda is just another function.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use superdb_dag as dag;
 
@@ -51,7 +51,7 @@ pub(super) struct Defs {
     pool: Weak<BodyPool>,
     /// Whether the functions and materialized queries can be evaluated a
     /// vector at a time in a subquery.
-    pub(super) batching: Arc<DefsBatching>,
+    batching: Arc<OnceLock<DefsBatching>>,
 }
 
 impl Defs {
@@ -70,9 +70,16 @@ impl Defs {
             materialized_defs: Arc::new(materialized_defs.to_vec()),
             materialized: Arc::downgrade(&state.materialized),
             pool: Arc::downgrade(&state.pool),
-            batching: Arc::new(DefsBatching::new(funcs, materialized_defs)),
+            batching: Arc::default(),
         };
         (defs, state)
+    }
+
+    /// How the functions and materialized queries can be evaluated in a
+    /// subquery.
+    pub(super) fn batching(&self) -> &DefsBatching {
+        self.batching
+            .get_or_init(|| DefsBatching::new(self.funcs.values(), &self.materialized_defs))
     }
 
     /// Whether `tag` names a user-defined function.

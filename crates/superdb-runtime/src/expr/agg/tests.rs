@@ -236,7 +236,7 @@ fn distinct_same_as_by_value() {
 /// error for every value of a constant column gives.
 #[test]
 fn min_max_of_nested_constants() {
-    use superdb_vector::{BytesTable, Const, StringVec, View};
+    use superdb_vector::{BytesTable, Const, Dict, StringVec, View};
     let mut table = BytesTable::new_empty(2);
     table.append(b"a");
     table.append(b"b");
@@ -247,6 +247,12 @@ fn min_max_of_nested_constants() {
         View::new(b.clone(), vec![2, 0]).into(),
         Const::new(b.clone(), 2).into(),
         View::new(View::new(strings.clone(), vec![1, 0]).into(), vec![0, 0]).into(),
+        Dict::new(
+            View::new(strings.clone(), vec![1, 1]).into(),
+            vec![0, 1],
+            vec![1, 1],
+        )
+        .into(),
     ] {
         let vec: Any = vec;
         for all in [false, true] {

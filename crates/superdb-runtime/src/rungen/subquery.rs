@@ -1,6 +1,7 @@
 //! rungen for subquery expressions (Go's `compileVamSubquery` and
 //! `compileVectorSubquery`).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use superdb_dag::{self as dag, is_volatile};
@@ -38,40 +39,81 @@ pub(super) enum Batching {
 
 use Batching::{Differs, Exact, Same};
 
-/// The [`Batching`] of a query's functions, by tag, and materialized
-/// queries, by index.
-#[derive(Default)]
+/// The [`Batching`] of a query's functions and materialized queries.
 pub(super) struct DefsBatching {
-    funcs: HashMap<String, Batching>,
-    materialized: Vec<Batching>,
+    /// The position in `classes` of each function, by tag.
+    funcs: HashMap<String, usize>,
+    /// The position in `classes` of the first materialized query.
+    materialized: usize,
+    /// First of the functions and then of the materialized queries.
+    classes: Vec<Batching>,
 }
 
 impl DefsBatching {
-    pub(super) fn new(
-        funcs: &[dag::FuncDef],
+    pub(super) fn new<'a>(
+        funcs: impl IntoIterator<Item = &'a dag::FuncDef>,
         materialized_defs: &[dag::MaterializedDef],
     ) -> DefsBatching {
+        let funcs: Vec<&dag::FuncDef> = funcs.into_iter().collect();
         let mut defs = DefsBatching {
-            funcs: funcs.iter().map(|f| (f.tag.clone(), Exact)).collect(),
-            materialized: vec![Exact; materialized_defs.len()],
+            funcs: (funcs.iter().enumerate())
+                .map(|(k, f)| (f.tag.clone(), k))
+                .collect(),
+            materialized: funcs.len(),
+            classes: vec![Exact; funcs.len() + materialized_defs.len()],
         };
-        // These refer to one another, so go on until nothing changes.
-        loop {
-            let next = DefsBatching {
-                funcs: funcs
-                    .iter()
-                    .map(|f| (f.tag.clone(), defs.opt(&f.expr)))
-                    .collect(),
-                materialized: materialized_defs
-                    .iter()
-                    .map(|m| defs.seq(&m.body))
-                    .collect(),
-            };
-            if next.funcs == defs.funcs && next.materialized == defs.materialized {
-                return defs;
+        // The class of each apart from what it uses, and what uses each.
+        let mut users = vec![Vec::new(); defs.classes.len()];
+        let mut classes = Vec::with_capacity(defs.classes.len());
+        let mut add = |class: &dyn Fn(&Classifier) -> Batching| {
+            let classifier = defs.classifier();
+            let class = class(&classifier);
+            for used in classifier.used.into_inner() {
+                users[used].push(classes.len());
             }
-            defs = next;
+            classes.push(class);
+        };
+        for f in &funcs {
+            add(&|c| c.opt(&f.expr));
         }
+        for m in materialized_defs {
+            add(&|c| c.seq(&m.body));
+        }
+        // They may use one another, so pass each class on until nothing
+        // changes.
+        let mut todo: Vec<usize> = (0..classes.len()).collect();
+        while let Some(k) = todo.pop() {
+            for &user in &users[k] {
+                if classes[user] < classes[k] {
+                    classes[user] = classes[k];
+                    todo.push(user);
+                }
+            }
+        }
+        defs.classes = classes;
+        defs
+    }
+
+    fn classifier(&self) -> Classifier<'_> {
+        Classifier {
+            defs: self,
+            used: RefCell::default(),
+        }
+    }
+}
+
+/// Finds the [`Batching`] of parts of a query.
+struct Classifier<'a> {
+    defs: &'a DefsBatching,
+    /// The positions of the functions and materialized queries found.
+    used: RefCell<Vec<usize>>,
+}
+
+impl Classifier<'_> {
+    fn def(&self, k: usize) -> Option<Batching> {
+        let class = self.defs.classes.get(k).copied()?;
+        self.used.borrow_mut().push(k);
+        Some(class)
     }
 
     fn opt(&self, e: &Option<dag::Expr>) -> Batching {
@@ -153,8 +195,8 @@ impl DefsBatching {
 
     fn call(&self, call: &dag::CallExpr) -> Batching {
         let args = call.args.iter().map(|e| self.expr(e)).max();
-        let func = match self.funcs.get(&call.tag) {
-            Some(&func) => func,
+        let func = match self.defs.funcs.get(&call.tag).and_then(|&k| self.def(k)) {
+            Some(func) => func,
             None if is_volatile(&call.tag) || declares_types(call) => Differs,
             None => Same,
         };
@@ -195,7 +237,7 @@ impl DefsBatching {
             Op::JoinOp(o) => self.opt(&o.cond),
             Op::MaterializedScan(o) => usize::try_from(o.tag)
                 .ok()
-                .and_then(|tag| self.materialized.get(tag).copied())
+                .and_then(|tag| self.def(self.defs.materialized + tag))
                 .unwrap_or(Differs),
             Op::MergeOp(o) => sort(&o.exprs),
             Op::PutOp(o) => assignments(&o.args).max(Same),
@@ -285,7 +327,7 @@ impl Builder {
                 o.keys.is_empty() && !o.aggs.is_empty() && !o.partials_in && !o.partials_out
             }
             _ => false,
-        }) && self.defs.batching.seq(seq) != Differs
+        }) && self.defs.batching().classifier().seq(seq) != Differs
     }
 
     /// Go's `compileVectorSubquery`.  Also returns whether the steps output
@@ -293,17 +335,19 @@ impl Builder {
     /// a Dynamic that may have empty vectors.
     fn compile_steps(&mut self, seq: &dag::Seq) -> Result<(Vec<Step>, bool)> {
         use dag::Op;
+        let defs = self.defs.clone();
+        let classifier = defs.batching().classifier();
         let mut batching = Exact;
         let mut ordered = false;
         let mut steps = Vec::with_capacity(seq.len());
         for o in seq {
             let args = match o {
-                Op::AggregateOp(o) => batching.max(self.defs.batching.agg_args(&o.aggs)),
+                Op::AggregateOp(o) => batching.max(classifier.agg_args(&o.aggs)),
                 _ => Exact,
             };
             // A filter doesn't change the vectors it passes.
             if !matches!(o, Op::FilterOp(_)) {
-                let class = self.defs.batching.op(o);
+                let class = classifier.op(o);
                 batching = batching.max(class);
                 ordered = match o {
                     Op::AggregateOp(_) => true,
@@ -316,9 +360,9 @@ impl Builder {
                 Op::PassOp(_) => continue,
                 Op::FilterOp(o) => Step::Filter(self.compile_expr_opt(&o.expr)?),
                 Op::ValuesOp(o) => Step::Values(self.compile_exprs(&o.exprs)?),
-                Op::PutOp(o) => Step::Values(vec![self.compile_put(o)?]),
-                Op::DropOp(o) => Step::Values(vec![self.compile_drop(o)?]),
-                Op::RenameOp(o) => Step::Values(vec![self.compile_rename(o)?]),
+                Op::PutOp(o) => Step::Reshape(self.compile_put(o)?),
+                Op::DropOp(o) => Step::Reshape(self.compile_drop(o)?),
+                Op::RenameOp(o) => Step::Reshape(self.compile_rename(o)?),
                 Op::UnnestOp(o) => {
                     let e = self.compile_expr_opt(&o.expr)?;
                     Step::Unnest(Unnester::new(&self.rctx, e, &o.field))

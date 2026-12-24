@@ -3098,17 +3098,26 @@ lists them as expected differences.
   picks, and the values of volatile functions, whose calls change order.
   It also holds everything the body makes of a vector at once, however
   many times larger than the vector that is.
-- How: Rust's `VectorSubquery` gives the same results, types and digits
-  included:
+- How: Rust's `VectorSubquery` is meant to give the results of the
+  per-value path, types and digits included, and its tests have found no
+  others:
   - A body that calls a function whose calls can't be moved, such as `now`,
     `put` or `uuid`, one that may declare a named type, or `map` is still
     run once per value (`Batching` in `rungen/subquery.rs`).
-  - Where the values of a vector may make a difference, such as sums of
-    mixed types, it evaluates one value at a time, with the same steps
-    (`OneRow` in `op/aggregate.rs`).
-  - It evaluates a vector in runs, which hold about 1 MiB of results and
-    split unnests of more than 65,536 values, fewer in recursive calls.  A
-    value with many values to unnest is evaluated alone, which is as fast.
+  - Where the values of a vector may make a difference, it evaluates one
+    value at a time from then on, with the same steps (`OneRow` in
+    `op/aggregate.rs`).  That includes sums of floats from most function
+    calls, which might be in constants, whose sums multiply; aggregations
+    of values of mixed types; bodies that output values of mixed types
+    without aggregating them; and `put`, `drop` or `rename` on maps whose
+    values would get a type from the other maps.  Such queries gain
+    nothing.
+  - It evaluates a vector in runs.  Before each step, a run whose values
+    would take more than 256 KiB if copied (less in recursive calls) is
+    split between input values, and later runs are sized by how much larger
+    the steps made the ones before.  A run of several values can still take
+    a few times that when a step makes values larger than those before
+    suggested.  One value's evaluation isn't split, so it takes what it did.
 - Where: `crates/superdb-runtime/src/op/vsubquery.rs`.  Checked by
   `crates/superdb-runtime/tests/subquery.rs`, which compares it with the
   per-value path on hand-written and random queries.
