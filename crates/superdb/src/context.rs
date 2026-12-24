@@ -1117,9 +1117,9 @@ impl Context {
     }
 
     /// Go's `LookupByValue`: the type whose type value is `tv`.  (As in Go,
-    /// bytes after the type value are ignored.)  Whatever the decoding
-    /// fails on, a malformed value or a name bound to another type, the
-    /// error is Go's "bad type value encoding".
+    /// bytes after the type value are ignored.)  A malformed type value is
+    /// Go's error "bad type value encoding", and a name bound to another
+    /// type is [`Error::Redefined`] (Go gives the same error for both).
     pub fn lookup_by_value(&self, tv: &[u8]) -> Result<Type> {
         // Go's error, but for a type nested too deeply to decode, which
         // Go doesn't bound.
@@ -1127,6 +1127,7 @@ impl Context {
             .map(|(t, _)| t)
             .map_err(|e| match e {
                 Error::Malformed(m) if m == TYPE_TOO_DEEP => Error::msg(TYPE_TOO_DEEP),
+                Error::Redefined(_) => e,
                 _ => Error::msg("bad type value encoding"),
             })
     }

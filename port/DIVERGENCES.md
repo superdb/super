@@ -3672,8 +3672,9 @@ lists them as expected differences.
   f1.bsup | super -s - f2.bsup`.  Rust prints the first two lines and
   then fails with `stdio:stdin: type "foo" redefined` for the first and
   `f2.bsup: type "foo" redefined` for the second.  Typing the files
-  (`super -s f1.bsup f2.bsup`) fails alike in both, with Go's "f2.bsup:
-  super footer fused type: bad type value encoding".
+  (`super -s f1.bsup f2.bsup`) fails in both: in Rust with `f2.bsup: type
+  "foo" redefined` and in Go with "f2.bsup: super footer fused type: bad
+  type value encoding", which doesn't say what's wrong.
 - Why: Go's output loses the second value's type name without saying
   so.  Rust's context refuses to rebind a name, as Go's does when it
   decodes the fused type.

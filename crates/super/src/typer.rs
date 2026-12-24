@@ -306,11 +306,10 @@ fn bsup_fused_type(sctx: &Context, path: &Path) -> Result<Option<Type>, String> 
         if fused_size != 0 {
             let mut tv = vec![0u8; fused_size as usize];
             read_at(&mut f, footer_off + SUPER_FOOTER_SIZE as u64, &mut tv)?;
-            // Go's LookupByValue reports any failure to decode as "bad
-            // type value encoding" (and ignores bytes after the type).
-            let typ = sctx
-                .lookup_by_value(&tv)
-                .map_err(|_| "super footer fused type: bad type value encoding".to_string())?;
+            let typ = sctx.lookup_by_value(&tv).map_err(|e| match e {
+                superdb::Error::Redefined(_) => e.to_string(),
+                _ => "super footer fused type: bad type value encoding".to_string(),
+            })?;
             fuser.fuse(&typ).map_err(|e| e.to_string())?;
         }
         off = footer_off

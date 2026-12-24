@@ -202,6 +202,7 @@ fn bsup_fused_type(sctx: &Context, data: &Data) -> Result<Option<Option<Type>>, 
                 Err(e) if e.to_string().contains(superdb::TYPE_TOO_DEEP) => {
                     return Ok(None);
                 }
+                Err(e @ superdb::Error::Redefined(_)) => return Err(e.to_string()),
                 Err(_) => return Err("super footer fused type: bad type value encoding".into()),
             };
             fuser.fuse(&typ).map_err(|e| e.to_string())?;

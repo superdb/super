@@ -53,6 +53,7 @@ bsup/ztests/ref.yaml  0fcb0669
 bsup/ztests/search-pushdown.yaml  dd1d04f2
 bsup/ztests/super-recursive-named.yaml  72585e06
 bsup/ztests/type-change.yaml  06df22e0
+bsup/ztests/type-redefined.yaml  2e036037
 bsup/ztests/typedef.yaml  e5938304
 bsup/ztests/union.yaml  e20c5138
 bsup/ztests/vals.yaml  e5fd49e8
@@ -764,7 +765,7 @@ db/ztests/sql-create-insert.yaml  5d92b229
 db/ztests/sql-create-super.yaml  67e8d58f
 db/ztests/sql-insert-errors.yaml  42596978
 db/ztests/sql-insert-paren.yaml  cf19ba67
-db/ztests/sql-table-types.yaml  95b028b9
+db/ztests/sql-table-types.yaml  58361d4d
 db/ztests/table-pushdown.yaml  e2b59443
 db/ztests/table-type.yaml  134dca30
 db/ztests/time-travel.yaml  2bc8c6a6
