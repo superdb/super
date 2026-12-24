@@ -727,6 +727,7 @@ db/ztests/import-check.yaml  068d1108
 db/ztests/is-ok-filter-race.yaml  56711d9c
 db/ztests/issue-2784.yaml  5e789f33
 db/ztests/load-map-strict.yaml  404b28b6
+db/ztests/load-parquet.yaml  d22755ba
 db/ztests/log.yaml  220ae594
 db/ztests/ls-segments.yaml  cff947da
 db/ztests/ls.yaml  b3e48bde

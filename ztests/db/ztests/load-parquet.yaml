@@ -1,0 +1,29 @@
+# super db load has to seek in a Parquet file to load it, so it can't wrap the
+# file in a plain stream, e.g., to count bytes for a progress display
+# (https://github.com/superdb/super/issues/4199).  The second load runs on a
+# terminal, since a display might be shown only there.
+script: |
+  pty() {
+    python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' "$@"
+  }
+  super db init -q test
+  super db attach -q test
+  super db create -q t1
+  super db create -q t2
+  super -f parquet -o in.parquet -c 'values {a:1},{a:2}'
+  super db load -q -use t1 -i parquet in.parquet
+  pty super db load -use t2 -i parquet in.parquet > /dev/null
+  echo === t1
+  super db -s -c 'from t1 | sort a'
+  echo === t2, loaded on a terminal
+  super db -s -c 'from t2 | sort a'
+
+outputs:
+  - name: stdout
+    data: |
+      === t1
+      {a:1}
+      {a:2}
+      === t2, loaded on a terminal
+      {a:1}
+      {a:2}
