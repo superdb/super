@@ -2,6 +2,7 @@
 //! which encodes vectors into column frames, and [`RowWriter`], which
 //! writes their values into row frames.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 
 use superdb::Fuser;
@@ -13,7 +14,7 @@ use superdb::bsup::{
 use super::encoder::DynamicEncoder;
 use crate::types::{Context, Type, TypeDefsEncoder};
 use crate::vbuild::DynamicBuilder;
-use crate::{Any, Dynamic, pick};
+use crate::{Any, Dynamic, TypeValue, pick};
 
 /// Go's `DefaultFrameCap`: the number of values after which a frame ends.
 pub const DEFAULT_FRAME_CAP: u64 = 20_000;
@@ -209,6 +210,44 @@ impl<W: Write> ColumnWriter<W> {
     }
 }
 
+/// Enters the types with labels in the type values in `vec`, whose values
+/// are in a row frame, in the frame's typedefs.
+fn enter_labels(typedefs: &mut TypeDefsEncoder, vec: &Any) -> superdb::Result<()> {
+    fn types(typedefs: &mut TypeDefsEncoder, tv: &TypeValue) -> superdb::Result<()> {
+        let ids: BTreeSet<u32> = tv.ids().iter().copied().collect();
+        for id in ids {
+            typedefs.enter_labels(&tv.sctx().lookup_type(id)?)?;
+        }
+        Ok(())
+    }
+    let mut todo = vec![vec];
+    while let Some(vec) = todo.pop() {
+        match vec {
+            Any::TypeValue(tv) => types(typedefs, tv)?,
+            Any::Super(s) => {
+                types(typedefs, &s.subtypes)?;
+                todo.push(&s.values);
+            }
+            Any::Record(r) => todo.extend(&r.fields),
+            Any::Array(a) => todo.push(&a.values),
+            Any::Set(s) => todo.push(&s.values),
+            Any::Map(m) => todo.extend([&m.keys, &m.values]),
+            Any::Union(u) => todo.extend(&u.dynamic().values),
+            Any::Dynamic(d) => todo.extend(&d.values),
+            Any::Error(e) => todo.push(&e.vals),
+            Any::Named(n) => todo.push(&n.any),
+            Any::Option(o) => todo.push(&o.any),
+            Any::Const(c) => todo.push(&c.any),
+            Any::Dict(d) => todo.push(&d.any),
+            Any::View(v) => todo.push(&v.any),
+            Any::NoRip(n) => todo.push(&n.any),
+            Any::Labeled(l) => todo.extend(&l.any),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// A column frame encoded by [`encode_frame`], for
 /// [`ColumnWriter::write_encoded`] to write.
 pub struct EncodedFrame {
@@ -370,6 +409,9 @@ impl<W: Write> RowWriter<W> {
             crate::scode::put_uvarint(&mut self.bytes, u64::from(id));
             crate::scode::put_uvarint(&mut self.bytes, body.len() as u64);
             self.bytes.extend_from_slice(body);
+        }
+        if superdb::labels_exist() {
+            enter_labels(&mut self.typedefs, vec)?;
         }
         self.len += u64::from(vec.len());
         if self.len >= self.frame_cap {

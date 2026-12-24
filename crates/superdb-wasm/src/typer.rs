@@ -193,7 +193,7 @@ fn bsup_fused_type(sctx: &Context, data: &Data) -> Result<Option<Option<Type>>, 
         if fused_size != 0 {
             let mut tv = vec![0u8; fused_size as usize];
             read_at(footer_off + SUPER_FOOTER_SIZE as u64, &mut tv)?;
-            let typ = match sctx.lookup_by_value(&tv) {
+            let typ = match sctx.lookup_fused_type(&tv) {
                 Ok(t) => t,
                 // A fused type deeper than the browser allows (one with a
                 // union for each level of nesting is twice as deep as the

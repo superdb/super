@@ -2090,8 +2090,10 @@ dependencies = [
 name = "superdb"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "psm",
  "serde",
+ "serde_json",
  "stacker",
  "unicode-normalization",
 ]

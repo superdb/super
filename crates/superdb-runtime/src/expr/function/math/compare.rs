@@ -113,14 +113,7 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
             return ord(crate::expr::order::compare_nets(&na, &nb));
         }
         if aid == Type::TYPE.id() {
-            // Go decodes the type values into a new context.
-            let tctx = superdb::Context::new();
-            let ta = superdb::decode_type_value(&tctx, a.1);
-            let tb = superdb::decode_type_value(&tctx, b.1);
-            if let (Ok(ta), Ok(tb)) = (ta, tb) {
-                return ord(superdb::compare_types(&ta, &tb));
-            }
-            return ord(a.1.cmp(b.1));
+            return ord(compare_type_values(a.1, b.1));
         }
         if let TypeView::Array(inner) | TypeView::Set(inner) = view(a.0) {
             let (mut ait, mut bit) = (Iter::new(a.1), Iter::new(b.1));
@@ -140,6 +133,37 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
         }
         ord(a.1.cmp(b.1))
     })
+}
+
+fn compare_type_values(a: &[u8], b: &[u8]) -> Ordering {
+    thread_local! {
+        /// The types of type values compared that contain types in scopes,
+        /// which take hashing to decode, so they aren't decoded each time.
+        static SCOPED: superdb::Context = superdb::Context::new();
+    }
+    if a == b {
+        return Ordering::Equal;
+    }
+    let compare = |tctx: &superdb::Context| {
+        let a = superdb::decode_type_value(tctx, a).ok()?;
+        let b = superdb::decode_type_value(tctx, b).ok()?;
+        Some(superdb::compare_types(&a, &b))
+    };
+    let scoped = superdb::may_have_scopes(a) || superdb::may_have_scopes(b);
+    // Global types of other comparisons may conflict with these, so if it
+    // fails the types are decoded into a new context, as Go does for all.
+    let order = scoped.then(|| {
+        SCOPED.with(|tctx| {
+            if tctx.n_types() > 10_000 {
+                tctx.reset();
+            }
+            compare(tctx)
+        })
+    });
+    order
+        .flatten()
+        .or_else(|| compare(&superdb::Context::new()))
+        .unwrap_or_else(|| a.cmp(b))
 }
 
 fn ord(o: Ordering) -> i32 {

@@ -58,10 +58,12 @@ mod context;
 pub mod de;
 mod error;
 mod fuser;
+mod identity;
 pub mod marshal;
 mod nfc;
 pub mod progress;
 pub mod schema;
+mod scope;
 pub mod ser;
 mod stack;
 pub mod sup;
@@ -80,17 +82,21 @@ pub use fuser::{is_too_deep as fuse_too_deep, Fuser};
 pub use marshal::{marshal, Marshal, Marshaler};
 pub use nfc::nfc;
 pub use schema::type_of;
+pub use scope::check_scope;
 pub use ser::{Duration, Timestamp};
 pub use typedefs::{
     TypeDefs, TypeDefsBuilder, TypeDefsEncoder, TypeDefsMapper, TypeIdMap, MAX_ENUM_SYMBOLS,
     MAX_FUSED_TYPE_DEPTH, MAX_RECORD_FIELDS, MAX_UNION_TYPES, TYPEDEF_ARRAY, TYPEDEF_MAP,
-    TYPEDEF_RECORD, TYPEDEF_SUPER, TYPEDEF_UNION,
+    TYPEDEF_RECORD, TYPEDEF_SCOPE, TYPEDEF_SCOPED_NAMED, TYPEDEF_SUPER, TYPEDEF_UNION,
 };
 pub use types::{
-    compare_types, unique_types, Field, Interned, Kind, NamedType, Primitive, Type, TypeDecimal,
-    TypeEnum, TypeMap, TypeParts, TypeRecord, TypeRef, TypeUnion, TypeWrapped, FIRST_COMPLEX_ID,
+    compare_types, labels_exist, unique_types, Field, Interned, Kind, NamedType, Primitive, Type,
+    TypeDecimal, TypeEnum, TypeMap, TypeParts, TypeRecord, TypeRef, TypeUnion, TypeWrapped,
+    FIRST_COMPLEX_ID,
 };
-pub use typevalue::{decode_type_value, encode_fused_type_value, encode_type_value};
+pub use typevalue::{
+    decode_type_value, encode_fused_type_value, encode_type_value, may_have_scopes,
+};
 pub use value::Value;
 
 /// The deepest nesting of values (and of types) that `superdb` decodes or

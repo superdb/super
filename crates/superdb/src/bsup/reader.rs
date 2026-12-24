@@ -14,7 +14,6 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::typedefs::{TypeDefs, TypeDefsMapper};
 use crate::types::Type;
-use crate::typevalue::decode_type_value;
 use crate::value::Value;
 use crate::varint::Cursor;
 
@@ -168,6 +167,7 @@ impl<R: Read> Reader<R> {
                     .ok_or_else(|| Error::malformed("bad typedefs table"))?;
                 let mut defs = TypeDefsMapper::new(&self.sctx, Arc::new(defs));
                 lookup(&mut defs, fused)?;
+                defs.add_labels();
                 let control = m == CONTROL_MAGIC;
                 let mut c = Cursor::new(values);
                 while !c.is_empty() {
@@ -238,7 +238,7 @@ impl<R: Read> Reader<R> {
                 self.fused_types.push(if fused.is_empty() {
                     None
                 } else {
-                    Some(decode_type_value(&self.sctx, fused)?)
+                    Some(self.sctx.lookup_fused_type(fused)?)
                 });
                 self.zone_maps.push(
                     rest[fused_size as usize..(fused_size + zone_map_size) as usize].to_vec(),

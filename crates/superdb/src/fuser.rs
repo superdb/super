@@ -446,18 +446,10 @@ impl Fuser {
     fn extend_union(&mut self, types: &mut Vec<Type>, t: &Type, combine: Combine) {
         crate::stack::grow(|| {
             match t {
-                Type::Named(n) => {
-                    if !types
-                        .iter()
-                        .any(|m| matches!(m, Type::Named(x) if x.name() == n.name()))
-                    {
-                        types.push(t.clone());
-                    }
-                    return;
-                }
-                // A ref type is likewise a barrier to fusion, so distinct ref
-                // types are members of the union.
-                Type::Ref(_) => {
+                // Named types, including the versions of one type, and ref
+                // types are barriers to fusion, so distinct ones are members
+                // of the union.
+                Type::Named(_) | Type::Ref(_) => {
                     if !types.contains(t) {
                         types.push(t.clone());
                     }

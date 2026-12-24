@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockWriteGuard};
 use std::thread::ThreadId;
 
 use crate::error::{Error, Result};
+use crate::identity::Identity;
 use crate::typedefs::{
     CompId, TypeDefs, TypeDefsBuilder, MAX_ENUM_SYMBOLS, MAX_FUSED_TYPE_DEPTH, MAX_RECORD_FIELDS,
     MAX_UNION_TYPES, TYPEDEF_ARRAY, TYPEDEF_ERROR, TYPEDEF_OPTION, TYPEDEF_RECORD, TYPEDEF_SET,
@@ -22,8 +23,8 @@ use crate::types::{
     Primitive, Type, FIRST_COMPLEX_ID,
 };
 use crate::typevalue::{
-    encode_type_value, TV_ARRAY, TV_DECIMAL, TV_ENUM, TV_ERROR, TV_MAP, TV_NAME_DEF, TV_NAME_REF,
-    TV_OPTION, TV_RECORD, TV_REF, TV_SET, TV_SUPER, TV_UNION,
+    encode_type_value, may_have_scopes, TV_ARRAY, TV_DECIMAL, TV_ENUM, TV_ERROR, TV_MAP,
+    TV_NAME_DEF, TV_NAME_REF, TV_OPTION, TV_RECORD, TV_REF, TV_SET, TV_SUPER, TV_UNION,
 };
 use crate::varint::Cursor;
 
@@ -227,15 +228,45 @@ struct State {
     /// no type (e.g., a record type with duplicate fields).
     by_id: Vec<Option<Type>>,
     typedefs: TypeDefsBuilder,
+    /// The global named types.
     named: HashMap<String, Arc<NamedType>>,
+    /// The other named types, by scope.
+    scopes: HashMap<Arc<str>, Scope>,
     string_err: Option<Type>,
     /// The translation of each type of another context that's been
     /// translated, by the other context's serial number and the type's ID
     /// there.  (Go doesn't cache translations; see translate_type.)
     translated: HashMap<(u64, u32), Type>,
+    /// The types of type values decoded that contain types in scopes, which
+    /// may take hashing to decode.
+    scoped_values: HashMap<Vec<u8>, Type>,
+}
+
+/// The types of a scope.
+struct Scope {
+    /// The ID of the scope's entry in the typedefs table.
+    id: u32,
+    families: HashMap<String, Family>,
+}
+
+/// The types with one scope and name.
+#[derive(Default)]
+struct Family {
+    /// The bound types, by the type IDs of their inner types.
+    by_inner: HashMap<u32, Arc<NamedType>>,
+    /// The types, bound or not.
+    by_identity: HashMap<Identity, Arc<NamedType>>,
 }
 
 impl State {
+    fn family(&self, scope: &str, name: &str) -> Option<&Family> {
+        self.scopes.get(scope)?.families.get(name)
+    }
+
+    fn family_mut(&mut self, scope: &str, name: &str) -> Option<&mut Family> {
+        self.scopes.get_mut(scope)?.families.get_mut(name)
+    }
+
     fn get(&self, id: u32) -> Option<&Type> {
         self.by_id
             .get((id - FIRST_COMPLEX_ID) as usize)
@@ -470,7 +501,11 @@ impl Context {
         {
             let mut st = self.write();
             for (named, off) in &retracted {
-                if st
+                if let Some(f) = st.family_mut(named.scope(), named.name()) {
+                    f.by_inner.retain(|_, n| !Arc::ptr_eq(n, named));
+                    f.by_identity.retain(|_, n| !Arc::ptr_eq(n, named));
+                    st.typedefs.forget_scoped(named.id());
+                } else if st
                     .named
                     .get(named.name())
                     .is_some_and(|n| Arc::ptr_eq(n, named))
@@ -938,6 +973,130 @@ impl Context {
         Ok((named, Some(patch)))
     }
 
+    /// Returns the named type with `scope` and `name` whose definition is
+    /// `inner`.  In a scope, a name may have any number of types, which have
+    /// different definitions.  If `scope` is empty, this is
+    /// [`Context::lookup_type_named`].
+    pub fn lookup_type_scoped(&self, scope: &str, name: &str, inner: &Type) -> Result<Type> {
+        if scope.is_empty() {
+            return self.lookup_type_named(name, inner);
+        }
+        let inner = self.translate_type(&self.any_to_super(inner))?;
+        let known = || {
+            let st = self.read();
+            let named = st.family(scope, name)?.by_inner.get(&inner.type_id())?;
+            Some(Type::Named(named.clone()))
+        };
+        if let Some(t) = known() {
+            return Ok(t);
+        }
+        let _binder = self.binder_scope();
+        if let Some(t) = known() {
+            return Ok(t);
+        }
+        let identity = crate::identity::identity(self, scope, name, &inner)?;
+        let (named, patch) = self.declare_scoped(scope, name, identity)?;
+        self.bind_type_named(patch, &inner)?;
+        Ok(Type::Named(named))
+    }
+
+    /// Returns the type with `scope`, which isn't empty, `name` and
+    /// `identity`.  The calling thread holds the binder.
+    pub(crate) fn scoped_with(
+        &self,
+        scope: &str,
+        name: &str,
+        identity: &Identity,
+    ) -> Option<Arc<NamedType>> {
+        let st = self.read();
+        st.family(scope, name)?.by_identity.get(identity).cloned()
+    }
+
+    /// Like [`Context::declare_type_named`], for a type in a scope that
+    /// isn't in the context.  The calling thread holds the binder.
+    pub(crate) fn declare_scoped(
+        &self,
+        scope: &str,
+        name: &str,
+        identity: Identity,
+    ) -> Result<(Arc<NamedType>, NamedPatch)> {
+        crate::scope::check_scope(scope)?;
+        crate::scope::check_type_name(name)?;
+        if self.scoped_with(scope, name, &identity).is_some() {
+            return Err(Error::msg(format!(
+                "two definitions of type {} have one hash",
+                crate::identity::family_name(scope, name)
+            )));
+        }
+        self.enter_binder();
+        let (named, off) = {
+            let mut st = self.write();
+            let st = &mut *st;
+            let scope_id = match st.scopes.get(scope) {
+                Some(s) => s.id,
+                None => {
+                    let id = st.typedefs.bind_scope(scope);
+                    let families = HashMap::new();
+                    st.scopes.insert(scope.into(), Scope { id, families });
+                    id
+                }
+            };
+            let (id, off) = st.typedefs.declare_type_scoped(scope_id, name, &identity);
+            let shared = st.scopes.get_key_value(scope).expect("scope").0.clone();
+            let named =
+                NamedType::declare_scoped(id, self.serial(), shared, name.to_string(), identity);
+            st.put(id, Type::Named(named.clone()));
+            let s = st.scopes.get_mut(scope).expect("scope");
+            let family = s.families.entry(name.to_string()).or_default();
+            family.by_identity.insert(identity, named.clone());
+            (named, off.expect("new type"))
+        };
+        let at = {
+            let mut b = self.binder();
+            b.declared.push((named.clone(), off));
+            b.declared.len() - 1
+        };
+        let patch = NamedPatch {
+            sctx: self.clone(),
+            named: named.clone(),
+            off,
+            at,
+            _not_send: std::marker::PhantomData,
+        };
+        Ok((named, patch))
+    }
+
+    /// Returns the identity of `named`, a type of the context, computing it
+    /// if it's a global type's that hasn't been needed.
+    pub(crate) fn identity_of(&self, named: &Arc<NamedType>) -> Result<Identity> {
+        if named.identity().is_none() {
+            crate::identity::identify(self, named)?;
+        }
+        Ok(*named.identity().expect("identity"))
+    }
+
+    /// Adds `labels` to the labels of `named`, a type of the context in a
+    /// scope.  A type may have any number of labels, and types with one
+    /// scope and name may share them: a label is what some input called a
+    /// version of the type.
+    pub fn add_labels(&self, named: &NamedType, labels: &[u32]) {
+        for &label in labels {
+            if label == 0 || !named.add_label(label) {
+                continue;
+            }
+            let mut st = self.write();
+            if named.ctx() != self.serial() {
+                continue;
+            }
+            if let Some(id) = st.typedefs.add_label(named.id(), label) {
+                let t = st.get(named.id()).cloned();
+                if let Some(t) = t {
+                    st.put(id, t);
+                }
+            }
+        }
+    }
+
     /// Go's `declareBlock`: declares the named types of a block of mutually
     /// recursive types that aren't declared yet, returning their patches
     /// and the IDs of their inner types.  The caller holds the binder (see
@@ -998,6 +1157,9 @@ impl Context {
             panic!("type binding protocol violation");
         }
         st.typedefs.bind_type_named(patch.off, inner.type_id());
+        if let Some(f) = st.family_mut(named.scope(), named.name()) {
+            f.by_inner.insert(inner.type_id(), named.clone());
+        }
         named.bind(inner);
         drop(st);
         self.leave_binder();
@@ -1132,6 +1294,15 @@ impl Context {
             })
     }
 
+    /// Like [`Context::lookup_by_value`], for the fused type of a super
+    /// footer, which may have labels.
+    pub fn lookup_fused_type(&self, tv: &[u8]) -> Result<Type> {
+        if may_have_scopes(tv) {
+            return Ok(crate::typevalue::decode_scoped(self, tv, true)?.0);
+        }
+        self.lookup_by_value(tv)
+    }
+
     /// Go's `TranslateType`: `ext`, a type of another context, as a type of
     /// this context.  It fails if `ext` binds a name that the context binds
     /// to another type.
@@ -1150,8 +1321,19 @@ impl Context {
         if let Some(t) = self.read().translated.get(&key) {
             return Ok(t.clone());
         }
-        let tv = crate::typevalue::encode_type_value_checked(ext, MAX_FUSED_TYPE_DEPTH)?;
+        let (tv, scoped) = crate::typevalue::encode_scoped(ext, MAX_FUSED_TYPE_DEPTH)?;
         let (t, _) = self.decode_type_value(&tv)?;
+        // A type value has no labels.
+        for named in scoped {
+            let labels = named.labels();
+            if labels.is_empty() {
+                continue;
+            }
+            let identity = named.identity().expect("identity");
+            if let Some(n) = self.scoped_with(named.scope(), named.name(), identity) {
+                self.add_labels(&n, &labels);
+            }
+        }
         // A translation made while this thread holds the binder isn't
         // cached: it may refer to named types the thread declared, which
         // are forgotten if their definition fails (see Context), and other
@@ -1198,6 +1380,24 @@ impl Context {
     /// A named type defined in the type value is bound in the context, so
     /// it fails if the context binds the name to another type.
     pub fn decode_type_value<'a>(&self, tv: &'a [u8]) -> Result<(Type, &'a [u8])> {
+        if may_have_scopes(tv) {
+            if let Some(t) = self.read().scoped_values.get(tv) {
+                return Ok((t.clone(), &tv[tv.len()..]));
+            }
+            let (t, rest) = crate::typevalue::decode_scoped(self, tv, false)?;
+            // As for a translation (see translate_type).
+            let binding = self.binder().owner == Some(std::thread::current().id());
+            if rest.is_empty() && !binding {
+                let mut st = self.write();
+                if self.is_local(&t) {
+                    if st.scoped_values.len() >= MAX_TRANSLATED {
+                        st.scoped_values.clear();
+                    }
+                    st.scoped_values.insert(tv.to_vec(), t.clone());
+                }
+            }
+            return Ok((t, rest));
+        }
         let mut c = Cursor::new(tv);
         // The binder is taken at the first named type, if any (see Context).
         let mut scope = None;

@@ -11,6 +11,7 @@ keywords = ["superdb", "bsup", "serde", "serialization"]
 categories = ["encoding"]
 
 [dependencies]
+blake3 = "1"
 serde = "1.0"
 stacker = "0.1"
 # Not used directly: this caps stacker's psm so the crate builds on its
@@ -20,4 +21,5 @@ psm = ">=0.1.7, <0.1.28"
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+serde_json = "1"
 serde = { version = "1.0", features = ["derive"] }

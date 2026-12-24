@@ -8,9 +8,11 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::error::{Error, Result};
+use crate::identity::Identity;
 
 /// A primitive type, whose discriminant is its BSUP type ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -440,6 +442,32 @@ pub struct NamedType {
     /// be followed to its end to see that it ends in a type that isn't
     /// named (see `named_cycle` in `context.rs`).
     grounded: OnceLock<()>,
+    /// The hash of the type's scope, name and definition, which a global
+    /// type gets when it's first needed.
+    identity: OnceLock<Identity>,
+    /// The types of the cycle the type is in, if any, which is set with
+    /// the identity.
+    cycle: OnceLock<Arc<[Arc<NamedType>]>>,
+    /// The scope and labels of a type that isn't global.
+    scoped: Option<Box<Scoped>>,
+}
+
+/// Set once a type has a label.
+static LABELS: AtomicBool = AtomicBool::new(false);
+
+/// Whether any type has had a label since the process started.  A writer of
+/// type values, which have no labels, has nothing more to do until then.
+pub fn labels_exist() -> bool {
+    LABELS.load(AtomicOrdering::Relaxed)
+}
+
+struct Scoped {
+    scope: Arc<str>,
+    /// The labels of this version of the type, in order.  Data can name a
+    /// version by a label, and different data may label it differently, or
+    /// give other versions its labels, so labels are never part of what a
+    /// type is.
+    labels: RwLock<Vec<u32>>,
 }
 
 impl NamedType {
@@ -450,7 +478,86 @@ impl NamedType {
             name,
             inner: OnceLock::new(),
             grounded: OnceLock::new(),
+            identity: OnceLock::new(),
+            cycle: OnceLock::new(),
+            scoped: None,
         })
+    }
+
+    pub(crate) fn declare_scoped(
+        id: u32,
+        ctx: u64,
+        scope: Arc<str>,
+        name: String,
+        identity: Identity,
+    ) -> Arc<NamedType> {
+        Arc::new(NamedType {
+            id,
+            ctx,
+            name,
+            inner: OnceLock::new(),
+            grounded: OnceLock::new(),
+            identity: OnceLock::from(identity),
+            cycle: OnceLock::new(),
+            scoped: Some(Box::new(Scoped {
+                scope,
+                labels: RwLock::default(),
+            })),
+        })
+    }
+
+    /// The serial number of the type's context.
+    pub(crate) fn ctx(&self) -> u64 {
+        self.ctx
+    }
+
+    /// Returns the scope of the type, which is empty for a global type.
+    pub fn scope(&self) -> &str {
+        self.scoped.as_ref().map_or("", |s| &s.scope)
+    }
+
+    /// Returns the labels of the type that are known, in order.
+    pub fn labels(&self) -> Vec<u32> {
+        match &self.scoped {
+            Some(s) => s.labels.read().unwrap_or_else(|e| e.into_inner()).clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Adds `label` and returns true if the type didn't have it.
+    pub(crate) fn add_label(&self, label: u32) -> bool {
+        let Some(s) = &self.scoped else {
+            return false;
+        };
+        let mut labels = s.labels.write().unwrap_or_else(|e| e.into_inner());
+        match labels.binary_search(&label) {
+            Ok(_) => false,
+            Err(i) => {
+                labels.insert(i, label);
+                LABELS.store(true, AtomicOrdering::Relaxed);
+                true
+            }
+        }
+    }
+
+    /// The type's identity, or `None` if it's a global type whose identity
+    /// hasn't been needed.
+    pub(crate) fn identity(&self) -> Option<&Identity> {
+        self.identity.get()
+    }
+
+    pub(crate) fn set_identity(&self, identity: Identity) {
+        let _ = self.identity.set(identity);
+    }
+
+    /// The types of the cycle the type is in, or none if it isn't in one.
+    /// The type must have an identity.
+    pub(crate) fn cycle(&self) -> &[Arc<NamedType>] {
+        self.cycle.get().map_or(&[], |c| c)
+    }
+
+    pub(crate) fn set_cycle(&self, cycle: Arc<[Arc<NamedType>]>) {
+        let _ = self.cycle.set(cycle);
     }
 
     /// Returns the name of the type.
@@ -521,9 +628,30 @@ impl PartialEq for NamedType {
         if self.ctx == other.ctx {
             return self.id == other.id;
         }
+        if self.scoped.is_some() || other.scoped.is_some() {
+            return (self.scope(), &self.name, self.identity())
+                == (other.scope(), &other.name, other.identity());
+        }
         self.name == other.name
             && crate::typevalue::encode_named(self).ok()
                 == crate::typevalue::encode_named(other).ok()
+    }
+}
+
+/// Formats the type for an error, e.g., `acme.com/billing.User@2`, or
+/// `acme.com/billing.User@h9c1e4b` if the type has no label.  A global type
+/// is just its name.
+impl fmt::Display for NamedType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&crate::identity::family_name(self.scope(), &self.name))?;
+        if self.scoped.is_none() {
+            return Ok(());
+        }
+        match (self.labels().first(), self.identity()) {
+            (Some(label), _) => write!(f, "@{label}"),
+            (None, Some(id)) => write!(f, "@h{}", &crate::identity::hex(id)[..6]),
+            (None, None) => Ok(()),
+        }
     }
 }
 
@@ -706,7 +834,15 @@ impl Type {
             Type::Map(t) => t.hash,
             Type::Union(t) => t.hash,
             Type::Enum(t) => t.hash,
-            Type::Named(n) => named_hash(&n.name),
+            Type::Named(n) => match &n.scoped {
+                None => named_hash(&n.name),
+                Some(s) => hash_parts(|h| {
+                    h.write_u8(Kind::Decimal as u8 + 3);
+                    s.scope.hash(h);
+                    n.name.hash(h);
+                    n.identity().hash(h);
+                }),
+            },
             Type::Ref(t) => t.hash,
             Type::Decimal(t) => t.hash,
         }
@@ -869,8 +1005,8 @@ impl Hash for Type {
 }
 
 /// Go's `CompareTypes`: compares types in the canonical order of SuperDB,
-/// which orders the members of a union type: named types first (by name),
-/// then by kind, then by the type's parts.  It doesn't look inside a named
+/// which orders the members of a union type: named types first (by scope,
+/// name and version), then by kind, then by the type's parts.  It doesn't look inside a named
 /// type, so it can order types while a named type isn't bound yet.
 pub fn compare_types(a: &Type, b: &Type) -> Ordering {
     crate::stack::grow(|| {
@@ -882,7 +1018,11 @@ pub fn compare_types(a: &Type, b: &Type) -> Ordering {
                 // Go returns -1 for two named types with the same name, which
                 // can't happen in one context.  Order them by their type values
                 // so the order is total.
-                return x.name.cmp(&y.name).then_with(|| {
+                let scopes = x.scope().cmp(y.scope());
+                return scopes.then_with(|| x.name.cmp(&y.name)).then_with(|| {
+                    if x.scoped.is_some() {
+                        return x.identity().cmp(&y.identity());
+                    }
                     crate::typevalue::encode_type_value(a)
                         .ok()
                         .cmp(&crate::typevalue::encode_type_value(b).ok())
