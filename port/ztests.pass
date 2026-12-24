@@ -777,6 +777,9 @@ runtime/ztests/expr/arith-errors.yaml/2  67a25589
 runtime/ztests/expr/arith-errors.yaml/3  4768b683
 runtime/ztests/expr/arith-errors.yaml/4  852efd46
 runtime/ztests/expr/arith-errors.yaml/5  05dc6189
+runtime/ztests/expr/arith-mixed-sign.yaml/1  3a84d37d
+runtime/ztests/expr/arith-mixed-sign.yaml/2  9329f3e9
+runtime/ztests/expr/arith-mixed-sign.yaml/3  c9101ea3
 runtime/ztests/expr/arith-nulls.yaml  cd4d046d
 runtime/ztests/expr/arith-timestamp-diff.yaml/1  9fcb7a11
 runtime/ztests/expr/arith-timestamp-diff.yaml/2  529edd30

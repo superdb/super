@@ -14,21 +14,22 @@
 //! * A division or modulo by zero keeps the type of the other results
 //!   (Go makes them int64 or uint64 when a slot of the vector divides by
 //!   zero).
-//! * An operand that can't be cast to the type both operands are promoted
-//!   to (e.g., `255::uint8` to int8) gives the cast's error at its slot
-//!   (Go panics).
+//! * When an unsigned operand is too large for the signed type both
+//!   operands are promoted to (e.g., `255::uint8` for int8), the result is
+//!   still exact if it fits that type, and otherwise it's the operand's
+//!   cast error (Go panics).
 
 use std::sync::Arc;
 
 use superdb_vector::types::{Primitive, Type};
 use superdb_vector::{
     APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, ARITH_ADD, ARITH_DIV, ARITH_MOD, ARITH_MUL, ARITH_SUB, Any,
-    Const, Error as ErrorVec, Float, Int, Kind, Uint, arith_op_from_string, combine, float_value,
-    int_value, is_dynamic, uint_value, under,
+    Combiner, Const, Error as ErrorVec, Float, Int, Kind, Uint, arith_op_from_string, combine,
+    float_value, int_value, is_dynamic, pick, uint_value, under,
 };
 
 use super::cast::{self, adjust_float_precision};
-use super::coerce::{ERR_INCOMPATIBLE_TYPES, int_bits, is_number, promote, uint_bits};
+use super::coerce::{ERR_INCOMPATIBLE_TYPES, int_bits, is_integer, is_number, promote, uint_bits};
 use super::{BoxEval, CATCH_ALL, Evaluator, apply_all, catch_first};
 use crate::context::Context;
 
@@ -68,7 +69,8 @@ impl Arith {
         let time_diff = self.op_code == ARITH_SUB
             && lhs.typ() == Type::TIMESTAMP
             && rhs.typ() == Type::TIMESTAMP;
-        let (lhs, rhs) = match coerce_vals(&self.rctx, &lhs, &rhs) {
+        let (uncast_lhs, uncast_rhs) = (lhs, rhs);
+        let (lhs, rhs) = match coerce_vals(&self.rctx, &uncast_lhs, &uncast_rhs) {
             Ok(vecs) => vecs,
             Err(err) => return err,
         };
@@ -77,6 +79,9 @@ impl Arith {
             || is_dynamic(&lhs)
             || is_dynamic(&rhs)
         {
+            if let Some(vec) = self.eval_mixed_ints(&uncast_lhs, &uncast_rhs) {
+                return vec;
+            }
             // Some values couldn't be cast to the promoted type, leaving
             // a Dynamic of values and errors (or an error vector), so
             // give each failed value's error in its slot.  (Go panics.)
@@ -141,19 +146,54 @@ impl Arith {
         combine(&out, &errs, err)
     }
 
+    /// The operator on a signed and an unsigned vector of integers, some of
+    /// whose unsigned values are too large for the signed type they're
+    /// promoted to, or `None` for vectors of other types.  The result for
+    /// such a value is exact if it fits the signed type and is otherwise the
+    /// value's cast error.
+    fn eval_mixed_ints(&self, lhs: &Any, rhs: &Any) -> Option<Any> {
+        let id = promote(lhs.typ().id(), rhs.typ().id());
+        if !is_integer(id) {
+            return None;
+        }
+        let typ = Type::Primitive(Primitive::from_id(id)?);
+        let bits = int_bits(&typ)?;
+        let max = (1i128 << (bits - 1)) - 1;
+        // An i128 holds the result of every operator on a u64 and an i64.
+        let f: fn(i128, i128) -> Option<i128> = match self.op_code {
+            ARITH_ADD => |a, b| Some(a + b),
+            ARITH_SUB => |a, b| Some(a - b),
+            ARITH_MUL => |a, b| Some(a * b),
+            ARITH_DIV => |a, b| a.checked_div(b),
+            ARITH_MOD => |a, b| a.checked_rem(b),
+            _ => return None,
+        };
+        let (l, r) = (wide_ints(lhs)?, wide_ints(rhs)?);
+        let mut out = Vec::with_capacity(l.len());
+        let (mut zero_divisors, mut too_large) = (Vec::new(), Vec::new());
+        for (k, (a, b)) in (0u32..).zip(l.into_iter().zip(r)) {
+            match f(a, b) {
+                None => zero_divisors.push(k),
+                Some(v) if (a > max || b > max) && !(-max - 1..=max).contains(&v) => {
+                    too_large.push(k)
+                }
+                Some(v) => out.push(wrap_int(v as i64, bits)),
+            }
+        }
+        let unsigned = if lhs.kind() == Kind::Uint { lhs } else { rhs };
+        let cast_errs = cast::to(&self.rctx, &pick(unsigned, &too_large), &typ);
+        let zero_errs =
+            ErrorVec::new_string(self.sctx(), "divide by zero", zero_divisors.len() as u32);
+        let mut c = Combiner::new(Int::new(typ, out).into());
+        c.add(too_large, cast_errs);
+        c.add(zero_divisors, zero_errs.into());
+        Some(c.result())
+    }
+
     /// The operator on vectors of signed integers (including durations
     /// and times) whose type has `bits` bits.
     fn eval_ints(&self, lhs: &Any, rhs: &Any, bits: u32) -> Option<(Out, Vec<u32>)> {
         let (l, r) = (Nums::<i64>::of(lhs)?, Nums::of(rhs)?);
-        // Wrap a result to the width of its type, as Go does for int64.
-        let wrap = move |v: i64| -> i64 {
-            match bits {
-                8 => v as i8 as i64,
-                16 => v as i16 as i64,
-                32 => v as i32 as i64,
-                _ => v,
-            }
-        };
         let f: fn(i64, i64) -> Option<i64> = match self.op_code {
             ARITH_ADD => |a, b| Some(a.wrapping_add(b)),
             ARITH_SUB => |a, b| Some(a.wrapping_sub(b)),
@@ -164,7 +204,7 @@ impl Arith {
             ARITH_MOD => |a, b| (b != 0).then(|| a.wrapping_rem(b)),
             _ => return None,
         };
-        let (out, errs) = apply_op(lhs.len(), &l, &r, |a, b| f(a, b).map(wrap));
+        let (out, errs) = apply_op(lhs.len(), &l, &r, |a, b| f(a, b).map(|v| wrap_int(v, bits)));
         Some((out.map(Out::Int, |v| Out::Const(Num::Int(v))), errs))
     }
 
@@ -389,6 +429,36 @@ impl<'a, T: Number> Nums<'a, T> {
     }
 }
 
+/// `v` wrapped to a signed integer of `bits` bits, as Go wraps an int64
+/// result.
+#[inline]
+fn wrap_int(v: i64, bits: u32) -> i64 {
+    match bits {
+        8 => v as i8 as i64,
+        16 => v as i16 as i64,
+        32 => v as i32 as i64,
+        _ => v,
+    }
+}
+
+/// The values of `vec`, a vector of signed or unsigned integers, or `None`
+/// if it isn't one.
+fn wide_ints(vec: &Any) -> Option<Vec<i128>> {
+    fn widen<T: Number + Into<i128>>(vec: &Any) -> Option<Vec<i128>> {
+        let vals = Nums::<T>::of(vec)?;
+        Some(
+            (0..vec.len())
+                .map(|k| vals.get(k as usize).into())
+                .collect(),
+        )
+    }
+    match vec.kind() {
+        Kind::Int => widen::<i64>(vec),
+        Kind::Uint => widen::<u64>(vec),
+        _ => None,
+    }
+}
+
 /// Applies `f` to the values of `l` and `r` at each of `n` slots.  `f`
 /// gives `None` for a division by zero, whose slots are returned too.
 fn apply_op<T: Number>(
@@ -470,6 +540,14 @@ mod tests {
             (
                 &["18446744073709551615", "7::uint64"],
                 &["0::uint64", "2::uint64"],
+            ),
+            (
+                &[
+                    "7::uint64",
+                    "18446744073709551615",
+                    "9223372036854775808::uint64",
+                ],
+                &["9223372036854775807", "-3"],
             ),
             (&["1.5", "-0.", "NaN"], &["0.", "+Inf", "-2.5"]),
             (
