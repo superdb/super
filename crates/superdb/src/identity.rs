@@ -1050,6 +1050,22 @@ fn components(
     out
 }
 
+/// The start of `identity` in hex, of at least 6 digits, that no other of
+/// `all` starts with.
+pub(crate) fn hash_prefix<'a>(
+    identity: &Identity,
+    all: impl IntoIterator<Item = &'a Identity>,
+) -> String {
+    let hash = hex(identity);
+    let mut n = 6;
+    for other in all.into_iter().filter(|&other| other != identity) {
+        let other = hex(other);
+        let same = hash.bytes().zip(other.bytes()).take_while(|(a, b)| a == b);
+        n = n.max(same.count() + 1);
+    }
+    hash[..n].to_string()
+}
+
 /// `b` in hexadecimal.
 pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()

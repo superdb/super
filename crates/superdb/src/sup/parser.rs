@@ -8,8 +8,8 @@
 
 use std::io::Read;
 
-use super::ast::{AstType, AstValue, Field, TypeDecl, TypeField};
-use super::lexer::{id_char, is_digit, msg, no_eof, LexError, LexResult, Lexer};
+use super::ast::{AstType, AstValue, Decl, Field, TypeField, TypeName, Version};
+use super::lexer::{id_char, is_digit, is_identifier, msg, no_eof, LexError, LexResult, Lexer};
 use super::literal;
 use crate::types::Primitive;
 
@@ -23,7 +23,7 @@ pub(crate) struct Parser<'r> {
 
 enum ValueOrDecl {
     Value(AstValue),
-    Decl(TypeDecl),
+    Decl(Decl),
 }
 
 impl<'r> Parser<'r> {
@@ -142,7 +142,65 @@ impl<'r> Parser<'r> {
         if Primitive::from_name(&name).is_some() {
             return Ok(Some(AstType::Primitive(name)));
         }
-        Ok(Some(AstType::Name(name)))
+        self.match_type_ref(name, r == '"')
+            .map(|n| Some(AstType::Name(n)))
+    }
+
+    /// Matches the rest of a reference to a named type after `text`, which
+    /// was read as a name.
+    fn match_type_ref(&mut self, text: String, quoted: bool) -> LexResult<TypeName> {
+        let (mut prefix, mut name) = (None, text);
+        if !quoted {
+            if let Some(p) = name.strip_suffix('.') {
+                if matches!(self.lexer.peek_byte(), Ok(b'"')) {
+                    prefix = Some(p.to_string());
+                    name = self.lexer.scan_type_name()?;
+                }
+            }
+            if let (None, Some((p, n))) = (&prefix, name.split_once('.')) {
+                (prefix, name) = (Some(p.to_string()), n.to_string());
+            }
+        }
+        let version = self.match_type_version(&name)?;
+        Ok(TypeName {
+            prefix,
+            name,
+            version,
+        })
+    }
+
+    fn match_type_version(&mut self, name: &str) -> LexResult<Option<Version>> {
+        if !no_eof(self.lexer.match_tight(b'@'))? {
+            return Ok(None);
+        }
+        let mut s = String::new();
+        loop {
+            match self.lexer.peek_byte() {
+                Ok(b) if b.is_ascii_alphanumeric() => {
+                    s.push(char::from(b));
+                    self.lexer.skip(1)?;
+                }
+                Ok(_) | Err(LexError::Eof) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(h) = s.strip_prefix('h') {
+            let hex = |b| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+            if (6..=32).contains(&h.len()) && h.bytes().all(hex) {
+                return Ok(Some(Version::Hash(h.to_string())));
+            }
+        } else if !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(l) = s.parse() {
+                return Ok(Some(Version::Label(l)));
+            }
+        }
+        Err(self.error(format!(
+            "bad version {} of type {}: must be a number from 1 to {}, or h and 6 to 32 \
+             lowercase hex digits",
+            quote(&s),
+            quote(name),
+            u32::MAX,
+        )))
     }
 
     fn match_precision(&mut self) -> LexResult<Option<u64>> {
@@ -453,6 +511,9 @@ impl<'r> Parser<'r> {
         if let Some(decl) = self.match_type_decl(&name)? {
             return Ok(Some(ValueOrDecl::Decl(decl)));
         }
+        if let Some(decl) = self.match_scope_decl(&name)? {
+            return Ok(Some(ValueOrDecl::Decl(decl)));
+        }
         try_match!(self.match_super(&name));
         try_match!(self.match_some(&name));
         try_match!(self.match_error(&name));
@@ -683,12 +744,12 @@ impl<'r> Parser<'r> {
         Ok(Some(make(val.unwrap_or(AstValue::Nil))))
     }
 
-    fn match_type_decl(&mut self, keyword: &str) -> LexResult<Option<TypeDecl>> {
+    fn match_type_decl(&mut self, keyword: &str) -> LexResult<Option<Decl>> {
         if keyword != "type" {
             return Ok(None);
         }
         let incomplete = || LexError::Msg("incomplete type definition at EOF".into());
-        let name = match self.match_symbol() {
+        let name = match self.match_declared_name() {
             Ok(Some(name)) => name,
             Ok(None) => return Ok(None),
             Err(LexError::Eof) => return Err(incomplete()),
@@ -705,7 +766,44 @@ impl<'r> Parser<'r> {
             Err(LexError::Eof) => return Err(incomplete()),
             Err(err) => return Err(err),
         };
-        Ok(Some(TypeDecl { name, typ }))
+        Ok(Some(Decl::Type(name, typ)))
+    }
+
+    fn match_declared_name(&mut self) -> LexResult<Option<TypeName>> {
+        if let Some(s) = no_eof(self.match_string())? {
+            return self.match_type_ref(s, true).map(Some);
+        }
+        self.lexer.skip_space()?;
+        let (r, _) = self.lexer.peek_rune()?;
+        if !id_char(r) {
+            return Ok(None);
+        }
+        let s = self.lexer.scan_type_name()?;
+        if !s.split_once('.').map_or(is_identifier(&s), |(p, n)| {
+            is_identifier(p) && (n.is_empty() || is_identifier(n))
+        }) {
+            return msg("malformed identifier");
+        }
+        self.match_type_ref(s, false).map(Some)
+    }
+
+    fn match_scope_decl(&mut self, keyword: &str) -> LexResult<Option<Decl>> {
+        if keyword != "scope" {
+            return Ok(None);
+        }
+        let mut decl = || {
+            let prefix = self.match_identifier()?;
+            if prefix.is_empty() || !self.lexer.match_byte(b'=')? {
+                return Ok(None);
+            }
+            Ok(self.match_string()?.map(|s| Decl::Scope(prefix, s)))
+        };
+        match decl() {
+            Ok(Some(d)) => Ok(Some(d)),
+            Ok(None) => Err(self.error("scope declaration must be scope prefix=\"scope\"")),
+            Err(LexError::Eof) => msg("incomplete scope declaration at EOF"),
+            Err(e) => Err(e),
+        }
     }
 
     fn match_super(&mut self, name: &str) -> LexResult<Option<AstValue>> {

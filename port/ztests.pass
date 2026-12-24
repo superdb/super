@@ -2083,6 +2083,9 @@ sup/ztests/outer-schema.yaml  b169f158
 sup/ztests/pretty-type-value.yaml  18a86db9
 sup/ztests/quoted-tv-field.yaml  0a307f31
 sup/ztests/ref.yaml  9e752bb1
+sup/ztests/scoped-errors.yaml  09ea2e0b
+sup/ztests/scoped-labels.yaml  365d40d8
+sup/ztests/scoped-types.yaml  0882458c
 sup/ztests/set.yaml  dfb94663
 sup/ztests/spec-example.yaml  f22e0a6f
 sup/ztests/sup-to-zeek.yaml  627e4407
@@ -2090,6 +2093,7 @@ sup/ztests/super.yaml  ac0e4963
 sup/ztests/time-overflow.yaml  e00a1204
 sup/ztests/trailing-bare-identifier.yaml  0c89298a
 sup/ztests/type-name.yaml  d4129005
+sup/ztests/type-value-decls.yaml  e9006756
 sup/ztests/type-value-empty-record.yaml  0d91564e
 sup/ztests/type-value.yaml  13d6d343
 sup/ztests/typedef-binding.yaml  bcfd2e14

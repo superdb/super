@@ -435,6 +435,16 @@ lists them as expected differences.
 - Where: `crates/superdb/src/sup/analyzer.rs` (`bind_type_decls`); Go's
   `sup/analyzer.go`.  Not yet fixed in Go.
 
+## SUP: types only in type values aren't always declared (Go bug, fixed in Rust)
+
+- What: Go writes SUP that can't be read back when the only references to
+  a named type are type values in an option (`{a?:some(<t>)}`), in values
+  of a named type that was declared earlier, or, for a type of a map's
+  values, when the map's keys are type values.  It leaves out the type's
+  declaration.  Rust writes it.
+- Where: `crates/superdb/src/sup/decls.rs`; Go's `sup/formatter.go`
+  (`formatTypeDecls`, `formatTypeValueDecls`).  Not yet fixed in Go.
+
 ## SUP analyzer panics on incomplete input (Go bug)
 
 - What: Go's SUP analyzer panics on some malformed input that its

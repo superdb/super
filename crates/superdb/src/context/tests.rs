@@ -130,9 +130,7 @@ fn recursive_named_types() {
     assert_eq!(hash(&a), hash(&d));
     assert_eq!(a.to_string(), "list");
     assert_eq!(format!("{a:?}"), format!("{d:?}"));
-    let mut decls = Vec::new();
-    crate::types::declare(&a, &mut Default::default(), &mut decls);
-    assert_eq!(decls, ["type list={next:list|null}"]);
+    assert_eq!(a.declarations(), ["type list={next:list|null}"]);
 }
 
 #[test]

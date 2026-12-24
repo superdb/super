@@ -9,7 +9,7 @@
 //! The output follows the conventions of `super -s` (e.g., values of
 //! super types are shown as values of their subtypes).
 
-use std::collections::HashSet;
+use std::cell::RefCell;
 use std::io::Read;
 
 use crate::context::Context;
@@ -19,10 +19,14 @@ use crate::value::Value;
 
 mod analyzer;
 mod ast;
+mod decls;
 mod formatter;
 mod lexer;
 mod literal;
 mod parser;
+#[cfg(test)]
+mod scoped_tests;
+mod text;
 mod unicode_tables;
 
 pub use formatter::{push_int, push_uint, quoted_name};
@@ -41,6 +45,7 @@ impl From<lexer::LexError> for Error {
 pub struct Reader<'r> {
     parser: parser::Parser<'r>,
     sctx: Context,
+    text: RefCell<text::Text>,
 }
 
 impl<'r> Reader<'r> {
@@ -50,6 +55,7 @@ impl<'r> Reader<'r> {
         Reader {
             parser: parser::Parser::new(r),
             sctx: sctx.clone(),
+            text: Default::default(),
         }
     }
 
@@ -61,7 +67,7 @@ impl<'r> Reader<'r> {
             // The input ends inside a value (Go's io.EOF as an error).
             Err(err) => return Err(err.into()),
         };
-        analyzer::Analyzer::new(&self.sctx)
+        analyzer::Analyzer::new(&self.sctx, &self.text)
             .convert_and_build(&ast)
             .map(Some)
     }
@@ -94,7 +100,7 @@ pub fn parse_value(sctx: &Context, text: &str) -> Result<Value> {
         }
         Err(err) => return Err(err.into()),
     };
-    analyzer::Analyzer::new(sctx).convert_and_build(&ast)
+    analyzer::Analyzer::new(sctx, &Default::default()).convert_and_build(&ast)
 }
 
 /// Parses the SUP type in `text` (Go's `sup.ParseType`), creating it in
@@ -102,7 +108,7 @@ pub fn parse_value(sctx: &Context, text: &str) -> Result<Value> {
 pub fn parse_type(sctx: &Context, text: &str) -> Result<Type> {
     let mut p = parser::Parser::new(text.as_bytes());
     let ast = p.parse_type()?;
-    analyzer::Analyzer::new(sctx).convert_type(&ast)
+    analyzer::Analyzer::new(sctx, &Default::default()).convert_type(&ast)
 }
 
 /// Go's `sup.ParsePrimitive`: the value of the literal `val_text` of the
@@ -127,6 +133,18 @@ pub fn format_type(t: &Type) -> String {
     f.out
 }
 
+/// Returns the declarations of the named types in `t` and of their scopes,
+/// each on a line, in an order in which each type follows those it refers
+/// to unless they're recursive.
+pub(crate) fn declarations(t: &Type) -> Vec<String> {
+    let mut f = formatter::Fmt::new(0);
+    let d = f.decls.insert(Box::default());
+    d.start();
+    d.types(formatter::Ty::of_type(t));
+    decls::write_decls(&mut f);
+    f.out.lines().map(str::to_string).collect()
+}
+
 /// Formats values as a stream of SUP text as Go's `super -s` does: a
 /// value of a super type is shown as a value of its subtype (as
 /// [`Value::defuse`] makes it, but without a context), and a type
@@ -134,10 +152,9 @@ pub fn format_type(t: &Type) -> String {
 /// each named type.
 pub struct Formatter {
     pretty: usize,
-    decls: HashSet<String>,
     superfused: bool,
     color: bool,
-    /// Kept between values for its buffers.
+    /// Kept between values for its buffers and what it has declared.
     fmt: Option<formatter::Fmt>,
 }
 
@@ -159,7 +176,6 @@ impl Formatter {
     pub fn with_pretty(pretty: usize) -> Formatter {
         Formatter {
             pretty,
-            decls: HashSet::new(),
             superfused: false,
             color: false,
             fmt: None,
@@ -202,13 +218,18 @@ impl Formatter {
         let mut f = self.fmt.take().unwrap_or_else(|| {
             let mut f = formatter::Fmt::new(self.pretty);
             f.colors = crate::color::Stack::new(self.color);
+            f.decls = Some(Box::default());
             f
         });
         f.reset();
         f.defused = !self.superfused;
-        if formatter::value_type_decls(&mut f, &mut self.decls, v) {
-            formatter::type_value_decls(&mut f, &mut self.decls, v);
+        if let Some(d) = f.decls.as_mut() {
+            d.start();
+            if formatter::value_type_decls(d, f.defused, v) {
+                formatter::type_value_decls(d, v);
+            }
         }
+        decls::write_decls(&mut f);
         f.value_and_decorate(v);
         out.push_str(&f.out);
         self.fmt = Some(f);

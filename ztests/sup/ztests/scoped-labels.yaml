@@ -1,0 +1,57 @@
+# Labels never change a result, whichever input is read first: these inputs
+# label one version differently or not at all, or give one label to two.
+script: |
+  for f in none one two other; do
+    super -f bsup -o $f.bsup $f.sup
+    super -f bsup -rows -o $f-rows.bsup $f.sup
+  done
+  q='count() by h:=hash(this), s:=typeof(this)::string | sort this'
+  want=$(super -s -c "$q" none.sup none.sup none.sup other.sup)
+  for i in .sup .bsup -rows.bsup; do
+    for o in "none one two other" "other two one none" "two none other one"; do
+      files=$(for f in $o; do echo $f$i; done)
+      got=$(super -s -c "$q" $files)
+      [ "$got" = "$want" ] || echo "$i $o: $got"
+      super -s $files > out.sup
+      got=$(super -s -c "$q" out.sup)
+      [ "$got" = "$want" ] || echo "$i $o from out.sup: $got"
+      # Two versions have label 1 and one has label 2.
+      labels=$(grep -o "^type .*@[0-9]=.*" out.sup | sort | paste -sd " " -)
+      echo "$labels"
+    done
+  done | sort | uniq -c | sed "s/^ *//"
+  super -s -c "sort id" other.bsup two.sup one-rows.bsup
+
+inputs:
+  - name: none.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User={id:int64}
+      {id:1}::b.User
+  - name: one.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@1={id:int64}
+      {id:1}::b.User
+  - name: two.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@2={id:int64}
+      {id:1}::b.User
+  - name: other.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@1={id:string}
+      {id:"1"}::b.User
+
+outputs:
+  - name: stdout
+    data: |
+      9 type billing.User@1={id:int64} type billing.User@1={id:string} type billing.User@2={id:int64}
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      type billing.User@2={id:int64}
+      {id:1}::billing.User
+      {id:1}::billing.User
+      type billing.User@1={id:string}
+      {id:"1"}::billing.User@h0706f9

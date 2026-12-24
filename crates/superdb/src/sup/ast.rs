@@ -16,7 +16,7 @@ pub(crate) enum AstType {
     Enum(Vec<String>),
     Error(Box<AstType>),
     /// A reference to a named type (Go's `TypeRef`).
-    Name(String),
+    Name(TypeName),
     Super(Box<AstType>),
     Decimal(u64, u64),
     /// A ref type: a table ID and a key type (Go's `TypeTableRef`).
@@ -53,7 +53,7 @@ pub(crate) enum AstValue {
     /// by no type).
     Decorated(Box<AstValue>, AstType),
     /// A value preceded by type declarations.
-    Decls(Vec<TypeDecl>, Box<AstValue>),
+    Decls(Vec<Decl>, Box<AstValue>),
     /// Where Go's parser leaves a nil value (e.g., `{a:}` at the end of the
     /// input), which panics its analyzer.
     Nil,
@@ -66,12 +66,38 @@ pub(crate) struct Field {
     pub(crate) opt: bool,
 }
 
-/// `type name=type`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TypeDecl {
-    pub(crate) name: String,
-    pub(crate) typ: AstType,
+pub(crate) enum Decl {
+    /// `scope prefix="scope"`.
+    Scope(String, String),
+    /// `type name=type`.
+    Type(TypeName, AstType),
 }
+
+/// `name`, or `prefix.name` or `prefix.name@version` of a type in a scope.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TypeName {
+    pub(crate) prefix: Option<String>,
+    pub(crate) name: String,
+    pub(crate) version: Option<Version>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Version {
+    Label(u32),
+    /// The start of the type's identity in hex, after the `h`.
+    Hash(String),
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Version::Label(l) => write!(f, "{l}"),
+            Version::Hash(h) => write!(f, "h{h}"),
+        }
+    }
+}
+
 // The ASTs are dropped iteratively, so deeply nested ones don't overflow
 // the stack.
 
