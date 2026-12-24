@@ -629,7 +629,7 @@ impl Translator {
         if self.env.dynamic {
             return self.unknown();
         }
-        match self.env.table_type(&self.sctx, table, commit) {
+        match self.row_type(table, commit) {
             Ok(Some(typ)) => typ,
             Ok(None) => self.unknown(),
             Err(err) => {

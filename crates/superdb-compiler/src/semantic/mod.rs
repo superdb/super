@@ -234,6 +234,8 @@ pub struct Translator {
     pub written_tables: HashSet<Uuid>,
     /// The commit of each branch looked up so far, by table and name.
     commits: HashMap<(Uuid, String), Uuid>,
+    /// The type of each table looked up so far, by table and commit.
+    row_types: HashMap<(Uuid, Uuid), Option<Type>>,
     /// The tables that semi-joins scan and the commit they're scanned at.
     semi_join_commits: BTreeMap<Uuid, Uuid>,
     /// The names of type declarations that failed.  Go binds them to
@@ -283,6 +285,7 @@ impl Translator {
             agg_arg_type: None,
             written_tables: HashSet::new(),
             commits: HashMap::new(),
+            row_types: HashMap::new(),
             semi_join_commits: BTreeMap::new(),
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),
@@ -302,6 +305,17 @@ impl Translator {
         let commit = self.env.commit_object(table, branch)?;
         self.commits.insert(key, commit);
         Ok(commit)
+    }
+
+    /// The fused type of the data of `table` at `commit`, or `None` if it
+    /// can't be determined statically.
+    fn row_type(&mut self, table: Uuid, commit: Uuid) -> Result<Option<Type>, String> {
+        if let Some(typ) = self.row_types.get(&(table, commit)) {
+            return Ok(typ.clone());
+        }
+        let typ = self.env.table_type(&self.sctx, table, commit)?;
+        self.row_types.insert((table, commit), typ.clone());
+        Ok(typ)
     }
 
     pub fn error(&mut self, n: impl Located, msg: impl AsRef<str>) {

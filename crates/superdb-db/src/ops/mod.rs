@@ -66,6 +66,7 @@ impl Database for RootDatabase {
             root: self.0.clone(),
             rctx: rctx.clone(),
             ref_commits: ref_commits.iter().copied().collect(),
+            tables: Mutex::default(),
             state: Mutex::default(),
         })))
     }
@@ -80,6 +81,9 @@ struct Shared {
     rctx: Arc<Context>,
     /// By table ID (see `dag::Main`).
     ref_commits: HashMap<Uuid, Uuid>,
+    /// The tables opened so far, by ID.  Opening one reads the tables
+    /// journal, and a parallel scan has an operator for each thread.
+    tables: Mutex<HashMap<Uuid, Table>>,
     state: Mutex<State>,
 }
 
@@ -121,9 +125,15 @@ impl Shared {
         )))
     }
 
-    /// Go's `lookupTable`.
+    /// Go's `lookupTable`, which opens the table each time.
     fn lookup_table(&self, id: Uuid) -> Result<Table> {
-        self.root.open_table(id)
+        let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(table) = tables.get(&id) {
+            return Ok(table.clone());
+        }
+        let table = self.root.open_table(id)?;
+        tables.insert(id, table.clone());
+        Ok(table)
     }
 
     /// Go's `lookup`: the query's lookup of `tbl`, made if needed.  A

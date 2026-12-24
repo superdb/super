@@ -257,7 +257,7 @@ impl Translator {
         let table = Uuid(typ.0);
         let key_path = self.env.table_key(table)?;
         let commit = self.commit_object(table, "main").ok()?;
-        let row_type = self.env.table_type(&self.sctx, table, commit).ok()??;
+        let row_type = self.row_type(table, commit).ok()??;
         let table_key_type = key_type_of(&row_type, &key_path)?;
         let mut key = sem::new_this(n, sem::new_chain(&key_path));
         let mut filter = on_row(&pred);

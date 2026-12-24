@@ -25,6 +25,7 @@
 //! shares them.  Go's passes don't change a shared node in a way that
 //! makes this differ.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 
 use superdb_dag as dag;
@@ -76,6 +77,9 @@ pub struct Optimizer<'a> {
     types: dag::TypeDefs,
     /// The volatile user-defined functions of the DAG being optimized.
     volatile: deadfields::Volatile,
+    /// The sort keys of the tables looked up so far, since a lookup reads
+    /// storage.
+    sort_keys: RefCell<HashMap<Uuid, SortKeys>>,
 }
 
 impl<'a> Optimizer<'a> {
@@ -85,6 +89,7 @@ impl<'a> Optimizer<'a> {
             nent: 0,
             types: Default::default(),
             volatile: Default::default(),
+            sort_keys: Default::default(),
         }
     }
 
@@ -462,7 +467,12 @@ impl<'a> Optimizer<'a> {
     /// Go's `sortKey`: the sort keys of the table `id` (Go's error if no
     /// database is attached).
     fn sort_key(&self, id: &Uuid) -> Result<SortKeys, String> {
-        Ok(self.env.table(*id)?.sort_keys)
+        if let Some(keys) = self.sort_keys.borrow().get(id) {
+            return Ok(keys.clone());
+        }
+        let keys = self.env.table(*id)?.sort_keys;
+        self.sort_keys.borrow_mut().insert(*id, keys.clone());
+        Ok(keys)
     }
 }
 
