@@ -31,7 +31,8 @@ that records its size, BSUP files may simply be concatenated to form a
 larger, valid BSUP file, which can be traversed either forward from its
 start or backward from its end.
 
-This specification describes BSUP version 0.31.
+This specification describes the version of BSUP given in
+[Section 3](#3-file-structure).
 
 ## 2. Conventions
 
@@ -76,7 +77,7 @@ major version in its upper 6 bits and a minor version in its lower 10 bits.
 Implementations may read data with the same major version as their own,
 though an implementation might not understand types added by a later minor
 version.  Major version 0 is reserved for development and there is no
-compatibility between its minor versions.  The current version is 3.0.
+compatibility between its minor versions.  The current version is 0.34.
 
 Each frame header and super footer holds its own size, so a reader can
 traverse a file forward from its start, skipping over any frame

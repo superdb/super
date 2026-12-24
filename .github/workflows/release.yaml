@@ -151,6 +151,7 @@ jobs:
 
     - name: Build super
       run: |
+        super-rs/port/set-go-version.sh super
         make -C super build
         super/dist/super -version
 

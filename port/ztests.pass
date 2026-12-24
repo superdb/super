@@ -35,7 +35,7 @@ bsup/ztests/array.yaml  2ec10be4
 bsup/ztests/cat-files.yaml  daa06133
 bsup/ztests/cat.yaml/1  2e6b4cc9
 bsup/ztests/cat.yaml/2  8ef25441
-bsup/ztests/const.yaml  7ba51c71
+bsup/ztests/const.yaml  9ad4413c
 bsup/ztests/create.yaml  1f3e5905
 bsup/ztests/dict.yaml  adf07a09
 bsup/ztests/dynamic-same-type.yaml  3a2bd70e
