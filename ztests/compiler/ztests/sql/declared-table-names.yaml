@@ -1,0 +1,212 @@
+# A join of named queries over inputs without a static type.
+script: |
+  super -s -c "
+    let samples = (from samples.json | unnest this)
+    let ducks = (from ducks.json | unnest this)
+    SELECT ducks.name, samples.action, COUNT(*) AS observations
+    FROM samples
+    JOIN ducks ON ducks.id = samples.id
+    GROUP BY ducks.name, samples.action
+    ORDER BY observations DESC"
+
+inputs:
+  - name: samples.json
+    data: |
+      [
+        {"id":1,"action":"eating"},
+        {"id":1,"action":"eating"},
+        {"id":2,"action":"sleeping"},
+        {"id":3,"action":"quacking"}
+      ]
+  - name: ducks.json
+    data: |
+      [{"id":1,"name":"Marty"},{"id":2,"name":"Emmett"}]
+
+outputs:
+  - name: stdout
+    data: |
+      {name:"Marty",action:"eating",observations:2}
+      {name:"Emmett",action:"sleeping",observations:1}
+
+---
+
+script: |
+  echo "// Each clause, and a column with the same name as its table"
+  super -s -c "
+    let t = (values {k:'a',v:1,t:{v:10}},{k:'a',v:2,t:{v:20}},{k:'b',v:3,t:{v:30}})
+    select t.k, sum(t.v) as s, max(t.t.v) as m
+    from t
+    where t.v < 4
+    group by t.k
+    having sum(t.v) >= 3
+    order by t.k desc"
+  echo "// An unmatched row of a join with a named query of one row"
+  super -s -c "
+    let t = (values {id:1},{id:2})
+    let u = (values {id:2,y:'c'})
+    select t.id, u.y from t left join u on t.id = u.id order by t.id"
+  echo "// A subquery that reads the table itself"
+  super -s -c "
+    let t = (values {id:1},{id:2})
+    select id from t where id = (select max(t.id) from t)"
+  echo "// Still subqueries: a table that isn't in FROM and a name on its own"
+  super -s -c "
+    let ids = (values {id:1},{id:3})
+    let limits = (values {max:2})
+    select ids.id, ids.id < limits.max as low, len([ids]) as n
+    from ids
+    order by ids.id"
+  echo "// Still a subquery: a reference in a subquery's pipe operators, an operator's argument, or a CTE"
+  super -s -c "
+    let limits = (values {max:2})
+    let ids = (values {id:1},{id:3})
+    op add p: (values 5 | values this+p)
+    op low p: (select count(*) as n from ids where id < p)
+    with small as (select id from ids where id < limits.max)
+    select [from ids | values limits.max] as a,
+      [fork (values 1) (values 2) | join on limits.max==2 | values 7] as b,
+      add(limits.max) as c,
+      low(limits.max) as d,
+      (select count(*) from small) as e
+    from limits"
+
+outputs:
+  - name: stdout
+    data: |
+      // Each clause, and a column with the same name as its table
+      {k:"b",s:3,m:30}
+      {k:"a",s:3,m:20}
+      // An unmatched row of a join with a named query of one row
+      {id:1,y:null}
+      {id:2,y:"c"}
+      // A subquery that reads the table itself
+      {id:2}
+      // Still subqueries: a table that isn't in FROM and a name on its own
+      {id:1,low:true,n:2}
+      {id:3,low:false,n:2}
+      // Still a subquery: a reference in a subquery's pipe operators, an operator's argument, or a CTE
+      {a:[2,2],b:[7],c:7,d:{n:1},e:1}
+
+---
+
+script: |
+  echo "// Tables with the names of a named query, a constant, and a type"
+  super -s -c "
+    let t = (values {id:8},{id:9})
+    const c = 5
+    type y = int64
+    select t.id as t, c.id as c, c.id < c as low, y.id as y
+    from (values (1),(2)) t(id)
+    join (values (2),(7)) c(id) on t.id < c.id
+    cross join (values (3)) y(id)
+    order by t.id, c.id"
+  echo "// A table with the name of a function and a record column"
+  super -s -c "
+    fn t(x): (x)
+    select t.v from (values ({v:10},1)) t(t,v)"
+  echo "// Named queries with each other's names"
+  super -s -c "
+    let a = (values {id:1})
+    let b = (values {id:2})
+    select a.id as a, b.id as b from b as a cross join a as b"
+  echo "// A CTE with the name of a named query, and a parameter's name"
+  super -s -c "
+    let t = (values {id:9})
+    op o p: (with t as (select 1 as id) select t.id as t, p.id as p from t, (values (2)) p(id))
+    o {id:9}"
+  echo "// A table read from a file, with and without an alias"
+  super -s -c "
+    let events = (values {id:9})
+    select id, events.id as e from events.sup"
+  super -s -c "
+    let events = (values {id:9})
+    select id, events.id as e from events.sup as events"
+  echo "// An operator's argument, which refers to the declaration, with a field that the table doesn't have"
+  super -s -c "
+    op add p: (values 5 | values this+p)
+    let t = (values {x:1})
+    select t.id, add(t.x) as y from (values (3)) t(id)"
+  echo "// A declaration nested deeper than the table"
+  super -s -c "
+    select t.id, (let t = (values {id:9}) select t.id) as nested
+    from (values (1),(2)) t(id)
+    order by t.id"
+
+inputs:
+  - name: events.sup
+    data: |
+      {id:1}
+
+outputs:
+  - name: stdout
+    data: |
+      // Tables with the names of a named query, a constant, and a type
+      {t:1,c:2,low:true,y:3}
+      {t:1,c:7,low:false,y:3}
+      {t:2,c:7,low:false,y:3}
+      // A table with the name of a function and a record column
+      {v:10}
+      // Named queries with each other's names
+      {a:2,b:1}
+      // A CTE with the name of a named query, and a parameter's name
+      {t:1,p:2}
+      // A table read from a file, with and without an alias
+      {id:1,e:9}
+      {id:1,e:1}
+      // An operator's argument, which refers to the declaration, with a field that the table doesn't have
+      {id:3,y:6}
+      // A declaration nested deeper than the table
+      {id:1,nested:9}
+      {id:2,nested:9}
+
+---
+
+# Database tables.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db -c "create table events; insert into events values {id:1},{id:2}" > /dev/null
+  super db -c "create table empty" > /dev/null
+  echo "// A table with the name of a constant"
+  super db -s -c "const events = {id:9} select id, events.id as e from events order by id"
+  echo "// An empty table, which has no static type, with the name of a constant and of a function"
+  super db -s -c "const empty = 5 select count(empty.id) as n from empty"
+  super db -s -c "fn empty(x): (x) select empty.id from empty"
+  echo "// Not in a SQL query"
+  super db -s -c "const events = {id:9} from events | values events.id"
+
+outputs:
+  - name: stdout
+    data: |
+      // A table with the name of a constant
+      {id:1,e:1}
+      {id:2,e:2}
+      // An empty table, which has no static type, with the name of a constant and of a function
+      {n:0}
+      // Not in a SQL query
+      9
+      9
+
+---
+
+script: |
+  ! super -s -c "let t = (values {id:1},{id:2}) select t.x from t"
+  ! super -s -c "let t = (values {x:1}) select (select t.x) as x from (values (1)) t(id)"
+  ! super -s -c "let t = (values {id:1}) select (select count(*) from (values (1)) u(id) where u.id = t.id) as n from t"
+  ! super -s -c "let t = (values {id:1}) select (with c as (select t.id as i) select i from c) as i from t"
+
+outputs:
+  - name: stderr
+    data: |
+      column "x" does not exist in table "t" at line 1, column 39:
+      let t = (values {id:1},{id:2}) select t.x from t
+                                            ~~~
+      column "x" does not exist in table "t" at line 1, column 39:
+      let t = (values {x:1}) select (select t.x) as x from (values (1)) t(id)
+                                            ~~~
+      correlated subqueries not currently supported at line 1, column 86:
+      let t = (values {id:1}) select (select count(*) from (values (1)) u(id) where u.id = t.id) as n from t
+                                                                                           ~~~~
+      correlated subqueries not currently supported at line 1, column 51:
+      let t = (values {id:1}) select (with c as (select t.id as i) select i from c) as i from t
+                                                        ~~~~
