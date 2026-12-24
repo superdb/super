@@ -3,6 +3,7 @@
 use superdb_vector::types::Type;
 use superdb_vector::{APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, bool_value, pick, under};
 
+use super::vsubquery::Mapped;
 use crate::error::Result;
 use crate::expr::{BoxEval, apply_all};
 use crate::vio::{BoxPuller, Puller};
@@ -46,6 +47,22 @@ pub fn apply_mask(vec: &Any, mask: &Any) -> Option<Any> {
         return Some(vec.clone());
     }
     Some(pick(vec, &index))
+}
+
+/// The values of `vec` that a [`Filter`] on `expr` passes and their slots
+/// (Go's `Filter.Map`), or `None` if it passes none.
+pub(super) fn map_filter(expr: &mut BoxEval, vec: Any) -> Option<Mapped> {
+    let index = bool_mask(&expr.eval(&vec));
+    if index.is_empty() {
+        return None;
+    }
+    if index.len() == vec.len() as usize {
+        return Some(Mapped { vec, from: None });
+    }
+    Some(Mapped {
+        vec: pick(&vec, &index),
+        from: Some(index),
+    })
 }
 
 /// The slots of `mask` whose values are true (Go's `BoolMask` in

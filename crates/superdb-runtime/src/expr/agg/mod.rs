@@ -81,9 +81,9 @@ pub trait AggFunc: Send {
     /// Like [`AggFunc::result`] but returns partial results.
     fn result_as_partial(&mut self, rctx: &Context) -> Any;
     /// Go's `ScalarAggFunc.ConsumeAll`: like `consume` with every slot of
-    /// non-empty `vec` in group 0.  Returns false if the function doesn't
-    /// implement it, so the caller consumes with groups of zeros.
-    fn consume_all(&mut self, _vec: &Any) -> bool {
+    /// non-empty `vec` in group `g`.  Returns false if the function doesn't
+    /// implement it, so the caller consumes with the group of each slot.
+    fn consume_all(&mut self, _g: u32, _vec: &Any) -> bool {
         false
     }
     /// Go's `NoRip`: whether the function wants union and super vectors

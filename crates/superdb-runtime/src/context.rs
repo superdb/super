@@ -24,6 +24,8 @@ pub struct Context {
     /// The bodies of recursive calls to user-defined functions compiled
     /// while the query runs (see [`Udf`](crate::expr::udf::Udf)).
     udf_bodies: AtomicUsize,
+    /// The values that subqueries evaluated several at a time.
+    batched_subquery_rows: AtomicUsize,
     /// Whether this is a context of [`Context::probe`].
     probing: bool,
     /// What [`Context::flush`] calls (Go's `flushers`).
@@ -56,6 +58,7 @@ impl Context {
             cancel_rx: rx,
             unsupported: Mutex::new(None),
             udf_bodies: AtomicUsize::new(0),
+            batched_subquery_rows: AtomicUsize::new(0),
             probing: false,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
@@ -78,6 +81,7 @@ impl Context {
             cancel_rx: rx,
             unsupported: Mutex::new(None),
             udf_bodies: AtomicUsize::new(0),
+            batched_subquery_rows: AtomicUsize::new(0),
             probing: true,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
@@ -109,6 +113,20 @@ impl Context {
     /// of a recursion, not with its number of calls.
     pub fn udf_bodies_compiled(&self) -> usize {
         self.udf_bodies.load(Ordering::Relaxed)
+    }
+
+    /// Counts `n` values that a subquery evaluated at once.
+    pub(crate) fn count_subquery_run(&self, n: u32) {
+        if n > 1 {
+            self.batched_subquery_rows
+                .fetch_add(n as usize, Ordering::Relaxed);
+        }
+    }
+
+    /// The number of values for which correlated subqueries were evaluated
+    /// with others, not alone, for tests.
+    pub fn batched_subquery_rows(&self) -> usize {
+        self.batched_subquery_rows.load(Ordering::Relaxed)
     }
 
     /// Registers `f` to write changes the query has made but not yet

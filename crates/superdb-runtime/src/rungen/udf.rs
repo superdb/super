@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 use superdb_dag as dag;
 
 use super::Builder;
+use super::subquery::DefsBatching;
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
 use crate::expr::mapcall::MapCall;
@@ -48,6 +49,9 @@ pub(super) struct Defs {
     /// The query's [`QueryState`]'s pool of the bodies of recursive calls
     /// not running (see [`Udf`]).
     pool: Weak<BodyPool>,
+    /// Whether the functions and materialized queries can be evaluated a
+    /// vector at a time in a subquery.
+    pub(super) batching: Arc<DefsBatching>,
 }
 
 impl Defs {
@@ -66,6 +70,7 @@ impl Defs {
             materialized_defs: Arc::new(materialized_defs.to_vec()),
             materialized: Arc::downgrade(&state.materialized),
             pool: Arc::downgrade(&state.pool),
+            batching: Arc::new(DefsBatching::new(funcs, materialized_defs)),
         };
         (defs, state)
     }

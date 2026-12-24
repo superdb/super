@@ -3088,6 +3088,44 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/unnest.rs`.  Go's
   `runtime/op/unnest.go`.  Not yet fixed in Go.
 
+## subquery: evaluating many values at once gives the per-value results
+
+- What: Go's `vector-subquery` branch evaluates a correlated subquery whose
+  body has only filter, values, put, drop, rename, unnest, pass and keyless
+  aggregates on a whole vector at once (`op.VectorSubquery`).  Its results
+  can differ from those of evaluating the body once per value: the last
+  digits of float sums, the types that `map` returns, the value `any`
+  picks, and the values of volatile functions, whose calls change order.
+  It also holds everything the body makes of a vector at once, however
+  many times larger than the vector that is.
+- How: Rust's `VectorSubquery` gives the same results, types and digits
+  included:
+  - A body that calls a function whose calls can't be moved, such as `now`,
+    `put` or `uuid`, one that may declare a named type, or `map` is still
+    run once per value (`Batching` in `rungen/subquery.rs`).
+  - Where the values of a vector may make a difference, such as sums of
+    mixed types, it evaluates one value at a time, with the same steps
+    (`OneRow` in `op/aggregate.rs`).
+  - It evaluates a vector in runs, which hold about 1 MiB of results and
+    split unnests of more than 65,536 values, fewer in recursive calls.  A
+    value with many values to unnest is evaluated alone, which is as fast.
+- Where: `crates/superdb-runtime/src/op/vsubquery.rs`.  Checked by
+  `crates/superdb-runtime/tests/subquery.rs`, which compares it with the
+  per-value path on hand-written and random queries.
+
+## min and max of strings in nested constants (Go bug, fixed in Rust)
+
+- What: Go panics ("vector.Any is *vector.Const, not *vector.String") on
+  the min or max of strings in a constant of a constant, such as the errors
+  of a constant column: with a BSUP file whose vectors hold `{c:[1.5,1.5]}`
+  and values without a field `n` of c's elements,
+  `unnest c | values under(n) | min(this)`.  Rust returned null; it now
+  returns the string.
+- Where: `flatten_strings` in
+  `crates/superdb-runtime/src/expr/agg/minmax.rs`; Go's `stringMinMax` in
+  `runtime/expr/agg/minmax.go`.  Checked by `min_max_of_nested_constants`
+  in `expr/agg/tests.rs`.  Not yet fixed in Go.
+
 ## subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)
 
 - What: a subquery body that passes done after its fork or switch

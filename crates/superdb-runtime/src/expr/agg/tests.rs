@@ -231,3 +231,37 @@ fn distinct_same_as_by_value() {
         assert_eq!(got, want, "case {case}: partial");
     }
 }
+
+/// Min and max of strings in a constant in a view or another constant, as an
+/// error for every value of a constant column gives.
+#[test]
+fn min_max_of_nested_constants() {
+    use superdb_vector::{BytesTable, Const, StringVec, View};
+    let mut table = BytesTable::new_empty(2);
+    table.append(b"a");
+    table.append(b"b");
+    let strings: Any = StringVec::new(table).into();
+    let b: Any = Const::new(pick(&strings, &[1]), 3).into();
+    let rctx = Context::new(superdb::Context::new());
+    for vec in [
+        View::new(b.clone(), vec![2, 0]).into(),
+        Const::new(b.clone(), 2).into(),
+        View::new(View::new(strings.clone(), vec![1, 0]).into(), vec![0, 0]).into(),
+    ] {
+        let vec: Any = vec;
+        for all in [false, true] {
+            let mut f = super::minmax::MinMax::new(-1);
+            f.resize(2);
+            if all {
+                f.consume_all(1, &vec);
+            } else {
+                f.consume(&[1, 1], &vec);
+            }
+            assert_eq!(
+                show(&f.result(&rctx)),
+                ["Null", "String(\"b\")"],
+                "all={all}"
+            );
+        }
+    }
+}

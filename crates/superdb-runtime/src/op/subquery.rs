@@ -190,6 +190,10 @@ impl Evaluator for CachedSubquery {
     }
 }
 
+/// The error of a subquery whose body outputs more than one value.
+pub(super) const MULTIPLE_VALUES: &str =
+    "query expression produced multiple values (consider [subquery])";
+
 /// Go's `subqueryBodyPull`: pulls the result of one subquery evaluation
 /// from `p`.  An error from `p` is returned as an error so the caller can
 /// reset the body.
@@ -209,12 +213,7 @@ fn subquery_body_pull(rctx: &Context, p: &mut BoxPuller, sql: bool) -> Result<An
         p.pull(true)?;
     }
     if vec2.is_some() || vec.len() > 1 {
-        return Ok(ErrorVec::new_string(
-            &rctx.sctx,
-            "query expression produced multiple values (consider [subquery])",
-            1,
-        )
-        .into());
+        return Ok(ErrorVec::new_string(&rctx.sctx, MULTIPLE_VALUES, 1).into());
     }
     Ok(vec)
 }
@@ -232,7 +231,7 @@ fn pull_nonempty(p: &mut BoxPuller) -> Result<Option<Any>> {
 /// Go's `vbuild.DynamicBuilder` as `Subquery.Eval` uses it: the
 /// one-value vectors `vecs`, in order, as one vector, which is a Dynamic
 /// if their types differ.
-fn build_dynamic(vecs: Vec<Any>, n: u32) -> Any {
+pub(super) fn build_dynamic(vecs: Vec<Any>, n: u32) -> Any {
     if vecs.len() == 1 {
         return vecs.into_iter().next().expect("one vector");
     }

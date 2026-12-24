@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use superdb_vector::types::{Type, TypeView, view};
 use superdb_vector::{
-    APPLY_NONE, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, Null, RecordBuilder, Uint, pick,
-    under_option, unwrap_view,
+    APPLY_NONE, APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Kind, Null, RecordBuilder, Uint, merge,
+    pick, under, under_option, unwrap_view,
 };
 
 use crate::context::Context;
@@ -659,92 +659,386 @@ impl Puller for ScalarAggregate {
             if vals.is_empty() {
                 continue;
             }
-            // As in State::consume_batch, Go's apply rips all the arguments
-            // together except those of the order-sensitive functions, which
-            // see their values in input order.
-            let partials_in = self.partials_in;
             let funcs = self.funcs.as_mut().expect("funcs while pulling");
-            let (sensitive, rest): (Vec<_>, Vec<_>) = vals
-                .into_iter()
-                .zip(drops)
-                .enumerate()
-                .partition(|(i, _)| self.aggs[*i].order_sensitive);
-            let nrest = rest.len();
-            let mut rest_funcs = Vec::with_capacity(nrest);
-            let mut rest_vals = Vec::with_capacity(nrest);
-            let mut masks = Vec::new();
-            // For each function in rest_funcs, the position of the values
-            // its filter drops in masks (see State::consume_batch).
-            let mut mask_at = Vec::with_capacity(nrest);
-            for (i, (val, drops)) in rest {
-                rest_funcs.push(i);
-                rest_vals.push(val);
-                mask_at.push(drops.map(|d| {
-                    masks.push(d);
-                    masks.len() - 1
-                }));
-            }
-            rest_vals.extend(masks);
-            let mut err = None;
-            let mut zeros: Vec<u32> = Vec::new();
-            if nrest > 0 {
-                apply_own(
-                    APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
-                    &mut |vecs: &[Any]| {
-                        let n = vecs[0].len();
-                        zeros.clear();
-                        zeros.resize(n as usize, 0);
-                        let (vals, masks) = vecs.split_at(nrest);
-                        for ((&i, vec), m) in rest_funcs.iter().zip(vals).zip(&mask_at) {
-                            let kept = kept(&zeros, vec, m.map(|m| &masks[m]));
-                            let (groups, vec) = match &kept {
-                                Some((ids, _)) if ids.is_empty() => continue,
-                                Some((ids, vec)) => (&ids[..], vec),
-                                None => (&zeros[..], vec),
-                            };
-                            let f = &mut funcs[i];
-                            if partials_in {
-                                if let Err(e) = f.consume_as_partial(groups, vec) {
-                                    err.get_or_insert(e);
-                                }
-                                continue;
-                            }
-                            if !groups.is_empty() && f.consume_all(vec) {
-                                continue;
-                            }
-                            f.consume(groups, vec);
-                        }
-                        Some(Null::new(n).into())
-                    },
-                    rest_vals,
-                );
-            }
-            for (i, (vec, _)) in &sensitive {
-                if err.is_some() {
-                    break;
-                }
-                let f = &mut funcs[*i];
-                zeros.clear();
-                zeros.resize(vec.len() as usize, 0);
-                let res = consume_in_order(vec, None, |range, vec| {
-                    if partials_in {
-                        return f.consume_as_partial(&zeros[range], vec);
-                    }
-                    if !vec.is_empty() && f.consume_all(vec) {
-                        return Ok(());
-                    }
-                    f.consume(&zeros[range], vec);
-                    Ok(())
-                });
-                if let Err(e) = res {
-                    err = Some(e);
-                }
-            }
-            if let Some(err) = err {
-                return Err(err);
-            }
+            consume_scalar(&self.aggs, funcs, vals, drops, self.partials_in)?;
         }
     }
+}
+
+/// Gives the functions `funcs` of `aggs`, each with a single group, their
+/// arguments `vals` for a vector, less the values their filters drop,
+/// `drops`.
+fn consume_scalar(
+    aggs: &[Aggregator],
+    funcs: &mut [BoxAgg],
+    vals: Vec<Any>,
+    drops: Vec<Option<Any>>,
+    partials_in: bool,
+) -> Result<()> {
+    // As in State::consume_batch, Go's apply rips all the arguments
+    // together except those of the order-sensitive functions, which
+    // see their values in input order.
+    let (sensitive, rest): (Vec<_>, Vec<_>) = vals
+        .into_iter()
+        .zip(drops)
+        .enumerate()
+        .partition(|(i, _)| aggs[*i].order_sensitive);
+    let nrest = rest.len();
+    let mut rest_funcs = Vec::with_capacity(nrest);
+    let mut rest_vals = Vec::with_capacity(nrest);
+    let mut masks = Vec::new();
+    // For each function in rest_funcs, the position of the values
+    // its filter drops in masks (see State::consume_batch).
+    let mut mask_at = Vec::with_capacity(nrest);
+    for (i, (val, drops)) in rest {
+        rest_funcs.push(i);
+        rest_vals.push(val);
+        mask_at.push(drops.map(|d| {
+            masks.push(d);
+            masks.len() - 1
+        }));
+    }
+    rest_vals.extend(masks);
+    let mut err = None;
+    let mut zeros: Vec<u32> = Vec::new();
+    if nrest > 0 {
+        apply_own(
+            APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
+            &mut |vecs: &[Any]| {
+                let n = vecs[0].len();
+                zeros.clear();
+                zeros.resize(n as usize, 0);
+                let (vals, masks) = vecs.split_at(nrest);
+                for ((&i, vec), m) in rest_funcs.iter().zip(vals).zip(&mask_at) {
+                    let kept = kept(&zeros, vec, m.map(|m| &masks[m]));
+                    let (groups, vec) = match &kept {
+                        Some((ids, _)) if ids.is_empty() => continue,
+                        Some((ids, vec)) => (&ids[..], vec),
+                        None => (&zeros[..], vec),
+                    };
+                    let f = &mut funcs[i];
+                    if partials_in {
+                        if let Err(e) = f.consume_as_partial(groups, vec) {
+                            err.get_or_insert(e);
+                        }
+                        continue;
+                    }
+                    if !groups.is_empty() && f.consume_all(0, vec) {
+                        continue;
+                    }
+                    f.consume(groups, vec);
+                }
+                Some(Null::new(n).into())
+            },
+            rest_vals,
+        );
+    }
+    for (i, (vec, _)) in &sensitive {
+        if err.is_some() {
+            break;
+        }
+        let f = &mut funcs[*i];
+        zeros.clear();
+        zeros.resize(vec.len() as usize, 0);
+        let res = consume_in_order(vec, None, |range, vec| {
+            if partials_in {
+                return f.consume_as_partial(&zeros[range], vec);
+            }
+            if !vec.is_empty() && f.consume_all(0, vec) {
+                return Ok(());
+            }
+            f.consume(&zeros[range], vec);
+            Ok(())
+        });
+        if let Err(e) = res {
+            err = Some(e);
+        }
+    }
+    err.map_or(Ok(()), Err)
+}
+
+/// Computes a keyless aggregation separately for each segment of its input,
+/// as a [`ScalarAggregate`] would with the segment as its entire input (Go's
+/// `aggregate.Segmented`), for a
+/// [`VectorSubquery`](super::vsubquery::VectorSubquery), whose segments are
+/// the values from one input value.
+///
+/// It gives the values of all segments to each function at once, with a
+/// group for each segment, where that surely gives a [`ScalarAggregate`]'s
+/// result, down to the last digit of a float.  It doesn't where the result
+/// may depend on the order in which `apply` rips values of mixed types, on
+/// whether a float is in a constant, or on the types of other segments'
+/// values.  [`Segmented::eval`] then returns [`OneRow`], and the caller must
+/// evaluate each segment alone.
+pub(crate) struct Segmented {
+    rctx: Arc<Context>,
+    defuse: SuperDefuse,
+    aggs: Vec<Aggregator>,
+    builder: RecordBuilder,
+    /// Whether numbers in the arguments are in constant and dictionary
+    /// vectors just where they'd be if each segment were evaluated alone.
+    exact: bool,
+}
+
+/// A result may differ if it isn't computed from one input value at a time.
+#[derive(Debug)]
+pub(crate) struct OneRow;
+
+/// How [`Segmented`] may give a function its argument.
+enum Bulk {
+    /// As this vector.
+    Whole(Any),
+    /// Ripped into vectors of one type.
+    Ripped,
+    /// Ripped, and each segment of a constant or dictionary separately, as
+    /// sums of those multiply (see `sum_vec`).
+    RippedSharedApart,
+}
+
+impl Segmented {
+    pub(crate) fn new(
+        rctx: &Arc<Context>,
+        aggs: Vec<Aggregator>,
+        agg_names: &[Vec<String>],
+        exact: bool,
+    ) -> Result<Segmented> {
+        Ok(Segmented {
+            rctx: rctx.clone(),
+            defuse: SuperDefuse::new(rctx),
+            aggs,
+            builder: record_builder(rctx, agg_names)?,
+            exact,
+        })
+    }
+
+    /// The result for each of `n` segments, in order.  Slot k of `vec` is in
+    /// segment `rids[k]` (or k if `None`), and the slots of a segment are
+    /// adjacent.  A `vec` of `None` has no values.  A segment with no values
+    /// gets the result of aggregating nothing (e.g., 0 for count).
+    pub(crate) fn eval(
+        &mut self,
+        vec: Option<&Any>,
+        rids: Option<Vec<u32>>,
+        n: u32,
+    ) -> std::result::Result<Any, OneRow> {
+        let mut funcs: Vec<BoxAgg> = self.aggs.iter().map(|a| (a.pattern)()).collect();
+        for f in &mut funcs {
+            f.resize(n);
+        }
+        if let Some(vec) = vec {
+            let (vals, drops) = self.aggs.iter_mut().map(|a| a.eval_with_drops(vec)).unzip();
+            if n == 1 {
+                consume_scalar(&self.aggs, &mut funcs, vals, drops, false)
+                    .expect("only partial results fail");
+            } else {
+                let rids = rids.unwrap_or_else(|| (0..n).collect());
+                self.consume(&mut funcs, &vals, &drops, &rids)?;
+            }
+        }
+        let vecs: Vec<Any> = funcs.iter_mut().map(|f| f.result(&self.rctx)).collect();
+        if n == 1 {
+            return Ok(self.builder.build(&vecs).into());
+        }
+        // Since aggregate functions can return dynamic values, apply builds
+        // the records.
+        Ok(apply_all(
+            APPLY_NONE,
+            |vecs| self.builder.build(vecs).into(),
+            vecs,
+        ))
+    }
+
+    fn consume(
+        &mut self,
+        funcs: &mut [BoxAgg],
+        vals: &[Any],
+        drops: &[Option<Any>],
+        rids: &[u32],
+    ) -> std::result::Result<(), OneRow> {
+        let bulks = (0..vals.len())
+            .map(|i| self.bulk(i, vals, rids).ok_or(OneRow))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (i, bulk) in bulks.iter().enumerate() {
+            let f = &mut funcs[i];
+            if let Bulk::Whole(vec) = bulk {
+                match kept(rids, vec, drops[i].as_ref()) {
+                    Some((rids, _)) if rids.is_empty() => {}
+                    Some((rids, vec)) => f.consume(&rids, &vec),
+                    None => f.consume(rids, vec),
+                }
+                continue;
+            }
+            for (vecs, slots) in rip_with_slots(
+                APPLY_RIP_UNIONS | APPLY_RIP_SUPERS,
+                vec![strip_no_rip(&vals[i]).clone()],
+            ) {
+                let vec = &vecs[0];
+                let groups: Vec<u32> = slots.iter().map(|&s| rids[s as usize]).collect();
+                if !matches!(bulk, Bulk::RippedSharedApart) || !is_shared(vec) {
+                    f.consume(&groups, vec);
+                    continue;
+                }
+                // consume adds one slot at a time, so do what consume_all
+                // does: multiply by the number of times a value occurs.
+                let mut start = 0;
+                for run in groups.chunk_by(|a, b| a == b) {
+                    let end = start + run.len() as u32;
+                    let index: Vec<u32> = (start..end).collect();
+                    f.consume_all(run[0], &pick(vec, &index));
+                    start = end;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// How to give aggregation `i` its argument among `vals`, the arguments
+    /// of all the aggregations, or `None` if each segment must be evaluated
+    /// alone.
+    fn bulk(&mut self, i: usize, vals: &[Any], rids: &[u32]) -> Option<Bulk> {
+        let agg = &self.aggs[i];
+        let vec = strip_no_rip(&vals[i]);
+        let name = agg.name.as_str();
+        if name == "count" && !agg.distinct {
+            return Some(Bulk::Ripped);
+        }
+        if agg.order_sensitive {
+            // These see their values in order whatever the other arguments
+            // are.  Collect flattens unions only when there are values of
+            // other types.
+            if let Any::Dynamic(d) = vec
+                && name != "collect_map"
+                && !agg.distinct
+                && d.values.iter().all(|v| is_plain(&mut self.defuse, v))
+            {
+                return Some(Bulk::Whole(vec.clone()));
+            }
+            return plain_segments(&mut self.defuse, vec, rids).map(Bulk::Whole);
+        }
+        // The rest see their values in the order that apply rips all of
+        // their arguments together, which may put the values of one argument
+        // in the order of the types of another.
+        let others_plain = vals.iter().enumerate().all(|(j, v)| {
+            j == i
+                || self.aggs[j].order_sensitive
+                || has_plain_segments(&mut self.defuse, strip_no_rip(v), rids)
+        });
+        if agg.distinct || !matches!(name, "sum" | "avg" | "min" | "max" | "and" | "or") {
+            return others_plain
+                .then(|| plain_segments(&mut self.defuse, vec, rids))?
+                .map(Bulk::Whole);
+        }
+        // These skip nulls, nones and errors.
+        let skip = |v: &Any| {
+            use Kind::{Error, Missing, None, Null};
+            v.is_empty() || matches!(v.kind(), Null | None | Missing | Error)
+        };
+        if !is_one_type(&mut self.defuse, vec, skip) {
+            return None;
+        }
+        let is_float = match vec {
+            Any::Dynamic(d) => (d.values.iter())
+                .find(|v| !skip(v))
+                .is_some_and(|v| under(v).kind() == Kind::Float),
+            vec => under(vec).kind() == Kind::Float,
+        };
+        // The order of floats matters.  Avg adds floats whatever the type of
+        // its argument, and in floats the order of integers matters too.
+        if (is_float || name == "avg")
+            && !(others_plain && is_segment_in_one_vector(vec, rids, skip))
+        {
+            return None;
+        }
+        if name == "avg" || name == "sum" && is_float {
+            return self.exact.then_some(Bulk::RippedSharedApart);
+        }
+        Some(Bulk::Ripped)
+    }
+}
+
+/// `vec` as one vector if it has [plain segments](has_plain_segments).
+fn plain_segments(defuse: &mut SuperDefuse, vec: &Any, rids: &[u32]) -> Option<Any> {
+    has_plain_segments(defuse, vec, rids).then(|| match vec {
+        Any::Dynamic(d) => {
+            let mut parts = Vec::with_capacity(d.values.len());
+            let mut to = vec![0; d.values.len()];
+            for (v, to) in d.values.iter().zip(&mut to) {
+                *to = parts.len() as u32;
+                if !v.is_empty() {
+                    parts.push(v.clone());
+                }
+            }
+            match &parts[..] {
+                [] => d.values[0].clone(),
+                [part] => part.clone(),
+                parts => {
+                    let tags: Vec<u32> = d.tags.iter().map(|&t| to[t as usize]).collect();
+                    merge(&tags, parts)
+                }
+            }
+        }
+        vec => vec.clone(),
+    })
+}
+
+/// Whether `vec` holds values of one [plain](is_plain) type and each
+/// segment's are in one vector, as are records of different types with a
+/// field of the same type.
+fn has_plain_segments(defuse: &mut SuperDefuse, vec: &Any, rids: &[u32]) -> bool {
+    is_one_type(defuse, vec, Any::is_empty) && is_segment_in_one_vector(vec, rids, Any::is_empty)
+}
+
+/// Whether the values of `vec`, other than those in vectors that `skip`
+/// accepts, are of one [plain](is_plain) type.
+fn is_one_type(defuse: &mut SuperDefuse, vec: &Any, skip: impl Fn(&Any) -> bool) -> bool {
+    let Any::Dynamic(d) = vec else {
+        return is_plain(defuse, vec);
+    };
+    let mut parts = d.values.iter().filter(|v| !skip(v));
+    let Some(first) = parts.next() else {
+        return true;
+    };
+    is_plain(defuse, first) && {
+        let typ = first.typ();
+        parts.all(|v| !matches!(v, Any::Dynamic(_)) && v.typ() == typ)
+    }
+}
+
+/// Whether the values of each segment of `vec` are in one vector, not
+/// counting those in vectors that `skip` accepts.
+fn is_segment_in_one_vector(vec: &Any, rids: &[u32], skip: impl Fn(&Any) -> bool) -> bool {
+    let Any::Dynamic(d) = vec else {
+        return true;
+    };
+    let skipped: Vec<bool> = d.values.iter().map(skip).collect();
+    let mut last = None;
+    (d.tags.iter().zip(rids))
+        .filter(|(tag, _)| !skipped[**tag as usize])
+        .all(|(&tag, &rid)| {
+            let same = last.is_none_or(|(t, r)| r != rid || t == tag);
+            last = Some((tag, rid));
+            same
+        })
+}
+
+/// The vector in a [`NoRip`](superdb_vector::NoRip), or `vec`.
+fn strip_no_rip(vec: &Any) -> &Any {
+    match vec {
+        Any::NoRip(r) => &r.any,
+        vec => vec,
+    }
+}
+
+/// Whether `vec` holds values of one type that nothing rips or defuses.
+fn is_plain(defuse: &mut SuperDefuse, vec: &Any) -> bool {
+    !matches!(vec, Any::Dynamic(_))
+        && !matches!(vec.kind(), Kind::Union | Kind::Option | Kind::Super)
+        && !defuse.has_super(&vec.typ())
+}
+
+/// Whether slots of `vec` share values.
+fn is_shared(vec: &Any) -> bool {
+    matches!(under(vec), Any::Const(_) | Any::Dict(_))
 }
 
 #[cfg(test)]
