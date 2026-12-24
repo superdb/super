@@ -64,3 +64,9 @@ anyio::path::tests::formats /dev/stdin, which exists only on Unix
 
 # Unix error texts: Go's text on Windows is the system's message.
 auth::tests::missing_jwks expects "no such file or directory"
+
+# Timing: on CI's Windows runners, a few query shapes sometimes take 17-30x
+# the time for 8x the depth, over the test's limit of 16x.  They take 8-9x
+# on an M-series laptop, and optimizer_allocations_are_linear checks their
+# allocations on Windows too.
+optimizer_time_is_linear time isn't linear on the Windows runners

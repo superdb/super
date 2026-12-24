@@ -244,7 +244,8 @@ fn deep_queries_parallelize_on_a_small_stack() {
 
 /// Optimizing a query eight times as deep takes about eight times as long,
 /// not 64, except for the shapes that are quadratic in Go too and those
-/// whose time depends on the machine's caches (see MEMORY_BOUND).
+/// whose time depends on the machine's caches (see MEMORY_BOUND).  CI skips
+/// this test on Windows (see .github/windows-test-skips.txt).
 #[test]
 fn optimizer_time_is_linear() {
     let best = |shape: &str, n| {
@@ -281,15 +282,8 @@ fn optimizer_time_is_linear() {
 /// allocations are checked instead (see optimizer_allocations_are_linear).
 /// Scan derefs needs about 7 KB a level, 54 MB at 8000 levels.  Plain
 /// derefs is the same shape without the scan: about 13x on an M-series
-/// laptop, but a steady 22-23x on CI's runners since 2026-12-16.  Scan
-/// calls takes about 21x on CI's Windows runners (2.6 ms for 1000 levels,
-/// 55 ms for 8000) and about 8x elsewhere.  Forks often takes 17-24x on
-/// those Windows runners and also takes about 8x elsewhere.
-const MEMORY_BOUND: &[&str] = if cfg!(windows) {
-    &["scan derefs", "derefs", "scan calls", "forks"]
-} else {
-    &["scan derefs", "derefs"]
-};
+/// laptop, but a steady 22-23x on CI's runners since 2026-12-16.
+const MEMORY_BOUND: &[&str] = &["scan derefs", "derefs"];
 
 /// Optimizing a query eight times as deep makes about eight times as many
 /// allocations, except for the shapes that are quadratic in Go too.  Unlike
