@@ -270,6 +270,7 @@ lists them as expected differences.
     value encoding").  Repro: 4 threads decoding the type value of `foo`
     (a record of 200 fields) into a shared fresh context, 2000 times:
     Go fails some decodes; Rust fails none.
+    Issue: [#7756](https://github.com/superdb/super/issues/7756)
   - Two threads mapping the same mutually recursive types from
     different roots (`A={b:B|null}` and `B={a:A|null}` from typedefs
     tables that list `A` first and `B` first) each declare their root,
@@ -385,6 +386,7 @@ lists them as expected differences.
   Go's `sup/formatter.go`.  The SUP harness
   (`crates/xtask/tests/sup.rs`) lists the case as a known difference.
   Not yet fixed in Go.
+- Issue: [#7860](https://github.com/superdb/super/issues/7860)
 
 ## SUP: an empty container at the top level loses its type (Go bug)
 
@@ -1864,6 +1866,7 @@ lists them as expected differences.
   - parse_sup reuses one reader, keeping text buffered from earlier
     strings: inputs `"1 2"`, `"3"`, `""` give `1`, an "unexpected EOF"
     error on `"3"`, and `23`.  Rust gives `1`, `3`, `null`.
+    Issue: [#6234](https://github.com/superdb/super/issues/6234)
   - defuse and superdefuse drop every map entry when the keys have one
     type and the values several (`SubsetOfList` leaves the offsets
     zero): on `map{"a":1::(int64|string),"b":"x"::(int64|string)}`,
@@ -2994,6 +2997,7 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/recordops.rs` (`DIVERGENT`).  Go's
   `runtime/expr/putter.go`, `dropper.go` and `renamer.go`.  Not yet
   fixed in Go.
+- Issue: [#7695](https://github.com/superdb/super/issues/7695)
 
 ## rename: renaming nothing in a map keeps its type (Rust behavior we keep)
 
@@ -3838,6 +3842,7 @@ lists them as expected differences.
   `compiler/rungen/vexpr.go` and `runtime/expr/udf.go`.  Checked by
   `through_subquery` in `crates/superdb-runtime/tests/udf_depth.rs`.
   Not yet fixed in Go.
+- Issue: [#7263](https://github.com/superdb/super/issues/7263)
 
 ## subquery: an error constant from a subquery panics (Go bug, fixed in Rust)
 
@@ -4428,10 +4433,14 @@ lists them as expected differences.
   operator": rungen returns that error for the table scan, but
   `compileVamSubquery` runs the subquery's compile in a function that
   panics on an error.  Rust returns the error from the query.
+  Any other error from that compile panics in Go too, e.g., from a URL
+  that refuses the connection:
+  `unnest [1] into (from "http://127.0.0.1:18099/x" (format json))`.
 - Where: `crates/superdb-db/src/ops/mod.rs` (the TableScan case of
   `compile_op`); tested by `unnest_into_table_scan_errors` in
   `crates/superdb-db/tests/go_ops.rs`.  Go's
   `compiler/rungen/vexpr.go` (`compileVamSubquery`).
+- Issue: [#7396](https://github.com/superdb/super/issues/7396)
 
 ## dev vector copy: only the first frame is copied (Go bug, fixed in Rust)
 
@@ -4737,9 +4746,14 @@ lists them as expected differences.
 - What: on a terminal, Go's `super db load` shows a line of bytes read
   and values loaded while it loads.  Rust's shows nothing (it never did
   when stderr isn't a terminal, which is the case the tests see).
+  To count the bytes, Go wraps each input, terminal or not, in a reader
+  that can't seek, so loading a Parquet file with `-i parquet` fails
+  ("Parquet format requires seekable input"), as does loading a big one
+  without it.  Rust loads both.
 - Why: not ported; the display is cosmetic.
 - Where: `crates/super/src/db/load.rs`; Go's `cmd/super/db/load` and
   `cli/inputflags`' display.
+- Issue: [#4199](https://github.com/superdb/super/issues/4199)
 
 ## super db load: inputs that fail to open are skipped, a signal ends a load at once
 
