@@ -27,7 +27,7 @@ pub use frame::{
 pub use raw::{RawFrame, RawReader};
 pub use reader::{Item, Reader};
 pub use writer::{Writer, WriterOptions};
-pub use zonemap::{bounds_cover, bounds_cover_all, compare_nets, ZoneMaps};
+pub use zonemap::{bounds_cover, bounds_cover_all, compare_floats, compare_nets, ZoneMaps};
 
 /// Go's `compressBuffer`: `src` compressed with LZ4 if that makes it
 /// smaller, or `None`.

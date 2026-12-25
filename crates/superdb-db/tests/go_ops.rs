@@ -809,6 +809,7 @@ const GO_BUGS: &[(&str, &str, &[&str])] = &[
             "{x:{a:1},s:\"rec\"}",
             "{x:[1],s:\"arr\"}",
             "{x:4.5,s:\"float\"}",
+            "{x:null,s:\"null\"}",
         ],
     ),
     (
@@ -825,8 +826,10 @@ const GO_BUGS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// A lookup reads the frames whose zone maps bound only their primitive
-/// keys, so it finds the record and array keys there, which Go misses.
+/// A lookup reads the frames whose zone maps bound only some of their keys,
+/// so it finds the record, array and null keys there, which Go misses.  (See
+/// also "lake: `get`, `deref` and `put` miss rows by the types of their keys"
+/// in port/DIVERGENCES.md.)
 const IN_CONTAINER: &str = "bsup: zone-map pruning skips frames whose container equals an `in` literal (Go bug, fixed in Rust)";
 
 #[test]
