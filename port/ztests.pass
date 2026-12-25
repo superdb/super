@@ -757,6 +757,7 @@ db/ztests/revert.yaml  842ba45e
 db/ztests/robot.yaml  070d3627
 db/ztests/s3/stat.yaml  4986a0a5
 db/ztests/s3/zq.yaml  167c9546
+db/ztests/scoped-types.yaml  bc7430e0
 db/ztests/secondary-sortkey.yaml  2a6ecc2a
 db/ztests/seek-index-overlap.yaml  531767d8
 db/ztests/sorted-named-record.yaml  66144199

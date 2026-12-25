@@ -625,3 +625,48 @@ fn deep_definitions() {
     }
     sctx.lookup_type_scoped(SCOPE, "T", &t).unwrap();
 }
+
+/// Threads that define the same versions of recursive types in one context,
+/// by table, by type value and by definition, get the same types.
+#[test]
+fn concurrent_definitions() {
+    let text = format!(
+        "scope b=\"{SCOPE}\"\n\
+         type b.A@1={{x:int64,n:[b.B]}}\ntype b.B={{y:string,n:[b.A@1]}}\n\
+         type b.A@2={{x:b.B,old:[b.A@1]}}\n<b.A@2>\n"
+    );
+    let sctx = Context::new();
+    let mut r = crate::sup::Reader::new(&sctx, text.as_bytes());
+    let Some(crate::Value::Type(ref t)) = r.read().unwrap() else {
+        panic!()
+    };
+    let tv = encode_type_value(t).unwrap();
+    let (defs, ids) = table(&[t]);
+    for _ in 0..500 {
+        let sctx = Context::new();
+        let start = std::sync::Barrier::new(8);
+        let types: Vec<Type> = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..8)
+                .map(|i| {
+                    let (sctx, start, defs, ids, tv, t) = (&sctx, &start, &defs, &ids, &tv, t);
+                    s.spawn(move || {
+                        start.wait();
+                        match i % 3 {
+                            0 => sctx.lookup_by_value(tv).unwrap(),
+                            1 => sctx.translate_type(t).unwrap(),
+                            _ => TypeDefsMapper::new(sctx, defs.clone())
+                                .lookup_type(ids[0])
+                                .unwrap(),
+                        }
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        for u in &types {
+            assert_eq!(u.type_id(), types[0].type_id());
+            assert_eq!(encode_type_value(u).unwrap(), tv);
+            assert_eq!(labels(u), [2]);
+        }
+    }
+}
