@@ -165,7 +165,9 @@ impl Comparator {
         }
         let (aid, bid) = (a.typ.id(), b.typ.id());
         let numbers = crate::expr::coerce::is_number(aid) && crate::expr::coerce::is_number(bid);
-        if aid != bid && !numbers {
+        // Compare the types, not their IDs, which mean different types in
+        // different contexts.
+        if a.typ != b.typ && !numbers {
             return superdb::compare_types(&a.typ, &b.typ);
         }
         match (a.class, b.class) {

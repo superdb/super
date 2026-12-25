@@ -1,0 +1,57 @@
+# The values of a subquery that come from JSON are super values, which are
+# merged into one vector.  Defusing it must make types in the query's
+# context, or their IDs collide with those of other types: sort then
+# compares values of different types as if they had the same type (and may
+# panic) or leaves values of the same type unsorted, and dcount counts a
+# value twice.
+script: |
+  super -s -c 'values (unnest m) | sort this' types.json
+  echo ===
+  super -s -c 'values (unnest m) | sort this' order.json
+  echo ===
+  super -s -c 'fork (values (unnest m)) (values m[0]) | sort this' same.json
+  echo ===
+  super -s -c 'fork (values (unnest m)) (values m[0]) | dcount(this)' same.json
+
+inputs:
+  - name: types.json
+    data: |
+      {"m":[[1]]}
+      {"m":[[]]}
+      {"m":[[1,"a"]]}
+      {"m":[[],[2]]}
+      {"m":[["a",1.5]]}
+      {"m":[[1.5,1]]}
+  - name: order.json
+    data: |
+      {"m":[{"b":7}]}
+      {"m":[[3]]}
+      {"m":[["a",5]]}
+  - name: same.json
+    data: |
+      {"m":[[8]]}
+      {"m":[["a",3]]}
+      {"m":[[1]]}
+
+outputs:
+  - name: stdout
+    data: |
+      [1]
+      []
+      [1.5,1]
+      [1,"a"]
+      ["a",1.5]
+      error("query expression produced multiple values (consider [subquery])")
+      ===
+      {b:7}
+      [3]
+      ["a",5]
+      ===
+      [1]
+      [1]
+      [8]
+      [8]
+      ["a",3]
+      ["a",3]
+      ===
+      3

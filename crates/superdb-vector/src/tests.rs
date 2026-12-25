@@ -693,6 +693,22 @@ fn deunion_and_flatten() {
     assert_eq!(flat.values.len(), 3);
     assert_eq!(flat.tags, vec![2, 0, 1, 2]);
     assert_eq!(sups(&flat.into()), ["\"a\"", "0.5", "5", "\"b\""]);
+    // Empty vectors and views of a union type are flattened too.
+    let view = |index: Vec<u32>| Any::from(View::new(u.clone(), index));
+    for empty in [Empty::new(u.typ()).into(), view(vec![])] {
+        let outer = Arc::new(Dynamic::new(vec![1, 1], vec![empty, ints(&[1, 2])]));
+        let flat = flatten_unions(&outer);
+        let types: Vec<Type> = flat.values.iter().map(Any::typ).collect();
+        assert_eq!(types, [Type::INT64, Type::STRING, Type::INT64]);
+        assert_eq!(sups(&flat.into()), ["1", "2"]);
+    }
+    let outer = Arc::new(Dynamic::new(
+        vec![0, 1, 0],
+        vec![view(vec![2, 1]), ints(&[1])],
+    ));
+    let flat = flatten_unions(&outer);
+    assert!(!flat.values.iter().any(|v| v.kind() == Kind::Union));
+    assert_eq!(sups(&flat.into()), ["\"b\"", "1", "5"]);
     // Without unions, the dynamic is returned.
     let plain = Arc::new(Dynamic::new(vec![0], vec![ints(&[1])]));
     assert!(Arc::ptr_eq(&flatten_unions(&plain), &plain));

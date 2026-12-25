@@ -1191,6 +1191,7 @@ runtime/ztests/expr/index.yaml/4  646f485d
 runtime/ztests/expr/index.yaml/5  2cc48a1f
 runtime/ztests/expr/is-null.yaml  c3011b1c
 runtime/ztests/expr/issue-5759.yaml  b28e9694
+runtime/ztests/expr/list-spread-empty-union.yaml  7e0f1972
 runtime/ztests/expr/logical-and.yaml  82bb004a
 runtime/ztests/expr/logical-not.yaml/1  17c71b30
 runtime/ztests/expr/logical-not.yaml/2  0a3b384d
@@ -1657,6 +1658,7 @@ runtime/ztests/op/sort/sort-3.yaml  04d6e235
 runtime/ztests/op/sort/sort-first-field-always-null.yaml  cd405a46
 runtime/ztests/op/sort/sort-named.yaml  58a8f6d8
 runtime/ztests/op/sort/sort-types.yaml  12d9cf33
+runtime/ztests/op/sort/subquery.yaml  fb1423a5
 runtime/ztests/op/sort/union.yaml  97a93eff
 runtime/ztests/op/sort/unnest.yaml  33284d83
 runtime/ztests/op/superfuse.yaml/1  3840db18
