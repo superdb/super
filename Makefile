@@ -39,7 +39,7 @@ RUN_ALL = -k -j1 BUILT=build-tests XTASK=$(BINS)/xtask RUST_SUPER=$(BINS)/super
 .PHONY: build install install-superust fmt fmt-check lint build-tests test \
 	test-workspace test-quick test-quick-tests test-quick-workspace \
 	test-full test-patches test-patch-iana test-patch-zstd \
-	test-single-thread ztest ztest-no-go mdtest \
+	test-single-thread ztest mdtest \
 	test-ci test-release bench book wasm test-wasm markdown-lint clean
 
 # Release build of super at target/release/super.
@@ -110,15 +110,14 @@ test-single-thread:
 
 # What a pull request's CI runs: test-ci with fewer cases in the slowest
 # tests and without the single-threaded build's.  Without Go's super, it
-# says that it skipped the comparisons, and the ztests run on the Rust
-# super alone.
+# says that it skipped the comparisons.
 test-quick: fmt-check lint
 	$(MAKE) test-quick-tests
 
 # test-quick without the formatting check and lint, which CI runs in
 # another job.
 test-quick-tests:
-	$(MAKE) $(RUN_ALL) test-quick-workspace test-patches $(if $(GO_SUPER),ztest,ztest-no-go) mdtest
+	$(MAKE) $(RUN_ALL) test-quick-workspace test-patches ztest mdtest
 
 test-quick-workspace: bin/rustfs
 	$(SUPER_ENV) SUPER_TEST_SCALE=quick $(TESTRUN) --workspace
@@ -129,17 +128,7 @@ test-full: bin/rustfs
 
 # The ztests in ztests/, checked against port/ztests.pass.
 ztest: bin/rustfs $(BUILT)
-	SUPER=$(SUPER) $(XTASK) ztest --check $(if $(RUST_SUPER),--rust-super $(RUST_SUPER))
-
-# The ztests with the Rust super compiling their queries as well as
-# running them, where the ztest target has Go's compile them.  It leaves
-# out one that passes only with Go's: Rust's `-static` doesn't see the
-# types that standard input declares.
-ztest-no-go: bin/rustfs $(BUILT)
-	@echo "No Go super at SUPER=$(SUPER): the ztests run on the Rust super alone"
-	$(if $(RUST_SUPER),,cargo build -p super)
-	grep -v '^sup/ztests/named-none.yaml/4 ' port/ztests.pass > $(BINS)/ztests-no-go.pass
-	$(XTASK) ztest --check --runtime go --super $(or $(RUST_SUPER),$(BINS)/super) --pass-list $(BINS)/ztests-no-go.pass
+	$(XTASK) ztest --check $(if $(RUST_SUPER),--super $(RUST_SUPER))
 
 # The book examples in book/, run with the Rust super and checked against
 # port/mdtest.pass, mdtest.skip and mdtest.pending.
@@ -153,9 +142,8 @@ test-ci: fmt-check lint
 # Half of the release's gate (.github/workflows/release.yaml): test-ci's
 # fmt, lint and tests without Go's super, so with SUPER unset the
 # comparisons with Go don't run.  The gate's other half runs `make ztest`
-# and `make mdtest` with the Go tree and super at port/SUPER_PIN, which
-# the ztests still need to compile their queries and mdtest to go-vet the
-# book's Go examples (SUPER_SRC).
+# and `make mdtest`, which needs the Go tree at port/SUPER_PIN to go-vet
+# the book's Go examples (SUPER_SRC).
 test-release: fmt-check lint
 	$(MAKE) $(RUN_ALL) test-workspace test-patches test-single-thread SUPER=
 

@@ -2847,7 +2847,6 @@ dependencies = [
  "arrow-schema",
  "base64 0.22.1",
  "clap",
- "crossbeam-channel",
  "libc",
  "nix",
  "parquet",
@@ -2858,11 +2857,8 @@ dependencies = [
  "signal-hook",
  "similar",
  "superdb",
- "superdb-dag",
- "superdb-runtime",
  "superdb-sio",
  "superdb-testutil",
- "superdb-vector",
  "tempfile",
 ]
 

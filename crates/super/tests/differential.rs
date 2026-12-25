@@ -8,8 +8,8 @@
 //! versus files, several inputs, and `-c` versus `-I`.
 //!
 //! The Go binary is `$SUPER`.  Without `SUPER` the test reports that it
-//! skipped and passes.  `DIFF_FILTER`, if set, keeps only the cases whose
-//! name contains it.
+//! skipped and passes.  `DIFF_FILTER`, if set, keeps only the cases of
+//! `super_matches_go` whose name contains it.
 //!
 //! Queries here use only what the Rust runtime supports: a case that
 //! fails because the runtime lacks an operator or function belongs in
@@ -497,6 +497,97 @@ const CASES: &[Case] = &[
     },
 ];
 
+/// Queries to run as the ztest runner does, as (query, standard input,
+/// flags).
+const QUERIES: &[(&str, Option<&str>, &str)] = &[
+    // count
+    ("values {x:1},{x:2} | count", None, ""),
+    ("values null,null | count {count}", None, ""),
+    ("values {x:1},{x:2} | count {...this,row_number}", None, ""),
+    (
+        "values {x:1,y:1},{x:2,y:2} | count {x,row_number}",
+        None,
+        "",
+    ),
+    ("count", Some("1 2 3"), ""),
+    ("head 2 | count", Some("1 2 3"), ""),
+    ("count | head 1", Some("1 2 3"), ""),
+    // head
+    ("head 2", Some("1 2 3"), ""),
+    ("head 5", Some("1 2 3"), ""),
+    ("head 1 | head 1", Some("1 2 3"), ""),
+    ("where this > 1 | head 1", Some("1 2 3"), ""),
+    ("head 2 | tail 1", Some("1 2 3 4"), ""),
+    ("tail 3 | head 2", Some("1 2 3 4"), ""),
+    ("head", Some("{a:1} {a:2}"), ""),
+    // a batch boundary: SUP is read 100 values at a time
+    ("head 150 | count | tail 1", Some(HUNDREDS), ""),
+    ("tail 120 | head 1", Some(HUNDREDS), ""),
+    ("where this >= 120 | count | tail 1", Some(HUNDREDS), ""),
+    // where and logic
+    ("where x == 1 or x == 3", Some("{x:1} {x:2} {x:3}"), ""),
+    ("where not (x == 1)", Some("{x:1} {x:2} {x:3}"), ""),
+    (
+        "where x > 1 and y",
+        Some("{x:1,y:true} {x:2,y:false} {x:3,y:true}"),
+        "",
+    ),
+    ("where x", Some("{x:1}"), "-dynamic"),
+    ("where x == 1", Some("{x:1} {y:2} {x:\"a\"}"), "-dynamic"),
+    (
+        "where x.y == 1",
+        Some("{x:{y:1}} {x:{y:2}} {x:1}"),
+        "-dynamic",
+    ),
+    // values
+    ("values x, y", Some("{x:1,y:\"a\"} {x:2,y:\"b\"}"), ""),
+    ("values {a:x,b:{c:x}}", Some("{x:1} {x:2}"), ""),
+    ("values {...this, z:1}", Some("{x:1} {x:2}"), ""),
+    ("values x", Some("{x:1} {y:2}"), "-dynamic"),
+    // JSON input, and -i
+    ("pass", Some("{\"a\":1}\n{\"a\":[1,\"b\"]}\n"), ""),
+    ("values a", Some("{\"a\":1}\n{\"a\":2.5}\n"), "-i json"),
+    ("pass", Some("1 2"), "-i sup"),
+    // errors
+    ("pass", Some("{x:1} {x:"), ""),
+    ("pass", Some("{x:1}\n{x:"), "-i sup"),
+    ("values y", Some("{x:1}"), "-dynamic"),
+    ("values {x:1}.y", None, "-dynamic"),
+    ("where 1", None, ""),
+];
+
+const HUNDREDS: &str = include_str!("data/hundreds.sup");
+
+#[test]
+fn queries_match_go() {
+    let Ok(go) = std::env::var("SUPER") else {
+        eprintln!("SUPER not set: skipping the differential test");
+        return;
+    };
+    let rust = PathBuf::from(env!("CARGO_BIN_EXE_super"));
+    let mut failures = Vec::new();
+    for &(query, stdin, flags) in QUERIES {
+        let mut args = vec!["-f=sup", "-pretty=0"];
+        if flags != "-dynamic" {
+            args.push("-static");
+        }
+        args.extend(flags.split_whitespace());
+        args.extend(["-c", query]);
+        if stdin.is_some() {
+            args.push("-");
+        }
+        let g = run(Path::new(&go), &args, stdin, &[]);
+        let r = run(&rust, &args, stdin, &[]);
+        if (&g.stdout, &g.stderr, g.status) != (&r.stdout, &r.stderr, r.status) {
+            failures.push(format!(
+                "{args:?}:\n  go:   {:?} {:?} {:?}\n  rust: {:?} {:?} {:?}",
+                g.stdout, g.stderr, g.status, r.stdout, r.stderr, r.status
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn super_matches_go() {
     let Ok(go) = std::env::var("SUPER") else {
@@ -509,8 +600,8 @@ fn super_matches_go() {
     let mut ran = 0;
     for c in CASES.iter().filter(|c| c.name.contains(&filter)) {
         ran += 1;
-        let mut g = run(Path::new(&go), c);
-        let mut r = run(&rust, c);
+        let mut g = run(Path::new(&go), c.args, c.stdin, c.outputs);
+        let mut r = run(&rust, c.args, c.stdin, c.outputs);
         if c.bsup_stdout {
             g.stdout = decode_bsup(Path::new(&go), &g.stdout_bytes);
             r.stdout = decode_bsup(Path::new(&go), &r.stdout_bytes);
@@ -588,8 +679,13 @@ struct Outcome {
     tree: Vec<String>,
 }
 
-/// Runs `bin` for case `c` in a fresh copy of the input files.
-fn run(bin: &Path, c: &Case) -> Outcome {
+/// Runs `bin` with `args` and `stdin` in a fresh copy of the input files.
+fn run(
+    bin: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
+    outputs: &'static [&'static str],
+) -> Outcome {
     let dir = tempfile::tempdir().expect("temp dir");
     for (name, data) in FILES {
         fs::write(dir.path().join(name), data).expect("write input file");
@@ -621,7 +717,7 @@ fn run(bin: &Path, c: &Case) -> Outcome {
     #[cfg(unix)]
     std::os::unix::fs::symlink("sub/real", dir.path().join("lnk")).expect("make lnk");
     let mut child = Command::new(bin)
-        .args(c.args)
+        .args(args)
         .current_dir(dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -629,7 +725,7 @@ fn run(bin: &Path, c: &Case) -> Outcome {
         .spawn()
         .unwrap_or_else(|e| panic!("run {}: {e}", bin.display()));
     let mut input = child.stdin.take().expect("stdin");
-    let data = c.stdin.unwrap_or("").to_string();
+    let data = stdin.unwrap_or("").to_string();
     // Write standard input on its own thread so a command that doesn't
     // read it (or reads it after writing a lot) can't deadlock the test.
     let writer = std::thread::spawn(move || {
@@ -637,8 +733,7 @@ fn run(bin: &Path, c: &Case) -> Outcome {
     });
     let out = child.wait_with_output().expect("wait");
     let _ = writer.join();
-    let files = c
-        .outputs
+    let files = outputs
         .iter()
         .map(|f| (*f, fs::read(dir.path().join(f)).ok()))
         .collect();
