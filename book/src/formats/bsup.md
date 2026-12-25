@@ -142,7 +142,8 @@ type IDs, i.e., to primitive types and to typedefs that precede it.
 A named type may refer to any type, which allows recursive
 types, but a cycle of references must include a type that is not named,
 i.e., a named type may not refer to itself directly or through other
-named types alone.  A table that breaks these rules is malformed.
+named types alone.  For a type in a scope, it may not do so through refs and
+other named types alone either.  A table that breaks these rules is malformed.
 
 An encoder writes at most one typedef for any type in a table, except for a
 named type with several labels.

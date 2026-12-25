@@ -378,6 +378,7 @@ impl Graph {
 
     /// Finishes the named types, each of which must have its definition.
     pub(crate) fn finish(&mut self) -> Result<()> {
+        self.check_bound()?;
         self.resolve_options()?;
         for c in self.components() {
             let d = c[0];
@@ -388,6 +389,41 @@ impl Graph {
                 self.types[d] = Some(self.finish_one(d, &t)?);
             } else {
                 self.finish_cycle(&c)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails if a type in a scope is only names and refs that lead back to it.
+    /// Code that looks for the type under it would never finish.  (Such a
+    /// global type can be defined, so a table may have one.)
+    fn check_bound(&self) -> Result<()> {
+        let mut seen = HashSet::new();
+        for d in 0..self.defs.len() {
+            let mut path = Vec::new();
+            let mut next = Some(d);
+            while let Some(d) = next.filter(|&d| self.types[d].is_none()) {
+                if !seen.insert(d) {
+                    let start = path.iter().position(|&p| p == d).unwrap_or(path.len());
+                    let scoped = |&&d: &&usize| !self.defs[d].scope.is_empty();
+                    if let Some(&d) = path[start..].iter().find(scoped) {
+                        let def = &self.defs[d];
+                        return Err(Error::msg(format!(
+                            "named type {:?} is bound to itself",
+                            family_name(&def.scope, &def.name)
+                        )));
+                    }
+                    break;
+                }
+                path.push(d);
+                let mut n = self.inner[d].expect("definition");
+                while let Node::Ref(_, to) = self.nodes[n] {
+                    n = to;
+                }
+                next = match self.nodes[n] {
+                    Node::Named(d) => Some(d),
+                    _ => None,
+                };
             }
         }
         Ok(())

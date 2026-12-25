@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::types::{Field, NamedType};
+use crate::typevalue::{TV_ERROR, TV_REF};
 use std::sync::Arc;
 
 const SCOPE: &str = "scope b=\"acme.com/billing\"\n";
@@ -418,6 +419,31 @@ fn options_of_options() {
             );
         }
     }
+}
+
+/// A type in a scope that is only names and refs that lead back to it is an
+/// error, not a loop.
+#[test]
+fn refs_to_themselves() {
+    let table = "00000000-0000-0000-0000-000000000001";
+    for decls in [
+        format!("type b.S=ref({table},b.S)"),
+        format!("type b.S=ref({table},b.T)\ntype b.T=b.S"),
+        format!("type b.S=ref({table},T)\ntype T=b.S"),
+        format!("type T={{a?:b.S}}\ntype b.S=ref({table},b.S)"),
+    ] {
+        let e = error(&format!("{decls}\n<b.S>"));
+        assert!(e.contains("is bound to itself"), "{e}: {decls}");
+    }
+    // The same in a type value, made from that of an error of itself.
+    let text = format!("{SCOPE}type b.S=error(b.S)\n<option(b.S)>");
+    let vals = read(&Context::new(), &text).unwrap();
+    let Value::Type(t) = &vals[0] else { panic!() };
+    let mut tv = crate::encode_type_value(t).unwrap();
+    let at = tv.iter().rposition(|&b| b == TV_ERROR).unwrap();
+    tv.splice(at..=at, [TV_REF].into_iter().chain([1; 16]));
+    let e = crate::decode_type_value(&Context::new(), &tv).unwrap_err();
+    assert!(e.to_string().contains("is bound to itself"), "{e}");
 }
 
 /// What's written of random types with random labels reads back.
