@@ -111,7 +111,9 @@ e.g.,
 let q = (values 1,2,3 | max(this))
 values q+1
 ```
-outputs the value `4`.
+outputs the value `4`.  The exception is in a SQL query, where
+`q.x` may refer to
+[a column of a table](../sql/intro.md#relational-bindings) named `q`.
 
 When a named query is expected to return multiple values, it should be referenced
 as an [array subquery](#array-subqueries), e.g.,

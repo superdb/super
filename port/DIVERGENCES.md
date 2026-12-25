@@ -1255,6 +1255,36 @@ lists them as expected differences.
   `crates/superdb-compiler/src/semantic/expr.rs`;
   `tests/data/dag_edges.spq`.
 
+## semantic: a table's name wins over a declaration in table.column (changed in Rust)
+
+- What: in `let t = (...) select t.id from t`, `t.id` is the table's
+  column.  In Go it's the field `id` of the named query `t` run as a
+  scalar subquery, which is an error if `t` has more than one value and
+  that one value for every row of a join if it doesn't.  The same goes
+  for any table that a FROM clause names with an alias or by reading a
+  CTE, a named query, or a database table, and for a constant, a type,
+  or an operator's parameter, e.g.,
+  `const t = 5 select t.id from (values (1)) t(id)`, which is an error
+  in Go.  So a SQL subquery's reference to a table of
+  an outer query fails to compile ("correlated subqueries not currently
+  supported"), as without the declaration, where Go gives the
+  declaration's value.  Likewise, `t.id` must be in the GROUP BY clause
+  to be selected next to an aggregate.  As in Go, `t.id` is still the
+  declaration if the table is only named after a file, and where the SQL
+  scope doesn't reach: in a lambda, in an operator's argument, in a
+  subquery's pipe operators, and, if `t` is a table of an outer query,
+  in a subquery's VALUES or JOIN ON or if the subquery has declarations.
+- Why: the errors are quiet (a join on such a column has no rows), and an
+  alias is also what PostgreSQL and DuckDB pick over a CTE's or an
+  argument's name.  Issues #6971 and #6622.  If the table also has a
+  record column `t` with a field `id`, `t.id` is the table's column
+  `id`, as in those databases, though it's the record's field if `t`
+  isn't declared.
+- Where: `Translator::resolve_named_table` in
+  `crates/superdb-compiler/src/semantic/scope.rs`; Go's `dottedBaseCase`
+  in `compiler/semantic/expr.go`.  The test is
+  `compiler/ztests/sql/declared-table-names.yaml`.
+
 ## semantic: formatting some operators in a subquery's column name panics (Go bug)
 
 - What: Go's operator formatter has no case for `skip`, `assert`,

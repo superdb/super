@@ -562,6 +562,11 @@ compiler/ztests/sql/cte.yaml/1  19d7c013
 compiler/ztests/sql/cte.yaml/2  a5385db8
 compiler/ztests/sql/cte.yaml/3  bd94ae96
 compiler/ztests/sql/cte.yaml/4  b66de81e
+compiler/ztests/sql/declared-table-names.yaml/1  44458875
+compiler/ztests/sql/declared-table-names.yaml/2  30eaba24
+compiler/ztests/sql/declared-table-names.yaml/3  2df566f5
+compiler/ztests/sql/declared-table-names.yaml/4  88268574
+compiler/ztests/sql/declared-table-names.yaml/5  f3831fbb
 compiler/ztests/sql/deep-star-cross-join.yaml/1  271bb33f
 compiler/ztests/sql/deep-star-cross-join.yaml/2  228bf573
 compiler/ztests/sql/distinct.yaml  e2cfa7cb
