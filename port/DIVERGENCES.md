@@ -528,6 +528,7 @@ lists them as expected differences.
 - Where: `crates/superdb/src/value.rs` (`fits_subtype`) and
   `sup/analyzer.rs` (`build`); Go's `sup/analyzer.go`.  The SUP harness
   lists the cases as known differences.  Not yet fixed in Go.
+- Issue: [#7454](https://github.com/superdb/super/issues/7454)
 
 ## SUP float formatting at the int64 limits
 
@@ -2554,9 +2555,14 @@ lists them as expected differences.
   prefix of the first key held with each row, when the keys allow,
   before the keys themselves), and returns picks of them a chunk at a
   time (at most 8192 values and about `MEM_MAX_BYTES`/8 bytes, between
-  4 and 16 MiB) where Go returns them all at once.  Go writes the runs
-  it spills as BSUP row frames in a temporary directory that its
-  `Cleanup` removes, so a killed `super` leaves it behind; Rust's runs
+  4 and 16 MiB) where Go returns them all at once.  Rust computes each
+  sort key once per value, but Go computes a key after the first again
+  each time it compares two values whose earlier keys are equal.  That's
+  slow for wide records: with 50,000 records of 121 fields where `f1` is
+  always the same, `sort f1,key` takes 22s of CPU time in Go and 0.01s
+  in Rust.  Go writes the runs it spills as BSUP row frames in a
+  temporary directory that its `Cleanup` removes, so a killed `super`
+  leaves it behind; Rust's runs
   are temporary files whose names it removes as it creates them, so the
   system frees them however the process ends.  Rust writes a run as
   BSUP column frames, each a chunk the merge reads back as a vector, or
@@ -2579,6 +2585,9 @@ lists them as expected differences.
 - Where: `crates/superdb-runtime/src/op/sort.rs`, `op/spill.rs`,
   `SortKeys::mem_size` and `Prefixer` in `expr/sortcmp.rs`.  Tests:
   `crates/super/tests/sort_vectors.rs`.
+- Issue: [#7081](https://github.com/superdb/super/issues/7081), whose
+  main slowdown was fixed in Go by
+  [#7784](https://github.com/superdb/super/pull/7784).
 
 ## sort: spilled sorts order values of different types differently (Go bug)
 
