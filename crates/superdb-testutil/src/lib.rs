@@ -12,7 +12,8 @@
 /// * `full`, they run every random case they have, as the nightly run and
 ///   deep reviews do.
 ///
-/// Hand-written cases always run in full.
+/// Hand-written queries run at every scale, though some on fewer or smaller
+/// inputs at the quick one.
 pub const SCALE_VAR: &str = "SUPER_TEST_SCALE";
 
 /// The scale of the tests (see [`SCALE_VAR`]).

@@ -65,7 +65,7 @@ jobs:
     - name: Test
       run: |
         (while sleep 30; do echo "memory: $(free -m | awk '/^Mem:/ {print $3 " MB used, " $7 " MB available"}')"; done) &
-        make test-quick-tests SUPER="$SUPER"
+        make test-quick-tests SUPER="${SUPER:?}"
 
     - name: Inform Slack users of test failures
       uses: tiloio/slack-webhook-action@v1.1.2
@@ -147,3 +147,17 @@ jobs:
             "username": "super",
             "text": "super tests (Windows) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
+
+  # A job over its timeout-minutes counts as cancelled, which
+  # notify-main-failure.yaml doesn't report, so this fails the run.  A run
+  # that was itself cancelled skips it.
+  timeouts:
+    needs: [msrv, lint, quick, release-build, macos, windows]
+    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: |
+        echo "a job timed out: $RESULTS"
+        exit 1
+      env:
+        RESULTS: ${{ toJSON(needs.*.result) }}

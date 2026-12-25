@@ -16,6 +16,8 @@
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.
+//!
+//! The random queries run on 12 inputs, or 4 with SUPER_TEST_SCALE=quick.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

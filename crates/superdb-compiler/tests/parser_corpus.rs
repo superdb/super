@@ -15,6 +15,9 @@
 //! It runs `$SUPER` on the queries in the workspace's `ztests/`
 //! and `book/`.  Without `SUPER` it reports that it skipped and
 //! passes.
+//!
+//! With SUPER_TEST_SCALE=quick, the mutated queries come from about a fifth
+//! of the corpus, at least one query from each directory.
 
 #[allow(dead_code)] // `may_fail` isn't used here.
 mod corpus;

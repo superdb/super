@@ -419,3 +419,17 @@ jobs:
             "username": "release",
             "text": "Release ${{ needs.version.outputs.version }} failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
+
+  # A job over its timeout-minutes counts as cancelled, which
+  # notify-main-failure.yaml doesn't report, so this fails the run.  A run
+  # that was itself cancelled skips it.
+  timeouts:
+    needs: [version, gate, gate-ztest, build, package, publish, notify]
+    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: |
+        echo "a job timed out: $RESULTS"
+        exit 1
+      env:
+        RESULTS: ${{ toJSON(needs.*.result) }}

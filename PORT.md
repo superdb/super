@@ -155,7 +155,8 @@ fewer Go runs to fewer cases: compile a query once for all its inputs.
 `make` runs the test programs side by side (`crates/testrun`), so a
 test can't assume that the machine is otherwise idle: give a hang's time
 limit plenty of room, and measure CPU time, not elapsed time.  A program
-that other load can fail goes on testrun's `ALONE` list.
+that other load can fail goes on testrun's `ALONE` list.  testrun names the
+programs still running every minute, and kills one that takes 30 minutes.
 
 **Differential fuzzing** (later): generate queries and inputs, run both
 Go and Rust `super`, and compare outputs.  This catches what the ztests

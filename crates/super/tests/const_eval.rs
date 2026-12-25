@@ -7,8 +7,9 @@
 //! into memory with `-static`), and with a database attached.
 //!
 //! The queries are hand-written cases and random ones from fixed seeds
-//! (`superdb_testutil::scaled` sets how many).  The Go binary is
-//! `$SUPER`; without it the test reports that it skipped and passes.
+//! (40 of each kind, 400 with SUPER_TEST_SCALE=full, 15 with quick).
+//! The Go binary is `$SUPER`; without it the test reports that it skipped
+//! and passes.
 //! `CONST_EVAL_VERBOSE`, if set, prints every query compared.
 
 use std::io::Write;

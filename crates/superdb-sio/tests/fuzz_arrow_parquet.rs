@@ -6,8 +6,10 @@
 //!
 //! Two kinds of test per format: random mutations (400 cases per format,
 //! 4,000 with SUPER_TEST_SCALE=full, 100 with quick, or FUZZ_CASES), and a
-//! sweep of every byte of the metadata.  FUZZ_TIMEOUT sets the seconds a read may take
-//! before it's a hang (60); FUZZ_ERRORS prints the errors seen.
+//! sweep of every byte of the metadata, each changed three ways in each of
+//! five files (with quick, one way in one file).  FUZZ_TIMEOUT sets the
+//! seconds a read may take before it's a hang (60); FUZZ_ERRORS prints the
+//! errors seen.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -231,30 +233,32 @@ fn fuzz(format: &'static str, seed: u64) {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(superdb_testutil::scaled3(100, 400, 4000));
-    let cases: Vec<(String, Vec<u8>)> = (0..n)
-        .map(|i| {
-            (
-                format!("case {i}"),
-                mutate(&mut rng, &seeds[i % seeds.len()]),
-            )
-        })
-        .collect();
+    let cases = (0..n).map(|i| {
+        (
+            format!("case {i}"),
+            mutate(&mut rng, &seeds[i % seeds.len()]),
+        )
+    });
     run(format, cases);
 }
 
 /// Reads `cases` on 8 threads, failing on any panic or hang.  Parquet is
-/// read on one thread for even cases, four for odd.
-fn run(format: &'static str, cases: Vec<(String, Vec<u8>)>) {
+/// read on one thread for even cases, four for odd.  Each case is made when
+/// it's read, since all of them together take gigabytes.
+fn run(format: &'static str, cases: impl Iterator<Item = (String, Vec<u8>)> + Send) {
     let failures = std::sync::Mutex::new(Vec::new());
     let errors = std::sync::Mutex::new(std::collections::BTreeMap::<String, usize>::new());
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let cases = std::sync::Mutex::new((0..).zip(cases).fuse());
+    let total = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..8 {
             s.spawn(|| {
                 loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some((name, c)) = cases.get(i) else { break };
-                    match read(c.clone(), format, if i.is_multiple_of(2) { 1 } else { 4 }) {
+                    let Some((i, (name, c))) = cases.lock().unwrap().next() else {
+                        break;
+                    };
+                    total.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    match read(c, format, if i % 2 == 0 { 1 } else { 4 }) {
                         Err(e) => failures.lock().unwrap().push(format!("{name}: {e}")),
                         Ok((_, Some(e))) => {
                             let e: String = e.chars().take(50).collect();
@@ -275,7 +279,7 @@ fn run(format: &'static str, cases: Vec<(String, Vec<u8>)>) {
         failures.is_empty(),
         "{format}: {} of {} cases failed: {:#?}",
         failures.len(),
-        cases.len(),
+        total.into_inner(),
         &failures[..failures.len().min(10)]
     );
 }
@@ -296,8 +300,10 @@ fn corrupt_arrows() {
 /// metadata is laid out alike.
 fn sweep(format: &'static str) {
     let quick = superdb_testutil::scale() == superdb_testutil::Scale::Quick;
+    let seeds = seeds(format);
+    let changes = [|b: u8| b.wrapping_add(1), |b: u8| b ^ 0x80, |_| 0xff];
     let mut cases = Vec::new();
-    for (k, seed) in seeds(format).iter().enumerate() {
+    for (k, seed) in seeds.iter().enumerate() {
         let len = seed.len();
         let mut places: Vec<usize> = (0..len.min(1024))
             .chain(len.saturating_sub(1024)..len)
@@ -316,19 +322,19 @@ fn sweep(format: &'static str) {
             if quick && i % KINDS != k {
                 continue;
             }
-            for (t, f) in [|b: u8| b.wrapping_add(1), |b: u8| b ^ 0x80, |_| 0xff]
-                .iter()
-                .enumerate()
-            {
+            for t in 0..changes.len() {
                 if quick && i / KINDS % 3 != t {
                     continue;
                 }
-                let mut b = seed.clone();
-                b[i] = f(b[i]);
-                cases.push((format!("seed {k} byte {i} change {t}"), b));
+                cases.push((k, i, t));
             }
         }
     }
+    let cases = cases.into_iter().map(|(k, i, t)| {
+        let mut b = seeds[k].clone();
+        b[i] = changes[t](b[i]);
+        (format!("seed {k} byte {i} change {t}"), b)
+    });
     run(format, cases);
 }
 

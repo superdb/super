@@ -23,6 +23,9 @@
 //!
 //! It runs `$SUPER` on the ztests in the workspace's `ztests/`.  Without
 //! SUPER it skips, loudly.
+//!
+//! With SUPER_TEST_SCALE=quick, it checks about a fifth of the queries, at
+//! least one from each directory.
 
 mod common;
 mod ztest;

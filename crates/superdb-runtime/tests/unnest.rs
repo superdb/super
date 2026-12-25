@@ -9,7 +9,8 @@
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.  SUPER_TEST_SCALE=full checks
-//! more random inputs.
+//! more random inputs, and SUPER_TEST_SCALE=quick checks one random JSON
+//! input rather than two.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

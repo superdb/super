@@ -22,16 +22,25 @@ MDBOOK ?= mdbook
 
 # Runs the test programs side by side (see crates/testrun).
 TESTRUN = cargo run --quiet -p testrun --
-# The super and xtask that the workspace's tests build, for the gates to
-# run the ztests and the book with rather than build both again.
-BINS = $(or $(CARGO_TARGET_DIR),target)/debug
+# For the comparison tests' environment: SUPER if it's there.  With none at
+# the default path or with `SUPER=` they skip, but a SUPER that was given
+# must exist.
+GO_SUPER = $(or $(wildcard $(SUPER)),$(if $(filter-out file,$(origin SUPER)),$(if $(SUPER),$(error SUPER=$(SUPER) does not exist))))
+SUPER_ENV = $(if $(GO_SUPER),SUPER=$(SUPER),env -u SUPER)
 XTASK = cargo xtask
 RUST_SUPER =
-BUILT = XTASK=$(BINS)/xtask RUST_SUPER=$(BINS)/super
+# The options of a make that runs all of its targets even if one fails, so
+# that one run shows every failure.  They run the ztests and the book with the super and xtask
+# that the workspace's tests build, rather than build both again, and don't
+# run them if those don't build.
+BINS = $(or $(CARGO_TARGET_DIR),target)/debug
+RUN_ALL = -k -j1 BUILT=build-tests XTASK=$(BINS)/xtask RUST_SUPER=$(BINS)/super
 
-.PHONY: build install install-superust fmt fmt-check lint test test-quick \
-	test-quick-tests test-full test-patches ztest ztest-no-go mdtest test-ci test-release \
-	bench book wasm test-wasm test-single-thread markdown-lint clean
+.PHONY: build install install-superust fmt fmt-check lint build-tests test \
+	test-workspace test-quick test-quick-tests test-quick-workspace \
+	test-full test-patches test-patch-iana test-patch-zstd \
+	test-single-thread ztest ztest-no-go mdtest \
+	test-ci test-release bench book wasm test-wasm markdown-lint clean
 
 # Release build of super at target/release/super.
 build:
@@ -76,21 +85,28 @@ lint:
 	cargo clippy $(PATCH_ZSTD) --all-targets --target-dir target -- -D warnings
 	cargo clippy $(WASM) --target wasm32-unknown-unknown --target-dir target -- -D warnings
 
-# Randomized tests run a small number of cases.
-test: bin/rustfs
-	SUPER=$(SUPER) $(TESTRUN) --workspace
-	$(MAKE) test-patches test-single-thread
+build-tests:
+	cargo test --workspace --no-run
 
-test-patches:
+# Randomized tests run a small number of cases.
+test:
+	$(MAKE) $(RUN_ALL) test-workspace test-patches test-single-thread
+
+test-workspace: bin/rustfs
+	$(if $(SUPER),SUPER=$(SUPER),env -u SUPER) $(TESTRUN) --workspace
+
+test-patches: test-patch-iana test-patch-zstd
+
+test-patch-iana:
 	cargo test $(PATCH_IANA) --target-dir target
+
+test-patch-zstd:
 	cargo test $(PATCH_ZSTD) --target-dir target
 
 # The runtime's tests on its single-threaded build, which the
 # WebAssembly build uses (tests that need threads are ignored there).
-# Without Go's super, SUPER is unset, so the tests that compare with it
-# skip.
 test-single-thread:
-	$(if $(wildcard $(SUPER)),SUPER=$(SUPER),env -u SUPER) $(TESTRUN) -p superdb-runtime --no-default-features --features single-thread
+	$(SUPER_ENV) $(TESTRUN) -p superdb-runtime --no-default-features --features single-thread
 
 # What a pull request's CI runs: test-ci with fewer cases in the slowest
 # tests and without the single-threaded build's.  Without Go's super, it
@@ -101,23 +117,25 @@ test-quick: fmt-check lint
 
 # test-quick without the formatting check and lint, which CI runs in
 # another job.
-test-quick-tests: bin/rustfs
-	$(if $(wildcard $(SUPER)),SUPER=$(SUPER),env -u SUPER) SUPER_TEST_SCALE=quick $(TESTRUN) --workspace
-	$(MAKE) test-patches $(if $(wildcard $(SUPER)),ztest,ztest-no-go) mdtest $(BUILT)
+test-quick-tests:
+	$(MAKE) $(RUN_ALL) test-quick-workspace test-patches $(if $(GO_SUPER),ztest,ztest-no-go) mdtest
+
+test-quick-workspace: bin/rustfs
+	$(SUPER_ENV) SUPER_TEST_SCALE=quick $(TESTRUN) --workspace
 
 # The workspace's tests with every random case they have.
 test-full: bin/rustfs
 	SUPER=$(SUPER) SUPER_TEST_SCALE=full $(TESTRUN) --workspace
 
 # The ztests in ztests/, checked against port/ztests.pass.
-ztest: bin/rustfs
+ztest: bin/rustfs $(BUILT)
 	SUPER=$(SUPER) $(XTASK) ztest --check $(if $(RUST_SUPER),--rust-super $(RUST_SUPER))
 
 # The ztests with the Rust super compiling their queries as well as
 # running them, where the ztest target has Go's compile them.  It leaves
 # out one that passes only with Go's: Rust's `-static` doesn't see the
 # types that standard input declares.
-ztest-no-go: bin/rustfs
+ztest-no-go: bin/rustfs $(BUILT)
 	@echo "No Go super at SUPER=$(SUPER): the ztests run on the Rust super alone"
 	$(if $(RUST_SUPER),,cargo build -p super)
 	grep -v '^sup/ztests/named-none.yaml/4 ' port/ztests.pass > $(BINS)/ztests-no-go.pass
@@ -125,12 +143,12 @@ ztest-no-go: bin/rustfs
 
 # The book examples in book/, run with the Rust super and checked against
 # port/mdtest.pass, mdtest.skip and mdtest.pending.
-mdtest:
+mdtest: $(BUILT)
 	$(XTASK) mdtest --check $(if $(RUST_SUPER),--super $(RUST_SUPER))
 
 # The complete gate.
-test-ci: fmt-check lint test
-	$(MAKE) ztest mdtest $(BUILT)
+test-ci: fmt-check lint
+	$(MAKE) $(RUN_ALL) test-workspace test-patches test-single-thread ztest mdtest
 
 # Half of the release's gate (.github/workflows/release.yaml): test-ci's
 # fmt, lint and tests without Go's super, so with SUPER unset the
@@ -139,8 +157,7 @@ test-ci: fmt-check lint test
 # the ztests still need to compile their queries and mdtest to go-vet the
 # book's Go examples (SUPER_SRC).
 test-release: fmt-check lint
-	env -u SUPER $(TESTRUN) --workspace
-	$(MAKE) test-patches test-single-thread SUPER=
+	$(MAKE) $(RUN_ALL) test-workspace test-patches test-single-thread SUPER=
 
 # Time and memory of target/release/super against Go's on the benchmark
 # set (port/notes/memory.md), with the peak live heap from a build with

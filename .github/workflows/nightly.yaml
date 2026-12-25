@@ -68,7 +68,7 @@ jobs:
     - name: Test
       run: |
         (while sleep 30; do echo "memory: $(free -m | awk '/^Mem:/ {print $3 " MB used, " $7 " MB available"}')"; done) &
-        cargo run --quiet -p testrun -- ${{ matrix.crates }}
+        SUPER="${SUPER:?}" cargo run --quiet -p testrun -- ${{ matrix.crates }}
 
   # The runtime's tests on its single-threaded build, compared with Go.
   single-thread:
@@ -82,7 +82,7 @@ jobs:
     - uses: ./.github/actions/rust
       with:
         cache: nightly-single-thread
-    - run: make test-single-thread SUPER="$SUPER"
+    - run: make test-single-thread SUPER="${SUPER:?}"
 
   # The engine for browsers (crates/superdb-wasm) and the book, whose
   # playground runs it: builds the module (with wasm-bindgen and binaryen's
@@ -152,3 +152,17 @@ jobs:
         cache: tests
     - shell: bash
       run: .github/test-windows.sh
+
+  # A job over its timeout-minutes counts as cancelled, which
+  # notify-main-failure.yaml doesn't report, so this fails the run.  A run
+  # that was itself cancelled skips it.
+  timeouts:
+    needs: [msrv, workspace, single-thread, wasm, macos, windows]
+    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: |
+        echo "a job timed out: $RESULTS"
+        exit 1
+      env:
+        RESULTS: ${{ toJSON(needs.*.result) }}

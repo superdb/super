@@ -20,6 +20,10 @@
 //! passes.  A mismatch that's a known divergence (port/DIVERGENCES.md) is
 //! counted by category and doesn't fail the test; any other mismatch
 //! does.
+//!
+//! With SUPER_TEST_SCALE=quick, there are fewer random values to write (see
+//! `writer_cases`), and detection reads about a fifth of the ztest inputs, at
+//! least one from each directory.
 
 use std::collections::BTreeMap;
 use std::io::Write;

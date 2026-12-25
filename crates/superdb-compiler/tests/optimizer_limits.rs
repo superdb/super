@@ -248,9 +248,8 @@ fn deep_queries_parallelize_on_a_small_stack() {
 /// this test on Windows (see .github/windows-test-skips.txt).
 #[test]
 fn optimizer_time_is_linear() {
-    let runs = superdb_testutil::scaled3(1, 3, 3);
     let best = |shape: &str, n| {
-        (0..runs)
+        (0..3)
             .map(|_| optimize_on_small_stack(nested(shape, n), 1))
             .min()
             .flatten()
