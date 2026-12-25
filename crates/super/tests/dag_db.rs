@@ -1,10 +1,11 @@
 //! The Rust compiler against Go's on queries over an attached database
-//! (PORT.md's `--diff-dag` for P4-5): Go's `super db` makes a lake, and
-//! for each query `$SUPER db compile -attach <lake> -dag -f bsup` (plain,
-//! with `-O`, with `-P 2`, and with `-describe`) must agree with the Rust
-//! compiler given the same lake through superdb-db's `Root`: the same
-//! DAG (or describe value), compared as `superdb::Value`s, or the same
-//! error message.
+//! (PORT.md's `--diff-dag` for P4-5): Go's and Rust's `super db` each make a
+//! lake with the same data, and for each query `$SUPER db compile -attach
+//! <lake> -dag -f bsup` (plain, with `-O`, with `-P 2`, and with
+//! `-describe`) must agree with the Rust compiler given its lake through
+//! superdb-db's `Root`: the same DAG (or describe value) or the same error
+//! message, once the IDs of Go's tables and commits are replaced by those of
+//! Rust's.
 //!
 //! Go runs with `HOME` and the lake in a temporary directory.  Without
 //! `$SUPER` the test reports that it skipped and passes.
@@ -19,7 +20,10 @@ use superdb_compiler::{describe, parser};
 use superdb_db::Root;
 use superdb_db::storage::{Engine, FileSystem, Uri};
 
-/// Go's `super` with `HOME` and a lake in a temporary directory.
+/// Rust's `super`.
+const RUST: &str = env!("CARGO_BIN_EXE_super");
+
+/// A `super` (Go's or Rust's) with `HOME` and a lake in a temporary directory.
 struct Go {
     bin: PathBuf,
     tmp: tempfile::TempDir,
@@ -28,9 +32,9 @@ struct Go {
 }
 
 impl Go {
-    fn new(bin: PathBuf) -> Go {
+    fn new(bin: impl Into<PathBuf>) -> Go {
         let go = Go {
-            bin,
+            bin: bin.into(),
             tmp: tempfile::tempdir().unwrap(),
             fuse_input: false,
         };
@@ -89,6 +93,22 @@ impl Go {
         self.ok(stdin, &all)
     }
 
+    fn root(&self) -> Arc<Root> {
+        let engine: Arc<dyn Engine> = Arc::new(FileSystem::new());
+        Arc::new(Root::open(engine, Uri::File(self.lake())).unwrap())
+    }
+
+    /// The IDs of the lake's tables and of the tips of their branches, in
+    /// the order of the names.
+    fn ids(&self) -> Vec<String> {
+        let q = "from :branches | sort table.name, branch.name \
+                 | values f'{table.id}', f'{branch.commit}'";
+        self.db("", &["-f", "line", "-c", q])
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
     /// `super db compile` of `query` in `mode`: Go's BSUP value or error.
     fn compile(&self, mode: Mode, query: &str) -> Result<Value, String> {
         let lake = self.lake();
@@ -117,6 +137,34 @@ impl Go {
             .next_value()
             .map_err(|e| format!("reading Go's BSUP: {e}"))?
             .ok_or_else(|| "no value from Go".to_string())
+    }
+}
+
+/// The IDs of Go's tables and commits with those of Rust's, both as UUIDs
+/// and as bytes in hexadecimal.
+struct Ids(Vec<(String, String)>);
+
+impl Ids {
+    fn new(go: &Go, rust: &Go) -> Ids {
+        let (g, r) = (go.ids(), rust.ids());
+        assert_eq!(g.len(), r.len());
+        let pairs = g.into_iter().zip(r);
+        Ids(pairs
+            .flat_map(|(g, r)| [(g.replace('-', ""), r.replace('-', "")), (g, r)])
+            .filter(|(g, _)| g.chars().any(|c| c != '0' && c != '-'))
+            .collect())
+    }
+
+    fn to_go(&self, s: &str) -> String {
+        self.0
+            .iter()
+            .fold(s.to_string(), |s, (g, r)| s.replace(r, g))
+    }
+
+    fn to_rust(&self, s: &str) -> String {
+        self.0
+            .iter()
+            .fold(s.to_string(), |s, (g, r)| s.replace(g, r))
     }
 }
 
@@ -477,10 +525,11 @@ fn db_dags_match_go() {
         eprintln!("SKIPPED dag_db::db_dags_match_go: SUPER is not set");
         return;
     };
-    let go = Go::new(bin);
+    let (go, rust) = (Go::new(bin), Go::new(RUST));
     make_lake(&go);
-    let engine: Arc<dyn Engine> = Arc::new(FileSystem::new());
-    let root = Arc::new(Root::open(engine, Uri::File(go.lake())).unwrap());
+    make_lake(&rust);
+    let ids = Ids::new(&go, &rust);
+    let root = rust.root();
     let table = root.table_id("asc").unwrap();
     let commit = root.commit_object(table, "main").unwrap();
     let mut mismatches = Vec::new();
@@ -491,7 +540,9 @@ fn db_dags_match_go() {
             .replace("$COMMIT", &commit.to_string())
             .replace("$TABLE", &table.to_string());
         for mode in MODES {
-            let g = go.compile(mode, &q);
+            let g = go
+                .compile(mode, &ids.to_go(&q))
+                .map_err(|e| ids.to_rust(&e));
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 rust_compile(&root, mode, &q)
             }))
@@ -504,6 +555,7 @@ fn db_dags_match_go() {
                         sort_fork_paths(&mut g);
                         sort_fork_paths(&mut r);
                     }
+                    let (g, r) = (ids.to_rust(&g.to_string()), r.to_string());
                     if g == r {
                         same += 1;
                     } else {
@@ -548,15 +600,11 @@ fn db_dags_match_go() {
 /// Rust lists the tables a glob matches in name order (Go in map order).
 #[test]
 fn glob_tables_in_name_order() {
-    let Some(bin) = std::env::var_os("SUPER").map(PathBuf::from) else {
-        eprintln!("SKIPPED dag_db::glob_tables_in_name_order: SUPER is not set");
-        return;
-    };
-    let go = Go::new(bin);
+    let go = Go::new(RUST);
     for name in ["t3", "t1", "t2"] {
         go.db("", &["create", "-q", name]);
     }
-    let root = Arc::new(Root::open(Arc::new(FileSystem::new()), Uri::File(go.lake())).unwrap());
+    let root = go.root();
     let ids: Vec<String> = ["t1", "t2", "t3"]
         .iter()
         .map(|n| root.table_id(n).unwrap().to_string())
@@ -576,12 +624,15 @@ fn fuse_input_matches_go() {
         eprintln!("SKIPPED dag_db::fuse_input_matches_go: SUPER is not set");
         return;
     };
-    let mut go = Go::new(bin);
-    go.db("", &["create", "-q", "table"]);
-    go.db("", &["create", "-q", "-orderby", "ts", "t2"]);
-    load(&go, "t2", "{ts:1}");
+    let (mut go, rust) = (Go::new(bin), Go::new(RUST));
+    for lake in [&go, &rust] {
+        lake.db("", &["create", "-q", "table"]);
+        lake.db("", &["create", "-q", "-orderby", "ts", "t2"]);
+        load(lake, "t2", "{ts:1}");
+    }
+    let ids = Ids::new(&go, &rust);
     go.fuse_input = true;
-    let root = Arc::new(Root::open(Arc::new(FileSystem::new()), Uri::File(go.lake())).unwrap());
+    let root = rust.root();
     for q in [
         "from table",
         "from t2 | where ts > 1",
@@ -590,11 +641,11 @@ fn fuse_input_matches_go() {
         for mode in MODES {
             let g = go.compile(mode, q).map(|mut v| {
                 sort_projections(&mut v);
-                v
+                ids.to_rust(&v.to_string())
             });
             let r = rust_compile_env(&root, mode, q, true).map(|mut v| {
                 sort_projections(&mut v);
-                v
+                v.to_string()
             });
             assert_eq!(g, r, "{mode:?} {q:?}");
         }

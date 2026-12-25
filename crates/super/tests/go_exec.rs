@@ -5,13 +5,13 @@
 //!
 //! Each script runs through Go's `super db -s -c` on one lake and through
 //! Rust's [`exec`] on a twin; their outputs must match (but for times and
-//! IDs), and then Go reads both lakes and must see the same tables, values,
-//! data objects and commit messages.
+//! IDs), and then Go's and Rust's `super` must see the same tables, values,
+//! data objects and commit messages in their own lakes.
 //!
 //! The tests run `$SUPER` (the pinned Go `super`) with `HOME` and the
 //! lakes in a temporary directory.  Without `$SUPER` they check nothing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -28,6 +28,9 @@ use superdb_runtime::context::Context;
 use superdb_runtime::vio::{Puller, VecPuller};
 use superdb_sio::Writer as _;
 use superdb_vector::{Any, from_values, to_values, unlabel};
+
+/// Rust's `super`.
+const RUST: &str = env!("CARGO_BIN_EXE_super");
 
 /// The Go `super` to compare with, if `$SUPER` names one.
 fn go_super() -> Option<PathBuf> {
@@ -60,13 +63,27 @@ impl Go {
         self.tmp.path().join("home")
     }
 
-    /// A lake made by Go.
+    /// A lake for Go's `super`.
     fn lake(&self, name: &str) -> Lake<'_> {
+        self.lake_of(self.bin.clone(), name)
+    }
+
+    /// A lake for Rust's `super`.
+    fn rust_lake(&self, name: &str) -> Lake<'_> {
+        self.lake_of(RUST.into(), name)
+    }
+
+    fn lake_of(&self, bin: PathBuf, name: &str) -> Lake<'_> {
         let lake = Lake {
             go: self,
+            bin,
             path: self.tmp.path().join(name),
         };
-        let out = self.cmd(&["db", "init", "-q", lake.path.to_str().unwrap()], "");
+        let out = self.run(
+            &lake.bin,
+            &["db", "init", "-q", lake.path.to_str().unwrap()],
+            "",
+        );
         assert!(
             out.status.success(),
             "{}",
@@ -75,17 +92,9 @@ impl Go {
         lake
     }
 
-    /// A lake made by Rust.
-    fn rust_lake(&self, name: &str) -> Lake<'_> {
-        let path = self.tmp.path().join(name);
-        let engine: Arc<dyn superdb_db::storage::Engine> = Arc::new(FileSystem::new());
-        Root::create(engine, Uri::parse(path.to_str().unwrap()).unwrap()).unwrap();
-        Lake { go: self, path }
-    }
-
-    fn cmd(&self, args: &[&str], stdin: &str) -> Output {
+    fn run(&self, bin: &Path, args: &[&str], stdin: &str) -> Output {
         use std::io::Write;
-        let mut child = Command::new(&self.bin)
+        let mut child = Command::new(bin)
             .args(args)
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
@@ -108,7 +117,7 @@ impl Go {
     /// Go's `super -s -c script` (no database), as Rust's script output
     /// is: its output lines and its error.
     fn script(&self, script: &str) -> Run {
-        run_of(self.cmd(&["-s", "-c", script], ""))
+        run_of(self.run(&self.bin, &["-s", "-c", script], ""))
     }
 }
 
@@ -124,7 +133,7 @@ fn run_of(out: Output) -> Run {
     let lines = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
-        .filter(|l| !l.starts_with("type "))
+        .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
         .map(String::from)
         .collect();
     let err = if out.status.success() {
@@ -153,6 +162,8 @@ impl Run {
 /// A lake in Go's temporary directory.
 struct Lake<'a> {
     go: &'a Go,
+    /// The `super` that makes and reads the lake.
+    bin: PathBuf,
     path: PathBuf,
 }
 
@@ -160,7 +171,7 @@ impl Lake<'_> {
     fn try_db_in(&self, stdin: &str, args: &[&str]) -> Output {
         let mut all = vec!["db", "-attach", self.path.to_str().unwrap()];
         all.extend_from_slice(args);
-        self.go.cmd(&all, stdin)
+        self.go.run(&self.bin, &all, stdin)
     }
 
     fn db_in(&self, stdin: &str, args: &[&str]) -> String {
@@ -177,7 +188,7 @@ impl Lake<'_> {
         self.db_in("", args)
     }
 
-    /// Go's `super db -s -c script` on this lake.
+    /// `super db -s -c script` on this lake.
     fn script(&self, script: &str) -> Run {
         run_of(self.try_db_in("", &["-s", "-c", script]))
     }
@@ -186,12 +197,12 @@ impl Lake<'_> {
     fn lines(&self, query: &str) -> Vec<String> {
         self.db(&["-s", "-c", query])
             .lines()
-            .filter(|l| !l.starts_with("type "))
+            .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
             .map(String::from)
             .collect()
     }
 
-    /// Go loads `data` into `table`.
+    /// Loads `data` into `table` with the lake's `super`.
     fn load(&self, table: &str, data: &str) {
         self.db_in(data, &["load", "-q", "-i", "sup", "-use", table, "-"]);
     }
@@ -207,7 +218,7 @@ impl Lake<'_> {
         api::Local::from_root(self.root(), &exec::new_compiler_for_db)
     }
 
-    /// What Go sees of the lake: its tables and, for each, its values, data
+    /// What the lake's `super` sees of it: its tables and, for each, its values, data
     /// objects and commit messages (IDs, times and sizes masked).
     fn state(&self) -> Vec<String> {
         let mut out = self
@@ -299,7 +310,7 @@ fn drain(q: &mut dyn Puller) -> Run {
         lines: String::from_utf8(out)
             .unwrap()
             .lines()
-            .filter(|l| !l.starts_with("type "))
+            .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
             .map(String::from)
             .collect(),
         err,
@@ -448,7 +459,7 @@ fn scripts_match_go() {
     let go = Go::new(bin);
     for (k, script) in SCRIPTS.iter().enumerate() {
         let g = go.lake(&format!("g{k}"));
-        let r = go.lake(&format!("r{k}"));
+        let r = go.rust_lake(&format!("r{k}"));
         let mut gr = g.script(script).masked();
         let rr = rust_script(db_env(&r), script).masked();
         if script.starts_with("CREATE TABLE HEAD") {
@@ -469,21 +480,6 @@ fn scripts_match_go() {
         assert_eq!(gr, rr, "script {script:?}");
         assert_eq!(g.state(), r.state(), "lakes after {script:?}");
     }
-}
-
-/// A lake made by Rust runs Go's scripts the same, and Go reads it.
-#[test]
-fn scripts_on_rust_made_lake() {
-    let Some(bin) = go_super() else { return };
-    let go = Go::new(bin);
-    let script = SCRIPTS[0];
-    let g = go.lake("g");
-    let r = go.rust_lake("r");
-    assert_eq!(
-        g.script(script).masked(),
-        rust_script(db_env(&r), script).masked()
-    );
-    assert_eq!(g.state(), r.state());
 }
 
 /// Without a database, query statements run and the others fail, as with
@@ -509,7 +505,7 @@ fn scripts_without_database() {
     }
 }
 
-/// Go's scripts that scan tables (and Go's `from t` after Rust's INSERT).
+/// Scripts that scan tables.
 #[test]
 fn scripts_that_scan_tables() {
     let Some(bin) = go_super() else { return };
@@ -528,7 +524,7 @@ fn scripts_that_scan_tables() {
         "from :tables | count()",
     ] {
         let g = go.lake("g");
-        let r = go.lake("r");
+        let r = go.rust_lake("r");
         let gr = g.script(script).masked();
         let rr = rust_script(db_env(&r), script).masked();
         assert_eq!(gr, rr, "script {script:?}");
@@ -545,7 +541,7 @@ fn local_queries() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
     let g = go.lake("g");
-    let r = go.lake("r");
+    let r = go.rust_lake("r");
     let script =
         "CREATE TABLE t (a int64) ORDER BY a; INSERT INTO t VALUES (3), (1); values 'done'";
     let db = r.local();
@@ -585,9 +581,12 @@ fn local_table_queries() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
     let g = go.lake("g");
-    g.db(&["create", "-q", "-orderby", "x", "t"]);
-    g.load("t", "{x:2}\n{x:1}\n{x:3,s:\"c\"}\n");
-    let db = g.local();
+    let r = go.rust_lake("r");
+    for lake in [&g, &r] {
+        lake.db(&["create", "-q", "-orderby", "x", "t"]);
+        lake.load("t", "{x:2}\n{x:1}\n{x:3,s:\"c\"}\n");
+    }
+    let db = r.local();
     let ctx = rctx();
     for q in [
         "from t",
@@ -605,15 +604,15 @@ fn local_table_queries() {
     }
 }
 
-/// Compaction through the real compiler on a Go-made lake: Go reads the
-/// result, and it matches Go's own compaction of a twin lake.
+/// Compaction through the real compiler matches Go's compaction of a twin
+/// lake.
 #[test]
 fn compact_through_compiler() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
     for (t, orderby) in [("a", "x:asc"), ("d", "x:desc"), ("n", ""), ("k", "x,s")] {
         let g = go.lake(&format!("g{t}"));
-        let r = go.lake(&format!("r{t}"));
+        let r = go.rust_lake(&format!("r{t}"));
         // Overlapping loads, with runs of equal keys, missing keys and
         // values of several types.
         let data = r#"{x:1,s:"a"}
@@ -710,7 +709,7 @@ fn compact_message_order() {
     ];
     for (k, (orderby, loads)) in cases.iter().enumerate() {
         let g = go.lake(&format!("g{k}"));
-        let r = go.lake(&format!("r{k}"));
+        let r = go.rust_lake(&format!("r{k}"));
         for lake in [&g, &r] {
             lake.db(&["create", "-q", "-orderby", orderby, "t"]);
             for data in *loads {
@@ -803,7 +802,7 @@ impl Compiler for LoadOnFirstDelete {
     }
 }
 
-/// Delete-where through the real compiler on a Go-made lake, with a load
+/// Delete-where through the real compiler, with a load
 /// between the delete's read of the branch and its commit, so the delete
 /// compiles its filter again from the same AST and commits on the retry.
 #[test]
@@ -811,7 +810,7 @@ fn delete_where_through_compiler() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
     let g = go.lake("g");
-    let r = go.lake("r");
+    let r = go.rust_lake("r");
     const DATA: &str = r#"{x:1}
 {x:2}
 {x:3,s:"c"}
@@ -870,9 +869,12 @@ fn delete_query_copies_ast() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
     let g = go.lake("g");
-    g.db(&["create", "-q", "-orderby", "x", "t"]);
-    g.load("t", "{x:1}\n{x:2}\n");
-    let root = g.root();
+    let r = go.rust_lake("r");
+    for lake in [&g, &r] {
+        lake.db(&["create", "-q", "-orderby", "x", "t"]);
+        lake.load("t", "{x:1}\n{x:2}\n");
+    }
+    let root = r.root();
     let comp = QueryCompiler::new(Environment::new(Engine::Remote, Some(root.clone())));
     let id = root.table_id("t").unwrap();
     let commit = root.commit_object(id, "main").unwrap();
@@ -905,13 +907,13 @@ fn delete_query_copies_ast() {
 }
 
 /// Table and branch stats (Go's `GetTableStats`, which the service
-/// reports) of a Go-made lake: the objects' total size and, for a time
+/// reports) of a lake: the objects' total size and, for a time
 /// key, the span of times.
 #[test]
 fn table_stats() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let g = go.lake("g");
+    let g = go.rust_lake("r");
     g.db(&[
         "create",
         "-q",

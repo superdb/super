@@ -251,6 +251,11 @@ pub fn new_primitive_encoder(
             len: 0,
         }),
         Any::Const(c) => {
+            if superdb::labels_exist() {
+                for t in crate::types_in_type_values(&c.any)? {
+                    typedefs.enter_labels(&t)?;
+                }
+            }
             let mut b = scode::Builder::new();
             let (typ, body) = crate::value_at(&mut b, &c.any, 0);
             let body = match c.any {

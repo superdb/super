@@ -107,6 +107,31 @@ impl Value {
         Value::Record(fields.into_iter().map(|(k, v)| (k.into(), v)).collect())
     }
 
+    /// Returns the types of the type values in the value, which may repeat.
+    pub fn types_in_type_values(&self) -> Vec<&Type> {
+        let mut out = Vec::new();
+        let mut todo = vec![self];
+        while let Some(v) = todo.pop() {
+            match v {
+                Value::Type(t) => out.push(t),
+                Value::Super(_, v, t) => {
+                    out.push(t);
+                    todo.push(v);
+                }
+                Value::Record(fields) => todo.extend(fields.iter().map(|f| &f.1)),
+                Value::Array(_, vs) | Value::Set(_, vs) => todo.extend(vs),
+                Value::Map(_, _, entries) => todo.extend(entries.iter().flat_map(|(k, v)| [k, v])),
+                Value::Union(_, v)
+                | Value::Error(v)
+                | Value::Named(_, v)
+                | Value::Ref(_, v)
+                | Value::Option(_, Some(v)) => todo.push(v),
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// Returns the type of the value in `sctx`.
     ///
     /// # Panics

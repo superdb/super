@@ -360,13 +360,8 @@ pub fn upcast_union_tag(types: &[Type], out: &Type) -> Option<usize> {
         return Some(k);
     }
     match view(out) {
-        TypeView::Named(name, _) => {
-            return types
-                .iter()
-                .position(|t| matches!(view(t), TypeView::Named(n, _) if n == name));
-        }
-        // A ref type matches only itself.
-        TypeView::Ref(..) => return types.iter().position(|t| t == out),
+        // A named or ref type matches only itself.
+        TypeView::Named(..) | TypeView::Ref(..) => return types.iter().position(|t| t == out),
         _ => {}
     }
     let plain = |t: &Type| !matches!(view(t), TypeView::Named(..) | TypeView::Ref(..));
@@ -699,5 +694,13 @@ mod tests {
         assert_eq!(upcast_union_tag(&types, &t("string")), Some(1));
         assert_eq!(upcast_union_tag(&types, &t("{b:int64}")), Some(2));
         assert_eq!(upcast_union_tag(&types, &t("bool")), None);
+        let versions: Vec<_> = ["int64", "string"]
+            .iter()
+            .map(|s| sctx.lookup_type_scoped("acme.com/x", "User", &t(s)))
+            .collect::<superdb::Result<_>>()
+            .unwrap();
+        assert_eq!(upcast_union_tag(&versions, &versions[0]), Some(0));
+        assert_eq!(upcast_union_tag(&versions, &versions[1]), Some(1));
+        assert_eq!(upcast_union_tag(&versions[..1], &versions[1]), None);
     }
 }

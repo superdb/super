@@ -1,0 +1,37 @@
+# References that a text's own declarations don't resolve are errors.
+script: |
+  ! super -s ambiguous.sup
+  ! super -s missing.sup
+  ! super -s wrong.sup
+  ! super -s scope.sup
+
+inputs:
+  - name: ambiguous.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@1={id:int64}
+      type b.User@1={id:string}
+      1
+      {id:1}::b.User@1
+  - name: missing.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@1={id:int64}
+      {id:1}::b.User@2
+  - name: wrong.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@h123456={id:int64}
+      {id:1}::b.User
+  - name: scope.sup
+    data: |
+      scope b="https://Acme.com/billing/"
+      1
+
+outputs:
+  - name: stderr
+    data: |
+      ambiguous.sup: type acme.com/billing.User@1 is ambiguous: it is User@h31f493 and User@h0706f9
+      missing.sup: no such type: acme.com/billing.User@2
+      wrong.sup: the definition of type acme.com/billing.User has hash 31f493, not 123456
+      scope.sup: scope "https://Acme.com/billing/": must be written "acme.com/billing"

@@ -310,7 +310,7 @@ impl Dumper<'_> {
         if self.cmd.fused.get() {
             let typ = self
                 .sctx
-                .lookup_by_value(frame.fused_type_bytes())
+                .lookup_fused_type(frame.fused_type_bytes())
                 .map_err(err)?;
             self.emit(wrap_type("SuperFrameFusedType", typ))?;
         }
@@ -621,7 +621,8 @@ fn decode_type_def(
     named_field: &impl Fn(Value) -> Result<Value, Error>,
 ) -> Result<Value, Error> {
     use superdb::bsup::typedef::{
-        ARRAY, DECIMAL, ENUM, ERROR, MAP, NAMED, OPTION, RECORD, SET, SUPER, UNION,
+        ARRAY, DECIMAL, ENUM, ERROR, MAP, NAMED, OPTION, RECORD, SCOPE, SCOPED_NAMED, SET, SUPER,
+        UNION,
     };
     use superdb::{MAX_ENUM_SYMBOLS, MAX_UNION_TYPES};
     let Some((&code, rest)) = bytes.split_first() else {
@@ -658,6 +659,34 @@ fn decode_type_def(
                 kind("TypeDefNamed"),
                 slot_v,
                 ("Name", Value::String(name)),
+                ("ID", Value::Uint32(id)),
+            ])
+        }
+        SCOPE => match d.name() {
+            Some(scope) => Value::record([
+                kind("TypeDefScope"),
+                slot_v,
+                ("Scope", Value::String(scope)),
+            ]),
+            None => err_info("TypeDefScope", "at scope field"),
+        },
+        SCOPED_NAMED => {
+            let mut fields = || {
+                let (scope, name) = (d.id()?, d.name()?);
+                let identity = d.0.get(..16)?.to_vec();
+                d.0 = &d.0[16..];
+                Some((scope, name, identity, d.fixed_id()?, d.fixed_id()?))
+            };
+            let Some((scope, name, identity, label, id)) = fields() else {
+                return Ok(err_info("TypeDefScopedNamed", "in its fields"));
+            };
+            Value::record([
+                kind("TypeDefScopedNamed"),
+                slot_v,
+                ("ScopeID", Value::Uint32(scope)),
+                ("Name", Value::String(name)),
+                ("Hash", Value::Bytes(identity)),
+                ("Label", Value::Uint32(label)),
                 ("ID", Value::Uint32(id)),
             ])
         }

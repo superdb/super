@@ -332,7 +332,7 @@ fn read_frame_stats(
             // super(all)) aren't used: the frames are read.  A key may be
             // a container, which a container in the table may equal.
             let covered = !fused.is_empty()
-                && superdb::bsup::bounds_cover(&sctx.lookup_by_value(fused)?, path, true);
+                && superdb::bsup::bounds_cover(&sctx.lookup_fused_type(fused)?, path, true);
             let vec = FrameLoader::new(sctx, zone_maps)?.load(&Projection::all())?;
             let mut offs = Vec::new();
             for slot in 0..vec.len() {

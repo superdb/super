@@ -246,6 +246,7 @@
     - [Data Model](formats/model.md)
     - [Super (SUP)](formats/sup.md)
     - [Super Binary (BSUP)](formats/bsup.md)
+    - [Type Identity](formats/identity.md)
 - [Database](database/intro.md)
     - [API](database/api.md)
     - [Format](database/format.md)

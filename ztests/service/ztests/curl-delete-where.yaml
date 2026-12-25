@@ -18,7 +18,8 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      type "api.CommitResponse"={commit:uuid,warnings:[string]}
+      scope api="superdb.ai/api"
+      type api.CommitResponse={commit:uuid,warnings:[string]}
       {commit:xxx,warnings:[]}::api.CommitResponse
       ===
       {x:5}

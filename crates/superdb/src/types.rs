@@ -5,12 +5,13 @@
 
 use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, OnceLock, RwLock};
 
-use crate::error::{Error, Result};
+use crate::identity::Identity;
 
 /// A primitive type, whose discriminant is its BSUP type ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -440,6 +441,37 @@ pub struct NamedType {
     /// be followed to its end to see that it ends in a type that isn't
     /// named (see `named_cycle` in `context.rs`).
     grounded: OnceLock<()>,
+    /// The hash of the type's scope, name and definition, which a global
+    /// type gets when it's first needed.
+    identity: OnceLock<Identity>,
+    /// The types of the cycle the type is in, if any, which is set with
+    /// the identity.
+    cycle: OnceLock<Arc<[Arc<NamedType>]>>,
+    /// The scope and labels of a type that isn't global.
+    scoped: Option<Box<Scoped>>,
+}
+
+/// How many times types have been given labels.
+static LABELS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether any type has had a label since the process started.  A writer of
+/// type values, which have no labels, has nothing more to do until then.
+pub fn labels_exist() -> bool {
+    label_count() > 0
+}
+
+/// How many labels types have been given since the process started.
+pub(crate) fn label_count() -> u64 {
+    LABELS.load(AtomicOrdering::Relaxed)
+}
+
+struct Scoped {
+    scope: Arc<str>,
+    /// The labels of this version of the type, in order.  Data can name a
+    /// version by a label, and different data may label it differently, or
+    /// give other versions its labels, so labels are never part of what a
+    /// type is.
+    labels: RwLock<Vec<u32>>,
 }
 
 impl NamedType {
@@ -450,7 +482,86 @@ impl NamedType {
             name,
             inner: OnceLock::new(),
             grounded: OnceLock::new(),
+            identity: OnceLock::new(),
+            cycle: OnceLock::new(),
+            scoped: None,
         })
+    }
+
+    pub(crate) fn declare_scoped(
+        id: u32,
+        ctx: u64,
+        scope: Arc<str>,
+        name: String,
+        identity: Identity,
+    ) -> Arc<NamedType> {
+        Arc::new(NamedType {
+            id,
+            ctx,
+            name,
+            inner: OnceLock::new(),
+            grounded: OnceLock::new(),
+            identity: OnceLock::from(identity),
+            cycle: OnceLock::new(),
+            scoped: Some(Box::new(Scoped {
+                scope,
+                labels: RwLock::default(),
+            })),
+        })
+    }
+
+    /// The serial number of the type's context.
+    pub(crate) fn ctx(&self) -> u64 {
+        self.ctx
+    }
+
+    /// Returns the scope of the type, which is empty for a global type.
+    pub fn scope(&self) -> &str {
+        self.scoped.as_ref().map_or("", |s| &s.scope)
+    }
+
+    /// Returns the labels of the type that are known, in order.
+    pub fn labels(&self) -> Vec<u32> {
+        match &self.scoped {
+            Some(s) => s.labels.read().unwrap_or_else(|e| e.into_inner()).clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Adds `label` and returns true if the type didn't have it.
+    pub(crate) fn add_label(&self, label: u32) -> bool {
+        let Some(s) = &self.scoped else {
+            return false;
+        };
+        let mut labels = s.labels.write().unwrap_or_else(|e| e.into_inner());
+        match labels.binary_search(&label) {
+            Ok(_) => false,
+            Err(i) => {
+                labels.insert(i, label);
+                LABELS.fetch_add(1, AtomicOrdering::Relaxed);
+                true
+            }
+        }
+    }
+
+    /// The type's identity, or `None` if it's a global type whose identity
+    /// hasn't been needed.
+    pub(crate) fn identity(&self) -> Option<&Identity> {
+        self.identity.get()
+    }
+
+    pub(crate) fn set_identity(&self, identity: Identity) {
+        let _ = self.identity.set(identity);
+    }
+
+    /// The types of the cycle the type is in, or none if it isn't in one.
+    /// The type must have an identity.
+    pub(crate) fn cycle(&self) -> &[Arc<NamedType>] {
+        self.cycle.get().map_or(&[], |c| c)
+    }
+
+    pub(crate) fn set_cycle(&self, cycle: Arc<[Arc<NamedType>]>) {
+        let _ = self.cycle.set(cycle);
     }
 
     /// Returns the name of the type.
@@ -521,9 +632,27 @@ impl PartialEq for NamedType {
         if self.ctx == other.ctx {
             return self.id == other.id;
         }
+        if self.scoped.is_some() || other.scoped.is_some() {
+            return (self.scope(), &self.name, self.identity())
+                == (other.scope(), &other.name, other.identity());
+        }
         self.name == other.name
             && crate::typevalue::encode_named(self).ok()
                 == crate::typevalue::encode_named(other).ok()
+    }
+}
+
+/// Formats the type where there are no declarations to refer to, e.g.,
+/// `acme.com/billing.User@h9c1e4b`.  A global type is just its name.  A
+/// type's labels aren't shown, since other types may have them and they
+/// depend on what else has been read.
+impl fmt::Display for NamedType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&crate::identity::family_name(self.scope(), &self.name))?;
+        match self.identity().filter(|_| self.scoped.is_some()) {
+            Some(id) => write!(f, "@h{}", &crate::identity::hex(id)[..6]),
+            None => Ok(()),
+        }
     }
 }
 
@@ -706,7 +835,15 @@ impl Type {
             Type::Map(t) => t.hash,
             Type::Union(t) => t.hash,
             Type::Enum(t) => t.hash,
-            Type::Named(n) => named_hash(&n.name),
+            Type::Named(n) => match &n.scoped {
+                None => named_hash(&n.name),
+                Some(s) => hash_parts(|h| {
+                    h.write_u8(Kind::Decimal as u8 + 3);
+                    s.scope.hash(h);
+                    n.name.hash(h);
+                    n.identity().hash(h);
+                }),
+            },
             Type::Ref(t) => t.hash,
             Type::Decimal(t) => t.hash,
         }
@@ -804,16 +941,6 @@ pub(crate) fn named_hash(name: &str) -> u64 {
     })
 }
 
-/// Go's `CheckTypeName`.
-pub(crate) fn check_type_name(name: &str) -> Result<()> {
-    if Primitive::from_name(name).is_some() {
-        return Err(Error::msg(format!(
-            "named type collides with primitive type: {name}"
-        )));
-    }
-    Ok(())
-}
-
 /// Flattens, deduplicates, and sorts `types` in canonical order.
 pub(crate) fn flatten(types: impl IntoIterator<Item = Type>) -> Vec<Type> {
     let mut out = Vec::new();
@@ -869,9 +996,10 @@ impl Hash for Type {
 }
 
 /// Go's `CompareTypes`: compares types in the canonical order of SuperDB,
-/// which orders the members of a union type: named types first (by name),
-/// then by kind, then by the type's parts.  It doesn't look inside a named
-/// type, so it can order types while a named type isn't bound yet.
+/// which orders the members of a union type: named types first (by scope,
+/// name and version), then by kind, then by the type's parts.  It doesn't
+/// look inside a named type, so it can order types while a named type isn't
+/// bound yet.
 pub fn compare_types(a: &Type, b: &Type) -> Ordering {
     crate::stack::grow(|| {
         if a == b {
@@ -882,7 +1010,14 @@ pub fn compare_types(a: &Type, b: &Type) -> Ordering {
                 // Go returns -1 for two named types with the same name, which
                 // can't happen in one context.  Order them by their type values
                 // so the order is total.
-                return x.name.cmp(&y.name).then_with(|| {
+                let scopes = match (&x.scoped, &y.scoped) {
+                    (None, None) => Ordering::Equal,
+                    _ => x.scope().cmp(y.scope()),
+                };
+                return scopes.then_with(|| x.name.cmp(&y.name)).then_with(|| {
+                    if x.scoped.is_some() {
+                        return x.identity().cmp(&y.identity());
+                    }
                     crate::typevalue::encode_type_value(a)
                         .ok()
                         .cmp(&crate::typevalue::encode_type_value(b).ok())
@@ -950,7 +1085,7 @@ pub fn compare_types(a: &Type, b: &Type) -> Ordering {
 impl fmt::Debug for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = String::new();
-        format_type(&mut s, self, &mut Some(HashMap::new()));
+        format_type(&mut s, self, &mut HashSet::new());
         f.write_str(&s)
     }
 }
@@ -964,48 +1099,15 @@ impl fmt::Display for Type {
 }
 
 impl Type {
-    /// Returns the SUP type declarations (`type name=type`) of the named
-    /// types in the type, in an order in which each declaration follows the
-    /// declarations of the named types it refers to.
+    /// Returns the SUP declarations (`scope prefix="scope"` and `type
+    /// name=type`) of the named types in the type, in an order in which each
+    /// declaration follows the declarations of the named types it refers to.
     pub fn declarations(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        declare(self, &mut seen, &mut out);
-        out
+        crate::sup::declarations(self)
     }
 }
 
-pub(crate) fn declare(
-    t: &Type,
-    seen: &mut std::collections::HashSet<String>,
-    out: &mut Vec<String>,
-) {
-    crate::stack::grow(|| match t {
-        Type::Primitive(_) | Type::Enum(_) | Type::Decimal(_) => {}
-        Type::Record(fields) => fields.iter().for_each(|f| declare(&f.ty, seen, out)),
-        Type::Array(x) | Type::Set(x) | Type::Error(x) | Type::Super(x) | Type::Option(x) => {
-            declare(x, seen, out)
-        }
-        Type::Map(kv) => {
-            declare(&kv.0, seen, out);
-            declare(&kv.1, seen, out);
-        }
-        Type::Union(types) => types.iter().for_each(|t| declare(t, seen, out)),
-        Type::Ref(r) => declare(&r.1, seen, out),
-        Type::Named(n) => {
-            if seen.insert(n.name.clone()) {
-                declare(n.inner(), seen, out);
-                let mut s = String::from("type ");
-                format_type_name(&mut s, &n.name);
-                s.push('=');
-                s.push_str(&crate::sup::format_type(n.inner()));
-                out.push(s);
-            }
-        }
-    })
-}
-
-pub(crate) fn format_type(s: &mut String, t: &Type, defs: &mut Option<HashMap<String, ()>>) {
+fn format_type(s: &mut String, t: &Type, defs: &mut HashSet<DefKey>) {
     crate::stack::grow(|| match t {
         Type::Primitive(p) => s.push_str(p.name()),
         Type::Record(fields) => {
@@ -1050,10 +1152,7 @@ pub(crate) fn format_type(s: &mut String, t: &Type, defs: &mut Option<HashMap<St
                 if i > 0 {
                     s.push('|');
                 }
-                let paren = matches!(t, Type::Named(_))
-                    && defs
-                        .as_ref()
-                        .is_some_and(|d| !d.contains_key(named_name(t)));
+                let paren = matches!(t, Type::Named(n) if !defs.contains(&def_key(n)));
                 if paren {
                     s.push('(');
                 }
@@ -1079,14 +1178,12 @@ pub(crate) fn format_type(s: &mut String, t: &Type, defs: &mut Option<HashMap<St
             s.push(')');
         }
         Type::Named(n) => {
-            format_type_name(s, &n.name);
-            if let Some(d) = defs {
-                if d.insert(n.name.clone(), ()).is_none() {
-                    s.push('=');
-                    match n.inner.get() {
-                        Some(inner) => format_type(s, inner, defs),
-                        None => s.push('?'),
-                    }
+            s.push_str(&n.to_string());
+            if defs.insert(def_key(n)) {
+                s.push('=');
+                match n.inner.get() {
+                    Some(inner) => format_type(s, inner, defs),
+                    None => s.push('?'),
                 }
             }
         }
@@ -1124,11 +1221,12 @@ pub(crate) fn format_uuid(u: &[u8; 16]) -> String {
     s
 }
 
-fn named_name(t: &Type) -> &str {
-    match t {
-        Type::Named(n) => &n.name,
-        _ => "",
-    }
+/// What identifies a named type: its name, and in a scope its identity.
+type DefKey = (String, Option<Identity>);
+
+fn def_key(n: &NamedType) -> DefKey {
+    let identity = n.identity().filter(|_| n.scoped.is_some());
+    (n.name.clone(), identity.copied())
 }
 
 pub(crate) fn is_identifier(name: &str) -> bool {

@@ -49,6 +49,7 @@ pub(crate) fn decode_column_frame(
         depth: 0,
     };
     lookup(&mut d.tvtypes, fused)?;
+    d.tvtypes.add_labels();
     let n = d.loc.uvarint()?;
     if n == 0 || n > locators.len() as u64 {
         return Err(Error::malformed("bad number of root vectors"));
@@ -77,14 +78,7 @@ pub(crate) fn decode_column_frame(
 
 /// Returns the type with ID `id` in a frame's table.
 pub(crate) fn lookup(m: &mut TypeDefsMapper, id: u32) -> Result<Type> {
-    m.lookup_type(id).ok_or_else(|| match m.redefined() {
-        Some(name) => Error::Redefined(name.to_string()),
-        None if m.too_deep() => Error::malformed(format!(
-            "type nested more than {} deep",
-            crate::typedefs::MAX_FUSED_TYPE_DEPTH
-        )),
-        None => Error::malformed(format!("bad type ID {id}")),
-    })
+    m.lookup_type(id).ok_or_else(|| m.error(id))
 }
 
 /// Returns the values of `vecs` in the order given by `tags`, which select

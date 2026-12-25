@@ -418,7 +418,7 @@ pub fn remove_table(engine: &Arc<dyn Engine>, root: &Uri, config: &tables::Confi
 /// (`tables.Config`, `db.BranchMeta`), as the meta queries marshal.
 pub fn package_marshaler(sctx: &Context) -> Marshaler {
     let mut m = Marshaler::new(sctx);
-    m.decorate(TypeStyle::Package);
+    m.decorate(TypeStyle::Scoped);
     m
 }
 

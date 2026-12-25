@@ -81,7 +81,7 @@ pub fn new_id() -> Uuid {
     Uuid(*uuid::Uuid::now_v7().as_bytes())
 }
 
-const ORDER_PKG: &str = "github.com/superdb/super/order";
+const ORDER_PKG: &str = "superdb.ai/order";
 
 /// Go's `order.Which`, a named string type.
 struct GoWhich(Which);
@@ -109,7 +109,7 @@ impl Marshal for GoPath<'_> {
         m.encode_array(self.0)
     }
     fn go_type() -> Option<superdb::marshal::GoType> {
-        journal::go_type("Path", "github.com/superdb/super/pkg/field")
+        journal::go_type("Path", "superdb.ai/pkg/field")
     }
 }
 
@@ -206,7 +206,7 @@ impl Marshal for Config {
         ])
     }
     fn go_type() -> Option<superdb::marshal::GoType> {
-        journal::go_type("Config", "github.com/superdb/super/db/tables")
+        journal::go_type("Config", "superdb.ai/db/tables")
     }
 }
 
@@ -362,12 +362,16 @@ mod tests {
         // As `super -s` prints Go's tables/1.bsup.
         assert_eq!(
             superdb::sup::Formatter::with_pretty(0).format(&v),
-            r#"type "order.Which"=string
-type "field.Path"=[string]
-type "order.SortKey"={order:"order.Which",path:"field.Path"}
-type "order.SortKeys"=["order.SortKey"]
-type "tables.Config"={ts:timestamp,name:string,id:uuid,sortkeys:"order.SortKeys",objectcap:uint64,framecap:uint64,type:bytes,sql:bool}
-type "journal.Add"={entry:"tables.Config"}
+            r#"scope order="superdb.ai/order"
+scope field="superdb.ai/pkg/field"
+scope tables="superdb.ai/db/tables"
+scope journal="superdb.ai/db/journal"
+type order.Which=string
+type field.Path=[string]
+type order.SortKey={order:order.Which,path:field.Path}
+type order.SortKeys=[order.SortKey]
+type tables.Config={ts:timestamp,name:string,id:uuid,sortkeys:order.SortKeys,objectcap:uint64,framecap:uint64,type:bytes,sql:bool}
+type journal.Add={entry:tables.Config}
 {entry:{ts:2026-12-16T17:03:47.972049Z,name:"t1",id:01a27fcf-6504-72f5-9047-1112dc0bc721,sortkeys:[{order:"desc",path:["a"]}],objectcap:1048576,framecap:20000,type:0x,sql:false}}::journal.Add"#
         );
         assert_eq!(
@@ -379,10 +383,7 @@ type "journal.Add"={entry:"tables.Config"}
         c.sort_keys.clear();
         let v = journal::marshal(&m, &c).unwrap();
         let sup = superdb::sup::Formatter::with_pretty(0).format(&v);
-        assert!(
-            sup.contains("type \"order.SortKeys\"=[\"order.SortKey\"]"),
-            "{sup}"
-        );
+        assert!(sup.contains("type order.SortKeys=[order.SortKey]"), "{sup}");
         assert!(sup.contains("sortkeys:[]"), "{sup}");
         assert_eq!(Config::decode(&v).unwrap(), c);
     }

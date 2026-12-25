@@ -221,7 +221,7 @@ pub fn write_vec<W: Writer + ?Sized>(w: &mut W, vec: &superdb_vector::Any) -> Re
     let mut b = superdb_vector::scode::Builder::new();
     // The context only holds the types of type values decoded, so one
     // serves the whole vector.
-    let sctx = superdb_vector::types::Context::new();
+    let sctx = superdb_vector::value_context(vec)?;
     for slot in 0..vec.len() {
         let (typ, body) = superdb_vector::value_at(&mut b, vec, slot);
         w.write(&Value::decode(&sctx, &typ, body)?)?;

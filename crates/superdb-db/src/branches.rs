@@ -51,7 +51,7 @@ impl Marshal for Config {
         ])
     }
     fn go_type() -> Option<superdb::marshal::GoType> {
-        journal::go_type("Config", "github.com/superdb/super/db/branches")
+        journal::go_type("Config", "superdb.ai/db/branches")
     }
 }
 
@@ -193,11 +193,10 @@ mod tests {
             commit: Uuid::default(),
         };
         let v = journal::marshal(&journal::marshaler(), &c).unwrap();
-        assert_eq!(
-            format!("{v}"),
-            "{ts:2026-12-16T17:03:47.972701Z,name:\"main\",\
-             commit:00000000-0000-0000-0000-000000000000}::branches.Config"
-        );
+        let text = format!("{v}");
+        let want = "{ts:2026-12-16T17:03:47.972701Z,name:\"main\",\
+             commit:00000000-0000-0000-0000-000000000000}::superdb.ai/db/branches.Config@h";
+        assert!(text.starts_with(want), "{text}");
         assert_eq!(Config::decode(&v).unwrap(), c);
     }
 

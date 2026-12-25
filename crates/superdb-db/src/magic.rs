@@ -2,7 +2,7 @@
 //! version (Go's `db.Magic` and `Root.writeMagic` and `readMagic` in
 //! `db/root.go`).
 
-use superdb::{Marshal, Marshaler, Type, Value};
+use superdb::{Marshal, Marshaler, Type, Value, bsup};
 use superdb_sio::go_quote;
 
 use crate::error::{Error, Result};
@@ -10,7 +10,7 @@ use crate::journal::{self, Fields};
 use crate::storage::{self, Engine, Uri};
 
 /// The version of the lake's layout (Go's `db.Version`).
-pub const VERSION: i64 = 9;
+pub const VERSION: i64 = 10;
 
 /// The name of the magic file in the lake's root (Go's `db.MagicFile`).
 pub const MAGIC_FILE: &str = "superdb.bsup";
@@ -41,7 +41,7 @@ impl Marshal for Magic {
         ])
     }
     fn go_type() -> Option<superdb::marshal::GoType> {
-        journal::go_type("Magic", "github.com/superdb/super/db")
+        journal::go_type("Magic", "superdb.ai/db")
     }
 }
 
@@ -76,6 +76,14 @@ pub fn write_magic(engine: &dyn Engine, root: &Uri) -> Result<()> {
 /// [`ErrorKind::NotExist`]: crate::ErrorKind::NotExist
 pub fn read_magic(engine: &dyn Engine, root: &Uri) -> Result<Magic> {
     let b = storage::get(engine, &root.join(MAGIC_FILE))?;
+    if let Some((major, minor)) = bsup::incompatible_version(&b) {
+        return Err(Error::other(format!(
+            "database was written by an incompatible version of SuperDB (BSUP {major}.{minor}, \
+             expected {}.{})",
+            bsup::VERSION_MAJOR,
+            bsup::VERSION_MINOR
+        )));
+    }
     let vals = journal::from_bsup(&b)?;
     let val = match vals.as_slice() {
         [] => return Err(corrupt("no value")),
@@ -128,7 +136,9 @@ mod tests {
         write_magic(&engine, &root).unwrap();
         let b = storage::get(&engine, &root.join(MAGIC_FILE)).unwrap();
         let v = &journal::from_bsup(&b).unwrap()[0];
-        assert_eq!(format!("{v}"), "{magic:\"SUPERDB\",version:9}::db.Magic");
+        let v = format!("{v}");
+        let want = "{magic:\"SUPERDB\",version:10}::superdb.ai/db.Magic@h";
+        assert!(v.starts_with(want), "{v}");
         assert_eq!(read_magic(&engine, &root).unwrap().version, VERSION);
         assert_eq!(
             write_magic(&engine, &root).unwrap_err().to_string(),
@@ -149,22 +159,28 @@ mod tests {
                 .unwrap();
             journal::to_bsup(&vals).unwrap()
         };
+        let mut old = sup("{magic:\"SUPERDB\",version:9}");
+        old[4..6].copy_from_slice(&(3u16 << 10).to_le_bytes());
         for (b, want) in [
+            (
+                old,
+                "database was written by an incompatible version of SuperDB (BSUP 3.0, expected 0.34)",
+            ),
             (Vec::new(), "corrupt database version file: no value"),
             (
-                sup("{magic:\"SUPERDB\",version:9}{x:1}"),
+                sup("{magic:\"SUPERDB\",version:10}{x:1}"),
                 "corrupt database version file: more than one value at {x:1}",
             ),
             (
-                sup("{magic:\"SUPERDX\",version:9}"),
+                sup("{magic:\"SUPERDX\",version:10}"),
                 "corrupt database version file: magic \"SUPERDX\" should be \"SUPERDB\"",
             ),
             (
                 sup("{magic:\"SUPERDB\",version:7}"),
-                "unsupported database version: found version 7 while expecting 9",
+                "unsupported database version: found version 7 while expecting 10",
             ),
             (
-                sup("{version:9}"),
+                sup("{version:10}"),
                 "corrupt database version file: magic \"\" should be \"SUPERDB\"",
             ),
             (
@@ -178,7 +194,7 @@ mod tests {
         storage::put(
             &engine,
             &root.join(MAGIC_FILE),
-            &sup("{magic:\"SUPERDB\",version:9}"),
+            &sup("{magic:\"SUPERDB\",version:10}"),
         )
         .unwrap();
         read_magic(&engine, &root).unwrap();

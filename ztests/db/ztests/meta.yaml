@@ -24,13 +24,15 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      type "order.Which" = string
-      type "field.Path" = [string]
-      type "order.SortKey" = {
-        order: "order.Which",
-        path: "field.Path"
+      scope order = "superdb.ai/order"
+      scope field = "superdb.ai/pkg/field"
+      type order.Which = string
+      type field.Path = [string]
+      type order.SortKey = {
+        order: order.Which,
+        path: field.Path
       }
-      type "order.SortKeys" = ["order.SortKey"]
+      type order.SortKeys = [order.SortKey]
       {
         name: "tableA",
         sortkeys: [
@@ -63,7 +65,7 @@ outputs:
       }
       ===
       {
-        nameof: "data.Object",
+        nameof: "Object",
         type: <{
           a: int64
         }>,
@@ -73,7 +75,7 @@ outputs:
         size: 87
       }
       {
-        nameof: "db.BranchTip"
+        nameof: "BranchTip"
       }
       {
         nameof: "Commit"

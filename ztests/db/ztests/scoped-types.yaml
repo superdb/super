@@ -1,0 +1,65 @@
+# A table holds versions of a type whose labels conflict.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby id users
+  super db load -q -use users v1.sup
+  super db load -q -use users v2.sup
+  super db -s -c 'from users'
+  echo ===
+  super db -s -c 'from users | count() by typeof(this) | sort count'
+  echo ===
+  super db -s -c 'from users | where id==2 | cut id,t'
+  echo ===
+  super db -s -c 'from users@main:objects | sort max | values typeof(superdefuse(min)), max'
+  echo ===
+  super db -s -c 'values get(users, 1), get(users, 2)'
+
+inputs:
+  - name: v1.sup
+    data: |
+      scope b="acme.com/billing"
+      type b.User@1={id:int64,t:type}
+      {id:1,t:<b.User>}::b.User
+      {id:5,t:<int64>}::b.User
+  - name: v2.sup
+    data: |
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64,t:type,email:string}
+      type billing.User@2={id:int64,t:type}
+      {id:2,t:<billing.User@1>,email:"b"}::billing.User@1
+
+outputs:
+  - name: stdout
+    data: |
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64,t:type}
+      type billing.User@he9e5eb={id:int64,t:type}
+      {id:1,t:<billing.User>}::billing.User
+      type billing.User@1={id:int64,t:type,email:string}
+      type billing.User@hd49590={id:int64,t:type,email:string}
+      {id:2,t:<billing.User@hd49590>,email:"b"}::billing.User@hd49590
+      {id:5,t:<int64>}::billing.User@he9e5eb
+      ===
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64,t:type,email:string}
+      {typeof:<billing.User>,count:1}
+      type billing.User@1={id:int64,t:type}
+      {typeof:<billing.User@he9e5eb>,count:2}
+      ===
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64,t:type,email:string}
+      {id:2,t:<billing.User>}
+      ===
+      <int64>
+      2
+      <int64>
+      5
+      ===
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64,t:type}
+      type billing.User@he9e5eb={id:int64,t:type}
+      {id:1,t:<billing.User>}::billing.User
+      type billing.User@1={id:int64,t:type,email:string}
+      type billing.User@hd49590={id:int64,t:type,email:string}
+      {id:2,t:<billing.User@hd49590>,email:"b"}::billing.User@hd49590

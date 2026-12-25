@@ -61,7 +61,7 @@ impl Default for WriterOptions {
 /// `finish` but ignores any error.)
 ///
 /// The writer has its own [`Context`], into which the types of the values
-/// written are translated.  A type name may be bound to only one type in a
+/// written are translated.  A global name may be bound to only one type in a
 /// context, so writing a value whose type binds a name to a type other than
 /// the one it was bound to earlier fails with [`Error::Redefined`].
 pub struct Writer<W: Write> {
@@ -150,6 +150,7 @@ impl<W: Write> Writer<W> {
             self.columns.bytes += self.scratch.len();
         } else {
             let id = self.typedefs.lookup_type(&ty)?;
+            enter_labels(&mut self.typedefs, value)?;
             // The type of a value is nested no more than MAX_TYPE_DEPTH
             // deep, which bounds the depth of the fused types in frame
             // headers (see MAX_FUSED_TYPE_DEPTH).  (A value in a column
@@ -255,6 +256,7 @@ impl<W: Write> Writer<W> {
         put_uvarint(&mut values, body.len() as u64);
         values.extend_from_slice(&body);
         let fused = typedefs.lookup_type(&ty)?;
+        enter_labels(&mut typedefs, value)?;
         self.write_frame(CONTROL_MAGIC, fused, &typedefs.bytes(), &values)
     }
 
@@ -440,6 +442,17 @@ impl<W: Write> Writer<W> {
     pub fn get_mut(&mut self) -> &mut W {
         self.w.as_mut().expect("writer is present until finished")
     }
+}
+
+/// Enters the types with labels in the type values in `value`, a value of a
+/// row frame, in the frame's typedefs.
+fn enter_labels(typedefs: &mut TypeDefsEncoder, value: &Value) -> Result<()> {
+    if crate::labels_exist() {
+        for t in value.types_in_type_values() {
+            typedefs.enter_labels(t)?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns a column frame of the values in `roots` (see

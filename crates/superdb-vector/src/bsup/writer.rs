@@ -371,6 +371,11 @@ impl<W: Write> RowWriter<W> {
             crate::scode::put_uvarint(&mut self.bytes, body.len() as u64);
             self.bytes.extend_from_slice(body);
         }
+        if superdb::labels_exist() {
+            for t in crate::types_in_type_values(vec)? {
+                self.typedefs.enter_labels(&t)?;
+            }
+        }
         self.len += u64::from(vec.len());
         if self.len >= self.frame_cap {
             return self.push_frame();

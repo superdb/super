@@ -31,7 +31,8 @@ that records its size, BSUP files may simply be concatenated to form a
 larger, valid BSUP file, which can be traversed either forward from its
 start or backward from its end.
 
-This specification describes BSUP version 0.31.
+This specification describes the version of BSUP given in
+[Section 3](#3-file-structure).
 
 ## 2. Conventions
 
@@ -76,7 +77,7 @@ major version in its upper 6 bits and a minor version in its lower 10 bits.
 Implementations may read data with the same major version as their own,
 though an implementation might not understand types added by a later minor
 version.  Major version 0 is reserved for development and there is no
-compatibility between its minor versions.  The current version is 3.0.
+compatibility between its minor versions.  The current version is 0.34.
 
 Each frame header and super footer holds its own size, so a reader can
 traverse a file forward from its start, skipping over any frame
@@ -126,18 +127,26 @@ Each typedef is a 1-byte typedef code followed by its type-specific encoding:
 |   9  |  option      |
 |  10  |  decimal     |
 |  11  |  ref         |
+|  12  |  scope       |
+|  13  |  named type in a scope |
 
 Within a typedef, a reference to another type is that type's ID encoded as a
 `uvarint`, except for the inner type of a named type (see below).
+
+A [scope](#413-scope-typedef) isn't a type, though it's numbered like the
+other typedefs, and only a [named type in a
+scope](#414-named-type-in-a-scope-typedef) may refer to one.
 
 A typedef other than a named type may refer only to types with smaller
 type IDs, i.e., to primitive types and to typedefs that precede it.
 A named type may refer to any type, which allows recursive
 types, but a cycle of references must include a type that is not named,
 i.e., a named type may not refer to itself directly or through other
-named types alone.  A table that breaks these rules is malformed.
+named types alone.  For a type in a scope, it may not do so through refs and
+other named types alone either.  A table that breaks these rules is malformed.
 
-An encoder writes at most one typedef for any type in a table.
+An encoder writes at most one typedef for any type in a table, except for a
+named type with several labels.
 
 ### 4.1 Record Typedef
 
@@ -207,8 +216,9 @@ type's underlying type encoded as a 4-byte, _big-endian_ integer.
 the named typedef before its underlying type is known and filling in its
 type ID later.)
 
-A name may be bound to only one type in a typedefs table.  It is an error
-to name a type with the name of a primitive type.
+This typedef is for types in the [global scope](model.md#31-scopes), where a
+name may be bound to only one type in a typedefs table.  The name must be a
+valid [type name](model.md#3-named-type).
 
 ### 4.9 Super Typedef
 
@@ -240,6 +250,37 @@ reserved and not yet defined.
 ```
 where `<table-id>` is the 16 bytes of the table's UUID and `<type-id>` is
 the ref type's key type.
+
+### 4.13 Scope Typedef
+
+```
+|0x0c|<scope>|
+```
+where `<scope>` is a counted string that is a [scope](model.md#31-scopes)
+other than the global scope.  A scope may appear only once in a table.
+
+### 4.14 Named Type in a Scope Typedef
+
+```
+|0x0d|<scope-id>|<name>|<identity:16>|<label:4>|<type-id:4>|
+```
+where
+* `<scope-id>` is the ID of a scope typedef that precedes this one, encoded
+  as a `uvarint`,
+* `<name>` is a counted string,
+* `<identity:16>` is the type's [identity](identity.md),
+* `<label:4>` is one of the type's [labels](model.md#32-versions) encoded as
+  a 4-byte, _big-endian_ integer, or 0 if it has none, and
+* `<type-id:4>` is the ID of the type's underlying type encoded as a
+  4-byte, _big-endian_ integer.
+
+A type with several labels has a typedef for each of them, all of which are
+the same type.  No two typedefs of a table have the same scope, name,
+identity, and label.
+
+A decoder must compute the identity of each type it uses from the type's
+definition and fail if that differs from `<identity:16>`.  It needn't check
+types of the table that nothing refers to.
 
 ## 5. Primitive Types
 
@@ -330,13 +371,26 @@ encoded recursively as a 1-byte code followed by:
 |  58  | option       | value type value                                                     |
 |  59  | decimal      | `uvarint` precision, `uvarint` scale                                 |
 |  60  | ref          | 16-byte table ID, key type value                                     |
+|  61  | named in a scope (definition) | scope, name, `uvarint` label, underlying type value |
+|  62  | named in a scope (reference)  | `uvarint` index of the definition                   |
 
-where names and symbols are counted strings.
+where scopes, names, and symbols are counted strings.
 
 The first occurrence of a named type in a type value, in a left-to-right
 depth-first traversal, is a definition and later occurrences are references,
 which allows recursive types.  The name binding is local to the type
 value.
+
+A type in a scope is referred to by the index of its definition, since a type
+value may have several versions of a type.  The index counts only the
+definitions with code 61 in the type value, from 0, in the order in which they
+start.
+
+The label of a type in a scope is 0 except in the fused type of a super
+frame, where it's the type's lowest label.  Thus, type values are equal if and
+only if their encodings are.  An encoder writes a type with labels that appears
+only in type values to the typedefs table of the frame as well, so its labels
+are kept.
 
 ## 7. Row Frames
 

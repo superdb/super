@@ -5,7 +5,7 @@ name: Test
 # tests also run against test data made fresh by Go's super, and with that super
 # reading the crate's output.  Every job builds Go's super at the commit in
 # port/SUPER_PIN, which stays in this repository's history, unless a run by
-# hand names another.
+# hand names another, with its BSUP version set to this repository's.
 
 on:
   schedule:
@@ -81,6 +81,7 @@ jobs:
 
     - name: Build super
       run: |
+        super-rs/port/set-go-version.sh super
         make -C super build
         super/dist/super -version
 
@@ -208,6 +209,7 @@ jobs:
 
     - name: Build super
       run: |
+        super-rs/port/set-go-version.sh super
         make -C super build
         super/dist/super -version
 
@@ -296,6 +298,7 @@ jobs:
 
     - name: Build super
       run: |
+        super-rs/port/set-go-version.sh super
         make -C super build
         super/dist/super -version
 

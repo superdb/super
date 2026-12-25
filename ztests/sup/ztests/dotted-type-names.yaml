@@ -1,0 +1,42 @@
+# A dot separates a scope's prefix from a type's name, so a global type's name
+# can't have one, wherever the name comes from.
+script: |
+  ! super -s decl.sup
+  ! super -s ref.sup
+  ! super -s quoted-ref.sup
+  super -s -c 'values cast(1, "a.b"), parse_sup("1::a.b")'
+  ! super -s -c 'type `a.b`=int64 values 1::`a.b`'
+  ! super -s -c 'values 1::"a.b"'
+  super -s -c 'values named_type("a.b", <int64>), sum_type(map{"a.b":<int64>}), typename("a.b")'
+
+inputs:
+  - name: decl.sup
+    data: |
+      type "a.b"=int64
+      1::"a.b"
+  - name: ref.sup
+    data: |
+      1::a.b
+  - name: quoted-ref.sup
+    data: |
+      1::"a.b"
+
+outputs:
+  - name: stdout
+    data: |
+      error("type name \"a.b\" can't contain \".\"; declare a scope")
+      error({message:"parse_sup: no such scope prefix: \"a\"",on:"1::a.b"})
+      error({message:"named_type: type name \"a.b\" can't contain \".\"; declare a scope",on:<int64>})
+      error({message:"sum_type: type name \"a.b\" can't contain \".\"; declare a scope",on:map{"a.b":<int64>}})
+      error({message:"typename: unknown type name",on:"a.b"})
+  - name: stderr
+    data: |
+      decl.sup: type name "a.b" can't contain "."; declare a scope
+      ref.sup: no such scope prefix: "a"
+      quoted-ref.sup: no such type name: "a.b"
+      type name "a.b" can't contain "."; declare a scope at line 1, column 12:
+      type `a.b`=int64 values 1::`a.b`
+                 ~~~~~
+      no such type name: "a.b" at line 1, column 11:
+      values 1::"a.b"
+                ~~~~~

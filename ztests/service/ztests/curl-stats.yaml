@@ -13,7 +13,9 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      type "nano.Duration"=int64
-      type "nano.Span"={ts:timestamp,dur:"nano.Duration"}
-      type "exec.TableStats"={size:int64,span:"nano.Span"}
+      scope nano="superdb.ai/pkg/nano"
+      scope exec="superdb.ai/runtime/exec"
+      type nano.Duration=int64
+      type nano.Span={ts:timestamp,dur:nano.Duration}
+      type exec.TableStats={size:int64,span:nano.Span}
       {size:27822,span:{ts:2020-04-21T22:40:30.06852324Z,dur:9789993714061}}::exec.TableStats

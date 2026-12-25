@@ -38,7 +38,7 @@ const MAX_DICT: usize = 256;
 /// values of some primitive types, like `int128` and `decimal`, have no
 /// vector encoding yet.)
 pub(crate) fn has_vector_encoding(ty: &Type) -> bool {
-    fn check<'a>(ty: &'a Type, seen: &mut Vec<&'a str>) -> bool {
+    fn check<'a>(ty: &'a Type, seen: &mut Vec<&'a Arc<NamedType>>) -> bool {
         crate::stack::grow(|| {
             use Primitive as P;
             match ty {
@@ -75,10 +75,10 @@ pub(crate) fn has_vector_encoding(ty: &Type) -> bool {
                 Type::Enum(_) => true,
                 Type::Ref(r) => check(&r.1, seen),
                 Type::Named(n) => {
-                    if seen.contains(&n.name()) {
+                    if seen.iter().any(|s| Arc::ptr_eq(s, n)) {
                         return true;
                     }
-                    seen.push(n.name());
+                    seen.push(n);
                     check(n.inner(), seen)
                 }
                 // The values of super(all) are held as their bodies.
@@ -97,7 +97,7 @@ pub(crate) fn has_vector_encoding(ty: &Type) -> bool {
 /// vectors of a named type inside itself are counted once (their depth
 /// depends on the values).
 pub(crate) fn vector_depth(ty: &Type) -> usize {
-    fn depth<'a>(ty: &'a Type, seen: &mut Vec<&'a str>) -> usize {
+    fn depth<'a>(ty: &'a Type, seen: &mut Vec<&'a Arc<NamedType>>) -> usize {
         crate::stack::grow(|| {
             1 + match ty {
                 Type::Primitive(_) | Type::Enum(_) | Type::Decimal(..) => 1,
@@ -113,10 +113,10 @@ pub(crate) fn vector_depth(ty: &Type) -> usize {
                 Type::Union(types) => types.iter().map(|t| depth(t, seen)).max().unwrap_or(0),
                 Type::Ref(r) => depth(&r.1, seen),
                 Type::Named(n) => {
-                    if seen.contains(&n.name()) {
+                    if seen.iter().any(|s| Arc::ptr_eq(s, n)) {
                         return 0;
                     }
-                    seen.push(n.name());
+                    seen.push(n);
                     let d = depth(n.inner(), seen);
                     seen.pop();
                     d
@@ -762,10 +762,15 @@ impl Encoder<'_> {
                 // As SuperDB does, type values are a dict or const vector
                 // when they can be, with the types of a dict's values
                 // entered in the table in order, and a const's type in its
-                // body (not in the table).
+                // body, and only types with labels in the table.
                 Column::Types(ts) => match plan(ts.len(), |i| &ts[i]) {
                     Plan::Plain => self.types(&ts)?,
-                    Plan::Const => self.constant(ts.len(), &body(&Value::Type(ts[0].clone()))),
+                    Plan::Const => {
+                        if crate::labels_exist() {
+                            self.types.enter_labels(&ts[0])?;
+                        }
+                        self.constant(ts.len(), &body(&Value::Type(ts[0].clone())));
+                    }
                     Plan::Dict(firsts, counts, index) => {
                         self.loc.push(KIND_DICT);
                         let distinct: Vec<Type> = firsts.iter().map(|&i| ts[i].clone()).collect();
@@ -1113,6 +1118,26 @@ mod tests {
         assert!(matches!(plan(vals.len(), |i| vals[i]), Plan::Plain));
         let vals: Vec<u64> = (0..2000).map(|i| i % 256).collect();
         assert!(matches!(plan(vals.len(), |i| vals[i]), Plan::Dict(..)));
+    }
+
+    /// Types that share a name are different types.
+    #[test]
+    fn types_with_one_name() {
+        let sctx = Context::new();
+        let dec = sctx.lookup_type_array(&sctx.lookup_type_decimal(9, 2));
+        let deep = (0..20).fold(Type::INT64, |t, _| sctx.lookup_type_array(&t));
+        let named = |scope, t: &Type| sctx.lookup_type_scoped(scope, "A", t).unwrap();
+        let outer = |inner: Type| named("x.com", &sctx.lookup_type_set(&inner));
+        // Another version, and a type in another scope.
+        for scope in ["x.com", "y.com"] {
+            assert!(!has_vector_encoding(&outer(named(scope, &dec))));
+            let t = outer(named(scope, &deep));
+            assert_eq!(vector_depth(&t), vector_depth(&deep) + 3);
+        }
+        // A global type.
+        assert!(!has_vector_encoding(&outer(
+            sctx.lookup_type_named("A", &dec).unwrap()
+        )));
     }
 
     #[test]

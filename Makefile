@@ -2,7 +2,8 @@
 # `cargo xtask` do the work; these targets only name the commands.
 #
 # The tests compare against Go's super: SUPER is the Go binary, built at
-# the commit in port/SUPER_PIN.  Without it, the comparison tests pass
+# the commit in port/SUPER_PIN with the BSUP version set by
+# port/set-go-version.sh.  Without it, the comparison tests pass
 # without checking anything.  The ztests and the book live in this repo
 # (ztests/ and book/), so the tests don't need Go's source tree.  Override
 # the variables on the command line, e.g. `make test SUPER=...`.
