@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::expr::BoxEval;
 use crate::expr::agg::new_pattern;
 use crate::expr::aggregator::{Aggregator, NoRipEval};
-use crate::op::aggregate::{Aggregate, ScalarAggregate};
+use crate::op::aggregate::{Aggregate, ScalarAggregate, Segmented};
 use crate::vio::BoxPuller;
 
 /// The path of an assignment's lval, which must be a field (Go asserts
@@ -31,13 +31,8 @@ impl Builder {
         let mut agg_exprs = Vec::new();
         let mut aggs = Vec::new();
         for a in &s.aggs {
-            agg_names.push(lval_path(&a.lhs, "aggregation")?);
-            let Some(dag::Expr::AggExpr(rhs)) = &a.rhs else {
-                return Err(Error::new(
-                    "internal error: aggregation is not an aggregate function call",
-                ));
-            };
-            let ag = self.compile_agg(rhs)?;
+            let (name, ag) = self.compile_aggregation(a)?;
+            agg_names.push(name);
             let mut lhs = self.compile_expr_opt(&a.lhs)?;
             if ag.no_rip {
                 lhs = Box::new(NoRipEval(lhs));
@@ -74,6 +69,34 @@ impl Builder {
             s.partials_in,
             s.partials_out,
         )?))
+    }
+
+    /// The path of the result of the aggregation `a` and its function.
+    fn compile_aggregation(&mut self, a: &dag::Assignment) -> Result<(Vec<String>, Aggregator)> {
+        let name = lval_path(&a.lhs, "aggregation")?;
+        let Some(dag::Expr::AggExpr(rhs)) = &a.rhs else {
+            return Err(Error::new(
+                "internal error: aggregation is not an aggregate function call",
+            ));
+        };
+        Ok((name, self.compile_agg(rhs)?))
+    }
+
+    /// The aggregates `aggs`, without keys, of the body of a subquery that's
+    /// evaluated a vector at a time (see [`Segmented`]).
+    pub(super) fn compile_segmented(
+        &mut self,
+        aggs: &[dag::Assignment],
+        exact: bool,
+    ) -> Result<Segmented> {
+        let mut names = Vec::with_capacity(aggs.len());
+        let mut funcs = Vec::with_capacity(aggs.len());
+        for a in aggs {
+            let (name, ag) = self.compile_aggregation(a)?;
+            names.push(name);
+            funcs.push(ag);
+        }
+        Segmented::new(&self.rctx, funcs, &names, exact)
     }
 
     /// Go's `compileVamAgg`.

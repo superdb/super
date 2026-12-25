@@ -5,12 +5,11 @@
 
 use std::collections::HashSet;
 
-use superdb_dag::{Expr, FuncDef, Op, RecordElem, Seq};
+use superdb_dag::{Expr, FuncDef, Op, RecordElem, Seq, is_volatile};
 
 use super::demand::{self as dm, Demand};
 use super::demand_analysis::DemandTable;
 use super::walk::{OpFn, walk_ops};
-use crate::semantic::functions::is_volatile;
 use crate::semantic::grow;
 
 /// Removes the fields of record expressions in values operators that are
@@ -74,7 +73,7 @@ fn remove_dead_fields_from_expr(e: &mut Expr, downstream: &Demand, vol: &Volatil
 }
 
 /// The user-defined functions of a DAG whose calls are volatile: those
-/// whose bodies call a volatile built-in (see `functions::is_volatile`) or,
+/// whose bodies call a volatile built-in (see [`is_volatile`]) or,
 /// transitively, another such function.  Go treats every user-defined
 /// function as not volatile, so the optimizer drops or repeats the calls
 /// in its body (port/DIVERGENCES.md, "optimizer: volatile calls in a

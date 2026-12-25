@@ -1327,6 +1327,13 @@ runtime/ztests/expr/spread-map.yaml/3  ad04d097
 runtime/ztests/expr/spread-union.yaml  bca05cbd
 runtime/ztests/expr/subquery-empty.yaml/1  c0bdf234
 runtime/ztests/expr/subquery-empty.yaml/2  58a231f2
+runtime/ztests/expr/subquery-vector.yaml/1  8df11200
+runtime/ztests/expr/subquery-vector.yaml/2  f9d187d9
+runtime/ztests/expr/subquery-vector.yaml/3  106e4ccd
+runtime/ztests/expr/subquery-vector.yaml/4  848fe7e9
+runtime/ztests/expr/subquery-vector.yaml/5  018bf508
+runtime/ztests/expr/subquery-vector.yaml/6  3a65daaa
+runtime/ztests/expr/subquery-vector.yaml/7  cd9c9433
 runtime/ztests/expr/super-all.yaml/1  af76b174
 runtime/ztests/expr/super-all.yaml/2  a497fd01
 runtime/ztests/expr/type-any.yaml  678f3a09

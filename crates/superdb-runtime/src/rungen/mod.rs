@@ -10,6 +10,7 @@ mod aggregate;
 mod db;
 mod recordops;
 mod search;
+mod subquery;
 mod udf;
 
 pub use db::{Database, DbBuilder, no_database};
@@ -39,8 +40,8 @@ use crate::expr::slice::Slice;
 use crate::expr::sortcmp::{Comparator, SortExpr};
 use crate::expr::typeassert::TypeAssert;
 use crate::expr::{Arith, BoxEval, Conditional, Grow, Noneish, UnaryMinus};
+use crate::op::Unnest;
 use crate::op::hashjoin::Style;
-use crate::op::{CachedSubquery, Subquery, Unnest};
 use crate::op::{
     Combine, Count, ExprSwitch, FileScan, Filter, Fork, HashJoin, Head, Merge, NestedLoopJoin,
     Output, Outputs, Switch, Tail, Values,
@@ -472,9 +473,18 @@ impl Builder {
                 )),
             },
             Op::PassOp(_) => return Ok(parent),
-            Op::PutOp(o) => self.compile_put(o, need(parent)?)?,
-            Op::DropOp(o) => self.compile_drop(o, need(parent)?)?,
-            Op::RenameOp(o) => self.compile_rename(o, need(parent)?)?,
+            Op::PutOp(o) => {
+                let putter = self.compile_put(o)?;
+                Box::new(Values::new(need(parent)?, vec![putter]))
+            }
+            Op::DropOp(o) => {
+                let dropper = self.compile_drop(o)?;
+                Box::new(Values::new(need(parent)?, vec![dropper]))
+            }
+            Op::RenameOp(o) => {
+                let renamer = self.compile_rename(o)?;
+                Box::new(Values::new(need(parent)?, vec![renamer]))
+            }
             Op::SortOp(o) => {
                 let exprs = self.compile_sort_exprs(&o.exprs)?;
                 Box::new(crate::op::Sort::new(
@@ -526,11 +536,7 @@ impl Builder {
                 ))
             }
             Op::ValuesOp(o) => {
-                let exprs = o
-                    .exprs
-                    .iter()
-                    .map(|e| self.compile_expr(e))
-                    .collect::<Result<Vec<_>>>()?;
+                let exprs = self.compile_exprs(&o.exprs)?;
                 Box::new(Values::new(need(parent)?, exprs))
             }
             o => return Err(unsupported_error(&format!("DAG operator {}", o.kind()))),
@@ -577,6 +583,10 @@ impl Builder {
             opts,
             pushdown,
         )))
+    }
+
+    fn compile_exprs(&mut self, exprs: &[dag::Expr]) -> Result<Vec<BoxEval>> {
+        exprs.iter().map(|e| self.compile_expr(e)).collect()
     }
 
     /// Compiles `e`, which may be absent (Go's "null expression not
@@ -976,21 +986,6 @@ impl Builder {
             "-" => Ok(Box::new(UnaryMinus::new(&self.rctx, operand))),
             op => Err(Error::new(format!("unknown unary operator {op}"))),
         }
-    }
-
-    /// Go's `compileVamSubquery`.  A materialized (uncorrelated) subquery
-    /// runs its body once, with no parent.  Any other subquery's body is
-    /// compiled with the subquery's input as its parent.
-    fn compile_subquery(&mut self, query: &dag::SubqueryExpr) -> Result<BoxEval> {
-        if query.materialized {
-            let exits = self.compile_seq(&query.body, Vec::new())?;
-            let body = need(self.combine(exits))?;
-            return Ok(Box::new(CachedSubquery::new(&self.rctx, body, query.sql)));
-        }
-        let (mut subquery, input) = Subquery::new(&self.rctx, query.sql);
-        let exits = self.compile_seq(&query.body, vec![Box::new(input)])?;
-        subquery.set_body(self.combine(exits));
-        Ok(Box::new(subquery))
     }
 
     /// Go's `compileVamDotExpr`.

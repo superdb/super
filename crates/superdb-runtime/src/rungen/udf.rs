@@ -7,11 +7,12 @@
 //! names its function by tag, and a lambda is just another function.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use superdb_dag as dag;
 
 use super::Builder;
+use super::subquery::DefsBatching;
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
 use crate::expr::mapcall::MapCall;
@@ -48,6 +49,9 @@ pub(super) struct Defs {
     /// The query's [`QueryState`]'s pool of the bodies of recursive calls
     /// not running (see [`Udf`]).
     pool: Weak<BodyPool>,
+    /// Whether the functions and materialized queries can be evaluated a
+    /// vector at a time in a subquery.
+    batching: Arc<OnceLock<DefsBatching>>,
 }
 
 impl Defs {
@@ -66,8 +70,16 @@ impl Defs {
             materialized_defs: Arc::new(materialized_defs.to_vec()),
             materialized: Arc::downgrade(&state.materialized),
             pool: Arc::downgrade(&state.pool),
+            batching: Arc::default(),
         };
         (defs, state)
+    }
+
+    /// How the functions and materialized queries can be evaluated in a
+    /// subquery.
+    pub(super) fn batching(&self) -> &DefsBatching {
+        self.batching
+            .get_or_init(|| DefsBatching::new(self.funcs.values(), &self.materialized_defs))
     }
 
     /// Whether `tag` names a user-defined function.

@@ -34,6 +34,7 @@
 //! | [`uniq`]     | `uniq.go`                       |
 //! | [`unnest`]   | `unnest.go`                     |
 //! | [`values`]   | `values.go`                     |
+//! | [`vsubquery`] | `vsubquery.go`                 |
 
 pub mod aggregate;
 #[cfg(not(feature = "single-thread"))]
@@ -82,6 +83,7 @@ pub mod top;
 pub mod uniq;
 pub mod unnest;
 pub mod values;
+pub(crate) mod vsubquery;
 
 pub use combine::Combine;
 pub use count::Count;
