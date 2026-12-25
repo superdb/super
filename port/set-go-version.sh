@@ -9,6 +9,12 @@ set -e
 rs=$(dirname "$0")/../crates/superdb/src/bsup/mod.rs
 major=$(sed -n 's/^pub const VERSION_MAJOR: u8 = \([0-9]*\);$/\1/p' "$rs")
 minor=$(sed -n 's/^pub const VERSION_MINOR: u16 = \([0-9]*\);$/\1/p' "$rs")
+case "$major,$minor" in
+,* | *,)
+	echo "$0: can't find the version in $rs" >&2
+	exit 1
+	;;
+esac
 want="var CurrentVersion = Version{$major, $minor}"
 sed "s/^var CurrentVersion = .*/$want/" "$1/bsup/version.go" > "$1/bsup/version.go.new"
 mv "$1/bsup/version.go.new" "$1/bsup/version.go"
