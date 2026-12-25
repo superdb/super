@@ -887,6 +887,7 @@ lists them as expected differences.
   in Go.  A DAG's literal shows it too: `values -0.0` compiles to the
   primitive `-0.` (Go: `0.`), an expected difference in
   `crates/superdb-compiler/tests/dag_corpus.rs`.
+- Issue: [#6536](https://github.com/superdb/super/issues/6536)
 
 ## parser: queries that panic Go's parser are parse errors (Go bug)
 
