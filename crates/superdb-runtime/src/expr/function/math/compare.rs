@@ -231,6 +231,31 @@ fn compare_floats(a: f64, b: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
+    use superdb::{Context, Type};
+
+    /// Sorting type values isn't affected by others compared before, on the
+    /// same thread, that define a name differently.
+    #[test]
+    fn conflicting_type_values() {
+        let p = |def: &Type| {
+            let sctx = Context::new();
+            let p = sctx.lookup_type_named("p", def).unwrap();
+            // Named types come first, though not in the order of the bytes.
+            let types = [p.clone(), Type::STRING, sctx.lookup_type_array(&p)];
+            let tvs = types.map(|t| sctx.lookup_type_value(&t).unwrap());
+            assert!(tvs[0] > tvs[1]);
+            tvs
+        };
+        for def in [Type::INT64, Type::STRING, Type::BOOL, Type::INT64] {
+            let want = p(&def);
+            for i in 0..want.len() {
+                let mut got = want.clone();
+                got.rotate_left(i);
+                got.sort_by(|a, b| super::compare_type_values(a, b));
+                assert_eq!(got, want, "{def}");
+            }
+        }
+    }
 
     #[test]
     fn compare() {
