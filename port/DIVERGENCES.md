@@ -403,6 +403,7 @@ lists them as expected differences.
 - Where: `crates/superdb/src/sup/formatter.rs`
   (`Fmt::value_and_decorate`); Go's `sup/formatter.go`.  The SUP harness
   computes Go's output from Rust's for these.  Not yet fixed in Go.
+- Issue: [#6146](https://github.com/superdb/super/issues/6146)
 
 ## SUP lexer fails on primitives longer than 64KB (Go bug)
 
@@ -1245,6 +1246,7 @@ lists them as expected differences.
   form joins the formatter's lines; a newline decoded in an f-string's
   text stays in the name, as in Go (`values {(values f"x\ny")}`), so
   such a name isn't strictly one line.
+- Issue: [#6085](https://github.com/superdb/super/issues/6085)
 
 ## semantic: a subquery whose from fails panics (Go bug)
 
@@ -2658,6 +2660,7 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/join.rs` (`DIVERGENT`).  Go's
   `runtime/op/hashjoin.go` and `nestedloopjoin.go`.  Not yet fixed in
   Go.
+- Issue: [#6310](https://github.com/superdb/super/issues/6310)
 
 ## joins: hangs on a fork into a join (shared with Go, not yet fixed)
 
