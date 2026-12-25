@@ -707,7 +707,7 @@ db/ztests/commit.yaml  9f088042
 db/ztests/compact.yaml  8bad652e
 db/ztests/create-uuid-name.yaml  d3eee9ed
 db/ztests/cross-pool-join.yaml  b7a954f2
-db/ztests/db-version.yaml  cfa3cb90
+db/ztests/db-version.yaml  9bd7758d
 db/ztests/debug.yaml  b76726ba
 db/ztests/delete-where-empty.yaml  eb87fa85
 db/ztests/delete-where-invalid.yaml  60696fe3
@@ -732,12 +732,12 @@ db/ztests/load-map-strict.yaml  404b28b6
 db/ztests/load-parquet.yaml  d22755ba
 db/ztests/log.yaml  220ae594
 db/ztests/ls-segments.yaml  cff947da
-db/ztests/ls.yaml  b3e48bde
+db/ztests/ls.yaml  276f34d3
 db/ztests/match-missing-pool-key.yaml  71f6b3e9
 db/ztests/merge-branch.yaml  d7e95a13
 db/ztests/merge-by-addr.yaml  c33cbe83
 db/ztests/meta-empty-pool.yaml  93845c30
-db/ztests/meta.yaml  cda9b281
+db/ztests/meta.yaml  97f12412
 db/ztests/nan-max.yaml  088b7b27
 db/ztests/net-key.yaml  bf278710
 db/ztests/null-pool-key.yaml  15554397
@@ -1816,7 +1816,7 @@ service/ztests/csv.yaml  e1bedad7
 service/ztests/curl-add-gzip.yaml  b8f5e3c3
 service/ztests/curl-cors.yaml  815f48c1
 service/ztests/curl-create.yaml  d5a19438
-service/ztests/curl-delete-where.yaml  72605404
+service/ztests/curl-delete-where.yaml  595f22ec
 service/ztests/curl-load-arrows.yaml  c5dcf3ef
 service/ztests/curl-load-csup.yaml  ffc69713
 service/ztests/curl-load-csv.yaml  43797701
@@ -1828,7 +1828,7 @@ service/ztests/curl-pool-rename.yaml  29accd3c
 service/ztests/curl-query-error.yaml  cad1a232
 service/ztests/curl-query-json-array.yaml  f0cb15bf
 service/ztests/curl-query.yaml  b680cef9
-service/ztests/curl-stats.yaml  1496205a
+service/ztests/curl-stats.yaml  aa8cd274
 service/ztests/curl-tsv.yaml  86b53cfe
 service/ztests/debug.yaml  a9135819
 service/ztests/default-format.yaml  74527423
@@ -2050,6 +2050,7 @@ sup/ztests/decorate-none.yaml/5  50b764a1
 sup/ztests/decorate-none.yaml/6  9965eae7
 sup/ztests/decorate-none.yaml/7  98038857
 sup/ztests/decorate-none.yaml/8  bad96910
+sup/ztests/dotted-type-names.yaml  05903398
 sup/ztests/dup-fields.yaml  8e2fa5e0
 sup/ztests/dynamic-typedef.yaml  91fc30a4
 sup/ztests/empty-array.yaml  fc35f6af
@@ -2094,7 +2095,7 @@ sup/ztests/sup-to-zeek.yaml  627e4407
 sup/ztests/super.yaml  ac0e4963
 sup/ztests/time-overflow.yaml  e00a1204
 sup/ztests/trailing-bare-identifier.yaml  0c89298a
-sup/ztests/type-name.yaml  d4129005
+sup/ztests/type-name.yaml  3a3e057c
 sup/ztests/type-value-decls.yaml  e9006756
 sup/ztests/type-value-empty-record.yaml  0d91564e
 sup/ztests/type-value.yaml  13d6d343

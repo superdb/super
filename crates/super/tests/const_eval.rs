@@ -126,8 +126,9 @@ fn const_eval_matches_go() {
     let go = Path::new(&go);
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("2.sup"), "{a:1}\n").unwrap();
-    let home = tempfile::tempdir().unwrap();
-    make_db(go, home.path());
+    let (go_home, rust_home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    make_db(go, go_home.path());
+    make_db(rust, rust_home.path());
     let mut queries: Vec<String> = CASES.iter().map(|s| s.to_string()).collect();
     queries.extend(GO_BUGS.iter().map(|(q, ..)| q.to_string()));
     let n = superdb_testutil::scaled(40, 400);
@@ -148,18 +149,18 @@ fn const_eval_matches_go() {
                 continue;
             }
             let args = mode.args;
-            let g = run(go, dir.path(), home.path(), mode, q);
+            let g = run(go, dir.path(), go_home.path(), mode, q);
             if String::from_utf8_lossy(&g.stderr).starts_with("panic:") {
                 // Go bugs: port/DIVERGENCES.md lists the ones the
                 // corpus tests pin; Rust mustn't panic.
                 go_panics += 1;
-                let r = run(rust, dir.path(), home.path(), mode, q);
+                let r = run(rust, dir.path(), rust_home.path(), mode, q);
                 if String::from_utf8_lossy(&r.stderr).contains("panicked") {
                     mismatches.push(format!("{args:?} {q:?}: Rust panics too"));
                 }
                 continue;
             }
-            let r = run(rust, dir.path(), home.path(), mode, q);
+            let r = run(rust, dir.path(), rust_home.path(), mode, q);
             let (gs, rs) = (summary(&g), summary(&r));
             if let Some((_, why, fixed)) = GO_BUGS.iter().find(|(b, ..)| b == q) {
                 let ok = match fixed {
@@ -289,9 +290,21 @@ fn make_db(go: &Path, home: &Path) {
 fn summary(out: &Output) -> (Option<i32>, String, String) {
     (
         out.status.code(),
-        drop_times(&String::from_utf8_lossy(&out.stdout)),
+        mask_table_id(&drop_times(&String::from_utf8_lossy(&out.stdout))),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+/// `s` without the table IDs in a DAG's text, which the databases of Go and
+/// Rust don't share.
+fn mask_table_id(s: &str) -> String {
+    let mut parts = s.split("  table ");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out.push_str("  table <id>");
+        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_hexdigit() || c == '-'));
+    }
+    out
 }
 
 fn drop_times(s: &str) -> String {

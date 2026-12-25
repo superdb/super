@@ -1,12 +1,9 @@
-//! Clients against the Rust `super db serve`: the Rust client's every
-//! `Database` call, events and streaming, checked with Go's CLI, as
-//! superdb-client's `go_service.rs` does against Go's service (see
-//! `common/service.rs` there).  Without `$SUPER` (the pinned Go `super`)
-//! it checks nothing.
+//! Clients against `super db serve`: the client's every `Database` call,
+//! events and streaming, checked with the CLI (see `common/service.rs`).
 
 use std::path::Path;
 
-#[path = "../../superdb-client/tests/common/service.rs"]
+#[path = "common/service.rs"]
 mod service;
 
 fn rust_super() -> &'static Path {
@@ -14,25 +11,16 @@ fn rust_super() -> &'static Path {
 }
 
 #[test]
-fn database_calls_against_rust_service() {
-    let Some(go) = service::go_super() else {
-        return;
-    };
-    service::database_calls(&go, rust_super());
+fn database_calls() {
+    service::database_calls(rust_super());
 }
 
 #[test]
-fn events_from_rust_service() {
-    let Some(go) = service::go_super() else {
-        return;
-    };
-    service::events(&go, rust_super());
+fn events() {
+    service::events(rust_super());
 }
 
 #[test]
-fn query_stream_is_incremental_from_rust_service() {
-    let Some(go) = service::go_super() else {
-        return;
-    };
-    service::query_stream_is_incremental(&go, rust_super());
+fn query_stream_is_incremental() {
+    service::query_stream_is_incremental(rust_super());
 }

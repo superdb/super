@@ -308,7 +308,7 @@ fn bsup_fused_type(sctx: &Context, path: &Path) -> Result<Option<Type>, String> 
             read_at(&mut f, footer_off + SUPER_FOOTER_SIZE as u64, &mut tv)?;
             let typ = sctx.lookup_fused_type(&tv).map_err(|e| match e {
                 superdb::Error::Redefined(_) => e.to_string(),
-                _ => "super footer fused type: bad type value encoding".to_string(),
+                _ => format!("super footer fused type: {e}"),
             })?;
             fuser.fuse(&typ).map_err(|e| e.to_string())?;
         }

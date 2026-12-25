@@ -914,6 +914,9 @@ struct Patch {
     inner: u32,
 }
 
+/// The labels of types in scopes, by [`ScopedDef::key`].
+type Labels = HashMap<Vec<u8>, Vec<u32>>;
+
 /// Creates the types of a [`TypeDefs`] table in a [`Context`] as their IDs
 /// are looked up, caching each (Go's `TypeDefsMapper`).
 pub struct TypeDefsMapper {
@@ -933,7 +936,7 @@ pub struct TypeDefsMapper {
     acyclic: HashSet<u32>,
     /// The labels of the types in scopes, by the part of their typedefs
     /// before the label, if the table has scopes.
-    labels: Option<HashMap<Vec<u8>, Vec<u32>>>,
+    labels: Option<Labels>,
     /// Why a lookup in a table with scopes failed.
     failed: Option<String>,
 }
@@ -976,14 +979,14 @@ impl TypeDefs {
 
     /// The labels of the types in scopes, by [`ScopedDef::key`], or `None`
     /// if the table has no scopes.
-    fn labels(&self) -> Option<std::result::Result<HashMap<Vec<u8>, Vec<u32>>, String>> {
+    fn labels(&self) -> Option<std::result::Result<Labels, String>> {
         let ids = FIRST_COMPLEX_ID..FIRST_COMPLEX_ID + self.n_types() as u32;
         let code = |id: u32| self.bytes[self.offsets[(id - FIRST_COMPLEX_ID) as usize] as usize];
         if !ids.clone().any(|id| code(id) == TYPEDEF_SCOPE) {
             return None;
         }
         let mut scopes = HashSet::new();
-        let mut labels: HashMap<Vec<u8>, Vec<u32>> = HashMap::new();
+        let mut labels: Labels = HashMap::new();
         for id in ids {
             match code(id) {
                 TYPEDEF_SCOPE => {
@@ -1283,6 +1286,10 @@ impl TypeDefsMapper {
             return Some(Type::Named(p.named.clone()));
         }
         let (inner_id, _) = decode_fixed_id(c.buf)?;
+        if let Err(err) = crate::scope::check_type_name(&name) {
+            self.failed = Some(err.to_string());
+            return None;
+        }
         if let Some(typ) = self.sctx.lookup_by_name(&name) {
             // The name is bound in the context, so it must be bound to the
             // inner type here.  Cache the named type first since the inner

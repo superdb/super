@@ -2,14 +2,13 @@
 //! and the service on an S3 lake, each checked against Go's `super`
 //! (`$SUPER`) where Go is given, and a signal during a load into S3.
 //!
-//! * Shared lakes: Go and Rust take turns running the steps of a script
-//!   on one S3 lake (twice, so each runs every step once), and after each
-//!   step both read the lake and must see the same values, tables,
-//!   objects and history.
+//! * Twin lakes: Go and Rust each run the steps of a script on an S3 lake
+//!   of their own, and after each step must see the same values, tables,
+//!   objects and history in them.
 //! * Inputs and outputs: each reads the objects the other writes, small
 //!   and large (a multipart upload), and `-split` output.
-//! * The Rust service on an S3 lake, with Go's client; Go then reads the
-//!   lake directly.
+//! * The service on an S3 lake, with the CLI as its client; the CLI then
+//!   reads the lake directly.
 //! * SIGINT and SIGTERM during a load into an S3 lake leave a whole
 //!   commit or none, no data object that no commit holds, and no
 //!   multipart upload in progress.  (The lake's writer checks for a
@@ -171,20 +170,19 @@ fn view(s3: &S3, bin: &str, lake: &str) -> Vec<String> {
             bin,
             lake,
             &format!(
-                "from {t}:objects | sort id | values {{id,count,min:defuse(min),max:defuse(max)}}"
+                "from {t}:objects | sort defuse(min), count | values {{count,min:defuse(min),max:defuse(max)}}"
             ),
         ));
-        v.extend(s3.query(
-            bin,
-            lake,
-            &format!("from {t}:log | where nameof(this)=='Commit' | values {{id,parent,message}}"),
-        ));
+        // The rest of a message has the IDs and sizes of objects.
+        let log = format!("from {t}:log | where nameof(this)=='Commit' | values message");
+        let log = s3.query(bin, lake, &log);
+        v.extend(log.iter().map(|m| m.split("\\n").next().unwrap().into()));
     }
     v
 }
 
 #[test]
-fn shared_lake() {
+fn twin_lakes() {
     let Some(go) = go() else { return };
     let Some(s3) = S3::start() else { return };
     s3.write("a.sup", "{x:3,s:\"a\"}\n{x:1,s:\"b\"}\n");
@@ -206,28 +204,25 @@ fn shared_lake() {
         &["rename", "-q", "u", "v"],
         &["drop", "-q", "-f", "v"],
     ];
-    for (i, first) in [&go, &RUST.to_string()].into_iter().enumerate() {
-        let lake = format!("s3://{BUCKET}/lake{i}");
-        let bins = if i == 0 {
-            [go.as_str(), RUST]
-        } else {
-            [RUST, go.as_str()]
-        };
-        s3.ok(first, &["db", "init", "-q", &lake]);
-        for (k, step) in steps.iter().enumerate() {
-            let bin = bins[k % 2];
-            let mut args = vec!["db", "-attach", &lake];
+    let lakes = [(go.as_str(), "go"), (RUST, "rust")]
+        .map(|(bin, name)| (bin, format!("s3://{BUCKET}/{name}")));
+    for (bin, lake) in &lakes {
+        s3.ok(bin, &["db", "init", "-q", lake]);
+    }
+    for step in steps {
+        let [g, r] = [&lakes[0], &lakes[1]].map(|(bin, lake)| {
+            let mut args = vec!["db", "-attach", lake];
             args.extend_from_slice(step);
             s3.ok(bin, &args);
-            let (g, r) = (view(&s3, &go, &lake), view(&s3, RUST, &lake));
-            assert_eq!(r, g, "after {bin} ran {step:?}: Rust's view, then Go's");
-        }
-        // The lake ends with t holding every value but the deleted one.
-        assert_eq!(
-            s3.query(RUST, &lake, "from t | values x"),
-            ["0", "1", "2", "4", "5", "6"]
-        );
+            view(&s3, bin, lake)
+        });
+        assert_eq!(r, g, "after {step:?}: Rust's view of its lake, then Go's");
     }
+    // The lake ends with t holding every value but the deleted one.
+    assert_eq!(
+        s3.query(RUST, &lakes[1].1, "from t | values x"),
+        ["0", "1", "2", "4", "5", "6"]
+    );
 }
 
 #[test]
@@ -407,7 +402,6 @@ fn await_portfile(path: &Path, child: &mut Child) -> String {
 
 #[test]
 fn service_on_s3_lake() {
-    let Some(go) = go() else { return };
     let Some(s3) = S3::start() else { return };
     let lake = format!("s3://{BUCKET}/served");
     s3.write("a.sup", "{x:2}\n{x:1}\n");
@@ -435,20 +429,20 @@ fn service_on_s3_lake() {
     let url = format!("http://127.0.0.1:{port}");
     let res = std::panic::catch_unwind(|| {
         s3.ok(
-            &go,
+            RUST,
             &["db", "-attach", &url, "create", "-q", "-orderby", "x", "t"],
         );
         s3.ok(
-            &go,
+            RUST,
             &["db", "-attach", &url, "load", "-q", "-use", "t", "a.sup"],
         );
-        assert_eq!(s3.query(&go, &url, "from t | values x"), ["1", "2"]);
-        // Go reads the lake the Rust service wrote, and the service sees
-        // what Go adds directly.
-        assert_eq!(s3.query(&go, &lake, "from t | values x"), ["1", "2"]);
+        assert_eq!(s3.query(RUST, &url, "from t | values x"), ["1", "2"]);
+        // The CLI reads the lake the service wrote, and the service sees
+        // what the CLI adds directly.
+        assert_eq!(s3.query(RUST, &lake, "from t | values x"), ["1", "2"]);
         s3.write("b.sup", "{x:0}\n");
         s3.ok(
-            &go,
+            RUST,
             &["db", "-attach", &lake, "load", "-q", "-use", "t", "b.sup"],
         );
         assert_eq!(s3.query(RUST, &url, "from t | values x"), ["0", "1", "2"]);

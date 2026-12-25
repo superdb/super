@@ -60,8 +60,8 @@ pub trait Marshal {
         Ok((v, t))
     }
 
-    /// The name and package path of the Go type, from which the marshaler
-    /// derives a named type if it decorates or binds names (see
+    /// The name and scope of the Go type, from which the marshaler derives
+    /// a named type if it decorates or binds names (see
     /// [`Marshaler::decorate`]).  It's `None` for a type with no name, an
     /// interface, and a type Go never names (e.g., `nano.Ts`).
     fn go_type() -> Option<GoType> {
@@ -69,35 +69,29 @@ pub trait Marshal {
     }
 }
 
-/// The name and package path of a Go type (Go's `reflect.Type.Name` and
+/// The name and scope of a Go type (Go's `reflect.Type.Name` and
 /// `PkgPath`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GoType {
     /// The type's name, e.g., `Foo`.
     pub name: &'static str,
-    /// The type's package path, e.g., `github.com/acme/bar`.
-    pub path: &'static str,
+    /// The scope of its named type.  That of a type of SuperDB is its
+    /// package path with `github.com/superdb/super` replaced by
+    /// `superdb.ai`, e.g., `superdb.ai/db/tables`.
+    pub scope: &'static str,
 }
 
 /// How the marshaler names the types of the Go types it marshals (Go's
-/// `TypeStyle`).  For a `struct Foo` in package `bar` at import path
-/// `github.com/acme/bar`, the name is `Foo` for `Simple`, `bar.Foo` for
-/// `Package`, and `github.com/acme/bar.Foo` for `Full`.
+/// `TypeStyle`, whose `StylePackage` and `StyleFull` are `Scoped` here).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TypeStyle {
     /// No named types.
     #[default]
     None,
-    /// The type's name.
+    /// A global type with the type's name.
     Simple,
-    /// The package name and the type's name.
-    Package,
-    /// The package path and the type's name.
-    Full,
-}
-
-fn type_full(t: GoType) -> String {
-    format!("{}.{}", t.path, t.name)
+    /// The type's name in its scope.
+    Scoped,
 }
 
 /// Go's `fieldName`: the name of a Go struct field in a record, which is
@@ -122,7 +116,7 @@ pub fn field_name<'a>(
 pub struct Marshaler {
     sctx: Context,
     style: TypeStyle,
-    bindings: Option<HashMap<String, String>>,
+    bindings: Option<HashMap<GoType, String>>,
 }
 
 /// Go's `super.Marshal`: marshals `v` with a new [`Marshaler`] for `sctx`.
@@ -157,7 +151,7 @@ impl Marshaler {
     pub fn named_bindings(&mut self, bindings: &[(&str, GoType)]) {
         let m = self.bindings.get_or_insert_with(HashMap::new);
         for (name, t) in bindings {
-            m.insert(type_full(*t), name.to_string());
+            m.insert(*t, name.to_string());
         }
     }
 
@@ -330,35 +324,20 @@ impl Marshaler {
         Ok((val, typ))
     }
 
-    /// Go's `lookupTypeNamed`: the named type for `typ` with a name derived
-    /// from the Go type `t`, or `typ` if no name is derived.
+    /// Go's `lookupTypeNamed`: the named type for `typ` of the Go type `t`,
+    /// or `typ` if the marshaler doesn't name it.
     fn lookup_type_named(&self, t: Option<GoType>, typ: &Type) -> Result<Type> {
-        if self.style == TypeStyle::None && self.bindings.is_none() {
-            return Ok(typ.clone());
-        }
         let Some(t) = t else {
             return Ok(typ.clone());
         };
-        let mut named = self
-            .bindings
-            .as_ref()
-            .and_then(|b| b.get(&type_full(t)).cloned())
-            .unwrap_or_default();
-        if named.is_empty() {
-            named = match self.style {
-                TypeStyle::None => String::new(),
-                TypeStyle::Simple => t.name.to_string(),
-                TypeStyle::Package => {
-                    let pkg = t.path.rsplit('/').next().unwrap_or(t.path);
-                    format!("{pkg}.{}", t.name)
-                }
-                TypeStyle::Full => type_full(t),
-            };
+        if let Some(name) = self.bindings.as_ref().and_then(|b| b.get(&t)) {
+            return self.sctx.lookup_type_named(name, typ);
         }
-        if named.is_empty() {
-            return Ok(typ.clone());
+        match self.style {
+            TypeStyle::None => Ok(typ.clone()),
+            TypeStyle::Simple => self.sctx.lookup_type_named(t.name, typ),
+            TypeStyle::Scoped => self.sctx.lookup_type_scoped(t.scope, t.name, typ),
         }
-        self.sctx.lookup_type_named(&named, typ)
     }
 }
 

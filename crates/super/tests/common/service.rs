@@ -1,10 +1,7 @@
-//! The Rust client against a service: every `Database` call, events,
-//! auth method, and the `db` format, driven through a `super db serve`
-//! on a free port, with its lake and `HOME` in a temporary directory.
-//! The Go CLI, attached to the same service, checks what the client did.
-//!
-//! The server is Go's (`go_service.rs` here) or Rust's (`super`'s
-//! `tests/serve_clients.rs`), so the two must behave alike.
+//! The client against a service: every `Database` call, events, auth
+//! method, and the `db` format, driven through a `super db serve` on a free
+//! port, with its lake and `HOME` in a temporary directory.  The CLI,
+//! attached to the same service, checks what the client did.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,20 +20,9 @@ use superdb_runtime::vio::{Puller, VecPuller};
 use superdb_sio::Writer as _;
 use superdb_vector::{Any, unlabel};
 
-/// The Go `super` to compare with, if `$SUPER` names one.
-pub fn go_super() -> Option<PathBuf> {
-    match std::env::var_os("SUPER") {
-        Some(s) => Some(PathBuf::from(s)),
-        None => {
-            eprintln!("SUPER isn't set: not testing against Go's service");
-            None
-        }
-    }
-}
-
-/// A Go service on a temporary lake, killed when dropped.
+/// A service on a temporary lake, killed when dropped.
 struct Service {
-    go: PathBuf,
+    bin: PathBuf,
     child: Child,
     url: String,
     home: PathBuf,
@@ -44,16 +30,15 @@ struct Service {
 }
 
 impl Service {
-    /// Starts `serve db serve` (Go's `super` or Rust's) on a temporary
-    /// lake, for Go's `super` at `go` to check.
-    fn start(go: &Path, serve: &Path) -> Service {
+    /// Starts `bin db serve` on a temporary lake.
+    fn start(bin: &Path) -> Service {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let lake = tmp.path().join("lake");
         let portfile = tmp.path().join("port");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&lake).unwrap();
-        let child = Command::new(serve)
+        let child = Command::new(bin)
             .args(["db", "serve", "-l=localhost:0", "-log.level=warn"])
             .arg(format!("-portfile={}", portfile.display()))
             .arg(&lake)
@@ -65,7 +50,7 @@ impl Service {
             .spawn()
             .unwrap();
         let mut svc = Service {
-            go: go.to_path_buf(),
+            bin: bin.to_path_buf(),
             child,
             url: String::new(),
             home,
@@ -89,10 +74,10 @@ impl Service {
         svc
     }
 
-    /// Runs Go's `super db -attach <url>` with `args`, returning whether it
+    /// Runs `super db -attach <url>` with `args`, returning whether it
     /// succeeded, its standard output and its standard error.
     fn cli(&self, args: &[&str]) -> (bool, String, String) {
-        let out = Command::new(&self.go)
+        let out = Command::new(&self.bin)
             .args(["db", "-attach", &self.url])
             .args(args)
             .env("HOME", &self.home)
@@ -107,7 +92,7 @@ impl Service {
         )
     }
 
-    /// The standard output of a Go CLI command that must succeed.
+    /// The standard output of a CLI command that must succeed.
     fn ok(&self, args: &[&str]) -> String {
         let (ok, stdout, stderr) = self.cli(args);
         assert!(ok, "super db {args:?}: {stderr}");
@@ -209,9 +194,9 @@ fn db_format(conn: &Connection, q: &str, head: &str) -> String {
 }
 
 /// Every `Database` call through the Rust client against the service
-/// `serve` runs, checked with Go's CLI.
-pub fn database_calls(go: &Path, serve: &Path) {
-    let svc = Service::start(go, serve);
+/// `bin` runs, checked with its CLI.
+pub fn database_calls(bin: &Path) {
+    let svc = Service::start(bin);
     let conn = Connection::new(&format!("{}/", svc.url));
     assert_eq!(conn.host_url(), svc.url);
     let ctx = ctx();
@@ -220,7 +205,7 @@ pub fn database_calls(go: &Path, serve: &Path) {
     conn.ping().unwrap();
     let version = conn.version().unwrap();
     // The version of the server's `super`.
-    let serve_version = Command::new(serve).arg("-version").output().unwrap();
+    let serve_version = Command::new(bin).arg("-version").output().unwrap();
     let serve_version = String::from_utf8(serve_version.stdout).unwrap();
     assert!(
         serve_version.contains(&version),
@@ -286,7 +271,7 @@ pub fn database_calls(go: &Path, serve: &Path) {
     );
     assert!(ls.contains(" type {x:int64}\n"), "{ls}");
     assert!(ls.contains(" type {a:foo}\n"), "{ls}");
-    // The db format of the tables matches Go's.
+    // The db format of the tables matches the CLI's.
     assert_eq!(db_format(&conn, "from :tables | sort name", ""), {
         let mut lines: Vec<&str> = ls.lines().collect();
         lines.sort();
@@ -305,9 +290,9 @@ pub fn database_calls(go: &Path, serve: &Path) {
     assert!(err.is_not_exist());
     let (ok, _, stderr) = svc.cli(&["drop", "-f", "nope"]);
     assert!(!ok);
-    assert_eq!(stderr.trim_end(), err.to_string());
+    assert_eq!(stderr.trim_end(), "nope: table not found");
 
-    // Load, with a commit message Go's CLI shows.
+    // Load, with a commit message the CLI shows.
     let msg = "héllo <wörld> & \"friends\"\n\nsecond paragraph";
     let c1 = conn
         .load(
@@ -328,14 +313,14 @@ pub fn database_calls(go: &Path, serve: &Path) {
         log.contains("    héllo <wörld> & \"friends\"\n\n    second paragraph\n"),
         "{log}"
     );
-    // The db format of the log matches Go's.
+    // The db format of the log matches the CLI's.
     assert_eq!(db_format(&conn, "from 't1'@'main':log", "main"), log);
     assert_eq!(conn.commit_object(&ctx, t1, "main").unwrap(), c1);
     let err = conn.commit_object(&ctx, t1, "nob").unwrap_err();
     assert_eq!(err.to_string(), "branch not found");
     assert!(err.is_not_exist());
 
-    // Query results, with the service's progress.
+    // Query results.
     let mut res = conn
         .query(&ctx, &srcfiles::plain("from t1 | sort a"))
         .unwrap();
@@ -343,14 +328,6 @@ pub fn database_calls(go: &Path, serve: &Path) {
     assert_eq!(r.sup(), ["{a:1}", "{a:2}", "{a:3}"]);
     assert!(r.batches.iter().all(|(l, _)| l == "main"));
     assert_eq!(r.ends, ["main"]);
-    let p = res.progress();
-    // The Rust runtime doesn't meter its scans yet, so its service
-    // reports no progress (see superdb_db::exec::RunningQuery::progress).
-    if serve == go {
-        assert_eq!(p.values_scanned, 3, "{p:?}");
-        assert_eq!(p.frames_scanned, 1, "{p:?}");
-        assert!(p.bytes_scanned > 0);
-    }
     res.close().unwrap();
 
     // Channels: each output is labeled and ended.
@@ -398,7 +375,7 @@ pub fn database_calls(go: &Path, serve: &Path) {
         .unwrap();
     assert_eq!(pull_all(&mut res).sup(), ["[]"]);
 
-    // A query that doesn't compile fails as in Go's CLI, with the errors
+    // A query that doesn't compile fails as in the CLI, with the errors
     // placed in the source.
     for q in ["from t1 | x := ", "from nope | values a/0"] {
         let err = conn.query(&ctx, &srcfiles::plain(q)).err().unwrap();
@@ -456,7 +433,7 @@ pub fn database_calls(go: &Path, serve: &Path) {
         .unwrap();
     assert_eq!(query_sup(&conn, "from t1 | count()"), ["3"]);
 
-    // The db format of the objects matches Go's.
+    // The db format of the objects matches the CLI's.
     let objects = db_format(&conn, "from t1@main:objects", "");
     assert_eq!(objects, svc.ok(&["-f", "db", "-c", "from t1@main:objects"]));
     assert!(
@@ -526,7 +503,7 @@ pub fn database_calls(go: &Path, serve: &Path) {
         .load(&ctx, t1, "nob", &mut values(&ctx, "{a:1}"), &message(""))
         .unwrap_err();
     let (_, _, stderr) = {
-        let mut c = Command::new(go);
+        let mut c = Command::new(bin);
         c.args(["db", "-attach", &svc.url, "load", "-use", "t1@nob", "-"])
             .env("HOME", &svc.home)
             .env("USERPROFILE", &svc.home)
@@ -613,8 +590,8 @@ fn object_ids(conn: &Connection, table: &str) -> Vec<Uuid> {
 }
 
 /// The event stream of the service `serve` runs.
-pub fn events(go: &Path, serve: &Path) {
-    let svc = Service::start(go, serve);
+pub fn events(bin: &Path) {
+    let svc = Service::start(bin);
     let conn = Connection::new(&svc.url);
     let ctx = ctx();
     let mut events = conn.subscribe_events().unwrap();
@@ -665,8 +642,8 @@ pub fn events(go: &Path, serve: &Path) {
 
 /// A query's first values arrive before it ends: the scanner returns
 /// what it has read rather than wait for more.
-pub fn query_stream_is_incremental(go: &Path, serve: &Path) {
-    let svc = Service::start(go, serve);
+pub fn query_stream_is_incremental(bin: &Path) {
+    let svc = Service::start(bin);
     let conn = Connection::new(&svc.url);
     let ctx = ctx();
     let id = conn

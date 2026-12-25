@@ -86,6 +86,20 @@ pub(crate) fn version_bytes() -> [u8; 2] {
     ((u16::from(VERSION_MAJOR) << 10) | VERSION_MINOR).to_le_bytes()
 }
 
+/// Returns the major and minor version of the BSUP `b` if it's one this
+/// crate can't read, by its first frame.
+pub fn incompatible_version(b: &[u8]) -> Option<(u8, u16)> {
+    let magic: [u8; 4] = b.get(..4)?.try_into().ok()?;
+    let version = [*b.get(4)?, *b.get(5)?];
+    if ![*ROW_MAGIC, *CONTROL_MAGIC, *COLUMN_MAGIC].contains(&magic)
+        || check_version(version).is_ok()
+    {
+        return None;
+    }
+    let v = u16::from_le_bytes(version);
+    Some(((v >> 10) as u8, v & 0x3ff))
+}
+
 pub(crate) fn check_version(b: [u8; 2]) -> crate::Result<()> {
     let v = u16::from_le_bytes(b);
     let (major, minor) = ((v >> 10) as u8, v & 0x3ff);

@@ -11,7 +11,6 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use crate::error::{Error, Result};
 use crate::identity::Identity;
 
 /// A primitive type, whose discriminant is its BSUP type ID.
@@ -940,16 +939,6 @@ pub(crate) fn named_hash(name: &str) -> u64 {
         h.write_u8(Kind::Decimal as u8 + 1);
         name.hash(h);
     })
-}
-
-/// Go's `CheckTypeName`.
-pub(crate) fn check_type_name(name: &str) -> Result<()> {
-    if Primitive::from_name(name).is_some() {
-        return Err(Error::msg(format!(
-            "named type collides with primitive type: {name}"
-        )));
-    }
-    Ok(())
 }
 
 /// Flattens, deduplicates, and sorts `types` in canonical order.

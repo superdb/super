@@ -245,7 +245,7 @@ impl<'a> Request<'a> {
     pub fn with_value<T: Marshal>(mut self, v: &T) -> Result<Request<'a>> {
         let sctx = superdb::Context::new();
         let mut m = Marshaler::new(&sctx);
-        m.decorate(TypeStyle::Package);
+        m.decorate(TypeStyle::Scoped);
         let val = m.marshal(v).map_err(|e| Error::Other(e.to_string()))?;
         let mut w = superdb::bsup::Writer::new(Vec::new());
         w.write_value(&val)
@@ -765,7 +765,7 @@ impl Marshal for QueryRequestM {
     fn go_type() -> Option<superdb::marshal::GoType> {
         Some(superdb::marshal::GoType {
             name: "QueryRequest",
-            path: "github.com/superdb/super/api",
+            scope: "superdb.ai/api",
         })
     }
 }
@@ -1300,8 +1300,8 @@ impl EventsClient {
             .transpose()
             .map_err(|e| Error::Other(e.to_string()))?
             .ok_or_else(|| Error::Other(format!("event with no value: {data:?}")))?;
-        let name = api::type_name(&v).unwrap_or("");
-        let is = |go: &str| api::binds(name, "github.com/superdb/super/api", go);
+        let name = api::type_name(&v).unwrap_or_default();
+        let is = |go: &str| api::binds(name, "superdb.ai/api", go);
         let ev = if is("EventTable") {
             Event::Table(api::EventTable::from_value(&v).map_err(Error::Other)?)
         } else if is("EventBranch") {

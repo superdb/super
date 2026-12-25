@@ -118,6 +118,7 @@ fn canonical(scope: &str) -> Option<String> {
 }
 
 /// Fails if a named type can't have the name `name` (Go's `CheckTypeName`).
+/// A dot separates a scope from a name wherever both are written.
 pub(crate) fn check_type_name(name: &str) -> Result<()> {
     if Primitive::from_name(name).is_some() {
         return Err(Error::msg(format!(

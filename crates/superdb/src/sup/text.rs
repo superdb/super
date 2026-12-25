@@ -16,12 +16,15 @@ use crate::typevalue::{TV_ARRAY, TV_ERROR, TV_OPTION, TV_SET, TV_SUPER};
 /// A scope, which is empty for a global type, and a name.
 type Family = (Arc<str>, String);
 
+/// A version of a type and the labels a text gives it.
+type Declared = (Arc<NamedType>, Vec<u32>);
+
 #[derive(Default)]
 pub(crate) struct Text {
     prefixes: HashMap<String, Arc<str>>,
     /// The versions declared of each type in a scope, each with the labels
     /// the text gives it.
-    families: HashMap<Family, Vec<(Arc<NamedType>, Vec<u32>)>>,
+    families: HashMap<Family, Vec<Declared>>,
 }
 
 impl Text {
@@ -53,8 +56,6 @@ impl Text {
         };
         match self.prefixes.get(prefix) {
             Some(scope) => Ok((scope.clone(), name.name.clone())),
-            // A global name with a dot in it.
-            None if name.version.is_none() => Ok(("".into(), format!("{prefix}.{}", name.name))),
             None => err(format!("no such scope prefix: {}", quote(prefix))),
         }
     }
@@ -185,9 +186,6 @@ impl Analyzer<'_> {
                 continue;
             };
             let family = self.text.borrow().family(name)?;
-            if let (true, Some(prefix)) = (family.0.is_empty(), &name.prefix) {
-                return err(format!("no such scope prefix: {}", quote(prefix)));
-            }
             let (mut labels, mut claim) = (Vec::new(), None);
             match &name.version {
                 Some(Version::Label(l)) => labels.push(*l),

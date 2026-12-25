@@ -1,7 +1,6 @@
 //! Tests of the lake's read path.  Go has no unit tests for it (db/'s
 //! only test is the writer's sort comparator, for P4-3b); these check what
-//! the CLI, meta queries and compiler rely on.  tests/go_root.rs checks
-//! Go's lakes.
+//! the CLI, meta queries and compiler rely on.
 
 use std::sync::Arc;
 
@@ -283,28 +282,28 @@ fn meta_values() {
 
     let tables = root.batchify_tables(&sctx).unwrap();
     assert_eq!(tables.len(), 1);
-    assert_eq!(
-        sup(&tables[0]),
-        format!(
-            "{{ts:{},name:\"t\",id:{},sortkeys:[{{order:\"asc\",path:[\"a\",\"b\"]}}],objectcap:1048576,framecap:20000,type:0x,sql:false}}::tables.Config",
+    let s = sup(&tables[0]);
+    assert!(
+        s.starts_with(&format!(
+            "{{ts:{},name:\"t\",id:{},sortkeys:[{{order:\"asc\",path:[\"a\",\"b\"]}}],objectcap:1048576,framecap:20000,type:0x,sql:false}}::superdb.ai/db/tables.Config@h",
             sup(&Value::Timestamp(config.ts.0)),
             config.id
-        )
+        )),
+        "{s}"
     );
     assert_eq!(tables::Config::decode(&tables[0]).unwrap(), config);
 
     let branches = root.batchify_branches(&sctx).unwrap();
     assert_eq!(branches.len(), 1);
     let s = sup(&branches[0]);
-    assert!(s.ends_with("}}::db.BranchMeta"), "{s}");
+    assert!(s.contains("}}::superdb.ai/db.BranchMeta@h"), "{s}");
     let meta = BranchMeta::from_value(&branches[0]).unwrap();
     assert_eq!((meta.table, meta.branch.commit), (config.clone(), c));
 
     let tips = table.batchify_branch_tips(&sctx).unwrap();
-    assert_eq!(
-        tips.iter().map(sup).collect::<Vec<_>>(),
-        [format!("{{Name:\"main\",Commit:{c}}}::db.BranchTip")]
-    );
+    let s: Vec<String> = tips.iter().map(sup).collect();
+    let want = format!("{{Name:\"main\",Commit:{c}}}::superdb.ai/db.BranchTip@h");
+    assert!(s.len() == 1 && s[0].starts_with(&want), "{s:?}");
     assert_eq!(
         BranchTip::from_value(&tips[0]).unwrap(),
         BranchTip {

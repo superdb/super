@@ -23,8 +23,8 @@ use crate::storage::Uri;
 /// Go's `data.DefaultObjectCap`: the default size of a data object.
 pub const DEFAULT_OBJECT_CAP: u64 = 1024 * 1024;
 
-/// The Go package path of `db/data`.
-const PKG: &str = "github.com/superdb/super/db/data";
+/// The scope of the types of data objects.
+pub(crate) const PKG: &str = "superdb.ai/db/data";
 
 /// A data object's metadata (Go's `data.Object`): an object holds an
 /// ordered sequence of values sorted by the table's sort key, `min` and
@@ -80,7 +80,7 @@ impl Object {
     /// Unmarshals a `data.Object` value as Go's unmarshaler does, reading
     /// `min` and `max` from the values in their `super(all)` values.
     pub fn from_value(v: &Value) -> Result<Object> {
-        let rec = Fields::of(v, "data.Object")?;
+        let rec = Fields::of(v, (PKG, "Object"))?;
         Ok(Object {
             id: rec.uuid("id")?,
             typ: match rec.get("type") {
@@ -162,7 +162,7 @@ impl Marshal for Object {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Object",
-            path: PKG,
+            scope: PKG,
         })
     }
 }
@@ -288,7 +288,7 @@ impl Partition {
 impl Partition {
     /// Unmarshals a `data.Partition` value as Go's unmarshaler does.
     pub fn from_value(v: &Value) -> Result<Partition> {
-        let rec = Fields::of(v, "data.Partition")?;
+        let rec = Fields::of(v, (PKG, "Partition"))?;
         let objects = match rec.get("objects") {
             None | Some(Value::Null) => None,
             Some(Value::Array(_, vals)) => Some(
@@ -330,7 +330,7 @@ impl Marshal for Partition {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Partition",
-            path: PKG,
+            scope: PKG,
         })
     }
 }
@@ -339,26 +339,35 @@ fn sup(v: &Value) -> String {
     superdb::sup::format_value(v)
 }
 
+/// A type's scope and name as errors give them.
+fn display((scope, name): (&str, &str)) -> String {
+    if scope.is_empty() {
+        return name.to_string();
+    }
+    format!("{scope}.{name}")
+}
+
 /// The fields of a record value of a named type, for unmarshaling the
 /// db's metadata as Go's unmarshaler does (by field name, ignoring fields
 /// it doesn't know and leaving absent ones zero).
 pub(crate) struct Fields<'a> {
-    name: &'a str,
+    /// The scope and name of the record's type, for errors.
+    name: (&'a str, &'a str),
     fields: &'a [(String, Value)],
 }
 
 impl<'a> Fields<'a> {
     /// The fields of `v`, a record whose named type, if any, must be
     /// `name`.
-    pub(crate) fn of(v: &'a Value, name: &'a str) -> Result<Fields<'a>> {
+    pub(crate) fn of(v: &'a Value, name: (&'a str, &'a str)) -> Result<Fields<'a>> {
         let mut v = v;
         loop {
             v = match v {
                 Value::Named(n, inner) => {
-                    if n.name() != name {
+                    if (n.scope(), n.name()) != name {
                         return Err(Error::other(format!(
-                            "cannot unmarshal value of type \"{}\" into {name}",
-                            n.name()
+                            "cannot unmarshal value of type {n} into {}",
+                            display(name)
                         )));
                     }
                     inner
@@ -367,7 +376,8 @@ impl<'a> Fields<'a> {
                 Value::Record(fields) => return Ok(Fields { name, fields }),
                 _ => {
                     return Err(Error::other(format!(
-                        "cannot unmarshal non-record value into {name}"
+                        "cannot unmarshal non-record value into {}",
+                        display(name)
                     )));
                 }
             }
@@ -390,7 +400,7 @@ impl<'a> Fields<'a> {
     pub(crate) fn bad(&self, field: &str) -> Error {
         Error::other(format!(
             "cannot unmarshal field \"{field}\" of {}: incompatible type",
-            self.name
+            display(self.name)
         ))
     }
 
@@ -484,12 +494,11 @@ mod tests {
         o.count = 3;
         o.size = 99;
         let mut m = Marshaler::new(&sctx);
-        m.decorate(TypeStyle::Package);
+        m.decorate(TypeStyle::Scoped);
         let v = m.marshal(&o).unwrap();
-        assert_eq!(
-            superdb::sup::format_value(&v),
-            "{id:07070707-0707-0707-0707-070707070707,type:<{a:int64}>,min:1::any,max:\"z\"::any,count:3,size:99}::data.Object"
-        );
+        let text = superdb::sup::format_value(&v);
+        let want = "{id:07070707-0707-0707-0707-070707070707,type:<{a:int64}>,min:1::any,max:\"z\"::any,count:3,size:99}::superdb.ai/db/data.Object@h";
+        assert!(text.starts_with(want), "{text}");
         let back = Object::from_value(&v).unwrap();
         assert_eq!(
             superdb::sup::format_value(&m.marshal(&back).unwrap()),
@@ -501,7 +510,7 @@ mod tests {
         let o = Object::new();
         let sctx = Context::new();
         let mut m = Marshaler::new(&sctx);
-        m.decorate(TypeStyle::Package);
+        m.decorate(TypeStyle::Scoped);
         let v = m.marshal(&o).unwrap();
         let back = Object::from_value(&v).unwrap();
         assert!(back.typ.is_none() && matches!(back.min, Value::Missing));
@@ -566,11 +575,10 @@ mod tests {
         // Go marshals a nil slice as an empty array.
         let sctx = Context::new();
         let mut m = Marshaler::new(&sctx);
-        m.decorate(TypeStyle::Package);
+        m.decorate(TypeStyle::Scoped);
         let v = m.marshal(&Partition::default()).unwrap();
-        assert_eq!(
-            superdb::sup::format_value(&v),
-            "{min:null::any,max:null::any,objects:[]}::data.Partition"
-        );
+        let text = superdb::sup::format_value(&v);
+        let want = "{min:null::any,max:null::any,objects:[]}::superdb.ai/db/data.Partition@h";
+        assert!(text.starts_with(want), "{text}");
     }
 }

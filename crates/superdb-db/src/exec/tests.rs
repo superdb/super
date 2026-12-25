@@ -1,4 +1,4 @@
-//! Tests of exec that don't need Go (tests/go_exec.rs compares with Go):
+//! Tests of exec that don't need Go (crates/super/tests/go_exec.rs does):
 //! the order of the compaction scanner's values, scripts without a
 //! database, and cancellation of a script.
 

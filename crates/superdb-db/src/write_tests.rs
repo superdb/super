@@ -1,7 +1,8 @@
 //! Tests of the lake's write path.  Go's only `db` unit test is
 //! `TestSortComparator` (db/sortkey_test.go), ported here; the rest check
-//! what tests/go_write.rs can't reach through Go: cancellation, a failing
-//! pre-commit hook, the sorted writer's cuts, and concurrent commits.
+//! what crates/super/tests/go_write.rs can't reach: cancellation, a
+//! failing pre-commit hook, the sorted writer's cuts, and concurrent
+//! commits.
 
 use std::sync::Arc;
 

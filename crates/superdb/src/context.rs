@@ -19,8 +19,8 @@ use crate::typedefs::{
     TYPEDEF_SUPER,
 };
 use crate::types::{
-    check_type_name, compare_types, flatten, hash_parts, Field, Interned, Kind, NamedType,
-    Primitive, Type, FIRST_COMPLEX_ID,
+    compare_types, flatten, hash_parts, Field, Interned, Kind, NamedType, Primitive, Type,
+    FIRST_COMPLEX_ID,
 };
 use crate::typevalue::{
     encode_type_value, may_have_scopes, TV_ARRAY, TV_DECIMAL, TV_ENUM, TV_ERROR, TV_MAP,
@@ -933,7 +933,7 @@ impl Context {
     /// name is new and the thread's check refuses it (see
     /// [`with_declare_check`]).
     pub fn declare_type_named(&self, name: &str) -> Result<(Arc<NamedType>, Option<NamedPatch>)> {
-        check_type_name(name)?;
+        crate::scope::check_type_name(name)?;
         self.enter_binder();
         let st = self.write();
         if let Some(named) = st.named.get(name).cloned() {
@@ -1290,6 +1290,7 @@ impl Context {
             .map_err(|e| match e {
                 Error::Malformed(m) if m == TYPE_TOO_DEEP => Error::msg(TYPE_TOO_DEEP),
                 Error::Redefined(_) => e,
+                Error::Message(m) if m.starts_with("type name ") => Error::Message(m),
                 _ => Error::msg("bad type value encoding"),
             })
     }

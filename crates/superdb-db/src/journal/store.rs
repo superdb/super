@@ -42,7 +42,7 @@ pub enum Action<E> {
     Delete(String),
 }
 
-const JOURNAL_PKG: &str = "github.com/superdb/super/db/journal";
+const JOURNAL_PKG: &str = "superdb.ai/db/journal";
 
 /// Go's `journal.Add` or `journal.Update`: `{entry:<the entry>}`, where
 /// the entry is an interface and so takes its own named type.
@@ -99,13 +99,13 @@ impl<E: Entry> Action<E> {
     /// `journal.Delete`.
     pub fn decode(v: &Value) -> Result<Action<E>> {
         match codec::type_name(v) {
-            Some("journal.Add") => Ok(Action::Add(E::decode(
+            Some((JOURNAL_PKG, "Add")) => Ok(Action::Add(E::decode(
                 Fields::new(v, "journal.Add")?.get("entry")?,
             )?)),
-            Some("journal.Update") => Ok(Action::Update(E::decode(
+            Some((JOURNAL_PKG, "Update")) => Ok(Action::Update(E::decode(
                 Fields::new(v, "journal.Update")?.get("entry")?,
             )?)),
-            Some("journal.Delete") => Ok(Action::Delete(
+            Some((JOURNAL_PKG, "Delete")) => Ok(Action::Delete(
                 Fields::new(v, "journal.Delete")?.string("entry_key")?,
             )),
             _ => Err(Error::other(format!("unknown type in journal store: {v}"))),

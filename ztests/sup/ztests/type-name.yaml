@@ -1,25 +1,32 @@
-spq: pass
+script: |
+  super -s in.sup
 
-input: |
-  type "github.com/acme/foo.Bar"={s:string}
-  {s:"hello, world"}::"github.com/acme/foo.Bar"
-  {s:"goodnight, gracie"}::"github.com/acme/foo.Bar"
-  type "foo.bar"={x:int64}
-  {x:1}::"foo.bar"
-  type "@foo"={x:int64}
-  {x:2}::"@foo"
-  type "0"={x:uint8}
-  {x:3::uint8}::"0"
-  {x:4}::"0"
+inputs:
+  - name: in.sup
+    data: |
+      scope foo="github.com/acme/foo"
+      type foo.Bar={s:string}
+      {s:"hello, world"}::foo.Bar
+      {s:"goodnight, gracie"}::foo.Bar
+      type "foo bar"={x:int64}
+      {x:1}::"foo bar"
+      type "@foo"={x:int64}
+      {x:2}::"@foo"
+      type "0"={x:uint8}
+      {x:3::uint8}::"0"
+      {x:4}::"0"
 
-output: |
-  type "github.com/acme/foo.Bar"={s:string}
-  {s:"hello, world"}::"github.com/acme/foo.Bar"
-  {s:"goodnight, gracie"}::"github.com/acme/foo.Bar"
-  type "foo.bar"={x:int64}
-  {x:1}::foo.bar
-  type "@foo"={x:int64}
-  {x:2}::"@foo"
-  type "0"={x:uint8}
-  {x:3}::"0"
-  {x:4}::"0"
+outputs:
+  - name: stdout
+    data: |
+      scope foo="github.com/acme/foo"
+      type foo.Bar={s:string}
+      {s:"hello, world"}::foo.Bar
+      {s:"goodnight, gracie"}::foo.Bar
+      type "foo bar"={x:int64}
+      {x:1}::"foo bar"
+      type "@foo"={x:int64}
+      {x:2}::"@foo"
+      type "0"={x:uint8}
+      {x:3}::"0"
+      {x:4}::"0"

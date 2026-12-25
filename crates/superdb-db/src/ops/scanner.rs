@@ -133,7 +133,7 @@ pub(crate) fn new_scanner(
             "system error: SequenceScanner encountered unnamed object",
         ));
     };
-    let objects = if named.name() == "data.Object" {
+    let objects = if (named.scope(), named.name()) == (crate::data::PKG, "Object") {
         vec![Object::from_value(val)?]
     } else {
         Partition::from_value(val)?.objects.unwrap_or_default()

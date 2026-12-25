@@ -20,8 +20,6 @@ superdb-sio = { path = "../superdb-sio" }
 superdb-vector = { path = "../superdb-vector" }
 
 [dev-dependencies]
-# A lake for the DAG comparison over an attached database (tests/dag_db.rs).
-superdb-db = { path = "../superdb-db" }
 # The thread CPU time of the tests of linear growth.
 superdb-testutil = { path = "../superdb-testutil" }
 tempfile = "3"

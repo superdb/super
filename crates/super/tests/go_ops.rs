@@ -4,11 +4,10 @@
 //! and keys of mixed types and missing keys), pruning filters, parallel
 //! scans, every meta scan, load, delete-where, put, get and deref.
 //!
-//! Go's `super db` makes a lake; Rust compiles each query with its compiler
-//! against the lake and runs it on its runtime at parallelism 1, 2 and 3,
-//! and the output must be Go's.  Writes run on twin lakes (a copy of Go's
-//! lake): Go writes to one and Rust to the other, their outputs must match,
-//! and then Go must read the same values from both.
+//! Go's and Rust's `super db` each make a lake with the same data; Rust
+//! compiles each query with its compiler against its lake and runs it on its
+//! runtime at parallelism 1, 2 and 3, and the output must be Go's.  Writes
+//! must leave the same values in both.
 //!
 //! The filters that prune are also checked against a scan without a
 //! database (Go's `super` on a dump of the table), so a pruner that drops
@@ -17,7 +16,7 @@
 //! The tests run `$SUPER` (the pinned Go `super`) with `HOME` and the
 //! lakes in a temporary directory.  Without `$SUPER` they check nothing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 
@@ -31,6 +30,9 @@ use superdb_runtime::context::Context;
 use superdb_runtime::vio::Puller;
 use superdb_sio::Writer as _;
 use superdb_vector::{Any, to_values, unlabel};
+
+/// Rust's `super`.
+const RUST: &str = env!("CARGO_BIN_EXE_super");
 
 fn go_super() -> Option<PathBuf> {
     match std::env::var_os("SUPER") {
@@ -61,12 +63,27 @@ impl Go {
         self.tmp.path().join("home")
     }
 
+    /// A lake for Go's `super`.
     fn lake(&self, name: &str) -> Lake<'_> {
+        self.lake_of(self.bin.clone(), name)
+    }
+
+    /// A lake for Rust's `super`.
+    fn rust_lake(&self, name: &str) -> Lake<'_> {
+        self.lake_of(RUST.into(), name)
+    }
+
+    fn lake_of(&self, bin: PathBuf, name: &str) -> Lake<'_> {
         let lake = Lake {
             go: self,
+            bin,
             path: self.tmp.path().join(name),
         };
-        let out = self.cmd(&["db", "init", "-q", lake.path.to_str().unwrap()], "");
+        let out = self.run(
+            &lake.bin,
+            &["db", "init", "-q", lake.path.to_str().unwrap()],
+            "",
+        );
         assert!(
             out.status.success(),
             "{}",
@@ -75,9 +92,9 @@ impl Go {
         lake
     }
 
-    fn cmd(&self, args: &[&str], stdin: &str) -> Output {
+    fn run(&self, bin: &Path, args: &[&str], stdin: &str) -> Output {
         use std::io::Write;
-        let mut child = Command::new(&self.bin)
+        let mut child = Command::new(bin)
             .args(args)
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
@@ -99,7 +116,7 @@ impl Go {
 
     /// Go's `super -s -c query` without a database.
     fn query(&self, query: &str) -> Run {
-        run_of(self.cmd(&["-s", "-c", query], ""))
+        run_of(self.run(&self.bin, &["-s", "-c", query], ""))
     }
 }
 
@@ -114,7 +131,17 @@ struct Run {
 impl Run {
     fn masked(&self) -> Run {
         Run {
-            lines: self.lines.iter().map(|l| mask(l)).collect(),
+            // Rust has the scopes of these types, where Go quotes their
+            // names.
+            lines: self
+                .lines
+                .iter()
+                .map(|l| {
+                    ["db.BranchTip", "commits.Commit", "commits.Add"]
+                        .iter()
+                        .fold(mask(l), |l, name| l.replace(&format!("\"{name}\""), name))
+                })
+                .collect(),
             err: self.err.as_deref().map(mask),
         }
     }
@@ -130,7 +157,7 @@ fn run_of(out: Output) -> Run {
     let lines = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
-        .filter(|l| !l.starts_with("type "))
+        .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
         .map(String::from)
         .collect();
     let err = (!out.status.success()).then(|| {
@@ -144,6 +171,8 @@ fn run_of(out: Output) -> Run {
 
 struct Lake<'a> {
     go: &'a Go,
+    /// The `super` that makes and reads the lake.
+    bin: PathBuf,
     path: PathBuf,
 }
 
@@ -151,7 +180,7 @@ impl Lake<'_> {
     fn try_db_in(&self, stdin: &str, args: &[&str]) -> Output {
         let mut all = vec!["db", "-attach", self.path.to_str().unwrap()];
         all.extend_from_slice(args);
-        self.go.cmd(&all, stdin)
+        self.go.run(&self.bin, &all, stdin)
     }
 
     fn db_in(&self, stdin: &str, args: &[&str]) -> String {
@@ -168,7 +197,7 @@ impl Lake<'_> {
         self.db_in("", args)
     }
 
-    /// Go's `super db -s -c query`.
+    /// `super db -s -c query`.
     fn run(&self, query: &str) -> Run {
         run_of(self.try_db_in("", &["-s", "-c", query]))
     }
@@ -188,25 +217,12 @@ impl Lake<'_> {
         Arc::new(Root::open(engine, Uri::parse(self.path.to_str().unwrap()).unwrap()).unwrap())
     }
 
-    /// A copy of the lake.
-    fn copy(&self, name: &str) -> Lake<'_> {
-        let path = self.go.tmp.path().join(name);
-        let st = Command::new("cp")
-            .arg("-R")
-            .arg(&self.path)
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(st.success());
-        Lake { go: self.go, path }
-    }
-
     /// Rust runs `query` against the lake at `parallelism`.
     fn rust(&self, query: &str, parallelism: usize) -> Run {
         rust_run(&self.root(), query, parallelism)
     }
 
-    /// What Go sees of the lake's tables: their values (sorted, since a
+    /// What the lake's `super` sees of its tables: their values (sorted, since a
     /// keyless table's order isn't defined) and commit messages.
     fn state(&self) -> Vec<String> {
         self.state_with(&mask)
@@ -240,7 +256,7 @@ impl Lake<'_> {
                     .map(|m| message(m)),
             );
         }
-        out
+        out.iter().map(|l| mask(l)).collect()
     }
 }
 
@@ -310,7 +326,7 @@ fn drain(q: &mut dyn Puller) -> Run {
         lines: String::from_utf8(out)
             .unwrap()
             .lines()
-            .filter(|l| !l.starts_with("type "))
+            .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
             .map(String::from)
             .collect(),
         err,
@@ -394,10 +410,9 @@ const LOADS: &[&str] = &[
 /// checker rejects comparisons on their keys, so nothing prunes them.)
 const MIXED: &str = r#"{s:"nokey"} {x:"str",s:"string"} {x:{a:1},s:"rec"} {x:[1],s:"arr"} {x:2,s:"two"} {s:"nokey2"}"#;
 
-/// The lake the query tests read, and the ID of a commit of table asc
-/// before its last two loads.
-fn fixture(go: &Go) -> (Lake<'_>, String) {
-    let g = go.lake("g");
+/// Makes the tables the query tests read in a lake.  Returns the ID of a
+/// commit of table asc before its last two loads.
+fn fixture(g: &Lake) -> String {
     for (t, key) in [
         ("asc", "x:asc"),
         ("desc", "x:desc"),
@@ -481,7 +496,7 @@ fn fixture(go: &Go) -> (Lake<'_>, String) {
     g.load("nested", "{k:{id:2},v:4} {k:{id:5},v:5} {k:{id:0},v:6}");
     g.db(&["branch", "-q", "-use", "asc", "dev"]);
     g.load("asc@dev", r#"{x:8,s:"dev"} {x:0,s:"dev0"}"#);
-    (g, commit)
+    commit
 }
 
 /// Queries whose output order is defined (scans of sorted tables), so
@@ -594,11 +609,13 @@ fn subst(q: &str, commit: &str) -> String {
 fn queries_match_go() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, commit) = fixture(&go);
-    let root = g.root();
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    let (gc, rc) = (fixture(&g), fixture(&r));
+    let root = r.root();
     let mut bad = Vec::new();
     let mut check = |q: &str, ordered: bool| {
-        let want = g.run(q).masked();
+        let want = g.run(&subst(q, &gc)).masked();
+        let q = &subst(q, &rc);
         let want = if ordered { want } else { want.sorted() };
         for p in [1, 2, 3] {
             let got = rust_run(&root, q, p).masked();
@@ -609,7 +626,7 @@ fn queries_match_go() {
         }
     };
     for q in ORDERED {
-        check(&subst(q, &commit), true);
+        check(q, true);
     }
     for q in UNORDERED {
         check(q, false);
@@ -625,14 +642,8 @@ fn queries_match_go() {
     );
 }
 
-/// Scans that merge many overlapping objects (random keys, ascending,
-/// descending and on two keys) give Go's values in Go's order at every
-/// parallelism.
-#[test]
-fn sorted_merges_match_go() {
-    let Some(bin) = go_super() else { return };
-    let go = Go::new(bin);
-    let g = go.lake("g");
+/// Makes the tables of [`sorted_merges_match_go`].
+fn merge_fixture(g: &Lake) {
     for (t, key) in [("a", "x:asc"), ("d", "x:desc"), ("m", "a:asc,b:desc")] {
         g.db(&[
             "create",
@@ -682,7 +693,20 @@ fn sorted_merges_match_go() {
     ] {
         g.load("x", data);
     }
-    let root = g.root();
+}
+
+/// Scans that merge many overlapping objects (random keys, ascending,
+/// descending and on two keys) give Go's values in Go's order at every
+/// parallelism.
+#[test]
+fn sorted_merges_match_go() {
+    let Some(bin) = go_super() else { return };
+    let go = Go::new(bin);
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    for lake in [&g, &r] {
+        merge_fixture(lake);
+    }
+    let root = r.root();
     let mut bad = Vec::new();
     for q in [
         "from n",
@@ -727,8 +751,10 @@ fn sorted_merges_match_go() {
 fn pruning_drops_nothing() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, _) = fixture(&go);
-    let root = g.root();
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    fixture(&g);
+    fixture(&r);
+    let root = r.root();
     let mut bad = Vec::new();
     for (t, f) in PRUNED {
         let dump = go.tmp.path().join(format!("{t}.sup"));
@@ -833,13 +859,15 @@ const IN_CONTAINER: &str = "bsup: zone-map pruning skips frames whose container 
 fn writes_match_go() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, _) = fixture(&go);
-    g.db(&["create", "-q", "-orderby", "k", "msgs"]);
-    g.db(&["create", "-q", "-orderby", "id", "traces"]);
-    g.db(&["create", "-q", "-orderby", "id", "users"]);
-    g.db(&["create", "-q", "-orderby", "id", "posts"]);
-    g.db(&["branch", "-q", "-use", "msgs", "exp1"]);
-    let r = g.copy("r");
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    for lake in [&g, &r] {
+        fixture(lake);
+        lake.db(&["create", "-q", "-orderby", "k", "msgs"]);
+        lake.db(&["create", "-q", "-orderby", "id", "traces"]);
+        lake.db(&["create", "-q", "-orderby", "id", "users"]);
+        lake.db(&["create", "-q", "-orderby", "id", "posts"]);
+        lake.db(&["branch", "-q", "-use", "msgs", "exp1"]);
+    }
     let mut bad = Vec::new();
     let msgs_log = "from msgs:log | message.is_ok() | values id";
     for q in WRITES {
@@ -885,20 +913,21 @@ fn writes_match_go() {
 fn ref_typed_tables_match_go() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let g = go.lake("g");
-    g.db(&["create", "-q", "-orderby", "id", "users"]);
-    let u = g
-        .lines("from :tables | where name=='users' | values id")
-        .remove(0);
-    let u = u.trim_matches('"');
-    for (t, author) in [
-        ("posts", format!("ref({u},int64)")),
-        ("posts2", format!("ref({u},int64)|null")),
-    ] {
-        let ty = format!("{{id:int64,author:{author}}}");
-        g.db(&["create", "-q", "-orderby", "id", "-type", &ty, t]);
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    for g in [&g, &r] {
+        g.db(&["create", "-q", "-orderby", "id", "users"]);
+        let u = g
+            .lines("from :tables | where name=='users' | values id")
+            .remove(0);
+        let u = u.trim_matches('"');
+        for (t, author) in [
+            ("posts", format!("ref({u},int64)")),
+            ("posts2", format!("ref({u},int64)|null")),
+        ] {
+            let ty = format!("{{id:int64,author:{author}}}");
+            g.db(&["create", "-q", "-orderby", "id", "-type", &ty, t]);
+        }
     }
-    let r = g.copy("r");
     for q in [
         "values {id:1,author:7} | load posts",
         "values {id:2,author:'8'} | load posts",
@@ -917,17 +946,19 @@ fn ref_typed_tables_match_go() {
 fn deref_errors_match_go() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let g = go.lake("g");
-    g.db(&["create", "-q", "-orderby", "k", "msgs"]);
-    g.db(&["create", "-q", "-orderby", "id", "users"]);
-    g.db(&["create", "-q", "-orderby", "id", "posts"]);
-    g.run("values {id:1,author:put(users, {id:7,name:'ann'}),body:put(msgs, {k:'b',text:'hi'})} | load posts");
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    for g in [&g, &r] {
+        g.db(&["create", "-q", "-orderby", "k", "msgs"]);
+        g.db(&["create", "-q", "-orderby", "id", "users"]);
+        g.db(&["create", "-q", "-orderby", "id", "posts"]);
+        g.run("values {id:1,author:put(users, {id:7,name:'ann'}),body:put(msgs, {k:'b',text:'hi'})} | load posts");
+        g.db(&["drop", "-q", "-f", "users"]);
+    }
     let m = g
         .lines("from :tables | where name=='msgs' | values id")
         .remove(0);
-    g.db(&["drop", "-q", "-f", "users"]);
     let q = "from posts | values [deref(author), deref(body)?.text]";
-    assert_eq!(g.rust(q, 1).masked(), g.run(q).masked());
+    assert_eq!(r.rust(q, 1).masked(), g.run(q).masked());
     // Without a database.
     let q = format!("values 'a'::ref({m},string) | values deref(this)");
     let comp = QueryCompiler::new(Environment::new(Engine::Local, None));
@@ -943,7 +974,7 @@ fn deref_errors_match_go() {
 fn unnest_into_table_scan_errors() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let g = go.lake("g");
+    let g = go.rust_lake("r");
     g.db(&["create", "-q", "-orderby", "x", "t"]);
     g.load("t", "{x:1}");
     let got = g.rust("values {a:[1,2]} | unnest a into (from t)", 1);
@@ -959,8 +990,9 @@ fn unnest_into_table_scan_errors() {
 fn delete_where_matches_go() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, _) = fixture(&go);
-    let r = g.copy("r");
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
+    fixture(&g);
+    fixture(&r);
     let local = api::Local::from_root(r.root(), &exec::new_compiler_for_db);
     let root = r.root();
     for (t, branch, filter) in [
