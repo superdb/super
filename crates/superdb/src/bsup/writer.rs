@@ -61,7 +61,7 @@ impl Default for WriterOptions {
 /// `finish` but ignores any error.)
 ///
 /// The writer has its own [`Context`], into which the types of the values
-/// written are translated.  A type name may be bound to only one type in a
+/// written are translated.  A global name may be bound to only one type in a
 /// context, so writing a value whose type binds a name to a type other than
 /// the one it was bound to earlier fails with [`Error::Redefined`].
 pub struct Writer<W: Write> {
@@ -447,26 +447,9 @@ impl<W: Write> Writer<W> {
 /// Enters the types with labels in the type values in `value`, a value of a
 /// row frame, in the frame's typedefs.
 fn enter_labels(typedefs: &mut TypeDefsEncoder, value: &Value) -> Result<()> {
-    if !crate::labels_exist() {
-        return Ok(());
-    }
-    let mut todo = vec![value];
-    while let Some(v) = todo.pop() {
-        match v {
-            Value::Type(t) => typedefs.enter_labels(t)?,
-            Value::Super(_, v, t) => {
-                typedefs.enter_labels(t)?;
-                todo.push(v);
-            }
-            Value::Record(fields) => todo.extend(fields.iter().map(|f| &f.1)),
-            Value::Array(_, vs) | Value::Set(_, vs) => todo.extend(vs),
-            Value::Map(_, _, entries) => todo.extend(entries.iter().flat_map(|(k, v)| [k, v])),
-            Value::Union(_, v)
-            | Value::Error(v)
-            | Value::Named(_, v)
-            | Value::Ref(_, v)
-            | Value::Option(_, Some(v)) => todo.push(v),
-            _ => {}
+    if crate::labels_exist() {
+        for t in value.types_in_type_values() {
+            typedefs.enter_labels(t)?;
         }
     }
     Ok(())

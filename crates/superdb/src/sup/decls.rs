@@ -171,6 +171,7 @@ impl Decls {
 
     /// Returns the declarations to write for the types entered: a line of
     /// each scope, and the names to declare each type by.
+    #[allow(clippy::type_complexity)]
     fn declare(&mut self, space: &str) -> (Vec<String>, Vec<(Arc<NamedType>, Vec<String>)>) {
         let pending = std::mem::take(&mut self.pending);
         self.spelled.clear();

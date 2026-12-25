@@ -762,10 +762,15 @@ impl Encoder<'_> {
                 // As SuperDB does, type values are a dict or const vector
                 // when they can be, with the types of a dict's values
                 // entered in the table in order, and a const's type in its
-                // body (not in the table).
+                // body, and only types with labels in the table.
                 Column::Types(ts) => match plan(ts.len(), |i| &ts[i]) {
                     Plan::Plain => self.types(&ts)?,
-                    Plan::Const => self.constant(ts.len(), &body(&Value::Type(ts[0].clone()))),
+                    Plan::Const => {
+                        if crate::labels_exist() {
+                            self.types.enter_labels(&ts[0])?;
+                        }
+                        self.constant(ts.len(), &body(&Value::Type(ts[0].clone())));
+                    }
                     Plan::Dict(firsts, counts, index) => {
                         self.loc.push(KIND_DICT);
                         let distinct: Vec<Type> = firsts.iter().map(|&i| ts[i].clone()).collect();
