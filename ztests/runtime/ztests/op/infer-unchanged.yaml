@@ -1,0 +1,35 @@
+# Infer changes only strings.  A value in an array of several types can be
+# cast to another member of the inferred union, which is an error if it
+# changes a value inside that isn't a string, but not if it changes only the
+# order of fields or the type of an array.
+spq: infer
+
+input: |
+  [{v:"x"::(float32|string)},{v:16777217.::(float64|bool|string)},{v:"true"::(float64|bool|string)}]
+  [[1.5::float32,"x"],[some("5"),16777217.]]
+  [[1::int8,"x"],["1.5",300]]
+  [{v:"x"::(float32|string)},{v:"true"::(float64|bool|string)}]
+  [{v:"1",w:1},{v:1.5,w:2.5}]
+  [{v:"1",w:[]},{v:1.5,w:[2]}]
+  [["1"],["2.5",3]]
+  [{a:"1",b:"2"},{b:"3",a:"4"}]
+  [{n:[],s:["1"]},{n:[2],s:["z"]}]
+  [{id:"5",n:[1]},{id:"x",n:[1,2.5]}]
+  [{n:none::int8,s:["1"]},{n:some(2),s:["z"]}]
+  [{p:2.64,s:"5"},{p:31,s:"x"}]
+  [{c:"1",b:31},{c:"1"},{b:2.64,c:"word"}]
+
+output: |
+  error({message:"inference cast failed (try larger sample size)",on:[{v:"x"::(float32|string)},{v:16777217.::(float64|bool|string)},{v:"true"::(float64|bool|string)}]})
+  [{v:"x"::(float32|string)},{v:"true"::(float32|string)}]::[{v:float32|string}|{v:float64|bool}]
+  error({message:"inference cast failed (try larger sample size)",on:[[1.5::float32,"x"],[some("5"),16777217.]]})
+  error({message:"inference cast failed (try larger sample size)",on:[[1::int8,"x"],["1.5",300]]})
+  [{v:1,w:1},{v:1.5,w:2.5}]
+  [{v:1,w:[]},{v:1.5,w:[2]}]
+  error({message:"inference cast failed (try larger sample size)",on:[["1"],["2.5",3]]})
+  [{a:1,b:2},{a:4,b:3}]::[{a:int64,b:int64}|{b:int64,a:int64}]
+  [{n:[]::[int64],s:["1"]},{n:[2],s:["z"]}]::[{n:[int64],s:[string]}|{n:[none],s:[int64]}]
+  [{id:"5",n:[1]::[int64|float64]},{id:"x",n:[1,2.5]}]::[{id:int64,n:[int64]}|{id:string,n:[int64|float64]}]
+  [{n?:none::int8,s:[1]},{n?:2,s:["z"]}]
+  error({message:"inference cast failed (try larger sample size)",on:[{p:2.64,s:"5"},{p:31,s:"x"}]})
+  error({message:"inference cast failed (try larger sample size)",on:[{c:"1",b:31},{c:"1"},{b:2.64,c:"word"}]})

@@ -2075,13 +2075,14 @@ lists them as expected differences.
   (`BestUnionMatch`).  Every other value is an error.  Rust keeps all
   of those rules and only then, value by value, casts the value to
   each member and picks the member if exactly one cast succeeds, that
-  is, gives a value whose type's underlying type is the member's.  An
+  is, gives a value whose type's underlying type is the member's.  If
+  several succeed, it picks one of the value's own kind (below).  An
   error-typed member is never picked this way (a failed cast is an
   error too); it's picked only when the value's type is that member,
-  as in Go.  A value with no such member, or with several, is still
-  Go's error.  So is a string cast to a union with a timestamp member
-  when Rust's dateparse doesn't have the string's layout yet (see
-  "functions: not yet ported"), since whether the
+  as in Go.  A value that fits no member, or several but none of its
+  own kind, is still Go's error.  So is a string cast to a union with
+  a timestamp member when Rust's dateparse doesn't have the string's
+  layout yet (see "functions: not yet ported"), since whether the
   string is a time isn't known: `"word1"::(timestamp|ip)` is the
   error, as in Go, and so is `"192.168.1.1"::(timestamp|ip)`, which
   would be the ip once dateparse is complete (Go's dateparse refuses
@@ -2098,13 +2099,38 @@ lists them as expected differences.
     are all errors in Go; Rust gives `200::uint8::(uint8|int8)`,
     `"5"::(string|ip)`, `true::(bool|ip)`, `1s::(duration|ip)`,
     `5.5::(int64|float64)` and `"[1]"::(string|ip)`.
-  - Unchanged, as several members fit: `"5"::(int64|float64)`,
-    `1::(int8|uint8)`, `5::(int32|string)` and `true::(int64|string)`
-    are errors in both.  The book leaves the choice open ("A future
-    version of this documentation will provide detailed documentation
-    for the best-fit selection algorithm"); deferred to after parity
-    (PORT.md, "Cast to a union: values that fit several members").
-  - A fit is any cast that succeeds, lossy ones included:
+  - When several members fit, a member that holds the value with its own
+    type (in an option or a union that is a member, since a member that
+    is the type itself is found before this) comes first, by name if
+    the type has one, so `1::(option(int8)|option(int64))` is `some(1)`.
+    Otherwise an integer goes in the first integer member it's in range
+    of, or else in a float member; a float goes in a float member, or
+    else in the first integer member that is equal to it.  Of several
+    float members, it's the first that holds the number exactly, or else
+    the first.  "First" is in type order (unsigned integers, then
+    signed, each by size), not as written.  A float
+    member in which a finite number becomes infinite isn't of its kind.
+    Durations and times are kinds of their own, not numbers.  A union
+    or an option, as the value or as the member, goes by the value
+    inside, but an option goes only in a member that keeps it an option:
+    its cast to string is its text.  A none of a type, such as
+    `none::int64`, goes in the first option, but one without a type is
+    cast as in Go.  So `1::(int32|string)` is `1::int32`,
+    `1::(int8|uint8)` is `1::uint8`, `1.5::(float32|bool)` is
+    `1.5::float32`, `2.0::(int64|string)` is `2`, and
+    `5::(duration|float64)` is `5.`, all errors in Go.
+  - A member that's a union can fit a value that was an error in it
+    before, so a value that fit just one other member can now go in the
+    union, or be an error.  With `type small=int8|string`,
+    `1::(small|duration)` is `1::int8::small`, not `1ns`;
+    `300::(option(int32|string)|float16)` is `some(300::int32)`, not
+    `300.`; and `{a:1,b:[2]}::(map{string:int32|string}|string)` is an
+    error, not a string.
+  - Unchanged, as several members fit but none of the value's own kind:
+    `1.5::(int64|string)`, `true::(int64|string)`,
+    `"5"::(int64|float64)`, `1s::(int64|string)` and
+    `1e300::(float32|string)` are errors in both.
+  - A sole fit is any cast that succeeds, lossy ones included:
     `1.5::(int64|ip)` gives `1`, `1e300::(float32|ip)` gives `+Inf`
     and `"5.5"::(duration|ip|net)` gives `5ns`.
   - Records, arrays, sets and maps go through Go's structural match
@@ -2118,20 +2144,26 @@ lists them as expected differences.
     type `{a:int64}|string` and shows the error "value {a:1,b:2}
     cannot be cast to table type string|{a:int64}", as Go gives.
     (`union_best_fit_strict` in `cast/tests.rs`.)
-- Why: Steve's ruling, per the book.  The cast is per value, so a
-  column of strings cast to `int64|ip` gives a union of both.
+- Why: Steve's rulings: a cast to a union picks the best fit, per the
+  book, and, when several members fit, members of the value's own kind
+  first, type order only within that kind, and else an error.  The cast
+  is per value, so a column of strings cast to `int64|ip` gives a union
+  of both.
 - Where: `ComplexCaster::to_union_fit` in
   `crates/superdb-runtime/src/expr/cast/complex.rs`, which casts to the
   members in a probing context (`Context::probe`, which
   `cast_string_to_number` in `cast/number.rs` checks); Go's `toUnion` in
-  `runtime/expr/cast/complex.go`.  `union_best_fit` and
-  `union_best_fit_mixed_batches` in `cast/tests.rs`; in
+  `runtime/expr/cast/complex.go`.  `union_best_fit`,
+  `union_best_fit_mixed_batches`, `union_best_fit_options`,
+  `union_best_fit_own_type` and `union_best_fit_random` in `cast/tests.rs`;
+  `runtime/ztests/expr/cast/union-best-fit.yaml`; in
   `crates/superdb-runtime/tests/cast.rs`, `union_best_fit` checks Rust
   against Go's casts to each member, `go_bugs_fixed` checks the repros,
   and `expected_difference` (`union_fits_match`) lets Rust have a value
   where Go has this error.  Go's infer test `runtime/ztests/op/infer.yaml`
   (the strings cast to `int64|ip`, marked "errors below are a bug in
-  cast") encodes Go's refusal.  Not yet fixed in Go.
+  cast") encodes Go's refusal, as `shape-cast-from-union.yaml` did
+  before it was changed here.  Not yet fixed in Go.
 
 ## math: results match Go on arm64
 
@@ -4032,6 +4064,28 @@ lists them as expected differences.
   Go's `runtime/op/inferer.go`.  Checked by `option_none_has_no_string`
   in `op/infer.rs` and `divergent` in
   `crates/superdb-runtime/tests/fuse.rs`.  Not yet fixed in Go.
+
+## infer: a cast can change more than strings (Go bug, fixed in Rust)
+
+- What: infer casts values to a type that differs from theirs only in
+  its strings, but the cast finds a value of an inner union by its type,
+  so a value in an array of several types can go in a member meant for
+  another:
+
+      echo '[["x"],[2.5,"5"],[true]]' | super -s -c infer -
+
+  gives `[["x"],["2.5","5"],[true]]` in Go, where 2.5 is now a string.
+  Rust gives infer's error ("inference cast failed"), with the original
+  value, if a value inside that isn't a string would change: a different
+  value, a different type of its own (1 to `1.`), or text.  A record's
+  fields must be the same but may be in another order.  A value may
+  be in another union, an array's element type may be another that holds
+  the same elements (`[1]` as `[int64|float64]`), and an empty array or
+  a none may have any type of its kind.
+- Where: `crates/superdb-runtime/src/op/infer.rs`
+  (`only_strings_changed`); Go's `convert` in `runtime/op/infer.go`.
+  Checked by `only_strings_change` in `op/infer.rs` and
+  `runtime/ztests/op/infer-unchanged.yaml`.  Not yet fixed in Go.
 
 ## infer: times in layouts the port of dateparse leaves out
 

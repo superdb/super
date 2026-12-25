@@ -1,3 +1,4 @@
+# Go has errors for the integers cast to a union of several types they fit.
 spq: |
   values cast(this["from"], to)
 
@@ -20,11 +21,11 @@ output: |
   null::(string|null)
   "1"
   "1"
-  error({message:"cannot cast to int64|string",on:1::int8})
-  error({message:"cannot cast to int8|string",on:1})
+  1::(int64|string)
+  1::int8::(int8|string)
   "one"
   ["1","one"]
-  [error({message:"cannot cast to int8|string",on:1}),"one"]::[int8|string|error({message:string,on:int64})]
-  [error({message:"cannot cast to int8|int16",on:1}),error({message:"cannot cast to int8|int16",on:"one"})]
+  [1::int8,"one"]
+  [1::int8,error({message:"cannot cast to int8|int16",on:"one"})]::[int8|int16|error({message:string,on:string})]
   {a:["1","one"]}
-  {a:[error({message:"cannot cast to int8|string",on:1}),"one"]::[int8|string|error({message:string,on:int64})]}
+  {a:[1::int8,"one"]}

@@ -158,7 +158,7 @@ port matches Go.  In more detail:
 
 Already listed in PORT.md, "After parity": the parser on rust-peg,
 morsel-driven parallelism, done handling in the router and the merge,
-and casts to unions that fit several members.  Also deferred during the
+and what counts as a fit in a cast to a union.  Also deferred during the
 port:
 
 * **Commit contention.**  Optimistic locking can starve a writer.  The
