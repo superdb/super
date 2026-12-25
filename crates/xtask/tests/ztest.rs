@@ -166,8 +166,6 @@ impl Cli {
             .arg(self.skip_list())
             .arg("--pin")
             .arg(self.dir.path().join("pin"))
-            .arg("--runtime")
-            .arg("go")
             .args(args);
         cmd
     }

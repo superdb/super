@@ -112,9 +112,8 @@ jobs:
         save-if: false
     - run: make test-release
 
-  # The ztests and the book's examples: the ztests still need Go's super,
-  # built at port/SUPER_PIN, to compile their queries, and mdtest go-vets
-  # the book's Go examples in the Go tree checked out there.
+  # The ztests and the book's examples.  mdtest go-vets the book's Go
+  # examples in the Go tree at port/SUPER_PIN, checked out here.
   gate-ztest:
     needs: version
     if: github.event_name != 'pull_request'
@@ -151,14 +150,15 @@ jobs:
         key: ztest
         save-if: false
 
-    - name: Build super
-      run: |
-        make -C super build
-        super/dist/super -version
+    # mdtest gives each of the book's examples a minute, which `go vet` can
+    # exceed if it has to download and compile what the example imports.
+    - name: Fill Go's caches
+      working-directory: super
+      run: go build ./...
 
     - name: Run the ztests
       working-directory: super-rs
-      run: make ztest SUPER="$GITHUB_WORKSPACE/super/dist/super"
+      run: make ztest
 
     - name: Run the book examples
       if: success() || failure()
