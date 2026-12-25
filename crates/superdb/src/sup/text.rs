@@ -80,13 +80,13 @@ impl Text {
     }
 
     pub(crate) fn resolve(&self, sctx: &crate::Context, name: &TypeName) -> Result<Type> {
-        let family = self.family(name)?;
-        if family.0.is_empty() {
-            return match sctx.lookup_by_name(&family.1) {
+        if name.prefix.is_none() && name.version.is_none() {
+            return match sctx.lookup_by_name(&name.name) {
                 Some(t) => Ok(t),
-                None => err(format!("no such type name: {}", quote(&family.1))),
+                None => err(format!("no such type name: {}", quote(&name.name))),
             };
         }
+        let family = self.family(name)?;
         match self.lookup(&family, name.version.as_ref())? {
             Some(t) => Ok(t),
             None => err(format!(
