@@ -1292,15 +1292,33 @@ lists them as expected differences.
   1977, 1677, 977 or others from run to run (`super compile -C -dag -O
   -P 4 'from s.txt | skip 1023 | count()'` shows the scatter).  Rust
   ends the section at `skip`, so it runs once on the whole input.
-  (The Rust runtime runs a single path for now, which hid the bug.)
 - Why: the query returns the wrong values.
 - Where: `concurrent_path` in
   `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
   `compiler/optimizer/parallelize.go`.  Checked by
   `order_sensitive_ops_end_the_parallel_section` in
   `crates/superdb-compiler/tests/optimizer_units.rs`; `dag_corpus.rs`
-  pins the difference from Go's parallelized DAG
+  checks the difference from Go's parallelized DAG
   (`tests/data/dag_edges.spq`).  Not yet fixed in Go.
+
+## optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)
+
+- What: Go parallelizes a file scan followed by a sort, top or
+  aggregate.  Each path takes whichever vectors come next, so values
+  with equal sort keys come out of `sort` in an order that varies from
+  run to run, though the book says that `sort` is stable; `top` keeps
+  different ties, and `any` returns different values.  Rust
+  parallelizes a file scan only if it's unordered, i.e., the order of
+  its values can't change the query's results (see "optimizer: an
+  unordered scan changes the results of head, tail, uniq, distinct and
+  sort").
+- Why: sort is documented as stable.
+- Where: `parallelize_seq` in
+  `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
+  `compiler/optimizer/parallelize.go`.  Checked by
+  `ordered_file_scans_are_not_parallelized` in
+  `crates/superdb-compiler/tests/optimizer_units.rs`, and by
+  `dag_corpus.rs`.  Not fixed in Go.
 
 ## resolve: a union of refs keeps unresolved members in its type (Go bug, fixed in Rust)
 
@@ -3442,17 +3460,16 @@ lists them as expected differences.
   limit should be passed to it.
 - Where: `crates/super/src/cli/runtimeflags.rs`.
 
-## super: queries run with parallelism 1
+## super: queries run with a path per physical core
 
-- What: `super` optimizes a query with parallelism 1, so its DAG has no
-  scatter.  Go uses the number of CPUs (`runtime.GOMAXPROCS`).
-  `super compile -P n` still parallelizes as Go does.  Queries against
-  a database (the default parallelism of `Compiler::new_query`) and
-  delete-where use the number of CPUs, as in Go.
-- Why: not yet switched over; the runtime runs scatter since P4-4a.
-  Query results are the same, except for the order of values where
-  Go's own order varies from run to run.
-- Where: `crates/super/src/query.rs` (`PARALLELISM`).
+- What: `super` optimizes a query with the number of physical cores as
+  its parallelism, as for the BSUP reader's threads (see "BSUP reader:
+  frames decoded on several threads for every query, in order").  Go
+  uses the number of logical CPUs (`runtime.GOMAXPROCS`).  Queries
+  against a database (the default parallelism of `Compiler::new_query`)
+  and delete-where use the number of logical CPUs, as in Go.
+- Why: two threads on a core take more CPU time for little gain.
+- Where: `crates/super/src/query.rs` (`parallelism`).
 
 ## BSUP reader: frames decoded on several threads for every query, in order
 
@@ -3491,9 +3508,9 @@ lists them as expected differences.
   - Table scans read each data object on one thread, as Go's table
     scanner does (`tablescanner.go` passes 1): a query's parallelism
     comes from scanning partitions on parallel paths.
-- Why: Rust queries run with parallelism 1 (see "super: queries run
-  with parallelism 1"), so without this the reader would decode on one
-  thread, at about 3x Go's wall time on row frames.
+- Why: the paths of a scatter share one scan, and other queries have no
+  scatter, so without this the reader would decode on one thread, at
+  about 3x Go's wall time on row frames.
 - Where: `crates/superdb-runtime/src/bsupio.rs` (`Concurrent`,
   `decode_in_order`), `superdb::with_declare_check`,
   `superdb_sio::anyio::default_concurrent_readers`; Go's
