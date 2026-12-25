@@ -1,0 +1,13 @@
+[package]
+name = "testrun"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Runs the workspace's test programs side by side"
+license-file.workspace = true
+repository.workspace = true
+
+# Kept to one small dependency and to what works on Windows, so that it
+# builds in seconds (unlike xtask, which needs the engine and Unix).
+[dependencies]
+serde_json = "1"

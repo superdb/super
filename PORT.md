@@ -132,18 +132,31 @@ corpus in `ztests/` and `book/`.  Without
 queries or inputs from fixed seeds.
 
 **Test scale** (`SUPER_TEST_SCALE`): the randomized differential tests
-run a small number of random cases by default, which CI and everyday
-`cargo test` use.  `SUPER_TEST_SCALE=full` runs all of them (more seeds,
-inputs and random queries), several times as many Go runs:
+run a small number of random cases by default, which `make test-ci` and
+everyday `cargo test` use.  `SUPER_TEST_SCALE=full` runs all of them
+(more seeds, inputs and random queries), several times as many Go runs:
 
-    SUPER=~/repo/super-pin/dist/super SUPER_TEST_SCALE=full \
-        cargo test --workspace
+    make test-full SUPER=~/repo/super-pin/dist/super
 
-Deep reviews run at full scale.  Hand-written cases and corpus cases
-(ztests, book examples) always run in full.  A new randomized test
-takes its counts from `superdb_testutil::scaled(small, full)`; keep
-its small count to a few seconds of CI time.  Prefer fewer Go runs to
-fewer cases: compile a query once for all its inputs.
+The nightly workflow and deep reviews run at full scale.
+`SUPER_TEST_SCALE=quick`, which `make test-quick` and a pull request's CI
+use, is the small scale with fewer cases yet in the slowest tests, whose
+module comments say what they leave out.  Hand-written queries, the ztests
+and the book's examples run at every scale, but at the quick scale some
+run on fewer or smaller inputs, and the tests that also use the ztests as
+a corpus take a sample (`superdb_testutil::sample`).
+
+A new randomized test takes its counts from
+`superdb_testutil::scaled(small, full)`; keep its small count to a few
+seconds of CI time.  If it can't be, `scaled3` gives the quick scale a
+count of its own, which should still cover every kind of case.  Prefer
+fewer Go runs to fewer cases: compile a query once for all its inputs.
+
+`make` runs the test programs side by side (`crates/testrun`), so a
+test can't assume that the machine is otherwise idle: give a hang's time
+limit plenty of room, and measure CPU time, not elapsed time.  A program
+that other load can fail goes on testrun's `ALONE` list.  testrun names the
+programs still running every minute, and kills one that takes 30 minutes.
 
 **Differential fuzzing** (later): generate queries and inputs, run both
 Go and Rust `super`, and compare outputs.  This catches what the ztests

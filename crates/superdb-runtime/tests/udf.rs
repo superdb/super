@@ -16,7 +16,8 @@
 //!
 //! Normally, the hand-written queries run on one random input of 1,000
 //! records and 100 random queries run; with SUPER_TEST_SCALE=full, they
-//! run on two of 2,500 and 600 run.
+//! run on two of 2,500 and 600 run, and with quick, on one of 201 and 40
+//! run.
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.
@@ -551,7 +552,7 @@ fn hand_written_queries() {
     };
     // Recursions to the depth limit take milliseconds a value, in Go and
     // in the Rust runtime, so the normal scale checks a smaller input.
-    let (n, seeds) = superdb_testutil::scaled((1000, &[1][..]), (2500, &[1, 2]));
+    let (n, seeds) = superdb_testutil::scaled3((201, &[1][..]), (1000, &[1]), (2500, &[1, 2]));
     let inputs: Vec<String> = seeds.iter().map(|&seed| input(n, seed)).collect();
     check_all(&sup, &hand_written(), &inputs);
 }
@@ -562,10 +563,9 @@ fn small_inputs() {
     let Some(sup) = go_super() else {
         return;
     };
-    let inputs: Vec<String> = [1, 99, 100, 101, 201]
-        .into_iter()
-        .map(|n| input(n, 7))
-        .collect();
+    let sizes: &[usize] =
+        superdb_testutil::scaled3(&[1], &[1, 99, 100, 101, 201], &[1, 99, 100, 101, 201]);
+    let inputs: Vec<String> = sizes.iter().map(|&n| input(n, 7)).collect();
     check_all(&sup, &hand_written(), &inputs);
 }
 
@@ -575,7 +575,7 @@ fn random_queries() {
         return;
     };
     let mut r = Rng(0x5eed);
-    let cases: Vec<Case> = (0..superdb_testutil::scaled(100, 600))
+    let cases: Vec<Case> = (0..superdb_testutil::scaled3(40, 100, 600))
         .map(|_| Case {
             query: random_query(&mut r),
             ordered: true,

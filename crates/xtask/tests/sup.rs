@@ -10,8 +10,9 @@
 //! [`PRETTY`]).
 //!
 //! The inputs are every input and output of the ztests in `ztests/`
-//! (whatever their format, so the errors get exercised too), the `.sup`
-//! files in `ztests/`, and the cases in `tests/data/sup-cases.txt`.
+//! (whatever their format, so the errors get exercised too), or a sample of
+//! them with SUPER_TEST_SCALE=quick, the `.sup` files in `ztests/`, and the
+//! cases in `tests/data/sup-cases.txt`.
 //!
 //! It runs `$SUPER` (the pinned Go `super`) on the workspace's copy of
 //! Go's tests (`ztests/`).  Without `SUPER` it
@@ -889,6 +890,7 @@ fn sup_against_go() {
         return;
     };
     let mut inputs = ztest_inputs(&env.src);
+    superdb_testutil::sample(&mut inputs, 10, |i| i.name.clone());
     let nztest = inputs.len();
     inputs.extend(sup_files(&env.src));
     let nfiles = inputs.len() - nztest;

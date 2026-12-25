@@ -7,8 +7,11 @@ exclude = ["crates/superdb-wasm", "port/patches/iana-time-zone"]
 license-file = "LICENSE.md"
 repository = "https://github.com/superdb/super"
 
+# Line tables keep file and line numbers in panics and backtraces, and build
+# faster and much smaller than full debug info.
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
 
 # chrono's local time zone without CoreFoundation on macOS (P4-11): see
 # port/patches/iana-time-zone/Cargo.toml.

@@ -15,3 +15,4 @@ superdb = { path = "../superdb" }
 [dev-dependencies]
 # Only for the corpus test's minimal ztest extractor (tests/ztest/mod.rs).
 yaml-rust2 = "0.13"
+superdb-testutil = { path = "../superdb-testutil" }

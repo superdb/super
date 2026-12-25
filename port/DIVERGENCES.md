@@ -2133,6 +2133,16 @@ lists them as expected differences.
   (the strings cast to `int64|ip`, marked "errors below are a bug in
   cast") encodes Go's refusal.  Not yet fixed in Go.
 
+## cast: 12 AM with fractional seconds is noon (Go bug)
+
+- What: Go casts `"5/8/2009 12:30:07.5 AM"` to
+  `2009-05-08T12:30:07.5Z`, though without the fraction it gives
+  `2009-05-08T00:30:07Z`.  Rust gives 00:30 for both.  With a lowercase
+  `am`, both read hour 12 as noon, with or without a fraction.
+- Where: `crates/superdb-runtime/src/expr/cast/dateparse.rs`; Go's
+  `github.com/araddon/dateparse`.  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
+
 ## math: results match Go on arm64
 
 - What: Go's math results depend on the platform (amd64 uses assembly

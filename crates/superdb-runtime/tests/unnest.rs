@@ -9,7 +9,8 @@
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.  SUPER_TEST_SCALE=full checks
-//! more random inputs.
+//! more random inputs, and SUPER_TEST_SCALE=quick checks one random JSON
+//! input rather than two.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -591,7 +592,7 @@ fn json_inputs() {
             c.reference = reference;
         }
     }
-    for seed in [11, 12] {
+    for &seed in superdb_testutil::scaled3(&[11][..], &[11, 12], &[11, 12]) {
         check_all(&sup, &queries, &json_input(2000, seed), "json");
     }
 }

@@ -2138,6 +2138,7 @@ dependencies = [
  "serde",
  "stacker",
  "superdb",
+ "superdb-testutil",
  "yaml-rust2 0.13.2",
 ]
 
@@ -2325,6 +2326,13 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "testrun"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

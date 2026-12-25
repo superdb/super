@@ -1,0 +1,29 @@
+name: Install Rust
+description: Installs current stable Rust and restores the build cache
+inputs:
+  components:
+    description: Components, separated by commas
+    required: false
+    default: ''
+  targets:
+    description: Targets besides the runner's, separated by commas
+    required: false
+    default: ''
+  cache:
+    description: Tells this job's cache from the others'
+    required: true
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    env:
+      COMPONENTS: ${{ inputs.components }}
+      TARGETS: ${{ inputs.targets }}
+    run: |
+      rustup toolchain install stable --profile minimal \
+        ${COMPONENTS:+--component "$COMPONENTS"} ${TARGETS:+--target "$TARGETS"}
+      echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+  - uses: Swatinem/rust-cache@v2
+    with:
+      key: ${{ inputs.cache }}
+      save-if: ${{ github.ref == 'refs/heads/main' }}

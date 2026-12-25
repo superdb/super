@@ -8,10 +8,11 @@ use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use superdb::Context;
 use superdb_sio::anyio::{self, Input, ReaderOpts};
+use superdb_testutil::cputime::thread_cpu_time;
 
 /// An allocator that tracks the bytes this thread has allocated and not
 /// freed, and the most it has had at once.
@@ -226,14 +227,14 @@ impl<I: Iterator<Item = Vec<u8>>> Read for ChunkReader<I> {
     }
 }
 
-/// The time to read a CSV whose second line is one field of `n` bytes,
+/// The CPU time to read a CSV whose second line is one field of `n` bytes,
 /// at best of three tries.
 fn time_long_field(n: usize) -> Duration {
     let data = format!("a\n{}\n", "x".repeat(n));
     (0..3)
         .map(|_| {
             let data = data.clone();
-            let start = Instant::now();
+            let start = thread_cpu_time();
             let sctx = Context::new();
             let opts = ReaderOpts {
                 format: "csv".into(),
@@ -241,7 +242,7 @@ fn time_long_field(n: usize) -> Duration {
             };
             let mut r = anyio::new_reader(&sctx, Input::from_bytes(data), &opts).unwrap();
             assert!(r.read().unwrap().is_some());
-            start.elapsed()
+            thread_cpu_time() - start
         })
         .min()
         .unwrap()

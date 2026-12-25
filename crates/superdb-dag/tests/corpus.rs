@@ -23,6 +23,9 @@
 //!
 //! It runs `$SUPER` on the ztests in the workspace's `ztests/`.  Without
 //! SUPER it skips, loudly.
+//!
+//! With SUPER_TEST_SCALE=quick, it checks about a fifth of the queries, at
+//! least one from each directory.
 
 mod common;
 mod ztest;
@@ -147,6 +150,7 @@ fn corpus() {
             Err(e) => bad_files.push(format!("{}: {e}", f.display())),
         }
     }
+    superdb_testutil::sample(&mut tests, 5, |t| t.name());
 
     let jobs: Vec<(usize, usize)> = (0..tests.len())
         .flat_map(|t| (0..MODES.len()).map(move |m| (t, m)))

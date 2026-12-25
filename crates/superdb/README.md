@@ -89,7 +89,7 @@ test data and then with test data made by Go's `super` at the commit in
 `port/SUPER_PIN`, which `tests/super.rs` also runs.  To compare with
 another commit of Go's `super`, run the workflow by hand with its full SHA
 as `super_ref`:
-`gh workflow run test.yaml -R superdb/super -f super_ref=<commit>`.
+`gh workflow run nightly.yaml -R superdb/super -f super_ref=<commit>`.
 
 ## Status
 

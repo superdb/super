@@ -58,14 +58,25 @@ comments explain each one.  `make build` builds `super` at
 
 ### Testing
 
-Before any PRs are merged to main, all tests must pass.  To run what CI runs,
-execute:
+Before any PRs are merged to main, all tests must pass.  To run what a pull
+request's CI runs, execute:
 ```
-make test-ci
+make test-quick
 ```
 
 That checks formatting, runs clippy, and runs the tests in each crate, the
 ztests in `ztests/` (`make ztest`), and the book's examples (`make mdtest`).
+The slowest tests run fewer cases than they have.  There are two larger suites:
+
+* `make test-ci` is the complete gate.  Run it before proposing a risky change:
+  one to threading, storage, a file format, or the optimizer.  It runs the
+  slowest tests' usual cases, and the runtime's tests again on its
+  single-threaded build.
+* The [nightly workflow](.github/workflows/nightly.yaml) runs every random case
+  (`make test-full`), the single-threaded build, and the engine for browsers.
+  A rare bug can be on main for up to a day before it's found there.  A
+  maintainer can run it on a branch by hand.
+
 The S3 tests need [rustfs](https://github.com/rustfs/rustfs), which the
 Makefile downloads.
 
@@ -76,10 +87,11 @@ ztests' queries.  Building it requires [Go](https://go.dev/dl/) 1.27 or later:
 ```
 git worktree add ../super-pin $(cat port/SUPER_PIN)
 make -C ../super-pin build
-make test-ci SUPER=$PWD/../super-pin/dist/super SUPER_SRC=$PWD/../super-pin
+make test-quick SUPER=$PWD/../super-pin/dist/super SUPER_SRC=$PWD/../super-pin
 ```
 
 The Makefile's default `SUPER` is `~/repo/super-pin/dist/super`, so with the
-worktree there, `SUPER=` isn't needed.  Without Go's `super`, the crates' tests
-that compare with it pass without checking anything, and without `SUPER_SRC`,
-the book's Go examples aren't checked.
+worktree there, `SUPER=` isn't needed.  Without Go's `super`, `make test-quick`
+says that it skipped the comparisons: the crates' tests that make them pass
+without checking anything, and the ztests' queries are compiled by the Rust
+`super` instead.  Without `SUPER_SRC`, the book's Go examples aren't checked.

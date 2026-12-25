@@ -44,7 +44,7 @@ then check your work with
 ```sh
 make codespell
 ```
-This also runs as part of `make test-ci` and in CI.
+This also runs in CI.
 
 ## Blog posts
 
