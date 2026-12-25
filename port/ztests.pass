@@ -407,13 +407,15 @@ compiler/sfmt/ztests/implied-assignment.yaml  5bf7e643
 compiler/sfmt/ztests/input-files.yaml  52314173
 compiler/sfmt/ztests/join.yaml  c671a943
 compiler/sfmt/ztests/lambdas.yaml  59bc0da0
+compiler/sfmt/ztests/like-in.yaml/1  7799ab1a
+compiler/sfmt/ztests/like-in.yaml/2  104cc651
 compiler/sfmt/ztests/none.yaml  58d0ea86
 compiler/sfmt/ztests/null.yaml  3109e07a
 compiler/sfmt/ztests/optional-field.yaml  3600f9ba
 compiler/sfmt/ztests/output.yaml  ee4a2f2e
 compiler/sfmt/ztests/parallel.yaml  992d7965
 compiler/sfmt/ztests/precedence-dag.yaml  a26f4628
-compiler/sfmt/ztests/precedence.yaml  3eebaccd
+compiler/sfmt/ztests/precedence.yaml  2a6c6b44
 compiler/sfmt/ztests/sql.yaml  80c64aaf
 compiler/sfmt/ztests/switch.yaml  7578660a
 compiler/sfmt/ztests/top.yaml  9e3a44cd
