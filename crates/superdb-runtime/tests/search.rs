@@ -519,6 +519,9 @@ fn expected_difference(query: &str, want: &str, got: &str) -> bool {
 /// differences in the output.
 fn check(sup: &Path, input: &[String], queries: &[(String, String)]) -> Vec<String> {
     let text = format!("{PRELUDE}{}", input.join("\n"));
+    // Go doesn't declare all of the types that are only in type values
+    // (port/DIVERGENCES.md, "SUP: types only in type values").
+    let is_row = |l: &str| !l.starts_with("type ");
     let mut failures = Vec::new();
     for (query, go_query) in queries {
         let main = match compile(sup, query) {
@@ -529,14 +532,17 @@ fn check(sup: &Path, input: &[String], queries: &[(String, String)]) -> Vec<Stri
             }
         };
         let got = match run(&main, &text) {
-            Ok(got) => got,
+            Ok(got) => got.into_iter().filter(|l| is_row(l)).collect::<Vec<_>>(),
             Err(e) => {
                 failures.push(format!("{query}: Rust fails: {e}"));
                 continue;
             }
         };
         let want = match run_go(sup, &["-s", "-c", go_query, "-"], &text) {
-            Ok(out) => out.lines().map(String::from).collect::<Vec<_>>(),
+            Ok(out) => {
+                let rows = out.lines().filter(|l| is_row(l));
+                rows.map(String::from).collect::<Vec<_>>()
+            }
             Err(e) => {
                 failures.push(format!(
                     "{query}: Go fails ({})",
@@ -569,17 +575,12 @@ fn check(sup: &Path, input: &[String], queries: &[(String, String)]) -> Vec<Stri
             }
             continue;
         }
-        // Each row gives a line, after any declarations of named types.
-        let mut row = 0;
-        for (g, w) in got.iter().zip(&want) {
+        for (row, (g, w)) in got.iter().zip(&want).enumerate() {
             if g != w && !expected_difference(query, w, g) {
                 failures.push(format!(
                     "{query}\nrow:  {}\nwant: {w}\ngot:  {g}",
                     input.get(row).map_or("?", |s| s.as_str())
                 ));
-            }
-            if !w.starts_with("type ") {
-                row += 1;
             }
         }
     }

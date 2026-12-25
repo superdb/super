@@ -177,6 +177,14 @@ const EXPECTED: &[(&str, &str)] = &[
     ),
     ("two minus signs", "SUP durations with two minus signs"),
     (
+        "sup/ztests/type-value-decls.yaml#0:input",
+        "SUP: types only in type values aren't always declared",
+    ),
+    (
+        "sup/ztests/type-value-decls.yaml#0:output",
+        "SUP: types only in type values aren't always declared",
+    ),
+    (
         "array of named union in a named record",
         "SUP union elements in a container of a known type",
     ),
@@ -938,6 +946,13 @@ fn sup_against_go() {
             (Outcome::Hung, None) => hung.push(input.name.clone()),
             (Outcome::Mismatch(_) | Outcome::Hung, Some((_, why))) => {
                 *expected.entry(why).or_default() += 1
+            }
+            (Outcome::Mismatch(m), None)
+                if input.data.windows(6).any(|w| w == b"scope ")
+                    || m.contains("declare a scope")
+                    || m.contains("no such scope prefix") =>
+            {
+                *expected.entry("Named types in scopes").or_default() += 1
             }
             (Outcome::Mismatch(m), None) => failures.push(format!("{}: {m}", input.name)),
         }

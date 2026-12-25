@@ -389,9 +389,20 @@ fn check(sup: &Path, input: &[String]) -> Vec<String> {
                 continue;
             }
         };
-        let got: Vec<String> = got.iter().map(|l| as_go_formats(l)).collect();
+        // Go doesn't declare all of the types that are only in type values
+        // (port/DIVERGENCES.md, "SUP: types only in type values").
+        let is_row = |l: &&str| !l.starts_with("type ");
+        let got: Vec<String> = got
+            .iter()
+            .map(String::as_str)
+            .filter(is_row)
+            .map(as_go_formats)
+            .collect();
         let want = match run_go(sup, &["-s", "-c", query, "-"], &text) {
-            Ok(out) => out.lines().map(String::from).collect::<Vec<_>>(),
+            Ok(out) => {
+                let rows = out.lines().filter(is_row);
+                rows.map(String::from).collect::<Vec<_>>()
+            }
             Err(e) => {
                 // Find the rows that make Go fail, one at a time.
                 let bad = input.iter().find(|row| {

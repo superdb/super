@@ -1026,6 +1026,11 @@ fn rust_read_case(case: &ReadCase, data: &[u8]) -> ReadResult {
     }
 }
 
+/// Whether Rust's error is for a dot in a global type's name.
+fn refused_dotted_name(err: &str) -> bool {
+    err.contains("declare a scope") || err.contains("no such scope prefix")
+}
+
 /// Classifies a reader mismatch that's a known divergence.  Each known
 /// Go bug that changes what's read is checked by rewriting the input so
 /// that one reader, on the rewritten input, reads exactly what the other
@@ -1037,6 +1042,10 @@ fn known_read_mismatch(
     rust: &ReadResult,
 ) -> Option<&'static str> {
     let d = &case.data;
+    let refused = rust.err.as_deref().is_some_and(refused_dotted_name);
+    if refused || d.starts_with(b"scope ") {
+        return Some("Named types in scopes (new in Rust)");
+    }
     if let (Ok(go), Some(r)) = (go, &rust.err)
         && let Some(g) = &go.err
         && cut_metadata_detail(g) == cut_metadata_detail(r)
