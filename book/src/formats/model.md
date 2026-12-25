@@ -336,6 +336,10 @@ do not have the same type.
 Named types are ordered before all other types and are
 ordered by scope, then by name, then by identity, all as strings of bytes.
 
+This is the order of type values, including those in arrays and sets.  A type
+value in any other complex value, such as a record, is instead ordered by the
+bytes of its [encoding](bsup.md).
+
 ### 3.1 Scopes
 
 A named type belongs to a _scope_, a string that says whose type it is, so

@@ -277,8 +277,9 @@ A type with several labels has a typedef for each of them, all of which are
 the same type.  No two typedefs of a table have the same scope, name,
 identity, and label.
 
-A decoder must compute the identity of each type from its definition and
-reject a table in which it differs from `<identity:16>`.
+A decoder must compute the identity of each type it uses from the type's
+definition and fail if that differs from `<identity:16>`.  It needn't check
+types of the table that nothing refers to.
 
 ## 5. Primitive Types
 

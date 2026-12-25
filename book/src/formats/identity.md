@@ -36,7 +36,14 @@ In the following, `|` stands for concatenation and
 | named type in the type's own cycle | `64`, `uvarint` [index](#3-recursive-types) |
 
 The type `any`, and a union with `any` as one of its types, are first
-replaced by `super(all)`.  An optional field has an option type.
+replaced by `super(all)`.
+
+An optional field, `a?:T`, has the type `option(T)`, unless `T` is already an
+option type, itself or by way of named types and refs.  Then the field has the
+type `T`, which isn't wrapped again.  So `{a?:int64}` and
+`{a?:option(int64)}` are both encoded as `{a:option(int64)}`, and with
+`type T=option(int64)`, `{a?:T}` is encoded as `{a:T}`.  This doesn't depend
+on whether `T` is declared before or after the type that has the field.
 
 A named type within a definition may be in the global scope, whose scope is
 the empty string.  Its identity is computed in the same way.
