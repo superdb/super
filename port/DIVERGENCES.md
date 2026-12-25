@@ -3397,8 +3397,11 @@ lists them as expected differences.
 
   Rust gives the cast's error at that slot, e.g.
   `error({message:"cannot cast to int8",on:255::uint8})`, and
-  computes the others.
-- Where: `crates/superdb-runtime/src/expr/arith.rs` (`eval2`),
+  computes the others.  For an arithmetic operator on two integers, it
+  gives the error only if the exact result doesn't fit the promoted type
+  either, so `18446744073709551615::uint64 % 10` is 5.
+- Where: `crates/superdb-runtime/src/expr/arith.rs` (`eval2`,
+  `eval_mixed_ints`),
   `crates/superdb-runtime/src/expr/unaryminus.rs` (`eval1`); Go's
   `runtime/expr/arith.go` and `unaryminus.go`.  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/arith.rs`; its
