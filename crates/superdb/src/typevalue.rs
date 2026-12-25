@@ -235,7 +235,7 @@ pub(crate) fn decode_scoped<'a>(
 ) -> Result<(Type, &'a [u8])> {
     let mut d = Decoder {
         sctx,
-        graph: Graph::new(sctx),
+        graph: Graph::new(sctx, false),
         c: Cursor::new(tv),
         global: HashMap::new(),
         scoped: Vec::new(),

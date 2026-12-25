@@ -154,7 +154,7 @@ fn node(g: &mut Graph, sctx: &Context, keys: &[&str], t: &J) -> Result<usize> {
 
 /// Defines the types of a case in `sctx`, in the order given by `order`.
 fn define(sctx: &Context, types: &[(String, J)], order: &[usize]) -> Result<Vec<Type>> {
-    let mut g = Graph::new(sctx);
+    let mut g = Graph::new(sctx, true);
     let keys: Vec<&str> = order.iter().map(|&i| types[i].0.as_str()).collect();
     for &i in order {
         let t = &types[i].1;
@@ -668,5 +668,32 @@ fn concurrent_definitions() {
             assert_eq!(encode_type_value(u).unwrap(), tv);
             assert_eq!(labels(u), [2]);
         }
+    }
+}
+
+/// An option of an option type is malformed, unless the option type is by way
+/// of a global type.
+#[test]
+fn options_of_options() {
+    let sctx = Context::new();
+    let option = sctx.lookup_type_option(&Type::INT64);
+    let scoped = |name: &str, t: &Type| sctx.lookup_type_scoped(SCOPE, name, t).unwrap();
+    let global = sctx.lookup_type_named("G", &option).unwrap();
+    for (inner, ok) in [
+        (global.clone(), true),
+        (scoped("A", &global), true),
+        (scoped("B", &option), false),
+        (scoped("N", &Type::NONE), false),
+    ] {
+        let t = scoped("T", &sctx.lookup_type_option(&inner));
+        let (defs, ids) = table(&[&t]);
+        let mut m = TypeDefsMapper::new(&Context::new(), defs);
+        assert_eq!(m.lookup_type(ids[0]).is_some(), ok, "{inner}");
+        let tv = encode_type_value(&t).unwrap();
+        assert_eq!(
+            decode_type_value(&Context::new(), &tv).is_ok(),
+            ok,
+            "{inner}"
+        );
     }
 }

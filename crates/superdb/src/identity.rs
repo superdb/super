@@ -81,8 +81,21 @@ enum Node {
     Map(usize, usize),
     Union(Vec<usize>),
     Ref([u8; 16], usize),
+    /// The type of an optional field declared with a type that may be an
+    /// option type, once it's finished, which isn't wrapped in another.
+    /// [`Graph::finish`] replaces it.
+    Optional(usize),
     /// A named type of the graph.
     Named(usize),
+}
+
+/// What a type is under its named and ref types, as far as options care.
+#[derive(Clone, Copy, PartialEq)]
+enum Under {
+    Option,
+    /// `missing` or `none`.
+    Nothing,
+    Other,
 }
 
 /// What the source of a named type says its identity is.
@@ -106,6 +119,10 @@ pub(crate) struct Def {
 /// the context as it's added.
 pub(crate) struct Graph {
     sctx: Context,
+    /// Whether an option of a global option type is an error.  SUP and
+    /// SuperSQL can define one by accident, when a global type refers to one
+    /// declared after it, so BSUP that has one must be readable.
+    strict: bool,
     nodes: Vec<Node>,
     defs: Vec<Def>,
     /// The definition of each named type, once it's known.
@@ -114,10 +131,34 @@ pub(crate) struct Graph {
     types: Vec<Option<Type>>,
 }
 
+/// What `t` is, and whether that's by way of a global type.  A type of a
+/// cycle being defined, which [`Graph::resolve_options`] has checked, may not
+/// be bound yet.
+fn under(mut t: &Type) -> (Under, bool) {
+    let mut global = false;
+    let found = loop {
+        t = match t {
+            Type::Named(n) => {
+                global |= n.scope().is_empty();
+                match n.try_inner() {
+                    Some(inner) => inner,
+                    None => break Under::Other,
+                }
+            }
+            Type::Ref(r) => &r.1,
+            Type::Option(_) => break Under::Option,
+            t if *t == Type::MISSING || *t == Type::NONE => break Under::Nothing,
+            _ => break Under::Other,
+        }
+    };
+    (found, global)
+}
+
 impl Graph {
-    pub(crate) fn new(sctx: &Context) -> Graph {
+    pub(crate) fn new(sctx: &Context, strict: bool) -> Graph {
         Graph {
             sctx: sctx.clone(),
+            strict,
             nodes: Vec::new(),
             defs: Vec::new(),
             inner: Vec::new(),
@@ -174,9 +215,99 @@ impl Graph {
             TV_SET => self.sctx.lookup_type_set(t),
             TV_ERROR => self.sctx.lookup_type_error(t),
             TV_SUPER => self.sctx.lookup_type_super(t)?,
-            TV_OPTION => self.sctx.try_lookup_type_option(t)?,
+            TV_OPTION => {
+                self.check_option(under(t))?;
+                self.sctx.try_lookup_type_option(t)?
+            }
             _ => unreachable!("type value code {code}"),
         })
+    }
+
+    /// Adds the type of an optional field declared with the type `node`:
+    /// `node` if it's an option type, and an option of it if not.
+    pub(crate) fn optional(&mut self, node: usize) -> Result<usize> {
+        match self.finished(node).map(under) {
+            Some((Under::Option, _)) => Ok(node),
+            Some(_) => self.wrapped(TV_OPTION, node),
+            None => Ok(self.push(Node::Optional(node))),
+        }
+    }
+
+    /// Replaces each [`Node::Optional`], and checks the types in options that
+    /// weren't finished when the options were added.
+    fn resolve_options(&mut self) -> Result<()> {
+        let mut known = HashMap::new();
+        let mut options = HashMap::new();
+        for i in 0..self.nodes.len() {
+            match self.nodes[i] {
+                Node::Wrapped(TV_OPTION, n) => self.check_option(self.under(n, &mut known))?,
+                Node::Optional(n) => {
+                    let u = self.under(n, &mut known);
+                    if u.0 != Under::Option {
+                        self.check_option(u)?;
+                    }
+                    options.insert(i, (n, u.0));
+                }
+                _ => {}
+            }
+        }
+        if options.is_empty() {
+            return Ok(());
+        }
+        for (&i, &(n, _)) in &options {
+            self.nodes[i] = Node::Wrapped(TV_OPTION, n);
+        }
+        for node in &mut self.nodes {
+            if let Node::Record(fields) = node {
+                for (_, f) in fields {
+                    if let Some(&(n, Under::Option)) = options.get(f) {
+                        *f = n;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns an error if there's no option of a type that's `under`.
+    fn check_option(&self, (under, global): (Under, bool)) -> Result<()> {
+        let what = match under {
+            Under::Other => return Ok(()),
+            _ if global && !self.strict => return Ok(()),
+            Under::Option => "an option type",
+            Under::Nothing => "missing or none",
+        };
+        Err(Error::msg(format!("option some type cannot be {what}")))
+    }
+
+    /// Like the function [`under`], for a node all of whose named types are
+    /// defined.  `known` has the answers so far.
+    fn under(&self, node: usize, known: &mut HashMap<usize, (Under, bool)>) -> (Under, bool) {
+        let mut path = Vec::new();
+        let mut n = node;
+        let found = loop {
+            if let Some(&u) = known.get(&n) {
+                break u;
+            }
+            if let Some(t) = self.finished(n) {
+                break under(t);
+            }
+            // Until it's found, for names bound only to each other.
+            known.insert(n, (Under::Other, false));
+            path.push(n);
+            n = match &self.nodes[n] {
+                Node::Wrapped(TV_OPTION, _) | Node::Optional(_) => break (Under::Option, false),
+                Node::Ref(_, n) => *n,
+                Node::Named(d) => self.inner[*d].expect("definition"),
+                _ => break (Under::Other, false),
+            };
+        };
+        let (found, mut global) = found;
+        for n in path.into_iter().rev() {
+            global |= matches!(&self.nodes[n], Node::Named(d) if self.defs[*d].scope.is_empty());
+            known.insert(n, (found, global));
+        }
+        (found, global)
     }
 
     pub(crate) fn map(&mut self, key: usize, val: usize) -> usize {
@@ -247,6 +378,7 @@ impl Graph {
 
     /// Finishes the named types, each of which must have its definition.
     pub(crate) fn finish(&mut self) -> Result<()> {
+        self.resolve_options()?;
         for c in self.components() {
             let d = c[0];
             let mut refs = Vec::new();
@@ -310,6 +442,7 @@ impl Graph {
                 Node::Type(_) => {}
                 Node::Record(fields) => todo.extend(fields.iter().map(|f| f.1)),
                 Node::Wrapped(_, n) | Node::Ref(_, n) => todo.push(*n),
+                Node::Optional(_) => unreachable!("optional field"),
                 Node::Map(k, v) => todo.extend([k, v]),
                 Node::Union(members) => todo.extend(members),
                 Node::Named(d) if self.types[*d].is_none() => out.push(*d),
@@ -355,7 +488,9 @@ impl Graph {
                 return Ok(t.clone());
             }
             let t = match &self.nodes[node] {
-                Node::Type(_) | Node::Named(_) => unreachable!("unfinished type"),
+                Node::Type(_) | Node::Named(_) | Node::Optional(_) => {
+                    unreachable!("unfinished type")
+                }
                 Node::Record(fields) => {
                     let mut out = Vec::with_capacity(fields.len());
                     for (name, n) in fields {
@@ -578,6 +713,7 @@ impl Graph {
                 Node::Type(t) => named_refs(t, types, out),
                 Node::Record(fields) => todo.extend(fields.iter().map(|f| f.1)),
                 Node::Wrapped(_, n) | Node::Ref(_, n) => todo.push(*n),
+                Node::Optional(_) => unreachable!("optional field"),
                 Node::Map(k, v) => todo.extend([k, v]),
                 Node::Union(members) => todo.extend(members),
                 Node::Named(d) => {
@@ -834,6 +970,7 @@ fn encode_node(
     crate::stack::grow(|| {
         match &g.nodes[node] {
             Node::Type(t) => encode_type(sctx, ranks, t, b)?,
+            Node::Optional(_) => unreachable!("optional field"),
             Node::Record(fields) => {
                 b.push(TV_RECORD);
                 put_uvarint(b, fields.len() as u64);

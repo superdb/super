@@ -342,6 +342,84 @@ fn globals_in_blocks() {
     assert!(error("type g=int64 type g=string type b.T=g 1").contains("\"g\" redefined"));
 }
 
+/// Whether an optional field's type is wrapped in an option doesn't depend on
+/// the order of the declarations.
+#[test]
+fn optional_fields() {
+    let types = |decls: &[&str]| {
+        let text = format!("{SCOPE}{}\n<b.S>", decls.join("\n"));
+        round_trip(&text);
+        let v = read(&Context::new(), &text).unwrap().remove(0);
+        hash(&v)
+    };
+    let table = "00000000-0000-0000-0000-000000000001";
+    let to_ref = format!("type b.T=ref({table},b.U)");
+    // The declarations, and S without and with its optional field.
+    for (decls, optional, explicit) in [
+        (vec!["type b.T=option(int64)"], "a?:b.T", "a:b.T"),
+        (vec!["type b.T=int64"], "a?:b.T", "a:option(b.T)"),
+        (vec!["type b.T=int64"], "a?:option(b.T)", "a:option(b.T)"),
+        (
+            vec!["type b.T=b.U", "type b.U=option(b.S)"],
+            "a?:b.T",
+            "a:b.T",
+        ),
+        (vec!["type b.T=[b.S]"], "a?:b.T", "a:option(b.T)"),
+        (vec!["type T=option(int64)"], "a?:T", "a:T"),
+        (vec![&to_ref, "type b.U=option(int64)"], "a?:b.T", "a:b.T"),
+    ] {
+        let mut hashes = Vec::new();
+        for field in [optional, explicit] {
+            let s = format!("type b.S={{{field}}}");
+            for i in 0..=decls.len() {
+                let mut decls = decls.clone();
+                decls.insert(i, &s);
+                hashes.push(types(&decls));
+            }
+        }
+        hashes.dedup();
+        assert_eq!(hashes.len(), 1, "{decls:?} {optional}");
+    }
+    // A field declared as an option of a type being defined.
+    let out = round_trip(&format!(
+        "{SCOPE}type b.L={{v:int64,next?:option(b.L)}}\n{{v:1}}::b.L"
+    ));
+    assert!(out.contains("L={v:int64,next?:billing.L}"), "{out}");
+    let sctx = Context::new();
+    let text = format!("{SCOPE}type L={{v:int64,next?:option(L)}}\ntype b.A=L\n{{v:1}}::L");
+    assert_eq!(read(&sctx, &text).unwrap().len(), 1);
+}
+
+#[test]
+fn options_of_options() {
+    let table = "00000000-0000-0000-0000-000000000001";
+    for (decls, want) in [
+        (["b.S=option(b.T)", "b.T=option(int64)"], "option"),
+        (["b.S={a:option(b.T)}", "b.T=option(b.S)"], "option"),
+        (["b.S=option(b.T)", "b.T=option(b.S)"], "option"),
+        (["b.S={a?:option(b.T)}", "b.T=option(int64)"], "option"),
+        (["b.S=option(T)", "T=option(int64)"], "option"),
+        (["b.S=option(b.T)", "b.T=none"], "none"),
+        (["b.S={a?:b.T}", "b.T=none"], "none"),
+        (["b.S={a?:b.T}", "b.T=missing"], "missing"),
+        (
+            [
+                "b.S=option(b.T)",
+                &format!("b.T=ref({table},option(int64))"),
+            ],
+            "option",
+        ),
+    ] {
+        for (a, b) in [(0, 1), (1, 0)] {
+            let e = error(&format!("type {}\ntype {}\n<b.S>", decls[a], decls[b]));
+            assert!(
+                e.starts_with("option some type cannot be") && e.contains(want),
+                "{e}: {decls:?}"
+            );
+        }
+    }
+}
+
 /// What's written of random types with random labels reads back.
 #[test]
 fn random_round_trips() {

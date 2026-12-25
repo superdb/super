@@ -1128,7 +1128,7 @@ impl TypeDefsMapper {
             return None;
         }
         let mut b = GraphBuilder {
-            graph: Graph::new(&self.sctx),
+            graph: Graph::new(&self.sctx, false),
             nodes: HashMap::new(),
             named: HashMap::new(),
             m: self,

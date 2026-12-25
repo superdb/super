@@ -174,7 +174,7 @@ impl Analyzer<'_> {
     /// Declares the types of `decls`, at least one of which is in a scope.
     pub(super) fn bind_block(&self, decls: &[Decl]) -> Result<()> {
         let mut b = Block {
-            graph: Graph::new(self.sctx),
+            graph: Graph::new(self.sctx, true),
             exact: HashMap::new(),
             first: HashMap::new(),
             refs: HashSet::new(),
@@ -272,9 +272,7 @@ impl Block<'_> {
                     if f.opt {
                         let t = self.graph.finished(n);
                         t.map_or(Ok(()), check_some_type)?;
-                        if !t.is_some_and(Type::is_option_type) {
-                            n = self.graph.wrapped(TV_OPTION, n)?;
-                        }
+                        n = self.graph.optional(n)?;
                     }
                     out.push((f.name.clone(), n));
                 }
