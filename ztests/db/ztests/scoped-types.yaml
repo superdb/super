@@ -12,6 +12,8 @@ script: |
   super db -s -c 'from users | where id==2 | cut id,t'
   echo ===
   super db -s -c 'from users@main:objects | sort max | values typeof(superdefuse(min)), max'
+  echo ===
+  super db -s -c 'values get(users, 1), get(users, 2)'
 
 inputs:
   - name: v1.sup
@@ -53,3 +55,11 @@ outputs:
       2
       <int64>
       5
+      ===
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64,t:type}
+      type billing.User@he9e5eb={id:int64,t:type}
+      {id:1,t:<billing.User>}::billing.User
+      type billing.User@1={id:int64,t:type,email:string}
+      type billing.User@hd49590={id:int64,t:type,email:string}
+      {id:2,t:<billing.User@hd49590>,email:"b"}::billing.User@hd49590

@@ -9,6 +9,7 @@ script: |
   super -f zeek port.sup | grep types
   echo "// a literal in a compiled query"
   super -s -c "const p=parse_sup('scope x=\"acme.com/x\" type x.port@1=uint16 80::x.port') values p | (type port=int64 values this, 443::port)"
+  super -s -c "const t=typeof(parse_sup('scope x=\"acme.com/x\" type x.port@1=uint16 80::x.port')) values t"
   echo "// projection from column frames"
   super -f bsup -o nested.bsup nested.sup
   super -s -c 'cut a' nested.bsup
@@ -57,6 +58,9 @@ outputs:
       80::x.port
       type port=int64
       443::port
+      scope x="acme.com/x"
+      type x.port@1=uint16
+      <x.port>
       // projection from column frames
       scope x="acme.com/x"
       type x.User@1={id:int64}

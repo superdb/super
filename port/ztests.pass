@@ -757,7 +757,7 @@ db/ztests/revert.yaml  842ba45e
 db/ztests/robot.yaml  070d3627
 db/ztests/s3/stat.yaml  4986a0a5
 db/ztests/s3/zq.yaml  167c9546
-db/ztests/scoped-types.yaml  bc7430e0
+db/ztests/scoped-types.yaml  4cf493f1
 db/ztests/secondary-sortkey.yaml  2a6ecc2a
 db/ztests/seek-index-overlap.yaml  531767d8
 db/ztests/sorted-named-record.yaml  66144199
@@ -1793,7 +1793,7 @@ runtime/ztests/op/values/record.yaml  311570cc
 runtime/ztests/op/values/values.yaml  bd6ec223
 runtime/ztests/op/where.yaml/1  b5598039
 runtime/ztests/op/where.yaml/2  af3f7503
-runtime/ztests/scoped-names.yaml  7d92e0bc
+runtime/ztests/scoped-names.yaml  ad371966
 runtime/ztests/scoped-versions.yaml  3f2b9767
 runtime/ztests/search-regexp-escapes.yaml  ba55b8de
 runtime/ztests/types/reserved.yaml/1  2ea9d908

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use superdb_dag as dag;
-use superdb_vector::{Any, Error as ErrorVec, Null, to_value};
+use superdb_vector::{Any, Error as ErrorVec, Null, to_values};
 
 use crate::context::{Context, unsupported_error};
 use crate::error::{Error, Result};
@@ -724,7 +724,7 @@ impl Builder {
                 vec.len()
             )));
         }
-        Ok(to_value(&vec, 0)?)
+        Ok(to_values(&vec)?.remove(0))
     }
 
     /// Go's `evalAtCompileTime`: the value of `e`, a constant expression
