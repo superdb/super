@@ -179,8 +179,8 @@ pub fn zeek_type(typ: &Type) -> Result<String, Error> {
             zeek_type(&members[0])?
         }
         Type::Ref(r) => zeek_type(&r.1)?,
-        Type::Named(n) if n.name() == "zenum" => "enum".into(),
-        Type::Named(n) if n.name() == "port" => "port".into(),
+        Type::Named(n) if n.scope().is_empty() && n.name() == "zenum" => "enum".into(),
+        Type::Named(n) if n.scope().is_empty() && n.name() == "port" => "port".into(),
         Type::Named(n) => zeek_type(n.inner())?,
         _ => return Err(incompatible(typ)),
     };

@@ -694,5 +694,13 @@ mod tests {
         assert_eq!(upcast_union_tag(&types, &t("string")), Some(1));
         assert_eq!(upcast_union_tag(&types, &t("{b:int64}")), Some(2));
         assert_eq!(upcast_union_tag(&types, &t("bool")), None);
+        let versions: Vec<_> = ["int64", "string"]
+            .iter()
+            .map(|s| sctx.lookup_type_scoped("acme.com/x", "User", &t(s)))
+            .collect::<superdb::Result<_>>()
+            .unwrap();
+        assert_eq!(upcast_union_tag(&versions, &versions[0]), Some(0));
+        assert_eq!(upcast_union_tag(&versions, &versions[1]), Some(1));
+        assert_eq!(upcast_union_tag(&versions[..1], &versions[1]), None);
     }
 }

@@ -14,6 +14,8 @@ use std::fmt;
 
 pub use superdb::{Context, Field, Primitive, Type, TypeDefs, TypeDefsEncoder, TypeIdMap};
 
+use superdb::NamedType;
+
 /// The lowest type ID of a complex type (Go's `super.IDTypeComplex`).
 pub const ID_TYPE_COMPLEX: u32 = 48;
 
@@ -42,8 +44,8 @@ pub enum TypeView<'a> {
     Enum(&'a [String]),
     /// An error type and the type of its values.
     Error(&'a Type),
-    /// A named type, its name and its underlying type.
-    Named(&'a str, &'a Type),
+    /// A named type and its underlying type.
+    Named(&'a NamedType, &'a Type),
     /// A ref type, its table ID and its key type.
     Ref(&'a [u8; 16], &'a Type),
     /// A super type and its fused type.
@@ -65,7 +67,7 @@ pub fn view(t: &Type) -> TypeView<'_> {
         Type::Union(types) => TypeView::Union(types),
         Type::Enum(symbols) => TypeView::Enum(symbols),
         Type::Error(t) => TypeView::Error(t),
-        Type::Named(n) => TypeView::Named(n.name(), n.inner()),
+        Type::Named(n) => TypeView::Named(n, n.inner()),
         Type::Ref(r) => TypeView::Ref(&r.0, &r.1),
         Type::Super(t) => TypeView::Super(t),
         Type::Option(t) => TypeView::Option(t),

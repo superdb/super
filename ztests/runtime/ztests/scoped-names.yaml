@@ -1,0 +1,67 @@
+# Code that goes by a type's name tells types in scopes from global types and
+# versions of a type from one another.
+script: |
+  echo "// Arrow: a type that contains another version isn't recursive"
+  super -f arrows prev.sup | super -s -i arrows -
+  echo "// Arrow: only a global type can pick an Arrow type"
+  super -f arrows arrow.sup | super -s -i arrows -c 'values typeof(this)' -
+  echo "// Zeek: port is a type only if it's global"
+  super -f zeek port.sup | grep types
+  echo "// a literal in a compiled query"
+  super -s -c "const p=parse_sup('scope x=\"acme.com/x\" type x.port@1=uint16 80::x.port') values p | (type port=int64 values this, 443::port)"
+  echo "// projection from column frames"
+  super -f bsup -o nested.bsup nested.sup
+  super -s -c 'cut a' nested.bsup
+  super -s -c 'values a.id' nested.bsup
+
+inputs:
+  - name: prev.sup
+    data: |
+      scope x="acme.com/x"
+      type x.User@1={id:int64}
+      type x.User@2={id:int64,prev:x.User@1}
+      {id:1,prev:{id:2}}::x.User@2
+  - name: arrow.sup
+    data: |
+      scope x="acme.com/x"
+      type arrow_duration_s=duration
+      type x.arrow_duration_s=duration
+      {a:1s::arrow_duration_s,b:1s::x.arrow_duration_s}
+  - name: port.sup
+    data: |
+      scope x="acme.com/x"
+      type port=uint16
+      type x.port=uint16
+      {a:80::port,b:80::x.port}
+  - name: nested.sup
+    data: |
+      scope x="acme.com/x"
+      type x.User@1={id:int64}
+      type x.User@2={id:int64,email:string}
+      {a:{id:1}::x.User@1,b:1}
+      {a:{id:2,email:"b"}::x.User@2,b:2}
+
+outputs:
+  - name: stdout
+    data: |
+      // Arrow: a type that contains another version isn't recursive
+      {id:1,prev:{id:2}}
+      // Arrow: only a global type can pick an Arrow type
+      type arrow_duration_s=duration
+      <{a:arrow_duration_s,b:duration}>
+      // Zeek: port is a type only if it's global
+      #types	port	int
+      // a literal in a compiled query
+      scope x="acme.com/x"
+      type x.port@1=uint16
+      80::x.port
+      type port=int64
+      443::port
+      // projection from column frames
+      scope x="acme.com/x"
+      type x.User@1={id:int64}
+      {a:{id:1}::x.User}
+      type x.User@2={id:int64,email:string}
+      {a:{id:2,email:"b"}::x.User@2}
+      1
+      2

@@ -1,0 +1,75 @@
+# Two versions of a type are two types in every operator.
+script: |
+  for q in 'count() by typeof(this) | sort count' \
+      'fuse' \
+      'union(this)' \
+      'values id | sort' \
+      'cut id' \
+      'sort id desc | values nameof(this)' \
+      'values cast(this, <{id:int64}>)' \
+      'where typeof(this)==typeof({id:2}::{id:int64}) or id==2' \
+      'collect(this) | unnest this'; do
+    echo "// $q"
+    super -s -c "$q" users.sup
+    super -f bsup -c "$q" users.sup | super -s - > cols.sup
+    super -s -c "$q" users.sup | super -s - | cmp - cols.sup
+  done
+
+inputs:
+  - name: users.sup
+    data: |
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      {id:1}::billing.User
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User@2
+      {id:3}::billing.User@1
+
+outputs:
+  - name: stdout
+    data: |
+      // count() by typeof(this) | sort count
+      scope billing="acme.com/billing"
+      type billing.User@2={id:int64,email:string}
+      {typeof:<billing.User>,count:1}
+      type billing.User@1={id:int64}
+      {typeof:<billing.User@1>,count:2}
+      // fuse
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      type billing.User@2={id:int64,email:string}
+      {id:1}::billing.User@1::(billing.User@1|billing.User@2)
+      {id:2,email:"b@example.com"}::billing.User@2::(billing.User@1|billing.User@2)
+      {id:3}::billing.User@1::(billing.User@1|billing.User@2)
+      // union(this)
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      type billing.User@2={id:int64,email:string}
+      set[{id:1}::billing.User@1,{id:3}::billing.User@1,{id:2,email:"b@example.com"}::billing.User@2]
+      // values id | sort
+      1
+      2
+      3
+      // cut id
+      {id:1}
+      {id:2}
+      {id:3}
+      // sort id desc | values nameof(this)
+      "User"
+      "User"
+      "User"
+      // values cast(this, <{id:int64}>)
+      {id:1}
+      {id:2}
+      {id:3}
+      // where typeof(this)==typeof({id:2}::{id:int64}) or id==2
+      scope billing="acme.com/billing"
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User
+      // collect(this) | unnest this
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      {id:1}::billing.User
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User@2
+      {id:3}::billing.User@1
