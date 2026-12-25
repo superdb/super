@@ -3594,10 +3594,27 @@ lists them as expected differences.
   names of columns derived from these expressions change too: `select x
   LIKE 'a%'` names its column `x like "a%"`, not `xLIKE"a%"`.
 - Why: Go's output doesn't parse.
-- Where: `binary`, `is_bool` and `precedence` in
+- Where: `binary`, `is_bool` and `binary_level` in
   `crates/superdb-compiler/src/semantic/sfmt.rs`; Go's
   `compiler/sfmt/ast.go`.  Tested by `compiler/sfmt/ztests/like-in.yaml`.
   Go has a fix in superdb/super#7842, which wasn't merged.
+
+## sfmt: operands print in the parentheses they need (Go bug, fixed in Rust)
+
+- What: Go's AST and DAG formatters drop parentheses that an expression
+  needs, so `super compile -C "values 10-(3-2)"` prints `values 10-3-2`,
+  which is 5, not 9.  `(a==b)==c`, `(a+b)[0]`, `(a ? b : c)+d`, and
+  `(a+b)::string` lose theirs too, and `a-(-b)` prints as `a--b`, where
+  `--` begins a comment.  Rust prints the parentheses, and `a- -b`.  It
+  also prints `!(a IS NULL)` for Go's `!a IS NULL`, and `a||b==c` for
+  Go's `(a||b)==c`.  The names of columns derived from these expressions
+  change too.
+- Why: the formatted query means something else or doesn't parse.
+- Where: `Level` and `operand_levels` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`, also used by
+  `src/sfmt/dag.rs`; Go's `needsParens` in `compiler/sfmt`.  Tested by
+  `compiler/sfmt/ztests/precedence.yaml` and `precedence-dag.yaml`.  Not
+  fixed in Go.
 
 ## super: standard input named twice is read once
 

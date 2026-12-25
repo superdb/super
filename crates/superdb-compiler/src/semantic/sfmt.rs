@@ -27,7 +27,7 @@ pub fn ast(seq: &ast::Seq) -> String {
 /// Go's `sfmt.ASTExpr`.
 pub fn ast_expr(e: &ast::Expr) -> String {
     let mut c = Canon::new(false);
-    c.expr(Some(e), "");
+    c.expr(Some(e));
     c.flush();
     c.s
 }
@@ -38,7 +38,7 @@ pub fn ast_expr(e: &ast::Expr) -> String {
 /// it would be typed: `(select 1)`, `[values 1]`, `exists (select 1)`.
 pub fn ast_expr_one_line(e: &ast::Expr) -> String {
     let mut c = Canon::new(true);
-    c.expr(Some(e), "");
+    c.expr(Some(e));
     c.flush();
     c.s
 }
@@ -161,10 +161,10 @@ impl Canon {
 
     fn assignment(&mut self, lhs: Option<&ast::Expr>, rhs: &ast::Expr) {
         if let Some(lhs) = lhs {
-            self.expr(Some(lhs), "");
+            self.expr(Some(lhs));
             self.write(":=");
         }
-        self.expr(Some(rhs), "");
+        self.expr(Some(rhs));
     }
 
     fn assignments(&mut self, assignments: &[ast::Assignment]) {
@@ -181,15 +181,23 @@ impl Canon {
             if k > 0 {
                 self.write(", ");
             }
-            self.expr(Some(e), "");
+            self.expr(Some(e));
         }
     }
 
-    fn expr(&mut self, e: Option<&ast::Expr>, parent: &str) {
-        super::grow(|| self.expr_inner(e, parent))
+    /// Writes `e`, in parentheses if it binds more loosely than `max`.
+    fn operand(&mut self, e: &ast::Expr, max: Level) {
+        let parens = expr_level(e) > max;
+        self.maybe_write("(", parens);
+        self.expr(Some(e));
+        self.maybe_write(")", parens);
     }
 
-    fn expr_inner(&mut self, e: Option<&ast::Expr>, parent: &str) {
+    fn expr(&mut self, e: Option<&ast::Expr>) {
+        super::grow(|| self.expr_inner(e))
+    }
+
+    fn expr_inner(&mut self, e: Option<&ast::Expr>) {
         use ast::Expr as E;
         let Some(e) = e else {
             self.write("null");
@@ -200,20 +208,20 @@ impl Canon {
                 let distinct = if e.distinct { "distinct " } else { "" };
                 self.write(&format!("{}({distinct}", e.name));
                 if let Some(x) = &e.expr {
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 for p in &e.params {
                     self.write(", ");
-                    self.expr(Some(p), "");
+                    self.expr(Some(p));
                 }
                 self.write(")");
                 if let Some(f) = &e.filter {
                     self.write(" filter ");
-                    self.expr(Some(f), "");
+                    self.expr(Some(f));
                 }
             }
             E::SQLAsExpr(e) => {
-                self.expr(Some(&e.expr), "");
+                self.expr(Some(&e.expr));
                 if let Some(label) = &e.label {
                     self.write(&format!(" as {}", label.name));
                 }
@@ -226,16 +234,21 @@ impl Canon {
             }
             E::UnaryExpr(e) => {
                 self.write(&e.op);
-                self.expr(Some(&e.operand), "not");
+                let start = self.s.len();
+                self.operand(&e.operand, Level::Unary);
+                if e.op == "-" {
+                    let literal = matches!(e.operand, E::Primitive(_));
+                    separate_minus(&mut self.s, start, !literal);
+                }
             }
-            E::BinaryExpr(e) => self.binary(e, parent),
+            E::BinaryExpr(e) => self.binary(e),
             E::CondExpr(e) => {
                 self.write("(");
-                self.expr(Some(&e.cond), "");
+                self.expr(Some(&e.cond));
                 self.write(") ? ");
-                self.expr(Some(&e.then), "");
+                self.expr(Some(&e.then));
                 self.write(" : ");
-                self.expr(Some(&e.else_), "");
+                self.expr(Some(&e.else_));
             }
             E::CallExpr(e) => {
                 self.func_ref_as_call(&e.func);
@@ -247,25 +260,25 @@ impl Canon {
                 self.write("case");
                 if let Some(x) = &e.expr {
                     self.write(" ");
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 for when in &e.whens {
                     self.write(" when ");
-                    self.expr(Some(&when.cond), "");
+                    self.expr(Some(&when.cond));
                     self.write(" then ");
-                    self.expr(Some(&when.then), "");
+                    self.expr(Some(&when.then));
                 }
                 if let Some(x) = &e.else_ {
                     self.write(" else ");
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 self.write(" end");
             }
             E::ExtractExpr(e) => {
                 self.write("EXTRACT(");
-                self.expr(Some(&e.part), "");
+                self.expr(Some(&e.part));
                 self.write(" FROM ");
-                self.expr(Some(&e.expr), "");
+                self.expr(Some(&e.expr));
                 self.write(")");
             }
             E::TypeValue(e) => {
@@ -278,9 +291,9 @@ impl Canon {
             }
             E::GlobExpr(e) => self.write(&e.pattern),
             E::IndexExpr(e) => {
-                self.expr(Some(&e.expr), "");
+                self.operand(&e.expr, Level::Postfix);
                 self.write("[");
-                self.expr(Some(&e.index), "");
+                self.expr(Some(&e.index));
                 self.write("]");
             }
             E::MatchExpr(e) => {
@@ -294,16 +307,16 @@ impl Canon {
                     self.write(" when ");
                     self.typ(&mc.typ);
                     self.write(" then ");
-                    self.expr(Some(&mc.expr), "");
+                    self.expr(Some(&mc.expr));
                 }
                 if let Some(x) = &e.else_ {
                     self.write(" else ");
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 self.write(" end");
             }
             E::TypeAssertExpr(e) => {
-                self.expr(Some(&e.expr), "");
+                self.operand(&e.expr, Level::Postfix);
                 if let ast::Type::TypeUnion(_) = &e.typ {
                     // A union type is formatted in parentheses.
                     self.write(".");
@@ -315,7 +328,7 @@ impl Canon {
                 }
             }
             E::IsNullExpr(e) => {
-                self.expr(Some(&e.expr), "");
+                self.operand(&e.expr, Level::Add);
                 self.write(" IS ");
                 if e.not {
                     self.write("NOT ");
@@ -323,14 +336,14 @@ impl Canon {
                 self.write("NULL");
             }
             E::SliceExpr(e) => {
-                self.expr(Some(&e.expr), "");
+                self.operand(&e.expr, Level::Postfix);
                 self.write("[");
                 if let Some(x) = &e.from {
-                    self.expr(Some(x), "");
+                    self.operand(x, Level::Add);
                 }
                 self.write(":");
                 if let Some(x) = &e.to {
-                    self.expr(Some(x), "");
+                    self.operand(x, Level::Add);
                 }
                 self.write("]");
             }
@@ -357,12 +370,12 @@ impl Canon {
                                 self.write("?");
                             }
                             self.write(":");
-                            self.expr(Some(&f.value), "");
+                            self.expr(Some(&f.value));
                         }
-                        ast::RecordElem::ExprElem(x) => self.expr(Some(&x.expr), ""),
+                        ast::RecordElem::ExprElem(x) => self.expr(Some(&x.expr)),
                         ast::RecordElem::SpreadElem(x) => {
                             self.write("...");
-                            self.expr(Some(&x.expr), "");
+                            self.expr(Some(&x.expr));
                         }
                     }
                 }
@@ -370,21 +383,21 @@ impl Canon {
             }
             E::CastExpr(e) => {
                 self.write("CAST(");
-                self.expr(Some(&e.expr), "");
+                self.expr(Some(&e.expr));
                 self.write(" AS ");
                 self.typ(&e.typ);
                 self.write(")");
             }
             E::SubstringExpr(e) => {
                 self.write("SUBSTRING(");
-                self.expr(Some(&e.expr), "");
+                self.expr(Some(&e.expr));
                 if let Some(x) = &e.from {
                     self.write(" FROM ");
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 if let Some(x) = &e.for_ {
                     self.write(" FOR ");
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 self.write(")");
             }
@@ -404,9 +417,9 @@ impl Canon {
                     if k != 0 {
                         self.write(",");
                     }
-                    self.expr(Some(&entry.key), "");
+                    self.expr(Some(&entry.key));
                     self.write(":");
-                    self.expr(Some(&entry.value), "");
+                    self.expr(Some(&entry.value));
                 }
                 self.write("}");
             }
@@ -436,14 +449,14 @@ impl Canon {
             E::FStringExpr(e) => self.fstring(e),
             E::BetweenExpr(e) => {
                 self.write("(");
-                self.expr(Some(&e.expr), "");
+                self.operand(&e.expr, Level::Compare);
                 if e.not {
                     self.write(" not");
                 }
                 self.write(" between ");
-                self.expr(Some(&e.lower), "");
+                self.operand(&e.lower, Level::Compare);
                 self.write(" and ");
-                self.expr(Some(&e.upper), "");
+                self.operand(&e.upper, Level::Compare);
                 self.write(")");
             }
             E::SQLTimeExpr(e) => {
@@ -469,7 +482,7 @@ impl Canon {
             match elem {
                 ast::FStringElem::FStringExprElem(x) => {
                     self.write("{");
-                    self.expr(Some(&x.expr), "");
+                    self.expr(Some(&x.expr));
                     self.write("}");
                 }
                 ast::FStringElem::FStringTextElem(x) => self.write(&x.text),
@@ -482,7 +495,7 @@ impl Canon {
         self.write("(lambda ");
         self.ids(&lambda.params);
         self.write(":");
-        self.expr(Some(&lambda.expr), "");
+        self.expr(Some(&lambda.expr));
         self.write(")");
     }
 
@@ -522,14 +535,14 @@ impl Canon {
         match d {
             D::ConstDecl(d) => {
                 self.write(&format!("const {} = ", d.name.name));
-                self.expr(Some(&d.expr), "");
+                self.expr(Some(&d.expr));
             }
             D::FuncDecl(d) => {
                 self.write(&format!("fn {}(", d.name.name));
                 self.ids(&d.lambda.params);
                 self.open("): (");
                 self.ret();
-                self.expr(Some(&d.lambda.expr), &d.name.name);
+                self.expr(Some(&d.lambda.expr));
                 self.close();
                 self.ret();
                 self.flush();
@@ -618,13 +631,13 @@ impl Canon {
                 self.write("switch");
                 if let Some(e) = &o.expr {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 for k in &o.cases {
                     self.ret();
                     if let Some(e) = &k.expr {
                         self.write("case ");
-                        self.expr(Some(e), "");
+                        self.expr(Some(e));
                     } else {
                         self.write("default");
                     }
@@ -669,7 +682,7 @@ impl Canon {
             O::DistinctOp(o) => {
                 self.next();
                 self.write("distinct ");
-                self.expr(Some(&o.expr), "");
+                self.expr(Some(&o.expr));
             }
             O::DropOp(o) => {
                 self.next();
@@ -695,7 +708,7 @@ impl Canon {
                 self.open("head");
                 if let Some(e) = &o.count {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 self.close();
             }
@@ -704,7 +717,7 @@ impl Canon {
                 self.open("tail");
                 if let Some(e) = &o.count {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 self.close();
             }
@@ -742,23 +755,23 @@ impl Canon {
                     ""
                 };
                 if which.is_empty() {
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 } else {
                     self.open(which);
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                     self.close();
                 }
             }
             O::SearchOp(o) => {
                 self.next();
                 self.open("search ");
-                self.expr(Some(&o.expr), "");
+                self.expr(Some(&o.expr));
                 self.close();
             }
             O::WhereOp(o) => {
                 self.next();
                 self.open("where ");
-                self.expr(Some(&o.expr), "");
+                self.expr(Some(&o.expr));
                 self.close();
             }
             O::TopOp(o) => {
@@ -769,7 +782,7 @@ impl Canon {
                 }
                 if let Some(e) = &o.limit {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 self.sort_exprs(&o.exprs);
             }
@@ -852,11 +865,11 @@ impl Canon {
                 self.write("debug");
                 if let Some(e) = &o.expr {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 if let Some(f) = &o.filter {
                     self.write(" filter (");
-                    self.expr(Some(f), "");
+                    self.expr(Some(f));
                     self.write(")");
                 }
             }
@@ -864,19 +877,19 @@ impl Canon {
             O::SkipOp(o) => {
                 self.next();
                 self.write("skip ");
-                self.expr(Some(&o.count), "");
+                self.expr(Some(&o.count));
             }
             O::AssertOp(o) => {
                 self.next();
                 self.write("assert ");
-                self.expr(Some(&o.expr), "");
+                self.expr(Some(&o.expr));
             }
             O::InferOp(o) => {
                 self.next();
                 self.write("infer");
                 if let Some(e) = &o.limit {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
             }
             O::ShapesOp(o) => {
@@ -884,7 +897,7 @@ impl Canon {
                 self.write("shapes");
                 if let Some(e) = &o.expr {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
             }
             O::Delete(_) | O::FileScan(_) | O::Script(_) => {
@@ -914,7 +927,7 @@ impl Canon {
     fn record(&mut self, e: &ast::RecordExpr) {
         // The expression arm formats a record; this wraps it to get there.
         let e = ast::Expr::RecordExpr(std::sync::Arc::new(e.clone()));
-        self.expr(Some(&e), "");
+        self.expr(Some(&e));
     }
 
     fn sql_query_body(&mut self, query: &ast::SQLQueryBody) {
@@ -956,11 +969,11 @@ impl Canon {
                 if let Some(limoff) = &query.limit {
                     self.ret();
                     self.write("limit ");
-                    self.expr(limoff.limit.as_ref(), "");
+                    self.expr(limoff.limit.as_ref());
                     if let Some(offset) = &limoff.offset {
                         self.ret();
                         self.write("offset ");
-                        self.expr(Some(offset), "");
+                        self.expr(Some(offset));
                     }
                 }
             }
@@ -974,7 +987,7 @@ impl Canon {
                     if i > 0 {
                         self.write(", ");
                     }
-                    self.expr(Some(&a.expr), "");
+                    self.expr(Some(&a.expr));
                     if let Some(label) = &a.label {
                         self.write(&format!(" as {}", label.name));
                     }
@@ -988,7 +1001,7 @@ impl Canon {
                 if let Some(e) = &query.where_ {
                     self.ret();
                     self.write("where ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 if !query.group_by.is_empty() {
                     self.ret();
@@ -998,7 +1011,7 @@ impl Canon {
                 if let Some(e) = &query.having {
                     self.ret();
                     self.write("having ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
             }
             Q::SQLUnion(query) => {
@@ -1025,7 +1038,7 @@ impl Canon {
             match a {
                 ast::Expr::LambdaExpr(l) => self.lambda(l),
                 ast::Expr::FuncNameExpr(f) => self.write(&format!("&{}", f.name)),
-                _ => self.expr(Some(a), ""),
+                _ => self.expr(Some(a)),
             }
         }
     }
@@ -1095,7 +1108,7 @@ impl Canon {
         match e {
             ast::JoinCond::JoinOnCond(e) => {
                 self.write(" on ");
-                self.expr(Some(&e.expr), "");
+                self.expr(Some(&e.expr));
             }
             ast::JoinCond::JoinUsingCond(e) => {
                 self.write(" using (");
@@ -1219,7 +1232,7 @@ impl Canon {
                 self.write(",");
             }
             self.space();
-            self.expr(Some(&s.expr), "");
+            self.expr(Some(&s.expr));
             if let Some(order) = &s.order {
                 self.write(&format!(" {}", order.name));
             }
@@ -1242,7 +1255,7 @@ impl Canon {
                 }
                 ast::OpArg::ArgExpr(arg) => {
                     self.write(&format!(" {} ", arg.key));
-                    self.expr(Some(&arg.value), "");
+                    self.expr(Some(&arg.value));
                 }
             }
         }
@@ -1253,7 +1266,7 @@ impl Canon {
         match f {
             ast::Expr::FuncNameExpr(f) => self.write(&f.name),
             ast::Expr::LambdaExpr(l) => self.lambda(l),
-            _ => self.expr(Some(f), ""),
+            _ => self.expr(Some(f)),
         }
     }
 
@@ -1265,40 +1278,30 @@ impl Canon {
             match elem {
                 ast::ArrayElem::SpreadElem(x) => {
                     self.write("...");
-                    self.expr(Some(&x.expr), "");
+                    self.expr(Some(&x.expr));
                 }
-                ast::ArrayElem::ExprElem(x) => self.expr(Some(&x.expr), ""),
+                ast::ArrayElem::ExprElem(x) => self.expr(Some(&x.expr)),
             }
         }
     }
 
-    fn binary(&mut self, e: &ast::BinaryExpr, parent: &str) {
+    fn binary(&mut self, e: &ast::BinaryExpr) {
         // The parser keeps IN and LIKE in the case they were written in.
-        let op = &e.op.to_lowercase();
+        let op = e.op.to_lowercase();
+        if op == "." && is_this(&e.lhs) {
+            self.expr(Some(&e.rhs));
+            return;
+        }
+        let (lhs, rhs) = operand_levels(&op);
+        self.operand(&e.lhs, lhs);
         match op.as_str() {
-            "." => {
-                if !is_this(&e.lhs) {
-                    self.expr(Some(&e.lhs), "");
-                    self.write(".");
-                }
-                self.expr(Some(&e.rhs), "");
-            }
-            "and" | "or" | "in" | "not in" | "like" | "not like" => {
-                let parens = needs_parens(parent, op);
-                self.maybe_write("(", parens);
-                self.expr(Some(&e.lhs), op);
-                self.write(&format!(" {op} "));
-                self.expr(Some(&e.rhs), op);
-                self.maybe_write(")", parens);
-            }
-            _ => {
-                let parens = needs_parens(parent, op);
-                self.maybe_write("(", parens);
-                self.expr(Some(&e.lhs), op);
-                self.write(op);
-                self.expr(Some(&e.rhs), op);
-                self.maybe_write(")", parens);
-            }
+            "and" | "or" | "in" | "not in" | "like" | "not like" => self.write(&format!(" {op} ")),
+            _ => self.write(&op),
+        }
+        let start = self.s.len();
+        self.operand(&e.rhs, rhs);
+        if op == "-" {
+            separate_minus(&mut self.s, start, false);
         }
     }
 
@@ -1449,20 +1452,77 @@ fn is_this(e: &ast::Expr) -> bool {
     matches!(e, ast::Expr::IDExpr(id) if id.id.name == "this")
 }
 
-pub(crate) fn needs_parens(parent: &str, op: &str) -> bool {
-    precedence(parent) - precedence(op) < 0
+/// How tightly an expression binds in the grammar, from tightest to loosest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Level {
+    Postfix,
+    Cast,
+    Unary,
+    Concat,
+    Multiply,
+    Add,
+    Compare,
+    Not,
+    And,
+    Or,
+    Coalesce,
+    Cond,
 }
 
-fn precedence(op: &str) -> i32 {
+fn expr_level(e: &ast::Expr) -> Level {
+    use ast::Expr as E;
+    match e {
+        E::UnaryExpr(e) => unary_level(&e.op),
+        E::BinaryExpr(e) => binary_level(&e.op),
+        E::CondExpr(_) => Level::Cond,
+        E::IsNullExpr(_) => Level::Compare,
+        // A dot after a number would be part of it.
+        E::Primitive(e) if e.typ.starts_with("int") || e.typ.starts_with("float") => Level::Cast,
+        // The rest are delimited, as BetweenExpr is by its own parentheses.
+        _ => Level::Postfix,
+    }
+}
+
+pub(crate) fn unary_level(op: &str) -> Level {
+    if op == "!" { Level::Not } else { Level::Unary }
+}
+
+pub(crate) fn binary_level(op: &str) -> Level {
     match op {
-        "not" => 1,
-        "^" => 2,
-        "*" | "/" | "%" => 3,
-        "+" | "-" => 4,
-        "<" | "<=" | ">" | ">=" | "==" | "!=" | "in" | "not in" | "like" | "not like" => 5,
-        "and" => 6,
-        "or" => 7,
-        _ => 100,
+        "." | "?." => Level::Postfix,
+        "::" => Level::Cast,
+        "||" => Level::Concat,
+        "*" | "/" | "%" => Level::Multiply,
+        "+" | "-" => Level::Add,
+        "and" => Level::And,
+        "or" => Level::Or,
+        "??" => Level::Coalesce,
+        _ => Level::Compare,
+    }
+}
+
+/// Returns the loosest levels that the left and right operands of `op` can
+/// have without parentheses.
+pub(crate) fn operand_levels(op: &str) -> (Level, Level) {
+    match binary_level(op) {
+        Level::Cast => (Level::Cast, Level::Postfix),
+        Level::Multiply => (Level::Multiply, Level::Concat),
+        Level::Add => (Level::Add, Level::Multiply),
+        // Comparisons don't chain.
+        Level::Compare => (Level::Add, Level::Add),
+        // The rest are associative.
+        level => (level, level),
+    }
+}
+
+/// Inserts a space at `start`, which follows a minus sign, if the text there
+/// begins with another, since "--" begins a comment, or, if `digits`, with a
+/// number, since the sign would become part of it.  (That's harmless when the
+/// number is all there is to negate.)
+pub(crate) fn separate_minus(s: &mut String, start: usize, digits: bool) {
+    let next = s[start..].chars().next();
+    if next.is_some_and(|c| c == '-' || digits && (c == '.' || c.is_ascii_digit())) {
+        s.insert(start, ' ');
     }
 }
 
@@ -1494,6 +1554,89 @@ mod tests {
             (SQL, SQL_GO),
         ] {
             assert_eq!(ast_expr(&parse_expr(text)), want, "{text}");
+        }
+    }
+
+    /// Operators nested in each other's operands parse to the same expression
+    /// after they're formatted.
+    #[test]
+    fn nested_operators_keep_their_meaning() {
+        // Every operand is in parentheses, which the AST doesn't keep.
+        const TEMPLATES: &[&str] = &[
+            "($).a",
+            "($)?.a",
+            "($)[($)]",
+            "($)[($):($)]",
+            "($).(string)",
+            "($)::string",
+            "-($)",
+            "+($)",
+            "!($)",
+            "($)||($)",
+            "($)*($)",
+            "($)/($)",
+            "($)+($)",
+            "($)-($)",
+            "($)==($)",
+            "($)<($)",
+            "($)~($)",
+            "($) in ($)",
+            "($) not in ($)",
+            "($) like ($)",
+            "($) is null",
+            "($) is not null",
+            "($) between ($) and ($)",
+            "($) and ($)",
+            "($) or ($)",
+            "($)??($)",
+            "($)?($):($)",
+            "case when ($) then ($) else ($) end",
+            "f(($))",
+        ];
+        // The expression's debug format without its locations.
+        let tree = |text: &str| -> String {
+            let debug = format!("{:?}", parse_expr(text));
+            let mut parts = debug.split("Loc {");
+            let first = parts.next().unwrap().to_string();
+            parts.fold(first, |s, part| s + part.split_once('}').unwrap().1)
+        };
+        // Replaces the operand at `at` with `text` and the others with x.
+        let fill = |template: &str, at: usize, text: &str| -> String {
+            let mut parts = template.split('$');
+            let first = parts.next().unwrap().to_string();
+            parts.enumerate().fold(first, |s, (k, part)| {
+                s + if k == at { text } else { "x" } + part
+            })
+        };
+        for outer in TEMPLATES {
+            for at in 0..outer.matches('$').count() {
+                for inner in TEMPLATES {
+                    // Formatting regroups chains of the associative operators.
+                    let associative = ["||", "and", "or", "??"]
+                        .iter()
+                        .any(|op| outer.contains(op));
+                    if associative && outer == inner && at == 1 {
+                        continue;
+                    }
+                    for atom in ["x", "1", "-1", ".5", "-x"] {
+                        // Negating a literal is formatted as a negative one.
+                        if *inner == "-($)" && matches!(atom, "1" | ".5") {
+                            continue;
+                        }
+                        // The brackets are since values (x)||y doesn't parse.
+                        let text = format!("[{}]", fill(outer, at, &fill(inner, 0, atom)));
+                        let formatted = ast_expr_one_line(&parse_expr(&text));
+                        // A cast's type is formatted as a type value, which
+                        // doesn't parse.
+                        let formatted = formatted.replace("::<string>", "::string");
+                        assert_eq!(
+                            tree(&formatted),
+                            tree(&text),
+                            "{text} formatted as {formatted}"
+                        );
+                    }
+                }
+            }
         }
     }
 

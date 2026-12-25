@@ -12,6 +12,14 @@ inputs:
       where !(ts<=2)
       where x like "a%" and y not like "b" or z in [1,2] and w not in [3]
       where !(x like "a%")
+      values a-(b-c), a-b-c, a/(b*c), a*b/c, a+(b+c)
+      values a-b||c, (a+b)||c, a||b==c
+      values -(a+b), - -a, a- -b, a- -1, -a-b
+      values (a==b)==c, a==(b<c), (a in b) in c, (x like "a%")==y
+      values (a and b)==c, (!a)==b, !(a==b), a or b??c
+      values (a+b).c, (a+b)[0], (-a)[1:2], (1).a, a.b[c+d].e
+      values (a and b) IS NULL, a+(b IS NULL), !(a IS NULL)
+      values ((a) ? b : c)+d, !((a) ? b : c), (a) ? b : (c) ? d : e
 
 outputs:
   -  name: stdout

@@ -12,6 +12,7 @@ inputs:
       values (10+2)/8
       from f | where (y==2 or x==4) and z==5
       from f | where !(ts<=2)
+      from f | values a-(b-c), a-(-b), (a==b)==c, (a+b)[0], (a ? b : c)+d, (a is not null)==b
 
 outputs:
   -  name: stdout
@@ -24,4 +25,7 @@ outputs:
         | output main
         file f
         | where !(ts<=2)
+        | output main
+        file f
+        | values a-(b-c), a- -b, (a==b)==c, (a+b)[0], ((a) ? b : c)+d, (a IS NOT NULL)==b
         | output main
