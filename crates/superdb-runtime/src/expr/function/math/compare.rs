@@ -137,9 +137,9 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
 
 fn compare_type_values(a: &[u8], b: &[u8]) -> Ordering {
     thread_local! {
-        /// The types of type values compared that contain types in scopes,
-        /// which take hashing to decode, so they aren't decoded each time.
-        static SCOPED: superdb::Context = superdb::Context::new();
+        /// The types of the type values compared, kept since decoding them
+        /// is slow, above all if they're in scopes.
+        static TYPES: superdb::Context = superdb::Context::new();
     }
     if a == b {
         return Ordering::Equal;
@@ -149,19 +149,15 @@ fn compare_type_values(a: &[u8], b: &[u8]) -> Ordering {
         let b = superdb::decode_type_value(tctx, b).ok()?;
         Some(superdb::compare_types(&a, &b))
     };
-    let scoped = superdb::may_have_scopes(a) || superdb::may_have_scopes(b);
-    // Global types of other comparisons may conflict with these, so if it
+    // Global types of earlier comparisons may conflict with these, so if it
     // fails the types are decoded into a new context, as Go does for all.
-    let order = scoped.then(|| {
-        SCOPED.with(|tctx| {
+    TYPES
+        .with(|tctx| {
             if tctx.n_types() > 10_000 {
                 tctx.reset();
             }
             compare(tctx)
         })
-    });
-    order
-        .flatten()
         .or_else(|| compare(&superdb::Context::new()))
         .unwrap_or_else(|| a.cmp(b))
 }

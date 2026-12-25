@@ -32,7 +32,7 @@ pub(crate) const TV_SCOPED_REF: u8 = 62;
 
 /// Whether the type value `tv` may contain types in scopes.  It's true for
 /// all that do and, since it looks for their code anywhere, a few that don't.
-pub fn may_have_scopes(tv: &[u8]) -> bool {
+pub(crate) fn may_have_scopes(tv: &[u8]) -> bool {
     tv.contains(&TV_SCOPED_DEF)
 }
 

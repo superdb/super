@@ -94,9 +94,7 @@ pub use types::{
     TypeDecimal, TypeEnum, TypeMap, TypeParts, TypeRecord, TypeRef, TypeUnion, TypeWrapped,
     FIRST_COMPLEX_ID,
 };
-pub use typevalue::{
-    decode_type_value, encode_fused_type_value, encode_type_value, may_have_scopes,
-};
+pub use typevalue::{decode_type_value, encode_fused_type_value, encode_type_value};
 pub use value::Value;
 
 /// The deepest nesting of values (and of types) that `superdb` decodes or
