@@ -188,7 +188,12 @@ pub enum Shadow {
     /// An error vector.
     Error { node: Node, values: Box<Shadow> },
     /// A vector of a named type.
-    Named { node: Node, values: Box<Shadow> },
+    Named {
+        node: Node,
+        /// The type's name, if it's global.
+        global: Option<String>,
+        values: Box<Shadow>,
+    },
     /// A vector of a ref type (a [`Named`] vector of the ref type).
     Ref {
         node: Node,
@@ -596,10 +601,15 @@ impl Decoder<'_, '_> {
                     values: Box::new(values),
                 }
             }
-            typedef::NAMED | typedef::SCOPED_NAMED => {
+            code @ (typedef::NAMED | typedef::SCOPED_NAMED) => {
+                let global = match code {
+                    typedef::NAMED => Some(td.name()?),
+                    _ => None,
+                };
                 let values = self.vector(td.named_inner()?, Place::Vector)?;
                 Shadow::Named {
                     node: node(values.len()),
+                    global,
                     values: Box::new(values),
                 }
             }
@@ -1278,7 +1288,7 @@ impl FrameLoader {
                 let typ = self.sctx.lookup_type_error(&vec.typ());
                 crate::Error::new(typ, vec).into()
             }
-            Shadow::Named { values, .. } => {
+            Shadow::Named { global, values, .. } => {
                 let vec = self.project(values, projection)?;
                 if self.type_changed(projection, values, &vec)? {
                     // The projection may change the underlying type, so the
@@ -1287,10 +1297,21 @@ impl FrameLoader {
                     // actual type in sctx.
                     return Ok(vec);
                 }
-                let typ = self.vector_type(s.type_id())?;
-                if !matches!(&typ, Type::Named(n) if *n.inner() == vec.typ()) {
-                    return Ok(vec);
-                }
+                let bound_to_vec =
+                    |t: &Type| matches!(t, Type::Named(n) if n.try_inner() == Some(&vec.typ()));
+                // Looking up a global name in the context is much faster than
+                // mapping the frame's type.
+                let known = global.as_deref().and_then(|n| self.sctx.lookup_by_name(n));
+                let typ = match known.filter(bound_to_vec) {
+                    Some(typ) => typ,
+                    None => {
+                        let typ = self.vector_type(s.type_id())?;
+                        if !bound_to_vec(&typ) {
+                            return Ok(vec);
+                        }
+                        typ
+                    }
+                };
                 Named::new(typ, vec).into()
             }
             Shadow::Ref { table, values, .. } => {

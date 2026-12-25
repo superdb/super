@@ -997,8 +997,9 @@ impl Hash for Type {
 
 /// Go's `CompareTypes`: compares types in the canonical order of SuperDB,
 /// which orders the members of a union type: named types first (by scope,
-/// name and version), then by kind, then by the type's parts.  It doesn't look inside a named
-/// type, so it can order types while a named type isn't bound yet.
+/// name and version), then by kind, then by the type's parts.  It doesn't
+/// look inside a named type, so it can order types while a named type isn't
+/// bound yet.
 pub fn compare_types(a: &Type, b: &Type) -> Ordering {
     crate::stack::grow(|| {
         if a == b {
@@ -1009,7 +1010,10 @@ pub fn compare_types(a: &Type, b: &Type) -> Ordering {
                 // Go returns -1 for two named types with the same name, which
                 // can't happen in one context.  Order them by their type values
                 // so the order is total.
-                let scopes = x.scope().cmp(y.scope());
+                let scopes = match (&x.scoped, &y.scoped) {
+                    (None, None) => Ordering::Equal,
+                    _ => x.scope().cmp(y.scope()),
+                };
                 return scopes.then_with(|| x.name.cmp(&y.name)).then_with(|| {
                     if x.scoped.is_some() {
                         return x.identity().cmp(&y.identity());
@@ -1095,9 +1099,9 @@ impl fmt::Display for Type {
 }
 
 impl Type {
-    /// Returns the SUP declarations (`scope prefix="scope"` and
-    /// `type name=type`) of the named types in the type, in an order in which each declaration follows the
-    /// declarations of the named types it refers to.
+    /// Returns the SUP declarations (`scope prefix="scope"` and `type
+    /// name=type`) of the named types in the type, in an order in which each
+    /// declaration follows the declarations of the named types it refers to.
     pub fn declarations(&self) -> Vec<String> {
         crate::sup::declarations(self)
     }

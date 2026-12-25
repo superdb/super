@@ -4,6 +4,7 @@
 //! so this crate writes the same fused types as SuperDB.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::context::Context;
 use crate::error::Result;
@@ -449,7 +450,16 @@ impl Fuser {
                 // Named types, including the versions of one type, and ref
                 // types are barriers to fusion, so distinct ones are members
                 // of the union.
-                Type::Named(_) | Type::Ref(_) => {
+                Type::Named(n) => {
+                    // Pointers are enough since both are types of the
+                    // fuser's context, and a union can have many.
+                    let same = |m: &Type| matches!(m, Type::Named(x) if Arc::ptr_eq(x, n));
+                    if !types.iter().any(same) {
+                        types.push(t.clone());
+                    }
+                    return;
+                }
+                Type::Ref(_) => {
                     if !types.contains(t) {
                         types.push(t.clone());
                     }
