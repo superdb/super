@@ -938,7 +938,17 @@ impl Builder {
         if func.needs_input() || exprs.is_empty() {
             exprs.insert(0, new_dotted_expr(&self.rctx, &Vec::new()));
         }
-        Ok(Box::new(Call::new(&self.rctx, func, exprs)))
+        let call_eval: BoxEval = Box::new(Call::new(&self.rctx, func, exprs));
+        // A function whose body is a correlated subquery runs row by row:
+        // evaluate it, arguments included, a chunk of rows at a time, so
+        // large arguments aren't held for the whole vector (#7877).
+        if is_udf && self.defs.body_is_subquery(&call.tag) {
+            return Ok(Box::new(crate::expr::chunked::Chunked::new(
+                call_eval,
+                crate::expr::chunked::CHUNK_ROWS,
+            )));
+        }
+        Ok(call_eval)
     }
 
     /// Go's `compileVamBinary`.

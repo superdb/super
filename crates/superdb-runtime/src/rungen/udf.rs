@@ -74,6 +74,15 @@ impl Defs {
     pub(super) fn is_func(&self, tag: &str) -> bool {
         self.funcs.contains_key(tag)
     }
+
+    /// Whether the body of the function `tag` is a correlated subquery,
+    /// which runs once per row.
+    pub(super) fn body_is_subquery(&self, tag: &str) -> bool {
+        matches!(
+            self.funcs.get(tag).and_then(|f| f.expr.as_ref()),
+            Some(dag::Expr::SubqueryExpr(s)) if !s.materialized
+        )
+    }
 }
 
 /// The error for building part of a query that has ended.
