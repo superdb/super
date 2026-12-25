@@ -1684,6 +1684,10 @@ lists them as expected differences.
   stops pulling, and the router blocks sending it the next batch before
   it reaches the other branch, which is waiting for it.  Rust returns
   the 200,000 values in order.
+  Branches that carry the same values can hang too: with
+  `{ts:1}`, `{ts:2}`, ... up to `{ts:100000}` as input,
+  `fork (pass) (pass) | merge this` stops in Go after about 131,000 of
+  the 200,000 values.  Rust returns them all.
 - Why: a hang is a bug.  Joins don't hang this way: `pullRace` reads
   both parents concurrently into unbounded buffers until one ends
   (`fork (pass) (pass) | join on left.x=right.x` completes on 200000
@@ -1712,6 +1716,7 @@ lists them as expected differences.
 - Where: `crates/superdb-runtime/src/op/merge.rs` (`Merge::next_msg`);
   tests `diamond` and `error_on_done` there and `diamond` in
   `tests/fanout.rs`.  Not yet fixed in Go.
+- Issue: [#5285](https://github.com/superdb/super/issues/5285)
 
 ## runtime: a combine pulled after done hangs or leaks the old stream (Go bug, fixed in Rust)
 
@@ -3438,6 +3443,7 @@ lists them as expected differences.
 - Where: `crates/super/build.rs`.  The differential test lists the
   version as an expected difference, since the two builds' versions
   differ.
+- Issue: [#4921](https://github.com/superdb/super/issues/4921)
 
 ## super: the profiling flags do nothing
 
@@ -3543,6 +3549,7 @@ lists them as expected differences.
 - Where: Go's `cmd/super/root/command.go` and `cmd/super/db/command.go`;
   `crates/super/src/query.rs` (`copy_mux`) and
   `crates/super/src/db/mod.rs` (`copy_query`).
+- Issue: [#5237](https://github.com/superdb/super/issues/5237)
 
 ## BSUP of constant vectors differs in bytes
 
@@ -5487,6 +5494,10 @@ lists them as expected differences.
   `s3_tests::{lost_journal_responses, stale_journal_head,
   journal_head_behind_tail, put_if_not_exists_errors}`; Go's
   `db/journal/queue.go`, `db/root.go`, `db/branch.go`.
+- Issue: [#5281](https://github.com/superdb/super/issues/5281).  Go's
+  `TestJournalConcurrent`, in which 50 writers commit at once, hung
+  about once in 400 runs: a `HEAD` that had gone back left every later
+  writer trying to write an entry that was already there.
 
 ## Arrow day-time intervals: Go writes and reads the milliseconds wrong (Go bug, fixed in Rust)
 
