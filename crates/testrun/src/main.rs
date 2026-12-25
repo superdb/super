@@ -17,7 +17,11 @@ use std::time::{Duration, Instant};
 
 /// Programs that start first, the longest first, so that a long one doesn't
 /// start last and hold up the end of the run.
-const FIRST: &[&str] = &[];
+const FIRST: &[&str] = &[
+    "super::db_cross",
+    "superdb-compiler::optimizer_limits",
+    "superdb-runtime::join",
+];
 
 /// Programs that run one at a time after the rest, because other programs'
 /// load can fail them, and why.
