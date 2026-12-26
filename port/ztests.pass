@@ -527,6 +527,7 @@ compiler/ztests/record-literal.yaml  a5c054e9
 compiler/ztests/regexp-search.yaml  08fd3033
 compiler/ztests/remove-passops.yaml  ac46776f
 compiler/ztests/repeated-from-subquery.yaml  71bcb2e7
+compiler/ztests/scope-join-subquery.yaml  f88d9d17
 compiler/ztests/scoped-this.yaml  2a913649
 compiler/ztests/script-format.yaml  876118f5
 compiler/ztests/script.yaml  0c3249f0
