@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
 
 use crate::runner::{self, Case, Config, Outcome};
-use crate::ztest::rust::RustRuntime;
-use crate::ztest::{ExternalSuper, SpqRunner};
+use crate::ztest::ExternalSuper;
 
 #[derive(Parser)]
 #[command(name = "cargo xtask", about = "Developer tasks for the super port")]
@@ -21,8 +20,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the ztests (in ztests/, or a super tree) on the Rust runtime or a super
-    /// binary.
+    /// Run the ztests (in ztests/, or a super tree) with a `super` binary.
     Ztest(ZtestArgs),
     /// Measure time and memory of super binaries (and Go's) on a fixed
     /// set of workloads.  See port/notes/memory.md.
@@ -109,25 +107,16 @@ struct ZtestArgs {
     /// [default: the ztests/ directory of this repository]
     #[arg(long, visible_alias = "super-src", value_name = "DIR")]
     tree: Option<PathBuf>,
-    /// The Go super binary: it compiles queries for the Rust runtime, and
-    /// with --runtime go it runs them.  Script tests run with its directory,
-    /// as given (symlinks not resolved), first on PATH, so that directory
-    /// must hold it as `super`.  [default: $SUPER]
+    /// The super binary that runs the tests.  Script tests run with its
+    /// directory, as given (symlinks not resolved), first on PATH, so that
+    /// directory must hold it as `super`.  [default: build the Rust super
+    /// with `cargo build -p super` and use target/debug/super]
     #[arg(long = "super", value_name = "PATH")]
     super_bin: Option<PathBuf>,
-    /// What runs the tests.  `rust`: SPQ tests run in process on the
-    /// Rust runtime, with Go `super compile` (the --super binary)
-    /// compiling each query to a DAG, and script tests run with the Rust
-    /// `super` command (see --rust-super) first on PATH.  `go`: the
-    /// --super binary runs both.
-    #[arg(long, value_enum, default_value_t = Runtime::Rust)]
-    runtime: Runtime,
-    /// The Rust `super` binary for script tests with --runtime rust.
-    /// Its directory goes first on the scripts' PATH, so it must be named
-    /// `super`.  [default: build it with `cargo build -p super` and use
-    /// target/debug/super]
-    #[arg(long, value_name = "PATH")]
-    rust_super: Option<PathBuf>,
+    /// Does nothing.  sqllogic-ztests still passes `--runtime go` with
+    /// --super, which used to mean what --super alone now does.
+    #[arg(long, hide = true, value_parser = ["go"], requires = "super_bin")]
+    runtime: Option<String>,
     /// More directories for script tests' PATH, after the super binary's
     /// (e.g. one holding rustfs), separated by ':'.
     #[arg(long, value_name = "DIRS")]
@@ -173,14 +162,6 @@ struct ZtestArgs {
     /// checked against.  [default: port/SUPER_PIN]
     #[arg(long, value_name = "FILE")]
     pin: Option<PathBuf>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Runtime {
-    /// The Rust runtime, on DAGs compiled by Go.
-    Rust,
-    /// The --super binary.
-    Go,
 }
 
 pub fn main() -> ExitCode {
@@ -481,25 +462,12 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         return Err("--update can't be used with --fuse-input".into());
     }
 
-    let super_bin = match args
-        .super_bin
-        .clone()
-        .or_else(|| std::env::var_os("SUPER").map(Into::into))
-    {
-        Some(p) => p,
-        None => return Err("no super binary: use --super or set SUPER".into()),
+    let super_bin = match &args.super_bin {
+        Some(p) => script_super(p)?,
+        None => script_super(&build_rust_super()?)?,
     };
-    let super_bin = script_super(&super_bin)?;
-    // Script tests find `super` on PATH: Go's, or with --runtime rust,
-    // the Rust one.
-    let script_super_bin = match args.runtime {
-        Runtime::Go => super_bin.clone(),
-        Runtime::Rust => match &args.rust_super {
-            Some(p) => script_super(p)?,
-            None => script_super(&build_rust_super()?)?,
-        },
-    };
-    let mut script_path = script_super_bin
+    // Script tests find `super` on PATH.
+    let mut script_path = super_bin
         .parent()
         .expect("binary has a parent")
         .display()
@@ -508,23 +476,13 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         script_path.push(':');
         script_path.push_str(p);
     }
-    let spq: Box<dyn SpqRunner> = match args.runtime {
-        Runtime::Go => Box::new(ExternalSuper {
-            super_path: super_bin,
-            env: if args.fuse_input {
-                vec![("SUPER_FUSEINPUT".into(), "1".into())]
-            } else {
-                vec![]
-            },
-        }),
-        Runtime::Rust => {
-            if args.fuse_input {
-                return Err("--fuse-input needs --runtime go".into());
-            }
-            Box::new(RustRuntime {
-                go_super: super_bin,
-            })
-        }
+    let spq = ExternalSuper {
+        super_path: super_bin,
+        env: if args.fuse_input {
+            vec![("SUPER_FUSEINPUT".into(), "1".into())]
+        } else {
+            vec![]
+        },
     };
     // Go's S3 tests start rustfs themselves (testdata/s3.sh); they need it
     // and a few stand-ins on PATH.
@@ -533,7 +491,7 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         None => None,
     };
     let cfg = Config {
-        spq: spq.as_ref(),
+        spq: &spq,
         no_scripts: None,
         s3: s3_tools.as_ref(),
         script_path,

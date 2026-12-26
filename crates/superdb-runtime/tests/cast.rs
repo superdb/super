@@ -1473,7 +1473,10 @@ fn random_month_first_times() {
         .map(|_| format!("{{a:\"{}\"}}", month_first_time(&mut r)))
         .collect();
     let n = input.len();
-    input.retain(|row| run(&main, &format!("{PRELUDE}{row}")).is_ok());
+    // go_bugs_fixed checks these.
+    let noon_in_go =
+        |row: &str| row.contains(" 12:") && row.contains('.') && row.ends_with("AM\"}");
+    input.retain(|row| !noon_in_go(row) && run(&main, &format!("{PRELUDE}{row}")).is_ok());
     // Most of the strings have a ported shape.
     assert!(
         input.len() * 2 > n,
@@ -1857,6 +1860,15 @@ fn go_bugs_fixed() {
             "values downcast(this,<{a?:int64|bytes}>)",
             "{a?:\"z\"}",
             vec!["error({message:\"downcast: invalid subtype int64|bytes\",on:\"z\"})".to_string()],
+        ),
+        // "cast: 12 AM with fractional seconds is noon".
+        (
+            "values a::timestamp",
+            "{a:\"5/8/2009 12:30:07.5 AM\"}\n{a:\"May 8, 2009 12:30:07.123AM\"}",
+            vec![
+                "2009-05-08T00:30:07.5Z".to_string(),
+                "2009-05-08T00:30:07.123Z".to_string(),
+            ],
         ),
         // "cast: best fit in a union".
         (

@@ -2156,6 +2156,16 @@ lists them as expected differences.
   (the strings cast to `int64|ip`, marked "errors below are a bug in
   cast") encodes Go's refusal.  Not yet fixed in Go.
 
+## cast: 12 AM with fractional seconds is noon (Go bug)
+
+- What: Go casts `"5/8/2009 12:30:07.5 AM"` to
+  `2009-05-08T12:30:07.5Z`, though without the fraction it gives
+  `2009-05-08T00:30:07Z`.  Rust gives 00:30 for both.  With a lowercase
+  `am`, both read hour 12 as noon, with or without a fraction.
+- Where: `crates/superdb-runtime/src/expr/cast/dateparse.rs`; Go's
+  `github.com/araddon/dateparse`.  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
+
 ## math: results match Go on arm64
 
 - What: Go's math results depend on the platform (amd64 uses assembly
@@ -3606,6 +3616,38 @@ lists them as expected differences.
   its default case.
 - Where: `crates/superdb-compiler/src/semantic/sfmt.rs` (`op`); Go's
   `compiler/sfmt/ast.go`.  Not yet fixed in Go.
+
+## sfmt: LIKE, NOT LIKE, IN, and NOT IN print with spaces (Go bug, fixed in Rust)
+
+- What: Go's AST formatter spaces only lowercase `and`, `or` and `in`, so
+  `super compile -C "values x LIKE 'a%', x IN [1], x not in [1]"` prints
+  `values xLIKE"a%", xIN[1], xnot in[1]`.  Rust prints
+  `values x like "a%", x in [1], x not in [1]`, and prints `x LIKE 'a%'`
+  as an operator, which is a filter, with `where`, not `values`.  The
+  names of columns derived from these expressions change too: `select x
+  LIKE 'a%'` names its column `x like "a%"`, not `xLIKE"a%"`.
+- Why: Go's output doesn't parse.
+- Where: `binary`, `is_bool` and `binary_level` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`; Go's
+  `compiler/sfmt/ast.go`.  Tested by `compiler/sfmt/ztests/like-in.yaml`.
+  Go has a fix in superdb/super#7842, which wasn't merged.
+
+## sfmt: operands print in the parentheses they need (Go bug, fixed in Rust)
+
+- What: Go's AST and DAG formatters drop parentheses that an expression
+  needs, so `super compile -C "values 10-(3-2)"` prints `values 10-3-2`,
+  which is 5, not 9.  `(a==b)==c`, `(a+b)[0]`, `(a ? b : c)+d`, and
+  `(a+b)::string` lose theirs too, and `a-(-b)` prints as `a--b`, where
+  `--` begins a comment.  Rust prints the parentheses, and `a- -b`.  It
+  also prints `!(a IS NULL)` for Go's `!a IS NULL`, and `a||b==c` for
+  Go's `(a||b)==c`.  The names of columns derived from these expressions
+  change too.
+- Why: the formatted query means something else or doesn't parse.
+- Where: `Level` and `operand_levels` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`, also used by
+  `src/sfmt/dag.rs`; Go's `needsParens` in `compiler/sfmt`.  Tested by
+  `compiler/sfmt/ztests/precedence.yaml` and `precedence-dag.yaml`.  Not
+  fixed in Go.
 
 ## super: standard input named twice is read once
 

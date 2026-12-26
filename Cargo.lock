@@ -2139,6 +2139,7 @@ dependencies = [
  "serde",
  "stacker",
  "superdb",
+ "superdb-testutil",
  "yaml-rust2 0.13.2",
 ]
 
@@ -2326,6 +2327,13 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "testrun"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -2840,7 +2848,6 @@ dependencies = [
  "arrow-schema",
  "base64 0.22.1",
  "clap",
- "crossbeam-channel",
  "libc",
  "nix",
  "parquet",
@@ -2851,11 +2858,8 @@ dependencies = [
  "signal-hook",
  "similar",
  "superdb",
- "superdb-dag",
- "superdb-runtime",
  "superdb-sio",
  "superdb-testutil",
- "superdb-vector",
  "tempfile",
 ]
 

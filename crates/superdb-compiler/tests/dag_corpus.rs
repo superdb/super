@@ -16,6 +16,10 @@
 //! passes.  `DAG_CORPUS_FILTER`, if set, keeps only the queries whose
 //! text contains it, and `DAG_CORPUS_VERBOSE` prints every mismatch
 //! before the assertion's (truncated) list.
+//!
+//! With SUPER_TEST_SCALE=quick, the plain and parallelized DAGs are of
+//! about a fifth of the ztest queries, at least one from each directory; the
+//! optimized ones are still of every query.
 
 #[allow(dead_code)] // `may_fail` isn't used here.
 mod corpus;
@@ -83,6 +87,11 @@ fn run(optimize: bool, parallel: usize) {
         src.display()
     );
     let mut queries = corpus::ztest_queries(&src);
+    // At the quick scale, only the optimized DAGs, which the others share
+    // most of, are of every query.
+    if !optimize || parallel > 1 {
+        superdb_testutil::sample(&mut queries, 5, |q| q.source.clone());
+    }
     queries.extend(corpus::book_queries(Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../.."
