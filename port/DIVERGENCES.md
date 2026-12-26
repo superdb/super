@@ -206,6 +206,7 @@ lists them as expected differences.
   `empty_ip_is_an_error`.  superdb-vector's `scode::decode_ip` fails
   the same way (Go's `DecodeIP` panics on a body of another bad length);
   test `bad_ip_bodies_are_errors`.  Not yet fixed in Go.
+- Issue: [#4857](https://github.com/superdb/super/issues/4857)
 
 ## tags_from_rle fails on a run past its tags (Go bug)
 
@@ -3671,6 +3672,10 @@ lists them as expected differences.
     "malformed BSUP: bad frame size"), and Go's "malformed BSUP locators:
     BSUP loader: extra bytes in locator section" for Rust's "malformed
     BSUP: bad type ID 48".
+
+  Rust also rejects a value whose body is the wrong size for its type.
+  Go reads a `float64` of 2 bytes as some other number, and panics on
+  one of 3 bytes or on an empty `net`.
 - Why: Rust's readers check each section they decode (sizes, type IDs,
   UTF-8, trailing bytes) and report `malformed BSUP: ...`.  Go skips
   some checks, which is behind its panics and hangs.  Matching Go would
@@ -3679,6 +3684,8 @@ lists them as expected differences.
   `crates/super/src/typer.rs` (`bsup_fused_type`, which decodes the
   super footers' fused types of a file, rejecting a name that isn't
   UTF-8); Go's `bsup` package.
+- Issues: [#4857](https://github.com/superdb/super/issues/4857) and
+  [#4859](https://github.com/superdb/super/issues/4859)
 
 ## BSUP reader: a type name bound two ways in one stream
 
