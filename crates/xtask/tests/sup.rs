@@ -20,7 +20,7 @@
 //! recorded in port/DIVERGENCES.md, are listed in [`EXPECTED`] and are
 //! counted, not failed; any other mismatch fails the test.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -898,6 +898,8 @@ fn sup_against_go() {
         return;
     };
     let mut inputs = ztest_inputs(&env.src);
+    // A sample can leave out expected cases.
+    let ztests: HashSet<String> = inputs.iter().map(|i| i.name.clone()).collect();
     superdb_testutil::sample(&mut inputs, 10, |i| i.name.clone());
     let nztest = inputs.len();
     inputs.extend(sup_files(&env.src));
@@ -960,7 +962,7 @@ fn sup_against_go() {
         }
     }
     for name in expected_cases.iter().map(|(name, _)| name) {
-        if !inputs.iter().any(|i| i.name == *name) {
+        if !ztests.contains(*name) && !inputs.iter().any(|i| i.name == *name) {
             failures.push(format!("{name}: no such case"));
         }
     }
