@@ -3,10 +3,6 @@
 # `cargo xtask ztest --check` fails if any of them fails, is skipped, or
 # has changed, and `cargo xtask ztest --update` adds tests that newly
 # pass and refreshes the hashes of changed tests that pass.
-
-# Tests that run queries on the Rust runtime (Go compiles them), from P1,
-# P2 and aggregation.  Tests that pass only because Go rejects the query
-# are not listed.
 bsup/loader/ztests/array-copy.yaml  4905a17f
 bsup/loader/ztests/array-null.yaml  75040620
 bsup/loader/ztests/assert-projection.yaml  9845d34c
