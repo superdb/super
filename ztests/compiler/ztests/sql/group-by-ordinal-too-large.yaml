@@ -1,0 +1,10 @@
+# A column position too large for an integer is an error.
+spq: select a from (values {a:1}) group by 99999999999999999999
+
+error: |
+  invalid integer: 99999999999999999999 at line 1, column 39:
+  select a from (values {a:1}) group by 99999999999999999999
+                                        ~~~~~~~~~~~~~~~~~~~~
+  column "a" must appear in GROUP BY clause at line 1, column 8:
+  select a from (values {a:1}) group by 99999999999999999999
+         ~

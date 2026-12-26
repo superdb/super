@@ -288,6 +288,7 @@ compiler/semantic/ztests/const-to-func.yaml/1  aadec6e2
 compiler/semantic/ztests/const-to-func.yaml/2  53293692
 compiler/semantic/ztests/csv-delim.yaml  77e5e200
 compiler/semantic/ztests/deep-cross-join.yaml  8b11994b
+compiler/semantic/ztests/drop-this.yaml  2ca7fd3a
 compiler/semantic/ztests/field-expr.yaml  04bc0ad3
 compiler/semantic/ztests/fn-lambda-arg.yaml  be8f7194
 compiler/semantic/ztests/from-fstring-http-options.yaml  8cf3ef85
@@ -306,7 +307,11 @@ compiler/semantic/ztests/func-arg-missing.yaml/6  dee0130f
 compiler/semantic/ztests/func-arg-missing.yaml/7  63b1f727
 compiler/semantic/ztests/func-arg-missing.yaml/8  b1f81132
 compiler/semantic/ztests/func-arg-to-op.yaml  45c916de
+compiler/semantic/ztests/func-dup-param.yaml/1  ef0757eb
+compiler/semantic/ztests/func-dup-param.yaml/2  39e80f4c
+compiler/semantic/ztests/func-dup-param.yaml/3  104db035
 compiler/semantic/ztests/func-param-scope.yaml  1309abb9
+compiler/semantic/ztests/func-ref-value.yaml  e141d548
 compiler/semantic/ztests/imdb.yaml  fd0412a3
 compiler/semantic/ztests/issue-7261.yaml  640a3311
 compiler/semantic/ztests/issue-7479.yaml  a5830f4d
@@ -465,6 +470,11 @@ compiler/ztests/is-field.yaml  da664080
 compiler/ztests/is.yaml  b26f0206
 compiler/ztests/join-convert-cross.yaml  8d927ffd
 compiler/ztests/join-desc.yaml  976549bc
+compiler/ztests/join-filter-after-outer.yaml/1  fedbaece
+compiler/ztests/join-filter-after-outer.yaml/2  2838edba
+compiler/ztests/join-filter-after-outer.yaml/3  8d33098e
+compiler/ztests/join-filter-after-outer.yaml/4  0b4eab06
+compiler/ztests/join-filter-after-outer.yaml/5  213eeb33
 compiler/ztests/join-filter-no-pushdown.yaml  140270a1
 compiler/ztests/join-hash-conjunction.yaml  7292e55e
 compiler/ztests/join-using-this-field.yaml  97b3b2c7
@@ -578,6 +588,7 @@ compiler/ztests/sql/group-by-option.yaml/4  61fb1b2b
 compiler/ztests/sql/group-by-option.yaml/5  81e0406a
 compiler/ztests/sql/group-by-option.yaml/6  40239592
 compiler/ztests/sql/group-by-option.yaml/7  607d0b97
+compiler/ztests/sql/group-by-ordinal-too-large.yaml  66ff9190
 compiler/ztests/sql/group-by-ordinal.yaml  8c0d3df5
 compiler/ztests/sql/groupby.yaml  9e5fd121
 compiler/ztests/sql/having-agg.yaml  acfc148e
@@ -651,6 +662,7 @@ compiler/ztests/sql/subqueries.yaml/4  a719cea6
 compiler/ztests/sql/subqueries.yaml/5  86913efc
 compiler/ztests/sql/subqueries.yaml/6  1756c773
 compiler/ztests/sql/subqueries.yaml/7  dabc6131
+compiler/ztests/sql/subquery-assignment.yaml  7f707a4a
 compiler/ztests/sql/substring.yaml/1  cc3c79c8
 compiler/ztests/sql/substring.yaml/2  257bafed
 compiler/ztests/sql/super.yaml  63f546da

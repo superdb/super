@@ -1,0 +1,30 @@
+# A function can't have two parameters of the same name.
+spq: "fn f(x,x): x values f(1,2)"
+
+error: |
+  duplicate parameter "x" at line 1, column 8:
+  fn f(x,x): x values f(1,2)
+         ~
+
+---
+
+# A lambda can't either.
+spq: "values (lambda x,x: x)(1,2)"
+
+error: |
+  duplicate parameter "x" at line 1, column 18:
+  values (lambda x,x: x)(1,2)
+                   ~
+
+---
+
+# Nor can a lambda passed to a function.
+spq: "values map([1], lambda x,x: x)"
+
+error: |
+  duplicate parameter "x" at line 1, column 26:
+  values map([1], lambda x,x: x)
+                           ~
+  "lambda": expected 2 params but called with 1 at line 1, column 17:
+  values map([1], lambda x,x: x)
+                  ~~~~~~~~~~~~~

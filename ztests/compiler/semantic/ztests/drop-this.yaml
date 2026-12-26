@@ -1,0 +1,7 @@
+# drop takes fields, not the whole value.
+spq: drop this
+
+error: |
+  cannot use 'this' as a field reference at line 1, column 6:
+  drop this
+       ~~~~
