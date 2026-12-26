@@ -86,12 +86,10 @@ the pin, but read nothing from Go's source tree.
 
 **Runner** (`cargo xtask ztest`):
 
-* SPQ-style tests run in-process.  Until the Rust compiler is ready, the
-  runner gets each test's DAG from Go `super compile -dag` (cached by
-  query hash) and runs it on the Rust runtime.  Once the compiler is
-  ready, a flag picks Go or Rust compilation, and CI runs both.
-* Script-style tests (573 of them) run with the Rust `super` binary
-  first on PATH.
+* The Rust `super` binary runs the tests: SPQ-style tests' queries with
+  `-c`, and script-style tests with `super` first on PATH.  (Until the
+  Rust compiler was done, and for a few days after the cutover, Go's
+  `super` compiled the SPQ-style tests' queries.)
 * `--diff-ast` / `--diff-dag` compare Rust compiler output with Go's for
   every query in the corpus (the ztests plus the book examples).
 

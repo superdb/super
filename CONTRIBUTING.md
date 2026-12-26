@@ -82,8 +82,7 @@ Makefile downloads.
 
 Many tests compare their results with those of the Go implementation of
 `super`, built at the commit in `port/SUPER_PIN`, which is in this repository's
-history.  `make ztest` can't run without it, since it uses it to compile the
-ztests' queries.  Building it requires [Go](https://go.dev/dl/) 1.27 or later:
+history.  Building it requires [Go](https://go.dev/dl/) 1.27 or later:
 ```
 git worktree add ../super-pin $(cat port/SUPER_PIN)
 make -C ../super-pin build
@@ -93,5 +92,5 @@ make test-quick SUPER=$PWD/../super-pin/dist/super SUPER_SRC=$PWD/../super-pin
 The Makefile's default `SUPER` is `~/repo/super-pin/dist/super`, so with the
 worktree there, `SUPER=` isn't needed.  Without Go's `super`, `make test-quick`
 says that it skipped the comparisons: the crates' tests that make them pass
-without checking anything, and the ztests' queries are compiled by the Rust
-`super` instead.  Without `SUPER_SRC`, the book's Go examples aren't checked.
+without checking anything.  The ztests don't use it.  Without `SUPER_SRC`, the
+book's Go examples aren't checked.

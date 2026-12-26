@@ -2068,7 +2068,6 @@ sup/ztests/named-in-union.yaml  91a6d7ca
 sup/ztests/named-none.yaml/1  59737771
 sup/ztests/named-none.yaml/2  ab2d0c90
 sup/ztests/named-none.yaml/3  3d9ec095
-sup/ztests/named-none.yaml/4  3662d510
 sup/ztests/named-primitive.yaml  83aa8e2d
 sup/ztests/negative-duration.yaml  30d09546
 sup/ztests/no-trailing-newline.yaml  f364ba92
