@@ -11,7 +11,8 @@ keywords = ["superdb", "bsup", "serde", "serialization"]
 categories = ["encoding"]
 
 [dependencies]
-blake3 = "1"
+# Later versions depend on crates that need Rust 1.85.
+blake3 = ">=1.5, <1.8.3"
 serde = "1.0"
 stacker = "0.1"
 # Not used directly: this caps stacker's psm so the crate builds on its
