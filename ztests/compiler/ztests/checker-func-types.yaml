@@ -1,0 +1,17 @@
+# Two functions whose parameters have the same names and types: each call
+# is typed by its own function's body.
+script: |
+  super -s -I q.spq
+
+inputs:
+  - name: q.spq
+    data: |
+      fn rec(s): ( {y:s} )
+      fn num(s): ( s * 2.0 )
+      fn t(a): ( {r:rec(a), b:num(a) < 3.0} )
+      values t(1.0)
+
+outputs:
+  - name: stdout
+    data: |
+      {r:{y:1.},b:true}
