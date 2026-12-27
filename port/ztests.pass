@@ -424,6 +424,7 @@ compiler/ztests/aggregate-func-err.yaml  815e2542
 compiler/ztests/aggregate-lhs-error.yaml  6147bfd2
 compiler/ztests/aggregate.yaml  5d8130df
 compiler/ztests/anycase-funcs.yaml  dffd264e
+compiler/ztests/body-join-subquery.yaml  d120f8e7
 compiler/ztests/call-less-op-subquery.yaml  c457dc55
 compiler/ztests/call-op.yaml  dc1607d1
 compiler/ztests/cast.yaml  d452cf79

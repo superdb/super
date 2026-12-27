@@ -70,6 +70,20 @@ impl Translator {
         (seq, typ)
     }
 
+    /// [`Translator::seq`] for the body of an operator (see
+    /// [`Translator::in_body`]).
+    fn body_seq(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {
+        self.with_in_body(true, |t| t.seq(input, typ))
+    }
+
+    /// Calls `f` with [`Translator::in_body`] set to `in_body`.
+    pub fn with_in_body<R>(&mut self, in_body: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let save = std::mem::replace(&mut self.in_body, in_body);
+        let out = f(self);
+        self.in_body = save;
+        out
+    }
+
     fn parent_join(&mut self, input: &[ast::Op], seq: &Seq, in_type: &Type) -> Option<(Seq, Type)> {
         let ast::Op::JoinOp(join) = &input[1] else {
             return None;
@@ -1604,7 +1618,7 @@ impl Translator {
                 // an empty body nil).
                 let mut body = None;
                 if !o.body.is_empty() {
-                    let (b, t) = self.seq(&o.body, typ);
+                    let (b, t) = self.body_seq(&o.body, typ);
                     body = Some(b);
                     typ = t;
                 }
@@ -1904,7 +1918,7 @@ impl Translator {
         let mut paths = Vec::new();
         let mut types = Vec::new();
         for p in &op.paths {
-            let (s, typ) = self.seq(p, in_type.clone());
+            let (s, typ) = self.body_seq(p, in_type.clone());
             paths.push(s);
             types.push(typ);
         }
@@ -1931,7 +1945,12 @@ impl Translator {
                 self.error(op.loc, "join with subquery requires a single pipe parent");
                 return (push(parent, sem::Op::bad()), bad_type());
             }
-            let (s, t) = self.seq(&op.right_input, Type::NULL);
+            let (mut s, t) = self.with_in_body(false, |t| t.seq(&op.right_input, Type::NULL));
+            if self.in_body && super::reads_input(&s) {
+                // The fork below gives the subquery the body's input, but
+                // the subquery runs once, not once per value of it.
+                s.insert(0, sem::Op::NullScan(sem::NullScan { node: sem::NONE }));
+            }
             subquery = Some(s);
             right_type = t;
         } else {
@@ -2044,7 +2063,7 @@ impl Translator {
                 ));
             }
             let narrowed = self.ck_narrow_case(in_type, expr.as_ref(), e.as_ref());
-            let (path, typ) = self.seq(&c.path, narrowed);
+            let (path, typ) = self.body_seq(&c.path, narrowed);
             types.push(typ);
             cases.push(sem::Case { expr: e, path });
         }
@@ -2221,7 +2240,7 @@ impl Translator {
             let qscope = q.borrow().scope.clone();
             let save = std::mem::replace(&mut self.scope, Scope::new(Some(qscope)));
             let decl = q.borrow().decl.clone();
-            let (mut body, typ) = self.seq(&decl.body, Type::NULL);
+            let (mut body, typ) = self.with_in_body(false, |t| t.seq(&decl.body, Type::NULL));
             if decl.materialized {
                 body =
                     self.new_materialized_scan(decl.loc, &decl.name.name, body, Some(typ.clone()));
@@ -2723,7 +2742,10 @@ impl Translator {
         if let ast::Expr::IDExpr(id) = e {
             if let Ok(decl) = self.lookup_op(&id.id.name) {
                 let (op, typ) = match decl {
-                    Some(decl) => self.user_op(id.id.loc, &decl, &[], in_type),
+                    Some(decl) => {
+                        let in_body = self.in_body || !seq.is_empty();
+                        self.with_in_body(in_body, |t| t.user_op(id.id.loc, &decl, &[], in_type))
+                    }
                     // Go dereferences a nil decl here and panics; report it as
                     // a missing operator instead (see DIVERGENCES.md).
                     None => {
@@ -2935,7 +2957,9 @@ impl Translator {
         if decl.borrow().bad {
             return (bad_seq(), bad_type());
         }
-        let (ops, typ) = self.user_op(call.loc, &decl, &call.args, in_type);
+        let in_body = self.in_body || !seq.is_empty();
+        let (ops, typ) =
+            self.with_in_body(in_body, |t| t.user_op(call.loc, &decl, &call.args, in_type));
         let mut seq = seq;
         seq.extend(ops);
         (seq, typ)
