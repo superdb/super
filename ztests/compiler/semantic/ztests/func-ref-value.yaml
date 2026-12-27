@@ -1,0 +1,7 @@
+# A function reference can be passed to a function, but it isn't a value.
+spq: values (&upper)
+
+error: |
+  function reference used as a value at line 1, column 9:
+  values (&upper)
+          ~~~~~~
