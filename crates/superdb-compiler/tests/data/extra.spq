@@ -1,7 +1,5 @@
 # Queries whose ASTs have node kinds and fields that the ztest and book
-# queries don't produce.  tests/ast_corpus.rs round-trips each line (one
-# query per line; lines starting with '#' are comments) with the ztest and
-# book queries and the lines of super's compiler/parser/valid.spq.
+# queries don't produce, for plans.rs.  One query per line.
 #
 # ArgExpr and ArgText
 from http://x/ (method post headers {a:"b"} body "x")

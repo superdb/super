@@ -90,8 +90,11 @@ the pin, but read nothing from Go's source tree.
   `-c`, and script-style tests with `super` first on PATH.  (Until the
   Rust compiler was done, and for a few days after the cutover, Go's
   `super` compiled the SPQ-style tests' queries.)
-* `--diff-ast` / `--diff-dag` compare Rust compiler output with Go's for
-  every query in the corpus (the ztests plus the book examples).
+* Until a few days after the cutover, tests also compared the Rust
+  compiler's parse trees (`--diff-ast`) and query plans (`--diff-dag`)
+  with Go's for every query in the corpus (the ztests plus the book
+  examples).  Now `crates/superdb-compiler/tests/plans.rs` compares plans
+  with saved ones.
 
 **Book examples** (`cargo xtask mdtest`): a port of Go's `mdtest`
 runner, over the `mdtest-*` blocks in the Markdown files of `book/`,
@@ -288,10 +291,9 @@ one owner per row:
   (see After parity).
 * **Compiler, semantic and optimizer:** done when `--diff-dag` and the
   optimized `--diff-dag` are clean.  Done: the semantic pass (#22) and
-  the optimizer (#24).  Each remaining difference is pinned in
-  `dag_corpus.rs` and logged in DIVERGENCES.md, and queries whose
-  constants need the runtime are refused until the compiler feeds the
-  Rust runtime.
+  the optimizer (#24).  Each remaining difference is logged in
+  DIVERGENCES.md, and queries whose constants need the runtime are
+  refused until the compiler feeds the Rust runtime.
 * **I/O formats:** csv, parquet, arrow, zeek, line, BSUP/SUP I/O
   wrappers, `anyio` detection.  Done when each `sio/*/ztests` passes.
 

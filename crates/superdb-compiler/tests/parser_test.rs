@@ -3,7 +3,6 @@
 //! The queries come from the workspace's copy of Go's tests, `ztests/`;
 //! without one the tests fail.  Go's `BenchmarkParse` isn't ported.
 
-#[allow(dead_code)] // `source` and `may_fail` aren't used here.
 mod corpus;
 
 use std::path::PathBuf;
@@ -57,8 +56,8 @@ fn ztest_supersql() {
     let src = ztests_dir();
     let queries = corpus::ztest_queries(&src.join("compiler"));
     assert!(!queries.is_empty());
-    for q in queries.iter().filter(|q| !q.text.is_empty()) {
-        test_query(&q.text);
+    for q in queries.iter().filter(|q| !q.is_empty()) {
+        test_query(q);
     }
 }
 
