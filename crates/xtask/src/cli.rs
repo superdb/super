@@ -113,10 +113,6 @@ struct ZtestArgs {
     /// with `cargo build -p super` and use target/debug/super]
     #[arg(long = "super", value_name = "PATH")]
     super_bin: Option<PathBuf>,
-    /// Does nothing.  sqllogic-ztests still passes `--runtime go` with
-    /// --super, which used to mean what --super alone now does.
-    #[arg(long, hide = true, value_parser = ["go"], requires = "super_bin")]
-    runtime: Option<String>,
     /// More directories for script tests' PATH, after the super binary's
     /// (e.g. one holding rustfs), separated by ':'.
     #[arg(long, value_name = "DIRS")]
