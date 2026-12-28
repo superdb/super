@@ -224,6 +224,7 @@ fn new_builder(typ: &Type) -> Box<dyn Builder> {
                 new(inner)
             },
             subtypes: Vec::new(),
+            sctx: None,
         }),
         TypeView::Option(inner) => Box::new(OptionBuilder {
             typ: typ.clone(),
@@ -1136,13 +1137,16 @@ impl Builder for NamedBuilder {
     }
 }
 
-/// Go's `superBuilder` and `anyBuilder`.  The subtypes are kept as types
-/// and built in a context of their own, since the vectors written may be
-/// of different contexts.
+/// Go's `superBuilder` and `anyBuilder`.  The subtypes are kept as types,
+/// since the vectors written may be of different contexts, and built in the
+/// context of the first one.  (Defusing a super vector makes types in its
+/// subtypes' context, so with a context of its own, a query would get types
+/// whose IDs mean other types in the query's context.)
 struct SuperBuilder {
     typ: Type,
     vals: Box<dyn Builder>,
     subtypes: Vec<Type>,
+    sctx: Option<Context>,
 }
 
 impl Builder for SuperBuilder {
@@ -1154,12 +1158,14 @@ impl Builder for SuperBuilder {
             panic!("vbuild: not a super vector: {}", vec.go_type());
         };
         crate::stack::grow(|| self.vals.write(&sup.values));
+        self.sctx.get_or_insert_with(|| sup.subtypes.sctx().clone());
         self.subtypes.extend(sup.subtypes.types());
     }
 
     fn build(&mut self) -> Any {
         let values = crate::stack::grow(|| self.vals.build());
-        Super::new(&Context::new(), self.typ.clone(), values, &self.subtypes).into()
+        let sctx = self.sctx.take().unwrap_or_default();
+        Super::new(&sctx, self.typ.clone(), values, &self.subtypes).into()
     }
 }
 

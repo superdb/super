@@ -94,7 +94,9 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
         if is_number(aid) && is_number(bid) {
             return compare_numbers(a, b);
         }
-        if aid != bid {
+        // Compare the types, not their IDs, which mean different types in
+        // different contexts.
+        if a.0 != b.0 {
             return ord(superdb::compare_types(a.0, b.0));
         }
         if aid == Type::BOOL.id() {
@@ -211,6 +213,29 @@ fn compare_floats(a: f64, b: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
+
+    /// Types of different contexts may have the same ID, and the same type
+    /// may have different IDs.
+    #[test]
+    fn compare_types_of_different_contexts() {
+        let (a, b) = (rctx(), rctx());
+        let arrays = vec_of(&a, &["[2]", "[1]"]);
+        let err = vec_of(&b, &["error(\"x\")", "error(\"x\")"]);
+        assert_eq!(arrays.typ().id(), err.typ().id());
+        assert_eq!(
+            call(&a, "compare", vec![arrays.clone(), err]),
+            ["error(\"x\")", "error(\"x\")"]
+        );
+        let sets = vec_of(&b, &["set[1]", "set[1]"]);
+        assert_ne!(arrays.typ().id(), sets.typ().id());
+        assert_eq!(
+            call(&a, "compare", vec![arrays.clone(), sets]),
+            ["-1", "-1"]
+        );
+        let same = vec_of(&b, &["[1]", "[2]"]);
+        assert_ne!(arrays.typ().id(), same.typ().id());
+        assert_eq!(call(&a, "compare", vec![arrays, same]), ["1", "-1"]);
+    }
 
     #[test]
     fn compare() {
