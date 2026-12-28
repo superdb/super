@@ -98,3 +98,22 @@ fn order_sensitive_ops_end_the_parallel_section() {
         assert!(!kinds.contains(&kind), "{op} is scattered: {text}");
     }
 }
+
+/// A file scan is parallelized only if the order of its values can't
+/// change the query's results.  Go parallelizes them all (see
+/// port/DIVERGENCES.md).
+#[test]
+fn ordered_file_scans_are_not_parallelized() {
+    for (query, scattered) in [
+        ("from 'x.json' | sum(a) by k", true),
+        ("from 'x.json' | sort a | count()", true),
+        ("from 'x.json' | sort a", false),
+        ("from 'x.json' | top 3 a", false),
+        ("from 'x.json' | any(a) by k", false),
+        ("from 'x.json' | collect(a) by k", false),
+    ] {
+        let mut main = analyze(query);
+        compiler::optimize(&mut main, &env(), 4).unwrap();
+        assert_eq!(scattered_kinds(&main).is_some(), scattered, "{query}");
+    }
+}
