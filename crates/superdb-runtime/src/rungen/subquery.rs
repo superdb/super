@@ -4,12 +4,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use superdb_dag::{self as dag, is_volatile};
+use superdb_dag as dag;
 
 use super::{Builder, need};
 use crate::error::Result;
 use crate::exec::SubqueryMode;
 use crate::expr::BoxEval;
+use crate::expr::function::is_volatile;
 use crate::op::unnest::Unnester;
 use crate::op::vsubquery::{Step, VectorSubquery};
 use crate::op::{CachedSubquery, Subquery};

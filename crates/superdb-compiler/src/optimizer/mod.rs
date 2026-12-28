@@ -30,8 +30,9 @@ use std::collections::{HashMap, VecDeque};
 use superdb_dag as dag;
 use superdb_dag::{
     BinaryExpr, CallExpr, Chain, ChainElem, DotExpr, Expr, FilterOp, ListerScan, Op, OutputOp,
-    PassOp, PrimitiveExpr, RecordElem, Seq, ThisExpr, TopOp, Uuid, is_volatile,
+    PassOp, PrimitiveExpr, RecordElem, Seq, ThisExpr, TopOp, Uuid,
 };
+use superdb_runtime::expr::function::is_volatile;
 
 use crate::compiler::Environment;
 use crate::semantic::grow;

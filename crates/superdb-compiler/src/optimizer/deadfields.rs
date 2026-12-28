@@ -5,7 +5,8 @@
 
 use std::collections::HashSet;
 
-use superdb_dag::{Expr, FuncDef, Op, RecordElem, Seq, is_volatile};
+use superdb_dag::{Expr, FuncDef, Op, RecordElem, Seq};
+use superdb_runtime::expr::function::is_volatile;
 
 use super::demand::{self as dm, Demand};
 use super::demand_analysis::DemandTable;
