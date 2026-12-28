@@ -1263,6 +1263,36 @@ lists them as expected differences.
   `crates/superdb-compiler/src/semantic/expr.rs`;
   `tests/data/dag_edges.spq`.
 
+## semantic: a table's name wins over a declaration in table.column (changed in Rust)
+
+- What: in `let t = (...) select t.id from t`, `t.id` is the table's
+  column.  In Go it's the field `id` of the named query `t` run as a
+  scalar subquery, which is an error if `t` has more than one value and
+  that one value for every row of a join if it doesn't.  The same goes
+  for any table that a FROM clause names with an alias or by reading a
+  CTE, a named query, or a database table, and for a constant, a type,
+  or an operator's parameter, e.g.,
+  `const t = 5 select t.id from (values (1)) t(id)`, which is an error
+  in Go.  So a SQL subquery's reference to a table of
+  an outer query fails to compile ("correlated subqueries not currently
+  supported"), as without the declaration, where Go gives the
+  declaration's value.  Likewise, `t.id` must be in the GROUP BY clause
+  to be selected next to an aggregate.  As in Go, `t.id` is still the
+  declaration if the table is only named after a file, and where the SQL
+  scope doesn't reach: in a lambda, in an operator's argument, in a
+  subquery's pipe operators, and, if `t` is a table of an outer query,
+  in a subquery's VALUES or JOIN ON or if the subquery has declarations.
+- Why: the errors are quiet (a join on such a column has no rows), and an
+  alias is also what PostgreSQL and DuckDB pick over a CTE's or an
+  argument's name.  Issues #6971 and #6622.  If the table also has a
+  record column `t` with a field `id`, `t.id` is the table's column
+  `id`, as in those databases, though it's the record's field if `t`
+  isn't declared.
+- Where: `Translator::resolve_named_table` in
+  `crates/superdb-compiler/src/semantic/scope.rs`; Go's `dottedBaseCase`
+  in `compiler/semantic/expr.go`.  The test is
+  `compiler/ztests/sql/declared-table-names.yaml`.
+
 ## semantic: formatting some operators in a subquery's column name panics (Go bug)
 
 - What: Go's operator formatter has no case for `skip`, `assert`,
@@ -1300,7 +1330,6 @@ lists them as expected differences.
   1977, 1677, 977 or others from run to run (`super compile -C -dag -O
   -P 4 'from s.txt | skip 1023 | count()'` shows the scatter).  Rust
   ends the section at `skip`, so it runs once on the whole input.
-  (The Rust runtime runs a single path for now, which hid the bug.)
 - Why: the query returns the wrong values.
 - Where: `concurrent_path` in
   `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
@@ -1308,6 +1337,24 @@ lists them as expected differences.
   `order_sensitive_ops_end_the_parallel_section` in
   `crates/superdb-compiler/tests/optimizer_units.rs`;
   `tests/data/dag_edges.spq`.  Not yet fixed in Go.
+
+## optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)
+
+- What: Go parallelizes a file scan followed by a sort, top or
+  aggregate.  Each path takes whichever vectors come next, so values
+  with equal sort keys come out of `sort` in an order that varies from
+  run to run, though the book says that `sort` is stable; `top` keeps
+  different ties, and `any` returns different values.  Rust
+  parallelizes a file scan only if it's unordered, i.e., the order of
+  its values can't change the query's results (see "optimizer: an
+  unordered scan changes the results of head, tail, uniq, distinct and
+  sort").
+- Why: sort is documented as stable.
+- Where: `parallelize_seq` in
+  `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
+  `compiler/optimizer/parallelize.go`.  Checked by
+  `ordered_file_scans_are_not_parallelized` in
+  `crates/superdb-compiler/tests/optimizer_units.rs`.  Not fixed in Go.
 
 ## resolve: a union of refs keeps unresolved members in its type (Go bug, fixed in Rust)
 
@@ -3217,6 +3264,22 @@ lists them as expected differences.
   (`unwrap_spread`); Go's `runtime/expr/arrayexpr.go`.  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
 
+## array and set expressions: spreading an empty list of a union type panics (Go bug, fixed in Rust)
+
+- What: Go panics on a spread of empty arrays or sets whose element type
+  is a union next to an element of another type:
+
+      echo '{a:[1,"s"]} {a:[]}' | super -s -c 'fuse | values [...a,0.1]' -
+
+  The elements are an empty vector (or, for `...a[:0]`, a view) of type
+  `int64|string`, not a union vector, so `FlattenUnions` leaves it and
+  `NewUnionFromDynamic` asks for a union with a union member.  Rust
+  flattens it to an empty vector of each member type, giving `[0.1]::[int64|float64|string]` for the empty
+  array, the type both give without the `fuse`.
+- Where: `crates/superdb-vector/src/union.rs` (`flatten_unions`); Go's
+  `vector/union.go`.  Checked by the ztest
+  `list-spread-empty-union.yaml`.
+
 ## index and dot: a lookup in a map with error keys panics (Go bug, fixed in Rust)
 
 - What: Go panics on an index or field access of a map whose keys are
@@ -3492,17 +3555,16 @@ lists them as expected differences.
   limit should be passed to it.
 - Where: `crates/super/src/cli/runtimeflags.rs`.
 
-## super: queries run with parallelism 1
+## super: queries run with a path per physical core
 
-- What: `super` optimizes a query with parallelism 1, so its DAG has no
-  scatter.  Go uses the number of CPUs (`runtime.GOMAXPROCS`).
-  `super compile -P n` still parallelizes as Go does.  Queries against
-  a database (the default parallelism of `Compiler::new_query`) and
-  delete-where use the number of CPUs, as in Go.
-- Why: not yet switched over; the runtime runs scatter since P4-4a.
-  Query results are the same, except for the order of values where
-  Go's own order varies from run to run.
-- Where: `crates/super/src/query.rs` (`PARALLELISM`).
+- What: `super` optimizes a query with the number of physical cores as
+  its parallelism, as for the BSUP reader's threads (see "BSUP reader:
+  frames decoded on several threads for every query, in order").  Go
+  uses the number of logical CPUs (`runtime.GOMAXPROCS`).  Queries
+  against a database (the default parallelism of `Compiler::new_query`)
+  and delete-where use the number of logical CPUs, as in Go.
+- Why: two threads on a core take more CPU time for little gain.
+- Where: `crates/super/src/query.rs` (`parallelism`).
 
 ## BSUP reader: frames decoded on several threads for every query, in order
 
@@ -3541,9 +3603,9 @@ lists them as expected differences.
   - Table scans read each data object on one thread, as Go's table
     scanner does (`tablescanner.go` passes 1): a query's parallelism
     comes from scanning partitions on parallel paths.
-- Why: Rust queries run with parallelism 1 (see "super: queries run
-  with parallelism 1"), so without this the reader would decode on one
-  thread, at about 3x Go's wall time on row frames.
+- Why: the paths of a scatter share one scan, and other queries have no
+  scatter, so without this the reader would decode on one thread, at
+  about 3x Go's wall time on row frames.
 - Where: `crates/superdb-runtime/src/bsupio.rs` (`Concurrent`,
   `decode_in_order`), `superdb::with_declare_check`,
   `superdb_sio::anyio::default_concurrent_readers`; Go's

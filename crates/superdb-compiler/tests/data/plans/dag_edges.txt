@@ -871,51 +871,15 @@ file x.json format json
 | sort a asc nulls last
 | tail 2000000
 | output main
--- parallelized
-file x.json format json
-| scatter
-  (
-    sort a asc nulls last
-  )
-  (
-    sort a asc nulls last
-  )
-| merge a asc nulls last
-| tail 2000000
-| output main
 
 ## from 'x.json' | sort a | tail 5
 file x.json format json
 | top 5 a desc nulls last
 | output main
--- parallelized
-file x.json format json
-| scatter
-  (
-    top 5 a desc nulls last
-  )
-  (
-    top 5 a desc nulls last
-  )
-| merge a desc nulls last
-| head 5
-| output main
 
 ## from 'x.json' | sort a | head 1048577
 file x.json format json
 | sort a asc nulls last
-| head 1048577
-| output main
--- parallelized
-file x.json format json
-| scatter
-  (
-    sort a asc nulls last
-  )
-  (
-    sort a asc nulls last
-  )
-| merge a asc nulls last
 | head 1048577
 | output main
 
@@ -1594,36 +1558,11 @@ file a.json format json project [a,b]
 | sort a asc nulls last
 | values b
 | output main
--- parallelized
-file a.json format json project [a,b]
-| scatter
-  (
-    sort a asc nulls last
-  )
-  (
-    sort a asc nulls last
-  )
-| merge a asc nulls last
-| values b
-| output main
 
 ## from 'a.json' | values a | sort this
 file a.json format json project [a]
 | values a
 | sort this asc nulls last
-| output main
--- parallelized
-file a.json format json project [a]
-| scatter
-  (
-    values a
-    | sort this asc nulls last
-  )
-  (
-    values a
-    | sort this asc nulls last
-  )
-| merge this asc nulls last
 | output main
 
 ## from 'a.json' | count() by a
@@ -1788,19 +1727,6 @@ file a.json format json project [a]
 | top 3 a asc nulls last
 | values a
 | output main
--- parallelized
-file a.json format json project [a]
-| scatter
-  (
-    top 3 a asc nulls last
-  )
-  (
-    top 3 a asc nulls last
-  )
-| merge a asc nulls last
-| head 3
-| values a
-| output main
 
 ## from 'a.json' | uniq | values a
 file a.json format json
@@ -1825,18 +1751,6 @@ file a.json format json project [a,b]
 | sort a desc nulls last, b desc nulls first
 | values a
 | output main
--- parallelized
-file a.json format json project [a,b]
-| scatter
-  (
-    sort a desc nulls last, b desc nulls first
-  )
-  (
-    sort a desc nulls last, b desc nulls first
-  )
-| merge a desc nulls last, b desc nulls first
-| values a
-| output main
 
 ## from 'a.json' | select a, b where c > 1 order by a limit 10
 file a.json format json project [a,b,c]
@@ -1851,29 +1765,6 @@ file a.json format json project [a,b,c]
 | top 10 this!.out!.a asc nulls last
 | values out
 | output main
--- parallelized
-file a.json format json project [a,b,c]
-  meta-filter project [max.c] (
-    compare(max.c, 1, true)>0
-  )
-  data-filter project [c] (
-    this!.c>1
-  )
-| scatter
-  (
-    where this!.c>1
-    | values {out:{a:this!.a,b:this!.b}}
-    | top 10 this!.out!.a asc nulls last
-  )
-  (
-    where this!.c>1
-    | values {out:{a:this!.a,b:this!.b}}
-    | top 10 this!.out!.a asc nulls last
-  )
-| merge this!.out!.a asc nulls last
-| head 10
-| values out
-| output main
 
 ## from 'a.json' | select count(*) as n group by a having n > 1
 column "n" must appear in GROUP BY clause at line 1, column 56:
@@ -1884,20 +1775,6 @@ from 'a.json' | select count(*) as n group by a having n > 1
 file a.json format json
 | values this
 | top 5 a asc nulls last
-| output main
--- parallelized
-file a.json format json
-| scatter
-  (
-    values this
-    | top 5 a asc nulls last
-  )
-  (
-    values this
-    | top 5 a asc nulls last
-  )
-| merge a asc nulls last
-| head 5
 | output main
 
 ## from 'a.json' | pass | pass | values a
@@ -2149,19 +2026,6 @@ from 'a.json' | sort a | load foo
 ## from 'a.json' | sort a | values b | sort c | head 1
 file a.json format json project [a,b]
 | sort a asc nulls last
-| values b
-| top 1 c asc nulls last
-| output main
--- parallelized
-file a.json format json project [a,b]
-| scatter
-  (
-    sort a asc nulls last
-  )
-  (
-    sort a asc nulls last
-  )
-| merge a asc nulls last
 | values b
 | top 1 c asc nulls last
 | output main
