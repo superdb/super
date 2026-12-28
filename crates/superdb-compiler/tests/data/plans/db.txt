@@ -596,6 +596,32 @@ lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010
 -- describe
 {sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[["s"]],sort:[]::[{order:string,path:[string]}]}]}
 
+## from asc | collect(x) by ts
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+| aggregate
+    collect:=collect(x) by ts:=ts
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+    | aggregate partials-out
+        collect:=collect(x) by ts:=ts
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+    | aggregate partials-out
+        collect:=collect(x) by ts:=ts
+  )
+| combine
+| aggregate partials-in
+    collect:=collect(x) by ts:=ts
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[["ts"]],sort:[]::[{order:string,path:[string]}]}]}
+
 ## from asc | sort ts | head 2
 lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
 | seqscan table 03030303-0303-0303-0303-030303030303

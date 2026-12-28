@@ -37,6 +37,7 @@ from asc@dev | where y > 1
 from asc | count() by ts
 from asc | count() by x
 from desc | sum(ts) by s
+from asc | collect(x) by ts
 from asc | sort ts | head 2
 from asc | sort ts desc
 from desc | sort ts desc | head 1
