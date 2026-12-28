@@ -195,6 +195,17 @@ and so forth.  These bindings have a precedence higher than relational
 bindings so an identifier is first resolved via
 [lexical binding](../expressions/intro.md#identifier-resolution).
 
+The exception is a [qualified reference](#qualified-references) to a table that
+a `FROM` clause names, either with a [table alias](from.md#table-aliases) or by
+reading a [CTE](with.md), a [named query](../declarations/queries.md), or
+a database table.
+In the clauses of that `SELECT`, the reference is to a column of the table even if
+the table's name is also that of a declaration.  This does not apply to a table
+that has no alias and is named after a file.  It also does not apply in
+a [lambda expression](../expressions/functions.md#lambda-expressions),
+an argument to a user-defined [operator](../declarations/operators.md), or
+the pipe operators of a subquery.
+
 When an identifier does not resolve to a declaration in a lexical scope,
 then it is resolved as a table or column reference from
 the [input scope](#input-scope) or to a

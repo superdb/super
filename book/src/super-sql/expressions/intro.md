@@ -87,6 +87,10 @@ as follows:
 * [functions](../declarations/functions.md) and [operators](../declarations/operators.md)
   produce an error.
 
+In a SQL query, a [qualified reference](../sql/intro.md#qualified-references)
+to a table with the same name as a declaration may refer to
+[a column of the table](../sql/intro.md#relational-bindings) instead.
+
 For other instances of identifiers,
 the identifier is presumed to be an [input reference](inputs.md)
 and is resolved as such.
