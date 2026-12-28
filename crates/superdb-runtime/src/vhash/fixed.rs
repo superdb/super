@@ -55,16 +55,16 @@ impl Fixed for u32 {
     }
 }
 
-/// Floats are keyed by their bits, with every NaN made [`NAN_BITS`] by
-/// [`FixedKey::float`]'s loader, so -0 and +0 are different keys.
+/// Floats are keyed by their bits, except that every NaN is the same key,
+/// so -0 and +0 are different keys.
 impl Fixed for f64 {
     #[inline(always)]
     fn same(self, other: f64) -> bool {
-        self.to_bits() == other.to_bits()
+        self.to_bits() == other.to_bits() || (self.is_nan() && other.is_nan())
     }
     #[inline(always)]
     fn hash(self) -> u64 {
-        fmix64(self.to_bits())
+        fmix64(normal_nan(self).to_bits())
     }
 }
 
@@ -227,11 +227,11 @@ impl FixedKey<u64> {
 
 impl FixedKey<f64> {
     /// Go's `newFloatKey`.  NaNs are equal whatever their bits (see
-    /// `coerce.CompareFloats`), so they're all keyed by [`NAN_BITS`].  A
+    /// `coerce.CompareFloats`), and are all returned as [`NAN_BITS`].  A
     /// float16 or float32 is keyed by the value its encoding holds.
     pub(super) fn float(typ: &Type, p: Primitive) -> FixedKey<f64> {
         let load = match p {
-            Primitive::Float64 => load_float64,
+            Primitive::Float64 => borrowed,
             Primitive::Float32 => load_float32,
             _ => load_float16,
         };
@@ -242,7 +242,10 @@ impl FixedKey<f64> {
                 _ => bad_vector(vec),
             },
             load,
-            |typ, vals, _| Float::new(typ.clone(), vals).into(),
+            |typ, vals, _| {
+                let vals = vals.into_iter().map(normal_nan).collect();
+                Float::new(typ.clone(), vals).into()
+            },
         )
     }
 }
@@ -254,24 +257,9 @@ fn float_values(vec: &Any) -> &[f64] {
     }
 }
 
-/// Borrows float64 values unless one is a NaN other than Go's.
-fn load_float64(vec: &Any, buf: &mut Vec<f64>) -> bool {
-    let vals = float_values(vec);
-    if !vals.iter().any(|v| v.is_nan() && v.to_bits() != NAN_BITS) {
-        return true;
-    }
-    buf.clear();
-    buf.extend(vals.iter().map(|&v| normal_nan(v)));
-    false
-}
-
 fn load_float32(vec: &Any, buf: &mut Vec<f64>) -> bool {
     buf.clear();
-    buf.extend(
-        float_values(vec)
-            .iter()
-            .map(|&v| normal_nan(f64::from(v as f32))),
-    );
+    buf.extend(float_values(vec).iter().map(|&v| f64::from(v as f32)));
     false
 }
 
@@ -280,7 +268,7 @@ fn load_float16(vec: &Any, buf: &mut Vec<f64>) -> bool {
     buf.extend(
         float_values(vec)
             .iter()
-            .map(|&v| normal_nan(scode::decode_float(&scode::encode_float16(v as f32)))),
+            .map(|&v| scode::decode_float(&scode::encode_float16(v as f32))),
     );
     false
 }
