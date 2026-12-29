@@ -2904,6 +2904,16 @@ lists them as expected differences.
 - Where: `crates/superdb-sio/src/csvio/preprocess.rs`; Go's
   `sio/csvio/preprocess.go`.  Not yet fixed in Go.
 
+## csvio: the line number of a record with the wrong number of fields
+
+- What: the `csv` crate counts a record from the end of the one before,
+  so in `record on line N: wrong number of fields`, N is the first of
+  any empty lines before the record.  Go's is the record's own line:
+  `printf 'a,b\n\n1\n' | super -i csv -` says line 3 in Go and line 2 in
+  Rust.
+- Where: `crates/superdb-sio/src/csvio/mod.rs` (`read_error`); Go's
+  `encoding/csv`.
+
 ## anyio: CSV and TSV detection fails on a first line over 4 KiB (Go bug, fixed in Rust)
 
 - What: Go's `isCSVStream` reads the first line with `ReadSlice('\n')`

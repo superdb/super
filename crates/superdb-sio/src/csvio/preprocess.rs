@@ -2,6 +2,11 @@
 //! that accepts fields only partly covered by quotes.  It removes the
 //! quotes inside such a field and quotes the whole field instead, so
 //! `field1,"field2" extra` reads as `field1,"field2 extra"`.
+//!
+//! It also does what Go's `encoding/csv` does and the `csv` crate doesn't:
+//! it replaces "\r\n" with "\n", even in quotes, drops a final "\r", and
+//! drops the space before an unquoted field.  (The crate can only trim
+//! quoted fields too.)
 
 use std::io::{self, BufRead, Read};
 
@@ -22,6 +27,7 @@ pub const MAX_NUL_LINE_SIZE: usize = 16 * 1024 * 1024;
 
 pub struct Preprocess<R> {
     delimiter: u8,
+    trim_leading_space: bool,
     scanner: R,
     /// The last field, of which `leftover[pos..]` is still to be read.
     leftover: Vec<u8>,
@@ -39,16 +45,13 @@ pub struct Preprocess<R> {
 }
 
 impl<R: BufRead> Preprocess<R> {
-    /// `delimiter` is the field delimiter.  Go compares it with each byte,
-    /// so only a delimiter of one byte (an ASCII character) is found.
-    pub fn new(scanner: R, delimiter: char) -> Preprocess<R> {
+    /// `delimiter` is the field delimiter.
+    pub fn new(scanner: R, delimiter: u8) -> Preprocess<R> {
         Preprocess {
-            // A delimiter that isn't ASCII never matches a byte, as in Go.
-            delimiter: if delimiter.is_ascii() {
-                delimiter as u8
-            } else {
-                0x80
-            },
+            delimiter,
+            // With a delimiter that is a space, trimming would drop empty
+            // fields.
+            trim_leading_space: !is_space(char::from(delimiter)),
             scanner,
             leftover: Vec::new(),
             pos: 0,
@@ -95,89 +98,71 @@ impl<R: BufRead> Preprocess<R> {
     /// Go's `parseField`: the next field with the delimiter or newline that
     /// ends it, and whether the input ended.
     fn parse_field(&mut self) -> io::Result<(Vec<u8>, bool)> {
-        let mut hasstr = false;
-        let mut scratch = Vec::new();
-        loop {
-            let Some(c) = self.read_byte()? else {
-                // Go returns the field as it is at the end of the input,
-                // without quoting it, even if it had quotes, so that a
-                // delimiter inside them splits the field
-                // (port/DIVERGENCES.md).  Quote it as below, leaving a
-                // final "\r" outside the quotes, where the CSV reader
-                // drops it at the end of the input, as it does Go's.
-                if hasstr {
-                    let cr = scratch.last() == Some(&b'\r');
-                    if cr {
-                        scratch.pop();
+        let mut quoted = false;
+        let mut field = Vec::new();
+        let end = loop {
+            match self.read_byte()? {
+                Some(b'"') => {
+                    if !quoted {
+                        // Space before the opening quote isn't part of the
+                        // field.
+                        field.drain(..first_non_space(&field));
                     }
-                    scratch.insert(0, b'"');
-                    scratch.push(b'"');
-                    if cr {
-                        scratch.push(b'\r');
+                    quoted = true;
+                    if self.parse_string(&mut field)? {
+                        break None;
                     }
                 }
-                return Ok((scratch, true));
-            };
-            let mut eof = false;
-            if c == b'"' {
-                if !hasstr {
-                    // Space before the opening quote isn't part of the
-                    // field.
-                    let i = first_non_space(&scratch);
-                    scratch.drain(..i);
-                }
-                hasstr = true;
-                let s;
-                (s, eof) = self.parse_string()?;
-                scratch.extend_from_slice(&s);
-                if !eof {
-                    continue;
-                }
+                Some(c) if c == self.delimiter || c == b'\n' => break Some(c),
+                Some(c) => field.push(c),
+                None => break None,
             }
-            if c == self.delimiter || c == b'\n' || eof {
-                let mut ending: Vec<u8> = if eof { Vec::new() } else { vec![c] };
-                if hasstr {
-                    // Go moves a "\r" at the end of the field after it, as
-                    // part of the line ending, even before a delimiter,
-                    // which turns the delimiter into "\r\n" and so ends
-                    // the record (port/DIVERGENCES.md).  Do it only at the
-                    // end of a line.
-                    if (c == b'\n' || eof) && scratch.last() == Some(&b'\r') {
-                        ending = b"\r\n".to_vec();
-                        scratch.pop();
-                    }
-                    scratch.insert(0, b'"');
-                    scratch.push(b'"');
-                }
-                scratch.extend_from_slice(&ending);
-                return Ok((scratch, eof));
-            }
-            scratch.push(c);
+        };
+        // Go drops a "\r" before a delimiter too, and ends the record there,
+        // and doesn't quote a field at the end of the input
+        // (port/DIVERGENCES.md).
+        if end != Some(self.delimiter) && field.last() == Some(&b'\r') {
+            field.pop();
         }
+        if !quoted && self.trim_leading_space && !field.is_empty() {
+            field.drain(..first_non_space(&field));
+            // A line of only spaces is a record with an empty field, but the
+            // CSV reader skips an empty line.
+            quoted = field.is_empty();
+        }
+        if quoted {
+            field.insert(0, b'"');
+            field.push(b'"');
+        }
+        field.extend(end);
+        Ok((field, end.is_none()))
     }
 
-    /// Go's `parseString`: the text of a quoted string after its opening
-    /// quote, keeping doubled quotes, and whether the input ended.
-    fn parse_string(&mut self) -> io::Result<(Vec<u8>, bool)> {
-        let mut s = Vec::new();
+    /// Go's `parseString`: appends to `s` the text of a quoted string after
+    /// its opening quote, keeping doubled quotes, and returns whether the
+    /// input ended.
+    fn parse_string(&mut self, s: &mut Vec<u8>) -> io::Result<bool> {
         loop {
             let Some(c) = self.read_byte()? else {
-                return Ok((s, true));
+                return Ok(true);
             };
-            if c == b'"' {
-                match self.peek_byte()? {
-                    None => {
-                        return Ok((s, true));
-                    }
+            match c {
+                b'"' => match self.peek_byte()? {
+                    None => return Ok(true),
                     Some(b'"') => {
                         self.read_byte()?;
                         s.extend_from_slice(b"\"\"");
-                        continue;
                     }
-                    Some(_) => return Ok((s, false)),
+                    Some(_) => return Ok(false),
+                },
+                b'\n' => {
+                    if s.last() == Some(&b'\r') {
+                        s.pop();
+                    }
+                    s.push(c);
                 }
+                c => s.push(c),
             }
-            s.push(c);
         }
     }
 }
@@ -224,7 +209,7 @@ mod tests {
         max_line: usize,
         max_nul_line: usize,
     ) -> Result<usize, String> {
-        let mut p = Preprocess::new(io::BufReader::new(input), ',');
+        let mut p = Preprocess::new(io::BufReader::new(input), b',');
         p.max_line = max_line;
         p.max_nul_line = max_nul_line;
         let mut out = Vec::new();
@@ -299,7 +284,7 @@ mod tests {
 
     fn preprocess(input: &str) -> String {
         let mut out = String::new();
-        Preprocess::new(input.as_bytes(), ',')
+        Preprocess::new(input.as_bytes(), b',')
             .read_to_string(&mut out)
             .unwrap();
         out
@@ -308,11 +293,28 @@ mod tests {
     #[test]
     fn quotes_partly_quoted_fields() {
         assert_eq!(preprocess("a,\"b\" c\n"), "a,\"b c\"\n");
-        assert_eq!(preprocess("a,\"b\"\r\n"), "a,\"b\"\r\n");
         // At the end of the input (port/DIVERGENCES.md).
         assert_eq!(preprocess("1,\"x,y\" z"), "1,\"x,y z\"");
-        // A final "\r" stays outside the quotes.
-        assert_eq!(preprocess("l\n\"x\"y\r"), "l\n\"xy\"\r");
-        assert_eq!(preprocess("l\n\"\"\r"), "l\n\"\"\r");
+    }
+
+    #[test]
+    fn drops_carriage_returns() {
+        assert_eq!(preprocess("a,\"b\"\r\nc\r\n"), "a,\"b\"\nc\n");
+        assert_eq!(preprocess("\"a\r\nb\"\n"), "\"a\nb\"\n");
+        assert_eq!(preprocess("l\n\"x\"y\r"), "l\n\"xy\"");
+        assert_eq!(preprocess("l\nx\r"), "l\nx");
+        // One that isn't at the end of a line is data.
+        assert_eq!(preprocess("a\rb,\"c\"\r,d\n"), "a\rb,\"c\r\",d\n");
+    }
+
+    #[test]
+    fn trims_leading_space() {
+        assert_eq!(preprocess("  a, b ,  \" c\"\n"), "a,b ,\" c\"\n");
+        assert_eq!(preprocess("  \n\n"), "\"\"\n\n");
+        let mut out = String::new();
+        Preprocess::new(&b" a\t\tb\n"[..], b'\t')
+            .read_to_string(&mut out)
+            .unwrap();
+        assert_eq!(out, " a\t\tb\n");
     }
 }

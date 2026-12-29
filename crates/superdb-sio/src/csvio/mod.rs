@@ -2,14 +2,12 @@
 //!
 //! | Rust module  | Go source |
 //! |--------------|-----------|
-//! | `csv`        | Go's `encoding/csv` |
 //! | `preprocess` | `sio/csvio/preprocess.go` |
 //! | this module  | `sio/csvio/{reader,writer}.go` |
 
-mod csv;
 mod preprocess;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 
 use superdb::{Context, Value};
 
@@ -37,7 +35,10 @@ impl Default for ReaderOpts {
 /// with empty fields null.  Leading spaces before a field are dropped
 /// unless the delimiter is a space.
 pub struct Reader<R: BufRead> {
-    reader: csv::Reader<BufReader<Preprocess<R>>>,
+    reader: csv::Reader<Preprocess<R>>,
+    rec: csv::ByteRecord,
+    /// Whether the delimiter is one the CSV reader supports.
+    valid_delim: bool,
     sctx: Context,
     hdr: Option<Vec<String>>,
     /// Set once a record has been read.
@@ -47,14 +48,17 @@ pub struct Reader<R: BufRead> {
 impl<R: BufRead> Reader<R> {
     pub fn new(sctx: &Context, r: R, opts: ReaderOpts) -> Reader<R> {
         let delim = if opts.delim == '\0' { ',' } else { opts.delim };
+        let valid_delim = delim.is_ascii() && !matches!(delim, '"' | '\r' | '\n');
+        let delim = if valid_delim { delim as u8 } else { b',' };
         Reader {
-            reader: csv::Reader::new(
-                BufReader::new(Preprocess::new(r, delim)),
-                delim,
-                // Go's TrimLeadingSpace trims spaces after a field too, if
-                // the delimiter is one, so it's set only if it isn't.
-                !is_space(delim),
-            ),
+            reader: csv::ReaderBuilder::new()
+                .delimiter(delim)
+                .has_headers(false)
+                // By default a "\r" alone ends a record too.
+                .terminator(csv::Terminator::Any(b'\n'))
+                .from_reader(Preprocess::new(r, delim)),
+            rec: csv::ByteRecord::new(),
+            valid_delim,
             sctx: sctx.clone(),
             hdr: None,
             valid: false,
@@ -64,16 +68,21 @@ impl<R: BufRead> Reader<R> {
 
 impl<R: BufRead> crate::Reader for Reader<R> {
     fn read(&mut self) -> Result<Option<Value>, Error> {
-        if !csv::valid_delim(self.reader_delim()) {
+        if !self.valid_delim {
             return Err(Error::new("csv: invalid field or comment delimiter"));
         }
         loop {
-            let Some(rec) = self.reader.read()? else {
+            if !self
+                .reader
+                .read_byte_record(&mut self.rec)
+                .map_err(read_error)?
+            {
                 if !self.valid {
                     return Err(Error::new("empty csv file"));
                 }
                 return Ok(None);
-            };
+            }
+            let rec = &self.rec;
             let Some(hdr) = &self.hdr else {
                 // Go keeps the header's bytes; a field name must be UTF-8
                 // here.
@@ -85,14 +94,11 @@ impl<R: BufRead> crate::Reader for Reader<R> {
                 continue;
             };
             let mut fields = Vec::with_capacity(rec.len());
-            for f in &rec {
+            for f in rec {
                 let Ok(s) = std::str::from_utf8(f) else {
                     return Err(Error::new("input is not UTF-8 input"));
                 };
                 fields.push(s);
-            }
-            if fields.len() != hdr.len() {
-                return Err(Error::new("length of record doesn't match heading"));
             }
             let val = Value::Record(
                 hdr.iter()
@@ -109,9 +115,15 @@ impl<R: BufRead> crate::Reader for Reader<R> {
     }
 }
 
-impl<R: BufRead> Reader<R> {
-    fn reader_delim(&self) -> char {
-        self.reader.comma()
+fn read_error(err: csv::Error) -> Error {
+    match err.kind() {
+        // The crate's message has a byte offset, which would be one in the
+        // preprocessor's output.
+        csv::ErrorKind::UnequalLengths { pos: Some(pos), .. } => Error::new(format!(
+            "record on line {}: wrong number of fields",
+            pos.line()
+        )),
+        _ => Error::new(err.to_string()),
     }
 }
 
@@ -157,7 +169,8 @@ impl Default for WriterOpts {
 /// Like Go's writer, it expects defused values (Go's `anyio` puts a
 /// defuser in front of it).
 pub struct Writer<W: Write> {
-    encoder: csv::Writer<W>,
+    w: W,
+    delim: char,
     header: bool,
     first: Option<Vec<String>>,
     /// The line and the field being written, kept for their buffers.
@@ -169,7 +182,8 @@ impl<W: Write> Writer<W> {
     pub fn new(w: W, opts: WriterOpts) -> Writer<W> {
         let delim = if opts.delim == '\0' { ',' } else { opts.delim };
         Writer {
-            encoder: csv::Writer::new(w, delim),
+            w,
+            delim,
             header: !opts.no_header,
             first: None,
             line: String::new(),
@@ -179,7 +193,7 @@ impl<W: Write> Writer<W> {
 
     /// Returns the underlying writer.
     pub fn into_inner(self) -> W {
-        self.encoder.into_inner()
+        self.w
     }
 }
 
@@ -202,7 +216,12 @@ impl<W: Write> crate::Writer for Writer<W> {
                 crate::flatten::check_unique(&fields)?;
                 let names: Vec<String> = fields.into_iter().map(|(n, _)| n).collect();
                 if self.header {
-                    self.encoder.write(&names)?;
+                    self.line.clear();
+                    for (n, name) in names.iter().enumerate() {
+                        push_field(&mut self.line, self.delim, n, name);
+                    }
+                    self.line.push('\n');
+                    self.w.write_all(self.line.as_bytes())?;
                 }
                 self.first = Some(names);
             }
@@ -219,16 +238,43 @@ impl<W: Write> crate::Writer for Writer<W> {
         for_each_leaf(fields, &mut |v| {
             self.field.clear();
             format_field(&mut self.field, v);
-            self.encoder.push_field(&mut self.line, n, &self.field);
+            push_field(&mut self.line, self.delim, n, &self.field);
             n += 1;
         });
-        self.encoder.write_line(&mut self.line)
+        self.line.push('\n');
+        self.w.write_all(self.line.as_bytes())?;
+        Ok(())
     }
 
     fn close(&mut self) -> Result<(), Error> {
-        self.encoder.get_mut().flush()?;
+        self.w.flush()?;
         Ok(())
     }
+}
+
+/// Appends field `n` of a record to `line`, quoted if it needs to be.
+///
+/// This isn't the `csv` crate's writer because that doesn't quote a field
+/// for its leading space, which [`Reader`] would then drop, and has no way
+/// to choose the fields to quote.
+fn push_field(line: &mut String, delim: char, n: usize, field: &str) {
+    if n > 0 {
+        line.push(delim);
+    }
+    let quote =
+        field == "\\." || field.contains([delim, '"', '\r', '\n']) || field.starts_with(is_space);
+    if !quote {
+        line.push_str(field);
+        return;
+    }
+    line.push('"');
+    for c in field.chars() {
+        if c == '"' {
+            line.push('"');
+        }
+        line.push(c);
+    }
+    line.push('"');
 }
 
 /// Appends the CSV text of a field's value `v` to `s`: strings as is,
@@ -339,7 +385,59 @@ mod tests {
     use superdb::Context;
 
     use super::*;
-    use crate::Writer as _;
+    use crate::{Reader as _, Writer as _};
+
+    fn read_all(input: &str, delim: char) -> Result<Vec<String>, String> {
+        let sctx = Context::new();
+        let mut r = Reader::new(&sctx, input.as_bytes(), ReaderOpts { delim });
+        let mut out = Vec::new();
+        while let Some(v) = r.read().map_err(|e| e.to_string())? {
+            out.push(superdb::sup::format_value(&v));
+        }
+        Ok(out)
+    }
+
+    #[test]
+    fn reader() {
+        let ok = |input, want: &[&str]| assert_eq!(read_all(input, ',').unwrap(), want);
+        ok("a,b\r\n\n x, y", &[r#"{a:"x",b:"y"}"#]);
+        ok("a,b\n\"x\"\"y\",\n", &[r#"{a:"x\"y",b:null}"#]);
+        // A "\r" is data except at the end of a line or the input.
+        ok("a\nx\ry\r\n\r", &[r#"{a:"x\ry"}"#]);
+        ok("a\n\"x\r\ny\"\r\n", &[r#"{a:"x\ny"}"#]);
+        // A line of spaces is a record, but an empty one isn't.
+        ok("a\n\n  \nx\n", &["{a:null}", r#"{a:"x"}"#]);
+        // An unterminated quote ends at the end of the input.
+        ok("a,b\n1,\"x\ny", &[r#"{a:1.,b:"x\ny"}"#]);
+    }
+
+    #[test]
+    fn reader_errors() {
+        assert_eq!(
+            read_all("a,b\n1,\"x\ny\"\n1\n", ',').unwrap_err(),
+            "record on line 4: wrong number of fields"
+        );
+        assert_eq!(read_all("a,b\n", ',').unwrap_err(), "empty csv file");
+        for delim in ['"', '\r', '\n', 'é'] {
+            assert_eq!(
+                read_all("a\n1\n", delim).unwrap_err(),
+                "csv: invalid field or comment delimiter"
+            );
+        }
+    }
+
+    /// Fields with leading space are quoted, so they read back the same.
+    #[test]
+    fn writer_quotes() {
+        let sctx = Context::new();
+        let sup = r#"{a:"x",b:"y,z",c:" d",d:"e\"f",e:null,f:"g\nh"}"#;
+        let v = superdb::sup::parse_value(&sctx, sup).unwrap();
+        let mut w = Writer::new(Vec::new(), WriterOpts::default());
+        w.write(&v).unwrap();
+        let out = String::from_utf8(w.into_inner()).unwrap();
+        assert_eq!(out, "a,b,c,d,e,f\nx,\"y,z\",\" d\",\"e\"\"f\",,\"g\nh\"\n");
+        assert_eq!(read_all(&out, ',').unwrap(), [sup]);
+    }
 
     /// Flattening that gives two columns the same name is an error, as
     /// it is for zeek output.  (Go panics.)

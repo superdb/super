@@ -6,7 +6,7 @@
 //! |-------------|-----------|
 //! | [`anyio`]   | `sio/anyio` |
 //! | [`arrowio`] | `sio/arrowio` |
-//! | [`csvio`]   | `sio/csvio`, Go's `encoding/csv` |
+//! | [`csvio`]   | `sio/csvio` |
 //! | [`jsonio`]  | `sio/jsonio` |
 //! | [`lineio`]  | `sio/lineio` |
 //! | [`parquetio`] | `sio/parquetio` |
