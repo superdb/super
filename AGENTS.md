@@ -50,6 +50,9 @@ These apply to everyone, including the SuperDB team.
   `port/mdtest.pass` are checked, so after adding or changing one, run
   `cargo xtask ztest --update` or `cargo xtask mdtest --update` and commit the
   list.
+* If your change means that a ztest should expect something else, `cargo xtask
+  ztest --update-output <test>` changes its YAML file.  It saves wrong output
+  just as readily, so check that every difference is one you meant to make.
 * When user-visible behavior changes, update the docs under `book/src`.
 * Write a code comment only when it tells the reader something the code doesn't
   already show.  Don't add comments that restate the code.

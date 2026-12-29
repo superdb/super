@@ -1,10 +1,18 @@
 #!/bin/bash
 # A stand-in for super in the runner's own tests: it copies standard
-# input to standard output, or prints an error for the query "fail".
+# input to standard output, prints an error for the query "fail", dies for
+# the query "crash", or panics for the query "panic".
 for a in "$@"; do
   if [ "$a" = fail ]; then
     echo "query failed" >&2
     exit 1
+  fi
+  if [ "$a" = crash ]; then
+    kill -9 $$
+  fi
+  if [ "$a" = panic ]; then
+    echo "thread 'super' (1) panicked at x.rs:1:1:" >&2
+    exit 2
   fi
 done
 exec cat
