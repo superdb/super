@@ -1,0 +1,33 @@
+script: |
+  # Surrogate pairs in each kind of string that takes escapes.
+  super -s -c 'values "\ud83c\udf89", "a\uD83C\uDF89b", f"\ud83c\udf89{1}", {`\ud83c\udf89`:1}'
+  super -s -c "values '\ud83c\udf89'"
+  echo '"a🎉b"' | super -s -c 'search a\ud83c\udf89b' -
+  echo '"a🎉b"' | super -s -c 'search a\ud83c\udf89*' -
+  echo ===
+  # Lone and mismatched surrogates.
+  super -s -c 'values "\ud83c", "\udf89x", "\ud83c\u0041", "\ud83c\n", "\udf89\ud83c", "\ud83c\ud83c\udf89"'
+  echo ===
+  # The \u{...} form takes a code point, so it isn't half of a pair.
+  super -s -c 'values "\u{1f389}", "\u{d83c}\u{df89}"'
+
+outputs:
+  - name: stdout
+    data: |
+      "🎉"
+      "a🎉b"
+      "🎉1"
+      {"🎉":1}
+      "🎉"
+      "a🎉b"
+      "a🎉b"
+      ===
+      "�"
+      "�x"
+      "�A"
+      "�\n"
+      "��"
+      "�🎉"
+      ===
+      "🎉"
+      "��"

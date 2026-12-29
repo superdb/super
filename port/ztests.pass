@@ -180,6 +180,7 @@ compiler/parser/ztests/unicode-1.yaml  97b6592e
 compiler/parser/ztests/unicode-2.yaml  16b2b239
 compiler/parser/ztests/unicode-identifier.yaml  3b7a742e
 compiler/parser/ztests/unicode-keyword.yaml  bd574b17
+compiler/parser/ztests/unicode-surrogates.yaml  7c674a0e
 compiler/parser/ztests/unnest-expr.yaml  8194b7ee
 compiler/semantic/ztests/agg-missing.yaml/1  3bdee21b
 compiler/semantic/ztests/agg-missing.yaml/2  103891d0

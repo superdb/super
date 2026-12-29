@@ -23,7 +23,8 @@ use super::peg::{DEPTH_ERROR, DerefEntry, MAX_DEPTH, Parser, Rule, choice, lower
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use super::peg::{MAX_SEQ, SEQ_ERROR};
 use super::support::{
-    make_arg_map, make_unicode_char, new_script, parse_int, sql_body_loc, sql_table_expr_loc,
+    decode_surrogate_pair, make_arg_map, make_unicode_char, new_script, parse_int, sql_body_loc,
+    sql_table_expr_loc,
 };
 use super::unicode;
 
@@ -5698,16 +5699,21 @@ impl Parser<'_> {
     }
 
     // UnicodeEscape
-    //   = "u" chars:(HexDigit HexDigit HexDigit HexDigit)
+    //   = "u" hi:FourHexDigits "\\u" lo:FourHexDigits (if a surrogate pair)
+    //   / "u" chars:FourHexDigits
     //   / "u" "{" chars:(HexDigit HexDigit? HexDigit? HexDigit? HexDigit? HexDigit?) "}"
     fn UnicodeEscape(&mut self) -> Option<String> {
         choice!(
             self.seq(|p| {
                 p.lit("u")?;
-                let mut chars = Vec::new();
-                for _ in 0..4 {
-                    chars.push(p.HexDigit()?);
-                }
+                let hi = p.FourHexDigits()?;
+                p.lit("\\u")?;
+                let lo = p.FourHexDigits()?;
+                decode_surrogate_pair(&hi, &lo)
+            }),
+            self.seq(|p| {
+                p.lit("u")?;
+                let chars = p.FourHexDigits()?;
                 Some(make_unicode_char(&chars))
             }),
             self.seq(|p| {
@@ -5723,6 +5729,11 @@ impl Parser<'_> {
                 Some(make_unicode_char(&chars))
             })
         )
+    }
+
+    // FourHexDigits = HexDigit HexDigit HexDigit HexDigit
+    fn FourHexDigits(&mut self) -> Option<[char; 4]> {
+        self.seq(|p| Some([p.HexDigit()?, p.HexDigit()?, p.HexDigit()?, p.HexDigit()?]))
     }
 
     // EscapedChar

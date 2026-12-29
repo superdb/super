@@ -1030,6 +1030,16 @@ lists them as expected differences.
 - Why: Rust strings are UTF-8 by construction.
 - Where: `Input::load` in `crates/superdb-compiler/src/srcfiles.rs`.
 
+## parser: escapes of UTF-16 surrogate pairs (Go bug, fixed in Rust)
+
+- What: Go's parser converts each `\uXXXX` escape in a query alone, so
+  a surrogate pair becomes two U+FFFDs: `values "\ud83c\udf89"` gives
+  `"��"`.  Rust decodes the pair as its character, `"🎉"`, and a lone
+  surrogate as U+FFFD, as both do for JSON.
+- Where: `crates/superdb-compiler/src/parser/grammar.rs`
+  (`UnicodeEscape`); Go's `compiler/parser/parser.peg`.  Not yet fixed
+  in Go.
+
 ## parser: expected-token lists aren't tracked
 
 - What: pigeon records the set of expected tokens at the farthest
