@@ -22,21 +22,21 @@ outputs:
       {b:1}
   - name: stderr
     data: |
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 15:
       from a | from b
                     ~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 15:
       from a | from *
                     ~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 15:
       from a | from /b/
                     ~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 15:
       from a | from b:objects
                     ~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 21:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 21:
       from a | fork (from b) (pass)
                           ~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 35:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 35:
       from a | unnest [this] into (from b)
                                         ~

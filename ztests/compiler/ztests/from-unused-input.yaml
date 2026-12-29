@@ -31,61 +31,61 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 6:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 6:
       from a.sup | pass
            ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 16:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 16:
       const x=1 from a.sup
                      ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 19:
       values 1,2 | from a.sup
                         ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 19:
       values 1,2 | from *.sup
                         ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 19:
       values 1,2 | from f'a.sup'
                         ~~~~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 40:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 40:
       let q = (from a.sup) values 1,2 | from q
                                              ~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 12:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 12:
       fork (from a.sup) (pass)
                  ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 39:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 39:
       values 1,2 | switch this case 1 (from a.sup) case 2 (pass)
                                             ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 39:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 39:
       values 1,2 | unnest [this] into (from a.sup)
                                             ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 13:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 13:
       op o: (from a.sup) values 1,2 | o
                   ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 30:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 30:
       values 1,2 | (const x=1 from a.sup)
                                    ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 34:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 34:
       values 1,2 | fork (select * from a.sup) (pass)
                                        ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 19:
       values 1,2 | from 'http://localhost/a' (method POST body 'b')
                         ~~~~~~~~~~~~~~~~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 27:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 27:
       values [from a.sup | from b.sup] | head 1+1
                                 ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 27:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 27:
       values 1 | select * from (from a.sup)
                                 ~~~~~~~~~~
       SELECT cannot have both an embedded FROM clause and input from parents at line 1, column 12:
       values 1 | select * from (from a.sup)
                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 52:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 52:
       values 1,2 | fork (pass) (select sum(a) from (from a.sup))
                                                          ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 49:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 49:
       values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
                                                       ~~~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 69:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 69:
       values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
                                                                           ~~~~~
       "x" is not a column or table at line 1, column 81:
@@ -97,7 +97,7 @@ outputs:
       "x" is not a column or table at line 1, column 34:
       values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
                                        ~~~
-      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 59:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 59:
       values 1,2 | unnest [this] into (select sum(a) from (from a.sup))
                                                                 ~~~~~
 ---

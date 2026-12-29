@@ -45,8 +45,7 @@ fn push(mut seq: Seq, op: sem::Op) -> Seq {
 }
 
 /// The error for a `from` that has input but would ignore it.
-pub const UNUSED_INPUT: &str =
-    "from operator doesn't use its input (from an earlier operator or a file argument)";
+pub const UNUSED_INPUT: &str = "from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...)";
 
 impl Translator {
     pub fn seq(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {

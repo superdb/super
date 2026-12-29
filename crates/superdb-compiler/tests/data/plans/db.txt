@@ -898,7 +898,7 @@ lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010
 {sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
 
 ## from asc | from desc
-from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 17:
+from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 17:
 from asc | from desc
                 ~~~~
 
