@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use crate::ztest::{self, SpqRunner, Style, ZTest};
+use crate::ztest::{self, Failure, SpqRunner, Style, ZTest};
 
 /// One test: a document in a ztest YAML file, or a file that failed to
 /// load (which Go reports as one failing test).
@@ -29,6 +29,8 @@ pub struct Case {
     /// The YAML file's path relative to the root.
     pub rel: String,
     pub path: PathBuf,
+    /// The 0-based index of the test's document in the file.
+    pub index: usize,
     pub test: Result<ZTest, String>,
 }
 
@@ -103,6 +105,7 @@ pub fn load(root: &Path, filters: &[String]) -> io::Result<Vec<Case>> {
                 id: rel.clone(),
                 rel,
                 path,
+                index: 0,
                 test: Err(e),
             }),
             Ok(zs) => {
@@ -117,6 +120,7 @@ pub fn load(root: &Path, filters: &[String]) -> io::Result<Vec<Case>> {
                         id,
                         rel: rel.clone(),
                         path: path.clone(),
+                        index: i,
                         test: Ok(z),
                     });
                 }
@@ -131,10 +135,14 @@ pub fn load(root: &Path, filters: &[String]) -> io::Result<Vec<Case>> {
 
 /// A test filter: a glob if it contains `*` or `?` (where `*` also
 /// matches `/`), matched against the whole id, or else a substring of
-/// the id.
+/// the id.  One that ends in a test's number (`x.yaml/1`) matches only that
+/// test, and not `x.yaml/12`.
 pub fn matches_filter(filter: &str, id: &str) -> bool {
+    let number = filter.rsplit_once(".yaml/").map_or("", |(_, n)| n);
     if filter.contains(['*', '?']) {
         glob_match(filter.as_bytes(), id.as_bytes())
+    } else if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+        id.ends_with(filter)
     } else {
         id.contains(filter)
     }
@@ -212,16 +220,20 @@ pub struct Config<'a> {
 
 /// Runs one test (Go's `ZTest.Run`, without the skip check).
 pub fn run_case(case: &Case, cfg: &Config) -> Outcome {
+    try_case(case, cfg).unwrap_or_else(|e| Outcome::Fail(e.msg))
+}
+
+fn try_case(case: &Case, cfg: &Config) -> Result<Outcome, Failure> {
     let z = match &case.test {
-        Err(e) => return Outcome::Fail(format!("{}: {}", case.rel, e)),
+        Err(e) => return Err(format!("{}: {}", case.rel, e).into()),
         Ok(z) => z,
     };
     if let Some(reason) = z.should_skip(&cfg.ztest_tag) {
-        return Outcome::Skip(reason);
+        return Ok(Outcome::Skip(reason));
     }
     let res = match z.style() {
         Style::Spq => z.run_spq(cfg.spq, cfg.timeout),
-        Style::Script if cfg.no_scripts.is_some() => Err(cfg.no_scripts.clone().unwrap()),
+        Style::Script if cfg.no_scripts.is_some() => Err(cfg.no_scripts.clone().unwrap().into()),
         Style::Script => {
             let (path, replace) = if crate::s3::needs_s3(z) {
                 match cfg.s3 {
@@ -229,13 +241,13 @@ pub fn run_case(case: &Case, cfg: &Config) -> Outcome {
                         format!("{}:{}", t.path(), cfg.script_path),
                         vec![("s3.sh", t.s3_sh())],
                     ),
-                    None => return Outcome::Unavailable(crate::s3::UNAVAILABLE.into()),
+                    None => return Ok(Outcome::Unavailable(crate::s3::UNAVAILABLE.into())),
                 }
             } else {
                 (cfg.script_path.clone(), vec![])
             };
             match crate::cleanup::TempDir::new("ztest") {
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(e.to_string().into()),
                 Ok(tmp) => {
                     let test_dir = case.path.parent().expect("file has a parent");
                     z.run_script_replacing(&path, test_dir, tmp.path(), cfg.timeout, &replace)
@@ -244,10 +256,56 @@ pub fn run_case(case: &Case, cfg: &Config) -> Outcome {
         }
     };
     match res {
-        Ok(()) => Outcome::Pass,
+        Ok(()) => Ok(Outcome::Pass),
         // Lead with the file and line so errors are navigable in editors.
-        Err(e) => Outcome::Fail(format!("{}:{}: {}", case.path.display(), z.line, e)),
+        Err(e) => Err(Failure {
+            msg: format!("{}:{}: {}", case.path.display(), z.line, e.msg),
+            actual: e.actual,
+        }),
     }
+}
+
+/// Runs `cases` and, in the files of those whose output isn't what they
+/// expect, makes it what they expect.  Returns the ids of the ones it
+/// changed, and why it couldn't change others.
+pub fn update_outputs(
+    cases: &[&Case],
+    skip: &BTreeMap<String, String>,
+    cfg: &Config,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let actual = parallel(cases, cfg.jobs, |case| {
+        if skip.contains_key(&case.id) {
+            return None;
+        }
+        try_case(case, cfg).err()?.actual
+    });
+    // What a killed test put out isn't what it should.
+    if crate::cleanup::interrupted().is_some() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let mut files: BTreeMap<&Path, Vec<(&Case, ZTest)>> = BTreeMap::new();
+    for (case, z) in cases.iter().zip(actual) {
+        if let Some(z) = z {
+            files.entry(&case.path).or_default().push((case, *z));
+        }
+    }
+    let (mut changed, mut refused) = (Vec::new(), Vec::new());
+    for (path, tests) in files {
+        let text = fs::read_to_string(path)?;
+        let actual = tests.iter().map(|(c, z)| (c.index, z.clone())).collect();
+        let new = ztest::update::update(&text, &actual)
+            .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+        if new.text != text {
+            fs::write(path, new.text)?;
+        }
+        for (c, _) in &tests {
+            match new.refused.get(&c.index) {
+                None => changed.push(c.id.clone()),
+                Some(why) => refused.push(format!("{}: {why}", c.id)),
+            }
+        }
+    }
+    Ok((changed, refused))
 }
 
 /// Runs `cases` on `cfg.jobs` threads, except those in `skip`, and
@@ -259,20 +317,28 @@ pub fn run_all(
     cfg: &Config,
     progress: &(dyn Fn(&Case, &Outcome) + Sync),
 ) -> Vec<Outcome> {
+    parallel(cases, cfg.jobs, |case| {
+        let outcome = match skip.get(&case.id) {
+            Some(reason) => Outcome::SkipListed(reason.clone()),
+            None => run_case(case, cfg),
+        };
+        progress(case, &outcome);
+        outcome
+    })
+}
+
+/// What `f` returns for each of `cases`, called on `jobs` threads.
+fn parallel<T: Send>(cases: &[&Case], jobs: usize, f: impl Fn(&Case) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<Outcome>>> = cases.iter().map(|_| Mutex::new(None)).collect();
+    let results: Vec<Mutex<Option<T>>> = cases.iter().map(|_| Mutex::new(None)).collect();
     thread::scope(|s| {
-        for _ in 0..cfg.jobs.max(1) {
+        for _ in 0..jobs.max(1) {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(case) = cases.get(i) else { break };
-                    let outcome = match skip.get(&case.id) {
-                        Some(reason) => Outcome::SkipListed(reason.clone()),
-                        None => run_case(case, cfg),
-                    };
-                    progress(case, &outcome);
-                    *results[i].lock().unwrap() = Some(outcome);
+                    let result = f(case);
+                    *results[i].lock().unwrap() = Some(result);
                 }
             });
         }
@@ -583,6 +649,9 @@ mod tests {
         assert!(matches_filter("*.yaml/?", "a/ztests/b.yaml/2"));
         assert!(!matches_filter("*.yaml/?", "a/ztests/b.yaml/12"));
         assert!(!matches_filter("runtime/*", "sio/ztests/runtime/x.yaml"));
+        assert!(matches_filter("b.yaml/1", "a/ztests/b.yaml/1"));
+        assert!(!matches_filter("b.yaml/1", "a/ztests/b.yaml/12"));
+        assert!(matches_filter("b.yaml/", "a/ztests/b.yaml/12"));
     }
 
     #[test]

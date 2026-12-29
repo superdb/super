@@ -316,6 +316,106 @@ fn cli_update_check_report() {
 }
 
 #[test]
+fn cli_update_output() {
+    let cli = Cli::with_tree_copy();
+    let read = |rel: &str| fs::read_to_string(cli.tree.join(rel)).unwrap();
+    let (spq, wrong) = (read("ztests/spq.yaml"), read("ztests/wrong.yaml"));
+
+    // It has to be told which tests.
+    let (code, _, stderr) = cli.run(&["--update-output"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(read("ztests/wrong.yaml"), wrong);
+
+    // It changes only those, and adds them to the pass list.
+    let (code, stdout, _) = cli.run(&["--update-output", "wrong.yaml", "spq.yaml/2"]);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(
+        stdout.contains("update: changed the expected output of 2 tests\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("2 passed, 0 failed"), "{stdout}");
+    assert_eq!(
+        read("ztests/wrong.yaml"),
+        wrong.replace("deliberately wrong\n", "actual\n")
+    );
+    assert_eq!(
+        read("ztests/spq.yaml"),
+        spq.replace("  b\n", "  a\n"),
+        "only the second test's output"
+    );
+    let pass = fs::read_to_string(cli.pass_list()).unwrap();
+    assert_eq!(
+        listed_ids(&pass),
+        ["ztests/spq.yaml/2", "ztests/wrong.yaml"]
+    );
+
+    // It leaves tests on the skip list alone.
+    cli.edit("ztests/wrong.yaml", "      actual", "      skipped");
+    fs::write(cli.pass_list(), "").unwrap();
+    fs::write(cli.skip_list(), "ztests/wrong.yaml # known bad\n").unwrap();
+    let (code, stdout, _) = cli.run(&["--update-output", "wrong.yaml"]);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(read("ztests/wrong.yaml").contains("      skipped\n"));
+
+    // It doesn't save the error of a super that crashed.
+    cli.edit(
+        "ztests/spq.yaml",
+        "error: |\n  deliberately wrong",
+        "error: |\n  right",
+    );
+    let text = read("ztests/spq.yaml");
+    let crash = text.replace("spq: fail", "spq: crash");
+    fs::write(cli.tree.join("ztests/spq.yaml"), &crash).unwrap();
+    let (code, stdout, _) = cli.run(&["--update-output", "spq.yaml/5"]);
+    assert_eq!(code, 1, "{stdout}");
+    assert_eq!(read("ztests/spq.yaml"), crash);
+    fs::write(cli.tree.join("ztests/spq.yaml"), text).unwrap();
+
+    // Nor what a script put out if its super crashed, whether or not the
+    // test looks at what that printed.
+    for (script, output) in [
+        ("! super -c panic", "stderr"),
+        ("! super -c panic > out.txt 2>&1", "out.txt"),
+        ("! super -c panic", "stdout"),
+        ("! super -c crash", "stdout"),
+    ] {
+        let text = format!(
+            "script: |\n  {script}\n\noutputs:\n  - name: {output}\n    data: |\n      right\n"
+        );
+        let path = cli.tree.join("ztests/crash.yaml");
+        fs::write(&path, &text).unwrap();
+        let (code, stdout, _) = cli.run(&["--update-output", "crash.yaml"]);
+        assert_eq!(code, 1, "{script}: {stdout}");
+        assert_eq!(read("ztests/crash.yaml"), text, "{script}");
+        fs::remove_file(path).unwrap();
+    }
+
+    // A test whose query starts or stops failing isn't changed, nor is one
+    // whose script fails.  Output that's never the same still fails.
+    fs::write(cli.skip_list(), "").unwrap();
+    cli.edit("ztests/pass.yaml", "super < /dev/null", "exit 3");
+    cli.edit("ztests/wrong.yaml", "echo actual", "echo $RANDOM$RANDOM");
+    let fixed = read("ztests/spq.yaml");
+    fs::write(
+        cli.tree.join("ztests/spq.yaml"),
+        fixed.replacen("spq: pass", "spq: fail", 1),
+    )
+    .unwrap();
+    let (code, stdout, _) = cli.run(&["--update-output", "ztests/"]);
+    assert_eq!(code, 1, "{stdout}");
+    assert!(
+        stdout.contains("  ztests/spq.yaml/1: its query fails: query failed\n"),
+        "{stdout}"
+    );
+    for id in ["pass.yaml", "spq.yaml/1", "wrong.yaml"] {
+        assert!(
+            stdout.contains(&format!("--- FAIL: ztests/{id}\n")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn cli_check_skipped_and_changed() {
     let cli = Cli::with_tree_copy();
     let (code, stdout, _) = cli.run(&["--update"]);

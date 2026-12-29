@@ -8,6 +8,7 @@
 //! string's bytes) and each document's position (Go's `ZTest.Line`).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use base64::Engine;
 use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
@@ -16,12 +17,15 @@ use super::{File, ZTest};
 
 /// A YAML node, with aliases resolved.
 #[derive(Debug, Clone)]
-enum Node {
+pub(super) enum Node {
     Scalar {
         value: String,
         style: ScalarStyle,
         tag: Option<Tag>,
         line: usize,
+        /// Where it is in the text, in characters, with its anchor and
+        /// tag.  For an alias, that's where the alias is.
+        span: Range<usize>,
     },
     Seq(Vec<Node>, usize),
     Map(Vec<(Node, Node)>, usize),
@@ -52,6 +56,15 @@ impl Node {
     fn err(&self, msg: impl std::fmt::Display) -> String {
         format!("line {}: {}", self.line(), msg)
     }
+
+    /// The key and value of a mapping's field `name`.
+    pub(super) fn field(&self, name: &str) -> Option<(&Node, &Node)> {
+        let Node::Map(items, _) = self else {
+            return None;
+        };
+        let is_name = |k: &Node| matches!(k, Node::Scalar { value, .. } if value == name);
+        items.iter().find(|(k, _)| is_name(k)).map(|(k, v)| (k, v))
+    }
 }
 
 /// A document in a YAML stream: its node (`None` if empty) and the line
@@ -73,6 +86,7 @@ fn parse_docs(text: &str) -> Result<Vec<Doc>, String> {
     for ev in Parser::new_from_str(text) {
         let (ev, span) = ev.map_err(|e| e.to_string())?;
         let line = span.start.line();
+        let chars = span.start.index()..span.end.index();
         let mut done: Option<(Node, usize)> = None;
         match ev {
             Event::DocumentStart(explicit) => {
@@ -83,10 +97,13 @@ fn parse_docs(text: &str) -> Result<Vec<Doc>, String> {
             }
             Event::DocumentEnd => docs.extend(cur.take()),
             Event::Alias(id) => {
-                let node = anchors
+                let mut node = anchors
                     .get(&id)
                     .cloned()
                     .ok_or_else(|| format!("line {line}: unknown alias"))?;
+                if let Node::Scalar { span, .. } = &mut node {
+                    *span = chars;
+                }
                 done = Some((node, 0));
             }
             Event::Scalar(value, style, anchor, tag) => {
@@ -95,6 +112,7 @@ fn parse_docs(text: &str) -> Result<Vec<Doc>, String> {
                     style,
                     tag: tag.map(|t| t.into_owned()),
                     line,
+                    span: chars,
                 };
                 done = Some((node, anchor));
             }
@@ -133,6 +151,11 @@ fn parse_docs(text: &str) -> Result<Vec<Doc>, String> {
         }
     }
     Ok(docs)
+}
+
+/// The documents in a YAML stream, `None` for an empty one.
+pub(super) fn nodes(text: &str) -> Result<Vec<Option<Node>>, String> {
+    Ok(parse_docs(text)?.into_iter().map(|d| d.node).collect())
 }
 
 /// Decodes the ztests in a YAML stream, one per document.

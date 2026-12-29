@@ -100,7 +100,8 @@ struct MdtestArgs {
 struct ZtestArgs {
     /// Run only tests whose id contains FILTER, or matches it as a glob
     /// if it has * or ?.  Ids are paths relative to the tree (ztests/),
-    /// plus /N (the test's 1-based index) in files with several tests.
+    /// plus /N (the test's 1-based index) in files with several tests.  A
+    /// FILTER that ends in .yaml/N runs only test N.
     filters: Vec<String>,
     /// The tree whose ztests to run: the root of a Go super tree, or a
     /// copy like this repository's ztests/, which mirrors Go's paths.
@@ -134,6 +135,11 @@ struct ZtestArgs {
     /// fail (unless --check fails).
     #[arg(long)]
     update: bool,
+    /// Make the output of tests that fail what they expect, in their YAML
+    /// files, then run them again as with --update.  Wrong output is saved
+    /// too, so check the difference with git.  Needs a FILTER.
+    #[arg(long, requires = "filters", conflicts_with_all = ["check", "fuse_input", "list", "report"])]
+    update_output: bool,
     /// Print pass counts by ztests directory.  Exits zero even if tests
     /// fail (unless --check fails).
     #[arg(long)]
@@ -421,8 +427,9 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         return Err(format!("ztest tree {} is not a directory", root.display()));
     }
 
-    let cases =
-        runner::load(&root, &args.filters).map_err(|e| format!("{}: {}", root.display(), e))?;
+    let load =
+        || runner::load(&root, &args.filters).map_err(|e| format!("{}: {}", root.display(), e));
+    let mut cases = load()?;
     let selected: Vec<&Case> = cases.iter().collect();
     if args.list {
         for c in &selected {
@@ -498,6 +505,27 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         ztest_tag: std::env::var("ZTEST_TAG").unwrap_or_default(),
     };
 
+    if args.update_output {
+        let (changed, refused) =
+            runner::update_outputs(&selected, &skip, &cfg).map_err(|e| e.to_string())?;
+        println!(
+            "update: changed the expected output of {} tests",
+            changed.len()
+        );
+        for id in changed {
+            println!("  {id}");
+        }
+        if !refused.is_empty() {
+            println!("update: these have to be changed by hand:");
+            for why in refused {
+                println!("  {why}");
+            }
+        }
+        cases = load()?;
+    }
+    let selected: Vec<&Case> = cases.iter().collect();
+    let all_ids: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+
     let start = Instant::now();
     let total = selected.len();
     let done = std::sync::atomic::AtomicUsize::new(0);
@@ -570,7 +598,7 @@ fn ztest(args: ZtestArgs) -> Result<ExitCode, String> {
         .collect();
     let lists = Lists {
         check: args.check,
-        update: args.update,
+        update: args.update || args.update_output,
         filtered: !args.filters.is_empty(),
         what: "tree",
     };
