@@ -1,11 +1,11 @@
 //! Reading and writing the BSUP of the database's metadata files.
 //!
-//! Go writes them with `bsupbytes` and a marshaler that names each Go
-//! type by its package (`super.StylePackage`: `journal.Add`,
-//! `tables.Config`, `order.SortKeys`, ...), and reads them with an
-//! unmarshaler bound to those names.  Here a value is written with
-//! [`superdb::Marshaler`] in the same style, so the types are named as
-//! Go's are, and read back field by field with [`Fields`].
+//! A value is written with [`superdb::Marshaler`], with its types in the
+//! scopes of their Go packages (`superdb.ai/db/journal`,
+//! `superdb.ai/db/tables`, `superdb.ai/order`, ...), and read back field by
+//! field with [`Fields`].  Readers look at the scopes and names of types and
+//! at the fields they need, and not at a type's version, so adding a field
+//! to a type doesn't keep an older reader from reading it.
 
 use superdb::bsup;
 use superdb::marshal::{GoType, TypeStyle};
@@ -19,10 +19,10 @@ pub(crate) fn sd_err(e: superdb::Error) -> Error {
     Error::other(e.to_string())
 }
 
-/// A marshaler that names types as Go's `bsupbytes` writers do.
+/// A marshaler that puts types in the scopes of their Go packages.
 pub(crate) fn marshaler() -> Marshaler {
     let mut m = Marshaler::new(&superdb::Context::new());
-    m.decorate(TypeStyle::Package);
+    m.decorate(TypeStyle::Scoped);
     m
 }
 
@@ -50,15 +50,15 @@ pub(crate) fn from_bsup(b: &[u8]) -> Result<Vec<Value>> {
     Ok(vals)
 }
 
-/// The Go type `name` of the package at import path `path`.
-pub(crate) const fn go_type(name: &'static str, path: &'static str) -> Option<GoType> {
-    Some(GoType { name, path })
+/// The Go type `name` whose named type is in `scope`.
+pub(crate) const fn go_type(name: &'static str, scope: &'static str) -> Option<GoType> {
+    Some(GoType { name, scope })
 }
 
-/// The name of `v`'s named type, if it has one.
-pub(crate) fn type_name(v: &Value) -> Option<&str> {
+/// The scope and name of `v`'s named type, if it has one.
+pub(crate) fn type_name(v: &Value) -> Option<(&str, &str)> {
     match v {
-        Value::Named(n, _) => Some(n.name()),
+        Value::Named(n, _) => Some((n.scope(), n.name())),
         _ => None,
     }
 }

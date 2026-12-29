@@ -1,0 +1,20 @@
+# Files that bind one name to two types fail with an error that says so.
+script: |
+  super -f bsup -o a.bsup a.sup
+  super -f bsup -o b.bsup b.sup
+  ! super -s a.bsup b.bsup
+
+inputs:
+  - name: a.sup
+    data: |
+      type foo={a:int64}
+      {a:1}::foo
+  - name: b.sup
+    data: |
+      type foo=string
+      "x"::foo
+
+outputs:
+  - name: stderr
+    data: |
+      b.bsup: type "foo" redefined

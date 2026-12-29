@@ -439,6 +439,29 @@ lists them as expected differences.
 - Where: `crates/superdb/src/sup/analyzer.rs` (`bind_type_decls`); Go's
   `sup/analyzer.go`.  Not yet fixed in Go.
 
+## Named types in scopes (new in Rust)
+
+- What: Rust has scopes, versions and labels of named types, which the
+  pinned Go doesn't: `scope` declarations and references like `p.User@1` in
+  SUP, typedefs 12 and 13 and type value codes 61 and 62 in BSUP, and the
+  scopes of the database's and API's own types (`superdb.ai/db/tables`
+  instead of the name `tables.Config`).  A global type's name can't have a
+  dot in it in Rust, and can in Go.  So Go's and Rust's `super` can't read
+  each other's databases or call each other's services, and tests compare
+  what each does with a database or service of its own.
+- Where: `crates/superdb/src/{scope,identity}.rs`, `sup/text.rs`,
+  `sup/decls.rs`.  The specification is `book/src/formats`.
+
+## SUP: types only in type values aren't always declared (Go bug, fixed in Rust)
+
+- What: Go writes SUP that can't be read back when the only references to
+  a named type are type values in an option (`{a?:some(<t>)}`), in values
+  of a named type that was declared earlier, or, for a type of a map's
+  values, when the map's keys are type values.  It leaves out the type's
+  declaration.  Rust writes it.
+- Where: `crates/superdb/src/sup/decls.rs`; Go's `sup/formatter.go`
+  (`formatTypeDecls`, `formatTypeValueDecls`).  Not yet fixed in Go.
+
 ## SUP analyzer panics on incomplete input (Go bug)
 
 - What: Go's SUP analyzer panics on some malformed input that its
@@ -2133,13 +2156,14 @@ lists them as expected differences.
   (`BestUnionMatch`).  Every other value is an error.  Rust keeps all
   of those rules and only then, value by value, casts the value to
   each member and picks the member if exactly one cast succeeds, that
-  is, gives a value whose type's underlying type is the member's.  An
+  is, gives a value whose type's underlying type is the member's.  If
+  several succeed, it picks one of the value's own kind (below).  An
   error-typed member is never picked this way (a failed cast is an
   error too); it's picked only when the value's type is that member,
-  as in Go.  A value with no such member, or with several, is still
-  Go's error.  So is a string cast to a union with a timestamp member
-  when Rust's dateparse doesn't have the string's layout yet (see
-  "functions: not yet ported"), since whether the
+  as in Go.  A value that fits no member, or several but none of its
+  own kind, is still Go's error.  So is a string cast to a union with
+  a timestamp member when Rust's dateparse doesn't have the string's
+  layout yet (see "functions: not yet ported"), since whether the
   string is a time isn't known: `"word1"::(timestamp|ip)` is the
   error, as in Go, and so is `"192.168.1.1"::(timestamp|ip)`, which
   would be the ip once dateparse is complete (Go's dateparse refuses
@@ -2156,13 +2180,38 @@ lists them as expected differences.
     are all errors in Go; Rust gives `200::uint8::(uint8|int8)`,
     `"5"::(string|ip)`, `true::(bool|ip)`, `1s::(duration|ip)`,
     `5.5::(int64|float64)` and `"[1]"::(string|ip)`.
-  - Unchanged, as several members fit: `"5"::(int64|float64)`,
-    `1::(int8|uint8)`, `5::(int32|string)` and `true::(int64|string)`
-    are errors in both.  The book leaves the choice open ("A future
-    version of this documentation will provide detailed documentation
-    for the best-fit selection algorithm"); deferred to after parity
-    (PORT.md, "Cast to a union: values that fit several members").
-  - A fit is any cast that succeeds, lossy ones included:
+  - When several members fit, a member that holds the value with its own
+    type (in an option or a union that is a member, since a member that
+    is the type itself is found before this) comes first, by name if
+    the type has one, so `1::(option(int8)|option(int64))` is `some(1)`.
+    Otherwise an integer goes in the first integer member it's in range
+    of, or else in a float member; a float goes in a float member, or
+    else in the first integer member that is equal to it.  Of several
+    float members, it's the first that holds the number exactly, or else
+    the first.  "First" is in type order (unsigned integers, then
+    signed, each by size), not as written.  A float
+    member in which a finite number becomes infinite isn't of its kind.
+    Durations and times are kinds of their own, not numbers.  A union
+    or an option, as the value or as the member, goes by the value
+    inside, but an option goes only in a member that keeps it an option:
+    its cast to string is its text.  A none of a type, such as
+    `none::int64`, goes in the first option, but one without a type is
+    cast as in Go.  So `1::(int32|string)` is `1::int32`,
+    `1::(int8|uint8)` is `1::uint8`, `1.5::(float32|bool)` is
+    `1.5::float32`, `2.0::(int64|string)` is `2`, and
+    `5::(duration|float64)` is `5.`, all errors in Go.
+  - A member that's a union can fit a value that was an error in it
+    before, so a value that fit just one other member can now go in the
+    union, or be an error.  With `type small=int8|string`,
+    `1::(small|duration)` is `1::int8::small`, not `1ns`;
+    `300::(option(int32|string)|float16)` is `some(300::int32)`, not
+    `300.`; and `{a:1,b:[2]}::(map{string:int32|string}|string)` is an
+    error, not a string.
+  - Unchanged, as several members fit but none of the value's own kind:
+    `1.5::(int64|string)`, `true::(int64|string)`,
+    `"5"::(int64|float64)`, `1s::(int64|string)` and
+    `1e300::(float32|string)` are errors in both.
+  - A sole fit is any cast that succeeds, lossy ones included:
     `1.5::(int64|ip)` gives `1`, `1e300::(float32|ip)` gives `+Inf`
     and `"5.5"::(duration|ip|net)` gives `5ns`.
   - Records, arrays, sets and maps go through Go's structural match
@@ -2176,20 +2225,26 @@ lists them as expected differences.
     type `{a:int64}|string` and shows the error "value {a:1,b:2}
     cannot be cast to table type string|{a:int64}", as Go gives.
     (`union_best_fit_strict` in `cast/tests.rs`.)
-- Why: Steve's ruling, per the book.  The cast is per value, so a
-  column of strings cast to `int64|ip` gives a union of both.
+- Why: Steve's rulings: a cast to a union picks the best fit, per the
+  book, and, when several members fit, members of the value's own kind
+  first, type order only within that kind, and else an error.  The cast
+  is per value, so a column of strings cast to `int64|ip` gives a union
+  of both.
 - Where: `ComplexCaster::to_union_fit` in
   `crates/superdb-runtime/src/expr/cast/complex.rs`, which casts to the
   members in a probing context (`Context::probe`, which
   `cast_string_to_number` in `cast/number.rs` checks); Go's `toUnion` in
-  `runtime/expr/cast/complex.go`.  `union_best_fit` and
-  `union_best_fit_mixed_batches` in `cast/tests.rs`; in
+  `runtime/expr/cast/complex.go`.  `union_best_fit`,
+  `union_best_fit_mixed_batches`, `union_best_fit_options`,
+  `union_best_fit_own_type` and `union_best_fit_random` in `cast/tests.rs`;
+  `runtime/ztests/expr/cast/union-best-fit.yaml`; in
   `crates/superdb-runtime/tests/cast.rs`, `union_best_fit` checks Rust
   against Go's casts to each member, `go_bugs_fixed` checks the repros,
   and `expected_difference` (`union_fits_match`) lets Rust have a value
   where Go has this error.  Go's infer test `runtime/ztests/op/infer.yaml`
   (the strings cast to `int64|ip`, marked "errors below are a bug in
-  cast") encodes Go's refusal.  Not yet fixed in Go.
+  cast") encodes Go's refusal, as `shape-cast-from-union.yaml` did
+  before it was changed here.  Not yet fixed in Go.
 
 ## cast: 12 AM with fractional seconds is noon (Go bug)
 
@@ -3183,6 +3238,53 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/unnest.rs`.  Go's
   `runtime/op/unnest.go`.  Not yet fixed in Go.
 
+## subquery: evaluating many values at once gives the per-value results
+
+- What: Go's `vector-subquery` branch evaluates a correlated subquery whose
+  body has only filter, values, put, drop, rename, unnest, pass and keyless
+  aggregates on a whole vector at once (`op.VectorSubquery`).  Its results
+  can differ from those of evaluating the body once per value: the last
+  digits of float sums, the types that `map` returns, the value `any`
+  picks, and the values of volatile functions, whose calls change order.
+  It also holds everything the body makes of a vector at once, however
+  many times larger than the vector that is.
+- How: Rust's `VectorSubquery` is meant to give the results of the
+  per-value path, types and digits included, and its tests have found no
+  others:
+  - A body that calls a function whose calls can't be moved, such as `now`,
+    `put` or `uuid`, one that may declare a named type, or `map` is still
+    run once per value (`Batching` in `rungen/subquery.rs`).
+  - Where the values of a vector may make a difference, it evaluates one
+    value at a time from then on, with the same steps (`OneRow` in
+    `op/aggregate.rs`).  That includes sums of floats from most function
+    calls, which might be in constants, whose sums multiply; aggregations
+    of values of mixed types; bodies that output values of mixed types
+    without aggregating them; and `put`, `drop` or `rename` on maps whose
+    values would get a type from the other maps.  Such queries gain
+    nothing.
+  - It evaluates a vector in runs.  Before each step, a run whose values
+    would take more than 256 KiB if copied (less in recursive calls) is
+    split between input values, and later runs are sized by how much larger
+    the steps made the ones before.  A run of several values can still take
+    a few times that when a step makes values larger than those before
+    suggested.  One value's evaluation isn't split, so it takes what it did.
+- Where: `crates/superdb-runtime/src/op/vsubquery.rs`.  Checked by
+  `crates/superdb-runtime/tests/subquery.rs`, which compares it with the
+  per-value path on hand-written and random queries.
+
+## min and max of strings in nested constants (Go bug, fixed in Rust)
+
+- What: Go panics ("vector.Any is *vector.Const, not *vector.String") on
+  the min or max of strings in a constant of a constant, such as the errors
+  of a constant column: with a BSUP file whose vectors hold `{c:[1.5,1.5]}`
+  and values without a field `n` of c's elements,
+  `unnest c | values under(n) | min(this)`.  Rust returned null; it now
+  returns the string.
+- Where: `flatten_strings` in
+  `crates/superdb-runtime/src/expr/agg/minmax.rs`; Go's `stringMinMax` in
+  `runtime/expr/agg/minmax.go`.  Checked by `min_max_of_nested_constants`
+  in `expr/agg/tests.rs`.  Not yet fixed in Go.
+
 ## subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)
 
 - What: a subquery body that passes done after its fork or switch
@@ -3823,8 +3925,9 @@ lists them as expected differences.
   f1.bsup | super -s - f2.bsup`.  Rust prints the first two lines and
   then fails with `stdio:stdin: type "foo" redefined` for the first and
   `f2.bsup: type "foo" redefined` for the second.  Typing the files
-  (`super -s f1.bsup f2.bsup`) fails alike in both, with Go's "f2.bsup:
-  super footer fused type: bad type value encoding".
+  (`super -s f1.bsup f2.bsup`) fails in both: in Rust with `f2.bsup: type
+  "foo" redefined` and in Go with "f2.bsup: super footer fused type: bad
+  type value encoding", which doesn't say what's wrong.
 - Why: Go's output loses the second value's type name without saying
   so.  Rust's context refuses to rebind a name, as Go's does when it
   decodes the fused type.
@@ -3965,8 +4068,8 @@ lists them as expected differences.
   need it.
 - Where: Go's `db/journal/store.go` (`All`), `cmd/super/db/ls` and
   `db/log` formatting; `crates/superdb-db/src/journal/store.rs`.
-  `crates/superdb-db/tests/go_storage.rs` and `go_journal.rs` sort Go's
-  output before comparing.
+  `crates/superdb-db/tests/go_storage.rs` sorts Go's output before
+  comparing.
 
 ## UDFs: recursion through a subquery has no depth limit (Go bug, fixed in Rust)
 
@@ -4156,6 +4259,28 @@ lists them as expected differences.
   in `op/infer.rs` and `divergent` in
   `crates/superdb-runtime/tests/fuse.rs`.  Not yet fixed in Go.
 
+## infer: a cast can change more than strings (Go bug, fixed in Rust)
+
+- What: infer casts values to a type that differs from theirs only in
+  its strings, but the cast finds a value of an inner union by its type,
+  so a value in an array of several types can go in a member meant for
+  another:
+
+      echo '[["x"],[2.5,"5"],[true]]' | super -s -c infer -
+
+  gives `[["x"],["2.5","5"],[true]]` in Go, where 2.5 is now a string.
+  Rust gives infer's error ("inference cast failed"), with the original
+  value, if a value inside that isn't a string would change: a different
+  value, a different type of its own (1 to `1.`), or text.  A record's
+  fields must be the same but may be in another order.  A value may
+  be in another union, an array's element type may be another that holds
+  the same elements (`[1]` as `[int64|float64]`), and an empty array or
+  a none may have any type of its kind.
+- Where: `crates/superdb-runtime/src/op/infer.rs`
+  (`only_strings_changed`); Go's `convert` in `runtime/op/infer.go`.
+  Checked by `only_strings_change` in `op/infer.rs` and
+  `runtime/ztests/op/infer-unchanged.yaml`.  Not yet fixed in Go.
+
 ## infer: times in layouts the port of dateparse leaves out
 
 - What: infer tries strings as times with `dateparse.ParseAny`, whose
@@ -4176,8 +4301,8 @@ lists them as expected differences.
   fails although the service has a `DELETE /table/{t}/branch/{b}`
   route.  The Rust client sends the DELETE.
 - Where: `crates/superdb-client/src/client.rs` (`remove_branch`); Go's
-  `db/remote.go`.  Checked by `database_calls_against_go_service` in
-  `crates/superdb-client/tests/go_service.rs`.  Not yet fixed in Go.
+  `db/remote.go`.  Checked by `database_calls` in
+  `crates/super/tests/serve_clients.rs`.  Not yet fixed in Go.
 
 ## client: remote query stats count the response stream (Go bug, fixed in Rust)
 
@@ -4187,7 +4312,7 @@ lists them as expected differences.
   for a query over 2 values).  Rust reports only the service's stats.
 - Where: `crates/superdb-client/src/queryio.rs` (`Scanner`); Go's
   `api/queryio/client.go`.  Checked by
-  `database_calls_against_go_service`.  Not yet fixed in Go.
+  `database_calls`.  Not yet fixed in Go.
 
 ## client: event stream parsing (Go bug, fixed in Rust)
 
@@ -4198,7 +4323,8 @@ lists them as expected differences.
   event and parses them as SUP.
 - Where: `crates/superdb-client/src/client.rs` (`EventsClient::recv`);
   Go's `api/client/events.go`.  Checked by `events` in `client.rs` and
-  `events_from_go_service`.  Not yet fixed in Go.
+  `events` in
+  `crates/super/tests/serve_clients.rs`.  Not yet fixed in Go.
 
 ## client: service version (Go bug, fixed in Rust)
 
@@ -4207,7 +4333,7 @@ lists them as expected differences.
   decodes by the response's content type.
 - Where: `crates/superdb-client/src/client.rs` (`version`); Go's
   `api/client/connection.go`.  Checked by
-  `database_calls_against_go_service`.  Not yet fixed in Go.
+  `database_calls`.  Not yet fixed in Go.
 
 ## client: table names with quotes (Go bug, fixed in Rust)
 
@@ -4218,7 +4344,7 @@ lists them as expected differences.
 - Where: `crates/superdb-client/src/client.rs` (`table_id`),
   `crates/superdb-db/src/api.rs` (`lookup_table_by_name`),
   `crates/super/src/db/cmds.rs` (`Ls`); Go's `api/client/connection.go`.
-  Checked by `database_calls_against_go_service` and
+  Checked by `database_calls` and
   `ztests/service/ztests/folders.yaml`.
 
 ## client: table names with + in vacate and vacuum (Go bug, fixed in Rust)
@@ -4265,7 +4391,7 @@ lists them as expected differences.
   Rust reports the input's error.
 - Where: `crates/superdb-client/src/client.rs` (`LoadBody`, `load`);
   Go's `api/client/connection.go`.  Checked by
-  `database_calls_against_go_service`.  Not yet fixed in Go.
+  `database_calls`.  Not yet fixed in Go.
 
 ## dbio: values that are not database types (Go bug, fixed in Rust)
 
@@ -4303,7 +4429,7 @@ lists them as expected differences.
   patches `patch_of_path` gives) fails with `delete conflict: <id>`, so
   the merge fails with Go's wrapping, `error merging "child" into
   "main": delete conflict: <id>`, and leaves `main` as it was
-  (`merge_delete_conflict` in crates/superdb-db/tests/go_write.rs).
+  (`merge_delete_conflict` in crates/super/tests/go_write.rs).
 - Why: Go's `commits.Diff` checks that the parent patch's view has each
   object the child deletes, but a patch's view (`Patch.Lookup`) still
   has the objects the patch deletes from its base, so the check never
@@ -4395,7 +4521,7 @@ lists them as expected differences.
   adds the object back.
 - Where: `crates/superdb-db/src/commits/store.rs` (`patch_of_commit`);
   Go's `db/commits/store.go`.  Tested in
-  `crates/superdb-db/tests/go_write.rs` (`branch_merge_revert`).
+  `crates/super/tests/go_write.rs` (`branch_merge_revert`).
 
 ## db patches: an object deleted and added back (Go bug, fixed in Rust)
 
@@ -4476,8 +4602,7 @@ lists them as expected differences.
 - Why: the first four are Go bugs or crash-safety gaps; the rest follow
   from the Rust store having no logger and a fixed order.
 - Where: `crates/superdb-db/src/journal/store.rs`; Go's
-  `db/journal/store.go`.  `crates/superdb-db/tests/go_journal.rs` checks
-  that Go and Rust read each other's entries, snapshots and bases.
+  `db/journal/store.go`.
 
 ## journal store: a commit from a shared store can land below the tail (Go bug, fixed in Rust)
 
@@ -4603,7 +4728,7 @@ lists them as expected differences.
   `unnest [1] into (from "http://127.0.0.1:18099/x" (format json))`.
 - Where: `crates/superdb-db/src/ops/mod.rs` (the TableScan case of
   `compile_op`); tested by `unnest_into_table_scan_errors` in
-  `crates/superdb-db/tests/go_ops.rs`.  Go's
+  `crates/super/tests/go_ops.rs`.  Go's
   `compiler/rungen/vexpr.go` (`compileVamSubquery`).
 - Issue: [#7396](https://github.com/superdb/super/issues/7396)
 
@@ -4773,7 +4898,7 @@ lists them as expected differences.
   then swapped in as the start.
 - Where: `crates/superdb-db/src/exec/stats.rs` (`table_stats`); Go's
   `runtime/exec/stats.go`.  Pinned by `table_stats` in
-  `crates/superdb-db/tests/go_exec.rs`.
+  `crates/super/tests/go_exec.rs`.
 
 ## db writes: objects of a failed or retried write stay in storage (Go bug, fixed in Rust)
 
@@ -5587,11 +5712,6 @@ lists them as expected differences.
   same name and a branch reset to the same commit: two writers racing
   to make one of those make the same change from the same table, so
   both succeed, where Go's loser retries and fails ("no such key").
-  Adding a nonce to make them unique isn't possible: Go reads a
-  journal's entries as one BSUP stream, in which a `journal.Add` with
-  an extra field is a second definition of the type, and Go fails on
-  the lake ("type ID 48 not in typedefs table"; the db_cross test
-  `shared_lakes` caught this).
   - A read back that fails, or finds the entry gone while the tail
     hasn't passed it, leaves the outcome unknown: the error says
     "write outcome unknown", and nothing is undone.  (Gone with the
@@ -6166,10 +6286,39 @@ lists them as expected differences.
 - Where: `crates/superdb/src/bsup/zonemap.rs` (`bounds_cover`),
   `crates/superdb-runtime/src/rungen/mod.rs` (`in_container_paths`), and
   the lookup's `read_frame_stats` too.  Tests: `bounds_cover_paths`,
-  `writes_match_go` in `crates/superdb-db/tests/go_ops.rs`, and
+  `writes_match_go` in `crates/super/tests/go_ops.rs`, and
   `pruning_cases` and
   `pruning_matches_full_scan` in `crates/super/tests/bsup_pruning.rs`.
   Not yet fixed in Go.
+
+## lake: `get`, `deref` and `put` miss rows by the types of their keys (Go bug, fixed in Rust)
+
+- What: a lookup skips the frames and objects whose key range doesn't
+  include the key, but not every range includes all of its keys, so a row
+  that's in the table isn't found, and `put` adds a second row with its key.
+  - A frame's zone map has no bounds for bools, nulls, or type values of
+    more than one type.  It bounds an enum by the index of its symbol and an
+    option by the value inside it, which don't compare with the key as the
+    key's own values do.  If the frame's other keys have bounds, those are
+    the frame's: in a table keyed by `k` that holds `{k:true}` and `{k:5}`,
+    `get(t, true)` finds nothing.
+  - An object's range is in the order the writer sorts keys in, which
+    compares records by their encodings, but the lookup compared them field
+    by field: with `{k:{a:-1}}` and `{k:{a:1}}`, `get(t, {a:-1})` finds
+    nothing, as -1 is encoded as a greater byte than 1.  Rust's writer also
+    defuses keys, so with `{k:{p:"b",q:"s"::any}}` and `{k:{p:"p",q:1::any}}`,
+    it orders them by the types of `q`.
+- Why: Rust's lookup skips a frame only for keys of the types whose bounds
+  cover every value (numbers, strings, bytes, UUIDs, addresses and networks),
+  and only the keys that are in the object's range, by the comparator that the
+  writer sorts them with.
+- Not fixed: a key of a named type of a super type (with `type foo=any`,
+  `1::foo`) sorts by its super type and encoding, so its row is sure to be found
+  only by a key of that type.
+- Where: `Lookup` and `KeyFinder` in `crates/superdb-db/src/ops/lookup.rs`;
+  Go's `runtime/op/lookup.go`.  Tests: `lookup_finds_keys_of_every_type` and
+  `lookup_finds_nested_keys` in `crates/superdb-db/src/ops/tests.rs` and
+  `ztests/db/ztests/lookup-key-types.yaml`.  Not yet fixed in Go.
 
 ## bsup: a pushed-down filter reads the super frames of a file backward (Go bug, fixed in Rust)
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use superdb::Type;
 use superdb::sup::{format_value, parse_type, parse_value};
 use superdb_vector::{
-    APPLY_RIP_UNIONS, Any, Const, Dict, DynamicValueBuilder, Kind, Record, Union,
+    APPLY_RIP_UNIONS, Any, Const, Dict, DynamicValueBuilder, Kind, OptionVec, Record, Union,
     new_value_builder, pick, to_value, types::encode_value,
 };
 
@@ -64,7 +64,7 @@ fn to1(val: &str, typ: &str) -> String {
 }
 
 /// Go's `checkConsts`: checks that every const in `vec` has a primitive
-/// type.
+/// type and is over a flat vector.
 fn check_consts(vec: &Any) {
     match vec {
         Any::Const(c) => {
@@ -72,6 +72,10 @@ fn check_consts(vec: &Any) {
                 c.any.typ().id() < superdb::FIRST_COMPLEX_ID,
                 "const of complex type {}",
                 c.any.typ()
+            );
+            assert!(
+                !matches!(c.any, Any::View(_) | Any::Dict(_) | Any::Const(_)),
+                "const over a vector that isn't flat"
             );
             check_consts(&c.any);
         }
@@ -590,9 +594,6 @@ fn has_error_recursive_type() {
     assert_eq!(got, Ok((false, true)));
 }
 
-/// A cast to a union type picks the member the value fits: the member
-/// itself, or the one member to which the value's cast succeeds
-/// (port/DIVERGENCES.md, "cast: best fit in a union").
 /// With the strict option, as for a table's type, a record, array, set
 /// or map fits no member but one of a complex type, so it isn't taken
 /// as a string (port/DIVERGENCES.md, "cast: best fit in a union").
@@ -624,6 +625,12 @@ fn union_best_fit_strict() {
         ("{a:\"1\"}", "{a:int64}|string", "{a:1}::(string|{a:int64})"),
         ("\"5\"", "int64|ip", "5::(int64|ip)"),
         ("5", "ip|string", "\"5\"::(string|ip)"),
+        ("5", "int32|string", "5::int32::(int32|string)"),
+        (
+            "true",
+            "int32|string",
+            "error({message:\"cannot cast to int32|string\",on:true})",
+        ),
     ];
     for (val, typ, want) in cases {
         let rctx = rctx();
@@ -635,6 +642,10 @@ fn union_best_fit_strict() {
     assert_eq!(cast1("[1]", "string|ip"), "\"[1]\"::(string|ip)");
 }
 
+/// A cast to a union type picks the member the value fits: the member
+/// itself, or the one member to which the value's cast succeeds, or else
+/// the best of several of the value's own kind (port/DIVERGENCES.md,
+/// "cast: best fit in a union").
 #[test]
 fn union_best_fit() {
     let cases = [
@@ -664,11 +675,7 @@ fn union_best_fit() {
         ("\"5\"", "iu|ip", "\"5\"::iu::(iu|ip)"),
         ("0x31", "iu|ip", "\"1\"::iu::(iu|ip)"),
         // Several members of the inner union fit.
-        (
-            "5.",
-            "iu|ip",
-            "error({message:\"cannot cast to iu|ip\",on:5.})",
-        ),
+        ("5.", "iu|ip", "5::iu::(iu|ip)"),
         // A null member doesn't fit a string.
         ("\"5\"", "int64|ip|null", "5::(int64|ip|null)"),
         // A complex value that matches no member structurally.
@@ -684,22 +691,143 @@ fn union_best_fit() {
             "uint8|ip",
             "error({message:\"cannot cast to uint8|ip\",on:\"300\"})",
         ),
-        // Several members fit, which the book leaves open: an error, as
-        // in Go.
+        // Several members fit an integer: an integer it's in range of,
+        // then a float, and the first of those in type order.
+        ("5", "int32|string", "5::int32::(int32|string)"),
+        ("1", "int8|uint8", "1::uint8::(uint8|int8)"),
+        (
+            "300",
+            "int8|int16|int32|string",
+            "300::int16::(int8|int16|int32|string)",
+        ),
+        ("1", "int32|float64", "1::int32::(int32|float64)"),
+        ("-1", "uint8|float64|string", "-1.::(uint8|float64|string)"),
+        (
+            "5",
+            "duration|timestamp|float64",
+            "5.::(duration|timestamp|float64)",
+        ),
+        ("5", "port|string", "5::port::(port|string)"),
+        // Among floats, one that holds the integer exactly.
+        (
+            "16777216",
+            "float32|float64|string",
+            "16777216.::float32::(float32|float64|string)",
+        ),
+        (
+            "16777217",
+            "float32|float64|string",
+            "16777217.::(float32|float64|string)",
+        ),
+        // Several fit a float: a float, one equal to it if there is one,
+        // then an integer.
+        ("1.5", "float32|bool", "1.5::float32::(float32|bool)"),
+        (
+            "1.5",
+            "float32|int64|string",
+            "1.5::float32::(int64|float32|string)",
+        ),
+        ("1.5", "float16|float32", "1.5::float16::(float16|float32)"),
+        (
+            "1.1",
+            "float16|float32",
+            "1.0996094::float16::(float16|float32)",
+        ),
+        (
+            "0.5::float32",
+            "float16|float64",
+            "0.5::float16::(float16|float64)",
+        ),
+        (
+            "1.1::float32",
+            "float16|float64",
+            "1.100000023841858::(float16|float64)",
+        ),
+        ("NaN", "float32|string", "NaN::float32::(float32|string)"),
+        ("+Inf", "float32|string", "+Inf::float32::(float32|string)"),
+        ("2.", "int64|string", "2::(int64|string)"),
+        (
+            "2.",
+            "uint8|int64|float32",
+            "2.::float32::(uint8|int64|float32)",
+        ),
+        // But only an integer equal to it.
+        (
+            "1.5",
+            "int64|string",
+            "error({message:\"cannot cast to int64|string\",on:1.5})",
+        ),
+        (
+            "1.5",
+            "iu|ip",
+            "error({message:\"cannot cast to iu|ip\",on:1.5})",
+        ),
+        // Unless that's the only member it fits.
+        ("1.5", "int64|ip", "1::(int64|ip)"),
+        // A finite number isn't in the range of a float type that makes it
+        // infinite.
+        (
+            "1e300",
+            "float16|float32|int64|string",
+            "error({message:\"cannot cast to int64|float16|float32|string\",on:1e+300})",
+        ),
+        (
+            "100000",
+            "float16|float32|string",
+            "100000.::float32::(float16|float32|string)",
+        ),
+        (
+            "100000",
+            "float16|string",
+            "error({message:\"cannot cast to float16|string\",on:100000})",
+        ),
+        ("1e10", "float16|int64", "10000000000::(int64|float16)"),
+        // Unless that's the only member it fits.
+        ("1e300", "float32|ip", "+Inf::float32::(float32|ip)"),
+        // A member that's a union or option goes by the value inside.
+        ("300", "small|int32", "300::int32::(small|int32)"),
+        ("5", "small|string", "5::int8::small::(small|string)"),
+        (
+            "\"5\"",
+            "int64|option(string)",
+            "some(\"5\")::(int64|option(string))",
+        ),
+        (
+            "5",
+            "string|option(int32)",
+            "some(5::int32)::(string|option(int32))",
+        ),
+        // No member that fits is of the value's own kind, durations and
+        // times being kinds of their own.
+        (
+            "true",
+            "int64|string",
+            "error({message:\"cannot cast to int64|string\",on:true})",
+        ),
         (
             "\"5\"",
             "int64|float64",
             "error({message:\"cannot cast to int64|float64\",on:\"5\"})",
         ),
         (
-            "1",
-            "int8|uint8",
-            "error({message:\"cannot cast to uint8|int8\",on:1})",
+            "5",
+            "bool|string",
+            "error({message:\"cannot cast to bool|string\",on:5})",
         ),
         (
             "5",
-            "int32|string",
-            "error({message:\"cannot cast to int32|string\",on:5})",
+            "duration|timestamp",
+            "error({message:\"cannot cast to duration|timestamp\",on:5})",
+        ),
+        (
+            "1s",
+            "int64|float64",
+            "error({message:\"cannot cast to int64|float64\",on:1s})",
+        ),
+        (
+            "1s",
+            "int64|timestamp|string",
+            "error({message:\"cannot cast to int64|timestamp|string\",on:1s})",
         ),
         // A string whose cast to a timestamp isn't ported fits no
         // timestamp member, whose fit isn't known, and doesn't fail the
@@ -756,6 +884,8 @@ fn union_best_fit() {
         sctx.lookup_type_named("port", &Type::UINT16).unwrap();
         let iu = parse_type(sctx, "int64|string").unwrap();
         sctx.lookup_type_named("iu", &iu).unwrap();
+        let small = parse_type(sctx, "int8|string").unwrap();
+        sctx.lookup_type_named("small", &small).unwrap();
         let typ = parse_type(sctx, typ).unwrap();
         let got = format_at(&cast_vec(&rctx, &singleton(&rctx, val), &typ), 0);
         assert_eq!(got, want, "{val}::({typ})");
@@ -780,7 +910,23 @@ fn union_best_fit_mixed_batches() {
         "null",
     ];
     let err = |t: &str, on: &str| format!("error({{message:\"cannot cast to {t}\",on:{on}}})");
-    let cases: [(&str, [String; 9]); 4] = [
+    let cases: [(&str, [String; 9]); 5] = [
+        // Integers, floats and strings each have members of their kind,
+        // and the integers are of two members.
+        (
+            "int8|int32|float32|enum(x)",
+            [
+                err("int8|int32|float32|enum(x)", "\"5\""),
+                err("int8|int32|float32|enum(x)", "\"192.168.1.1\""),
+                "\"x\"::enum(x)::(int8|int32|float32|enum(x))".into(),
+                "200::int32::(int8|int32|float32|enum(x))".into(),
+                err("int8|int32|float32|enum(x)", "\"2020-01-01\""),
+                err("int8|int32|float32|enum(x)", "\"word1\""),
+                err("int8|int32|float32|enum(x)", "\"1.2.3.4\""),
+                "1.5::float32::(int8|int32|float32|enum(x))".into(),
+                "null::(int8|int32|float32|null|enum(x))".into(),
+            ],
+        ),
         (
             "int64|ip",
             [
@@ -869,4 +1015,654 @@ fn union_best_fit_mixed_batches() {
         rctx.check_unsupported().is_ok(),
         "a cast to a union refused as unsupported"
     );
+}
+
+/// A float goes in an integer member, when it fits several members and none
+/// is a float, only if they're equal, whatever else is in its batch.
+#[test]
+fn union_best_fit_float_to_integer() {
+    let ok = |v: &str| format!("{v}::(int64|string)");
+    let err = |v: &str| format!("error({{message:\"cannot cast to int64|string\",on:{v}}})");
+    let cases = [
+        ("2.", ok("2")),
+        ("1.5", err("1.5")),
+        ("-2.", ok("-2")),
+        ("-1.5", err("-1.5")),
+        ("0.", ok("0")),
+        ("-0.", ok("0")),
+        ("0.5", err("0.5")),
+        ("5e-324", err("5e-324")),
+        // Past 2^53, where every float is an integer.
+        ("4503599627370495.5", err("4.5035996273704955e+15")),
+        ("9007199254740994.", ok("9007199254740994")),
+        // The limits of an int64.
+        ("9223372036854774784.", ok("9223372036854774784")),
+        ("-9223372036854775808.", ok("-9223372036854775808")),
+        ("3.::float32", ok("3")),
+        ("2.5::float16", err("2.5::float16")),
+        ("7::int8", ok("7")),
+        ("\"2.\"", ok("\"2.\"")),
+        ("true", err("true")),
+    ];
+    // The first cases are the float64s.
+    const FLOAT64S: usize = 12;
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    let typ = parse_type(sctx, "int64|string").unwrap();
+    for (v, want) in &cases {
+        assert_eq!(&cast1(v, "int64|string"), want, "{v} alone");
+        let vec = Const::new(singleton(&rctx, v), 3).into();
+        assert_eq!(
+            &format_at(&cast_vec(&rctx, &vec, &typ), 2),
+            want,
+            "{v} const"
+        );
+    }
+    // A float past the range, a NaN or an infinity fits only the string.
+    for v in [
+        "9223372036854775808.",
+        "-1e+19",
+        "1e+300",
+        "NaN",
+        "+Inf",
+        "-Inf",
+    ] {
+        let got = cast1(v, "int64|string");
+        assert!(
+            got.starts_with('"') && got.ends_with("::(int64|string)"),
+            "{got}"
+        );
+    }
+    // The float64s, in one vector, and then everything.
+    for n in [FLOAT64S, cases.len()] {
+        for start in 0..n {
+            let mut b = DynamicValueBuilder::new();
+            let order: Vec<usize> = (0..3 * n).map(|i| (i + start) % n).collect();
+            for &k in &order {
+                b.write_value(sctx, &parse_value(sctx, cases[k].0).unwrap());
+            }
+            let got = cast_vec(&rctx, &b.build(sctx), &typ);
+            for (i, &k) in order.iter().enumerate() {
+                assert_eq!(format_at(&got, i as u32), cases[k].1, "{}", cases[k].0);
+            }
+        }
+    }
+}
+
+/// An option goes in a member by the value inside it, but only in one that
+/// keeps it an option.  (Its cast to string is the text of the option.)
+#[test]
+fn union_best_fit_options() {
+    const NAMES: [(&str, &str); 6] = [
+        ("small", "int8|string"),
+        ("nopt", "option(int32)"),
+        // The depth of a member doesn't matter.
+        ("one", "option(int32)|bytes"),
+        ("two", "one|bool"),
+        ("three", "two|ip"),
+        ("deep", "three|net"),
+    ];
+    let types = [
+        "option(int32|bool)|string",
+        "option(int32)|string",
+        "option(float32)|option(int32)",
+        "option(small)|string",
+        "nopt|string",
+        "deep|string",
+        "option(int64|bytes)|string",
+    ];
+    // The value and its cast to each type, or "" if it's an error.
+    let cases: [(&str, [&str; 7]); 7] = [
+        (
+            "some(1)",
+            [
+                "some(1::int32::(int32|bool))",
+                "some(1::int32)",
+                "some(1::int32)",
+                "some(1::int8::small)",
+                "some(1)::nopt",
+                "some(1::int32)::one::two::three::deep",
+                "some(1::(int64|bytes))",
+            ],
+        ),
+        (
+            "some(1.5)",
+            [
+                "\"some(1.5)\"",
+                "",
+                "some(1.5::float32)",
+                "\"some(1.5)\"",
+                "",
+                "",
+                "",
+            ],
+        ),
+        (
+            "some(2.)",
+            [
+                "some(2::int32::(int32|bool))",
+                "some(2::int32)",
+                "some(2.::float32)",
+                "some(2::int8::small)",
+                "some(2)::nopt",
+                "some(2::int32)::one::two::three::deep",
+                "some(2::(int64|bytes))",
+            ],
+        ),
+        // The string member would hold the text of the option.
+        (
+            "some(\"5\")",
+            [
+                "",
+                "",
+                "",
+                "some(\"5\"::small)",
+                "",
+                "",
+                "\"some(\\\"5\\\")\"",
+            ],
+        ),
+        (
+            "some(1::(int64|string))",
+            [
+                "some(1::int32::(int32|bool))",
+                "some(1::int32)",
+                "some(1::int32)",
+                "some(1::int8::small)",
+                "some(1)::nopt",
+                "some(1::int32)::one::two::three::deep",
+                "some(1::(int64|bytes))",
+            ],
+        ),
+        // Not options.
+        (
+            "1",
+            [
+                "some(1::int32::(int32|bool))",
+                "some(1::int32)",
+                "some(1::int32)",
+                "some(1::int8::small)",
+                "some(1)::nopt",
+                "some(1::int32)::one::two::three::deep",
+                "some(1::(int64|bytes))",
+            ],
+        ),
+        (
+            "\"x\"",
+            ["\"x\"", "\"x\"", "", "\"x\"", "\"x\"", "\"x\"", "\"x\""],
+        ),
+    ];
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    for (name, typ) in NAMES {
+        let typ = parse_type(sctx, typ).unwrap();
+        sctx.lookup_type_named(name, &typ).unwrap();
+    }
+    let value = |v: &str| singleton(&rctx, v);
+    for (t, typ) in types.iter().enumerate() {
+        let typ = parse_type(sctx, typ).unwrap();
+        let alone: Vec<String> = cases
+            .iter()
+            .map(|(v, _)| format_at(&cast_vec(&rctx, &value(v), &typ), 0))
+            .collect();
+        for ((v, want), got) in cases.iter().zip(&alone) {
+            if want[t].is_empty() {
+                assert!(got.starts_with("error("), "{v}::({typ}): {got}");
+                continue;
+            }
+            assert_eq!(
+                got.split("::(").next(),
+                want[t].split("::(").next(),
+                "{v}::({typ})"
+            );
+        }
+        // In batches, which mix the types.
+        for start in 0..cases.len() {
+            let mut b = DynamicValueBuilder::new();
+            let order: Vec<usize> = (0..20).map(|i| (i * 3 + start) % cases.len()).collect();
+            for &k in &order {
+                b.write_value(sctx, &parse_value(sctx, cases[k].0).unwrap());
+            }
+            let got = cast_vec(&rctx, &b.build(sctx), &typ);
+            for (i, &k) in order.iter().enumerate() {
+                assert_eq!(
+                    format_at(&got, i as u32),
+                    alone[k],
+                    "{}::({typ})",
+                    cases[k].0
+                );
+            }
+        }
+        // An option of a constant.
+        let one = Const::new(value("1"), 3).into();
+        let some = OptionVec::new_some(sctx.lookup_type_option(&Type::INT64), one).into();
+        assert_eq!(
+            format_at(&cast_vec(&rctx, &some, &typ), 2),
+            alone[0],
+            "constant::({typ})"
+        );
+    }
+    // A record's fields, with a none, which goes in the first option.
+    let typ = "{o:option(int32|bool)|string}";
+    assert_eq!(
+        cast1("{o?:1}", typ),
+        "{o:some(1::int32::(int32|bool))::(string|option(int32|bool))}"
+    );
+    assert_eq!(
+        cast1("{o?:none::int64}", "{o:option(int32)|string}"),
+        "{o:none::int32::(string|option(int32))}"
+    );
+    assert_eq!(
+        cast1(
+            "{o?:none::int64}",
+            "{o:option(int32)|option(string)|string}"
+        ),
+        "{o:none::int32::(string|option(int32)|option(string))}"
+    );
+}
+
+/// A member that holds a value with its own type comes before others of its
+/// kind, however deep the value is in it.
+#[test]
+fn union_best_fit_own_type() {
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    for (name, typ) in [
+        ("port", "uint16"),
+        ("small", "int8|string"),
+        ("big", "int64|string"),
+    ] {
+        let typ = parse_type(sctx, typ).unwrap();
+        sctx.lookup_type_named(name, &typ).unwrap();
+    }
+    for (val, typ, want) in [
+        (
+            "some(7)",
+            "option(int8|bool)|option(int64|null)",
+            "some(7::(int64|null))",
+        ),
+        ("1", "option(int8)|option(int64)", "some(1)"),
+        ("1", "int8|option(int64)", "some(1)"),
+        ("1", "small|big", "1::big"),
+        ("some(1)", "option(small)|option(big)", "some(1::big)"),
+        ("300", "option(uint16)|option(big)", "some(300::big)"),
+        (
+            "1.5::float32",
+            "option(float16)|option(float32)",
+            "some(1.5::float32)",
+        ),
+        ("7::port", "option(uint8)|option(uint16)", "some(7::uint16)"),
+        ("7::port", "option(uint16)|option(port)", "some(7::port)"),
+        ("7::uint16", "option(uint8)|option(port)", "some(7::port)"),
+        ("true", "option(int8)|option(bool)", "some(true)"),
+        // A none holds no value of any type.
+        (
+            "none::int64",
+            "option(int8|bool)|option(int64|null)",
+            "none::(int8|bool)",
+        ),
+    ] {
+        let to = parse_type(sctx, typ).unwrap();
+        let member = parse_value(sctx, want).unwrap();
+        let mut b = DynamicValueBuilder::new();
+        b.write_value(sctx, &member);
+        let want = cast_vec(&rctx, &b.build(sctx), &to);
+        let mut b = DynamicValueBuilder::new();
+        b.write_value(sctx, &parse_value(sctx, val).unwrap());
+        let got = cast_vec(&rctx, &b.build(sctx), &to);
+        assert_eq!(format_at(&got, 0), format_at(&want, 0), "{val}::({typ})");
+    }
+}
+
+/// Every pair of casts of a constant gives what it does for the same value
+/// in a flat vector.
+#[test]
+fn casts_of_constants() {
+    const VALUES: &[&str] = &[
+        "7",
+        "300::int16",
+        "1.5",
+        "2.",
+        "\"5\"",
+        "\"x\"",
+        "true",
+        "1.2.3.4",
+        "1s",
+        "null",
+        "none::int64",
+        "some(7)",
+        "some(\"5\")",
+        "7::port",
+        "7::(int64|string)",
+        "7::int8::small",
+        "{a:7}",
+        "{a:some(\"5\")}",
+        "[7,\"5\"]",
+        "set[1,2]",
+        "map{\"a\":7}",
+        "error(\"x\")",
+    ];
+    const TYPES: &[&str] = &[
+        "int8",
+        "int64",
+        "uint16",
+        "float32",
+        "float64",
+        "string",
+        "bool",
+        "bytes",
+        "ip",
+        "duration",
+        "port",
+        "small",
+        "nested",
+        "option(int64)",
+        "option(small)",
+        "int32|string",
+        "int32|ip",
+        "float32|string",
+        "option(int8)|option(int64)",
+        "small|duration",
+        "{a:int32|string}",
+        "{a:float64}|string",
+        "[int32|string]",
+        "[float64]",
+        "set[int8]",
+        "map{string:int32|string}",
+        "map{string:float64}",
+        "error(string)",
+    ];
+    let rctx = rctx();
+    let sctx = &rctx.sctx;
+    for (name, typ) in [
+        ("port", "uint16"),
+        ("small", "int8|string"),
+        ("nested", "small|bool"),
+    ] {
+        let typ = parse_type(sctx, typ).unwrap();
+        sctx.lookup_type_named(name, &typ).unwrap();
+    }
+    let types: Vec<Type> = TYPES.iter().map(|t| parse_type(sctx, t).unwrap()).collect();
+    for v in VALUES {
+        let one = singleton(&rctx, v);
+        // A literal's constant may be of a complex type, but a cast makes
+        // none.
+        let primitive = one.typ().id() < superdb::FIRST_COMPLEX_ID;
+        let check = |vec: &Any| {
+            if primitive {
+                check_consts(vec);
+            }
+        };
+        let flat = {
+            let val = parse_value(sctx, v).unwrap();
+            let mut b = new_value_builder(&val.typ(sctx));
+            for _ in 0..3 {
+                b.write(&encode_value(&val));
+            }
+            b.build(sctx)
+        };
+        let constant: Any = Const::new(one, 3).into();
+        for (a, first) in TYPES.iter().zip(&types) {
+            let constant = cast_vec(&rctx, &constant, first);
+            let flat = cast_vec(&rctx, &flat, first);
+            check(&constant);
+            assert_eq!(format_all(&constant), format_all(&flat), "{v}::({a})");
+            for (b, second) in TYPES.iter().zip(&types) {
+                let constant = cast_vec(&rctx, &constant, second);
+                check(&constant);
+                assert_eq!(
+                    format_all(&constant),
+                    format_all(&cast_vec(&rctx, &flat, second)),
+                    "{v}::({a})::({b})"
+                );
+            }
+        }
+    }
+}
+
+/// The tag of the member of a union of `types` that a cast of `val` picks,
+/// by a plain statement of the rule: the value's own type; then the one
+/// member its cast succeeds for; then, of several, one of the value's own
+/// type, first by name, inside an option; then the first integer for an
+/// integer, or else the first float equal to it, or else the first float
+/// (and, for a float, floats and then the first integer equal to it), never
+/// an infinity for a finite number.  A value in an option goes only in an
+/// option.
+fn best_fit_rule(rctx: &Context, val: &str, types: &[Type]) -> Option<usize> {
+    /// Whether a number is an integer, and its value as a float and as an
+    /// integer.
+    fn number(typ: &Type, val: &str) -> Option<(bool, f64, i128)> {
+        let val = val
+            .strip_prefix("some(")
+            .unwrap_or(val)
+            .trim_end_matches(')');
+        let digits = val.split("::").next().unwrap();
+        let mut f: f64 = digits.replace("+Inf", "inf").parse().ok()?;
+        if [Type::FLOAT16, Type::FLOAT32].contains(typ) {
+            // The shortest digits that give the float32.
+            f = f64::from(f as f32);
+        }
+        let int = ![Type::FLOAT16, Type::FLOAT32, Type::FLOAT64].contains(typ);
+        Some((int, f, digits.parse().unwrap_or(f as i128)))
+    }
+    /// The type inside an option, or else the type.
+    fn inside(typ: &Type) -> &Type {
+        match typ.under() {
+            Type::Option(inner) => inner.under(),
+            t => t,
+        }
+    }
+    let is_time = |t: &Type| [Type::DURATION, Type::TIMESTAMP].contains(t);
+    let vec = singleton(rctx, val);
+    let from = vec.typ();
+    if let Some(tag) = types.iter().position(|t| *t == from) {
+        return Some(tag);
+    }
+    if let Some(tag) = types.iter().position(|t| t.under() == from.under()) {
+        return Some(tag);
+    }
+    let mut casts: Vec<(usize, String)> = types
+        .iter()
+        .enumerate()
+        .map(|(tag, t)| (tag, format_at(&cast_vec(rctx, &vec, t.under()), 0)))
+        .filter(|(_, cast)| !cast.starts_with("error"))
+        .collect();
+    if let [(tag, _)] = casts[..] {
+        return Some(tag);
+    }
+    if from.is_option_type() {
+        // Only an option keeps the value inside.
+        casts.retain(|(tag, _)| types[*tag].is_option_type());
+    }
+    // The type inside an option with its name.
+    let named = |t: &Type| match t.under() {
+        Type::Option(inner) => (**inner).clone(),
+        _ => t.clone(),
+    };
+    let by_name = casts
+        .iter()
+        .find(|(tag, _)| named(&types[*tag]) == named(&from));
+    let from = inside(&from);
+    let same = by_name.or(casts.iter().find(|(tag, _)| inside(&types[*tag]) == from));
+    if let Some((tag, _)) = same {
+        return Some(*tag);
+    }
+    let num = |t: &Type, s: &str| if is_time(t) { None } else { number(t, s) };
+    let (from_int, f, i) = num(from, val)?;
+    let nums: Vec<(usize, bool, f64, i128)> = casts
+        .iter()
+        .filter(|(tag, _)| {
+            let t = inside(&types[*tag]);
+            t.id() <= Type::FLOAT64.id() && !is_time(t)
+        })
+        .filter_map(|(tag, cast)| {
+            let (int, f, i) = number(inside(&types[*tag]), cast)?;
+            Some((*tag, int, f, i))
+        })
+        .filter(|n| f.is_infinite() || !n.2.is_infinite())
+        .collect();
+    let int = nums
+        .iter()
+        .find(|n| n.1 && (from_int || n.2 == f))
+        .map(|n| n.0);
+    let exact = nums
+        .iter()
+        .find(|n| {
+            !n.1 && if from_int {
+                n.3 == i
+            } else {
+                n.2 == f || f.is_nan()
+            }
+        })
+        .map(|n| n.0);
+    let float = exact.or(nums.iter().find(|n| !n.1).map(|n| n.0));
+    if from_int {
+        int.or(float)
+    } else {
+        float.or(int)
+    }
+}
+
+/// Casts of numbers to random unions, in batches, checked against
+/// [`best_fit_rule`].
+#[test]
+fn union_best_fit_random() {
+    const VALUES: &[&str] = &[
+        "0",
+        "1",
+        "-1",
+        "100",
+        "200",
+        "-129",
+        "300",
+        "40000",
+        "65505",
+        "100000",
+        "-40000",
+        "16777217",
+        "3000000000",
+        "9007199254740993",
+        "9223372036854775807",
+        "5::uint8",
+        "200::uint8",
+        "7::int16",
+        "18446744073709551615::uint64",
+        "0.",
+        "-0.",
+        "2.",
+        "-2.",
+        "9007199254740994.",
+        "9223372036854774784.",
+        "9223372036854775808.",
+        "-9223372036854775808.",
+        "18446744073709551616.",
+        "2.::float32",
+        "-Inf",
+        "1.5",
+        "1.1",
+        "-2.5",
+        "300.",
+        "100000.5",
+        "1e+10",
+        "1e+300",
+        "NaN",
+        "+Inf",
+        "1.5::float32",
+        "0.1::float32",
+        "2.5::float16",
+        "1s",
+        "1970-01-01T00:00:01Z",
+        "true",
+        "some(1)",
+        "some(300)",
+        "some(16777217)",
+        "some(2.)",
+        "some(1.5)",
+        "some(1e+300)",
+        "some(\"5\")",
+        "some(\"x\")",
+        "some(true)",
+        "some(1s)",
+        "7::port",
+        "some(7::port)",
+        "some(1.5::float32)",
+    ];
+    const MEMBERS: &[&str] = &[
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "duration",
+        "timestamp",
+        "float16",
+        "float32",
+        "float64",
+        "bool",
+        "bytes",
+        "string",
+        "ip",
+        "port",
+        "real",
+        "option(int8)",
+        "option(int32)",
+        "option(int64)",
+        "option(uint16)",
+        "option(port)",
+        "option(float32)",
+        "option(float64)",
+        "option(string)",
+        "option(bool)",
+        "option(duration)",
+    ];
+    let mut seed = 1u64;
+    let mut random = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for _ in 0..superdb_testutil::scaled(300, 3000) {
+        let rctx = rctx();
+        let sctx = &rctx.sctx;
+        sctx.lookup_type_named("port", &Type::UINT16).unwrap();
+        sctx.lookup_type_named("real", &Type::FLOAT32).unwrap();
+        let members: Vec<Type> = (0..2 + random(5))
+            .map(|_| parse_type(sctx, MEMBERS[random(MEMBERS.len())]).unwrap())
+            .collect();
+        let typ = sctx.must_lookup_type_union(&superdb::unique_types(members));
+        let Type::Union(u) = &typ else {
+            continue;
+        };
+        let types: Vec<Type> = u.iter().cloned().collect();
+        let vals: Vec<&str> = (0..1 + random(40))
+            .map(|_| VALUES[random(VALUES.len())])
+            .collect();
+        let mut b = DynamicValueBuilder::new();
+        for v in &vals {
+            b.write_value(sctx, &parse_value(sctx, v).unwrap());
+        }
+        let got = cast_vec(&rctx, &b.build(sctx), &typ);
+        for (i, v) in vals.iter().enumerate() {
+            let want = match best_fit_rule(&rctx, v, &types) {
+                Some(tag) => {
+                    let member = cast_vec(&rctx, &singleton(&rctx, v), &types[tag]);
+                    format_at(&cast_vec(&rctx, &member, &typ), 0)
+                }
+                None => {
+                    let on = format_at(&singleton(&rctx, v), 0);
+                    let on = match on.strip_prefix("some(").and_then(|s| s.strip_suffix(')')) {
+                        Some(inner) => format!("on?:{inner}"),
+                        None => format!("on:{on}"),
+                    };
+                    let typ = superdb::sup::format_type(&typ);
+                    format!("error({{message:\"cannot cast to {typ}\",{on}}})")
+                }
+            };
+            assert_eq!(format_at(&got, i as u32), want, "{v}::({typ})");
+        }
+    }
 }

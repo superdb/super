@@ -24,8 +24,8 @@ outputs:
       {a:1::int32}
       {a:2::int32}
       // a named type in a table type must agree with its use
-      table "p1": type {p:port|null} conflicts with a type of the same name: bad type value encoding
-      table "p2": type {p:port|null} conflicts with a type of the same name: bad type value encoding
+      table "p1": type {p:port|null} conflicts with a type of the same name: type "port" redefined
+      table "p2": type {p:port|null} conflicts with a type of the same name: type "port" redefined
       type port=uint16
       {p:80::port}
       {p:81::port}

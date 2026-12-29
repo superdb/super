@@ -421,14 +421,14 @@ fn is_tspecial(c: char) -> bool {
 // ---------------------------------------------------------------------
 // Marshaling the request bodies, as Go's super.Marshal does.
 
-const API: &str = "github.com/superdb/super/api";
-const ORDER: &str = "github.com/superdb/super/order";
-const FIELD: &str = "github.com/superdb/super/pkg/field";
+const API: &str = "superdb.ai/api";
+const ORDER: &str = "superdb.ai/order";
+const FIELD: &str = "superdb.ai/pkg/field";
 
 /// Implements [`Marshal`] for a struct of the API as a record of the
 /// given fields, named as Go names them, with the given Go type.
 macro_rules! marshal_record {
-    ($t:ty, $name:literal, $path:expr, [$($field:literal => $f:ident: $ft:ty),* $(,)?]) => {
+    ($t:ty, $name:literal, $scope:expr, [$($field:literal => $f:ident: $ft:ty),* $(,)?]) => {
         impl Marshal for $t {
             fn lookup_type(m: &Marshaler) -> superdb::Result<Type> {
                 m.lookup_type_record(vec![$(($field, m.lookup_type::<$ft>()?)),*])
@@ -437,7 +437,7 @@ macro_rules! marshal_record {
                 m.encode_record(vec![$(($field, m.encode_value(&self.$f)?)),*])
             }
             fn go_type() -> Option<GoType> {
-                Some(GoType { name: $name, path: $path })
+                Some(GoType { name: $name, scope: $scope })
             }
         }
     };
@@ -456,7 +456,7 @@ impl Marshal for WhichM {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Which",
-            path: ORDER,
+            scope: ORDER,
         })
     }
 }
@@ -474,7 +474,7 @@ impl Marshal for PathM {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Path",
-            path: FIELD,
+            scope: FIELD,
         })
     }
 }
@@ -500,7 +500,7 @@ impl Marshal for SortKeysM {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "SortKeys",
-            path: ORDER,
+            scope: ORDER,
         })
     }
 }
@@ -675,7 +675,7 @@ impl Marshal for ProgressM {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Progress",
-            path: "github.com/superdb/super/vector/vio",
+            scope: "superdb.ai/vector/vio",
         })
     }
 }
@@ -698,7 +698,7 @@ impl Marshal for QueryStats {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "QueryStats",
-            path: API,
+            scope: API,
         })
     }
 }
@@ -1075,26 +1075,19 @@ impl FromValue for DeleteRequest {
     }
 }
 
-/// The name of a value's named type, if it has one.
-pub(crate) fn type_name(v: &Value) -> Option<&str> {
+/// The scope and name of a value's named type, if it has one.
+pub(crate) fn type_name(v: &Value) -> Option<(&str, &str)> {
     match v {
-        Value::Named(n, _) => Some(n.name()),
+        Value::Named(n, _) => Some((n.scope(), n.name())),
         _ => None,
     }
 }
 
-/// Whether the named type `name` names the Go type `go` of the package
-/// whose last path element is `pkg`, under any of the names Go's
-/// `Unmarshaler.Bind` enters for it: simple (`Foo`), package (`bar.Foo`)
-/// or full (`github.com/acme/bar.Foo`).
-pub(crate) fn binds(name: &str, pkg_path: &str, go: &str) -> bool {
-    let pkg = pkg_path.rsplit('/').next().unwrap_or(pkg_path);
-    name == go
-        || name.strip_prefix(pkg).and_then(|r| r.strip_prefix('.')) == Some(go)
-        || name
-            .strip_prefix(pkg_path)
-            .and_then(|r| r.strip_prefix('.'))
-            == Some(go)
+/// Whether a named type's scope and name are those of the Go type `go`,
+/// whose types are in `scope`, or `go` is its name and it's global, as those
+/// of control messages, events and the commits of a log are.
+pub(crate) fn binds((s, name): (&str, &str), scope: &str, go: &str) -> bool {
+    name == go && (s == scope || s.is_empty())
 }
 
 #[cfg(test)]
@@ -1159,7 +1152,7 @@ mod tests {
     fn marshal_table_post() {
         let sctx = superdb::Context::new();
         let mut m = Marshaler::new(&sctx);
-        m.decorate(superdb::marshal::TypeStyle::Package);
+        m.decorate(superdb::marshal::TypeStyle::Scoped);
         let req = TablePostRequest {
             name: "t".into(),
             sort_keys: vec![SortKey::new(superdb_dag::Which::Desc, vec!["a".into()])],
@@ -1171,37 +1164,25 @@ mod tests {
         let v = m.marshal(&req).unwrap();
         assert_eq!(
             superdb::sup::Formatter::new().format(&v),
-            r#"type "order.Which"=string
-type "field.Path"=[string]
-type "order.SortKey"={order:"order.Which",path:"field.Path"}
-type "order.SortKeys"=["order.SortKey"]
-type "api.TablePostRequest"={name:string,sort_keys:"order.SortKeys",object_cap:uint64,frame_cap:uint64,type:string,sql:bool}
+            r#"scope order="superdb.ai/order"
+scope field="superdb.ai/pkg/field"
+scope api="superdb.ai/api"
+type order.Which=string
+type field.Path=[string]
+type order.SortKey={order:order.Which,path:field.Path}
+type order.SortKeys=[order.SortKey]
+type api.TablePostRequest={name:string,sort_keys:order.SortKeys,object_cap:uint64,frame_cap:uint64,type:string,sql:bool}
 {name:"t",sort_keys:[{order:"desc",path:["a"]}],object_cap:1,frame_cap:2,type:"",sql:false}::api.TablePostRequest"#
         );
     }
 
     #[test]
     fn binds_names() {
-        assert!(binds(
-            "Commit",
-            "github.com/superdb/super/db/commits",
-            "Commit"
-        ));
-        assert!(binds(
-            "commits.Commit",
-            "github.com/superdb/super/db/commits",
-            "Commit"
-        ));
-        assert!(binds(
-            "github.com/superdb/super/db/commits.Commit",
-            "github.com/superdb/super/db/commits",
-            "Commit"
-        ));
-        assert!(!binds(
-            "data.Commit",
-            "github.com/superdb/super/db/commits",
-            "Commit"
-        ));
+        const COMMITS: &str = "superdb.ai/db/commits";
+        assert!(binds(("", "Commit"), COMMITS, "Commit"));
+        assert!(binds((COMMITS, "Commit"), COMMITS, "Commit"));
+        assert!(!binds(("superdb.ai/db/data", "Commit"), COMMITS, "Commit"));
+        assert!(!binds((COMMITS, "Add"), COMMITS, "Commit"));
     }
 
     #[test]

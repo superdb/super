@@ -82,9 +82,12 @@ Makefile downloads.
 
 Many tests compare their results with those of the Go implementation of
 `super`, built at the commit in `port/SUPER_PIN`, which is in this repository's
-history.  Building it requires [Go](https://go.dev/dl/) 1.27 or later:
+history.  Building it requires [Go](https://go.dev/dl/) 1.27 or later.  It has to
+read and write this repository's version of BSUP, so set the version before you
+build it, and again whenever the version changes:
 ```
 git worktree add ../super-pin $(cat port/SUPER_PIN)
+port/set-go-version.sh ../super-pin
 make -C ../super-pin build
 make test-quick SUPER=$PWD/../super-pin/dist/super SUPER_SRC=$PWD/../super-pin
 ```
