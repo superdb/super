@@ -1864,7 +1864,11 @@ impl Translator {
                 }
             }
         }
-        fields.push(Field::new(alias.clone(), Type::INT64));
+        // The count replaces a field of the same name, as at run time.
+        match fields.iter_mut().find(|f| f.name == alias) {
+            Some(f) => f.ty = Type::INT64,
+            None => fields.push(Field::new(alias.clone(), Type::INT64)),
+        }
         let typ = self.sctx.must_lookup_type_record(fields);
         (
             push(
