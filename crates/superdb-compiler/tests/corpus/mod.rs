@@ -1,5 +1,5 @@
 //! A minimal extractor of the queries in super's test corpus: the `spq`
-//! fields of the ztest YAML files and the `mdtest-spq` examples in the book.
+//! fields of the ztest YAML files.
 //!
 //! This is deliberately small and isolated so it can be replaced by the real
 //! ztest parser from xtask (P0-4) later.  It handles only the YAML forms
@@ -10,21 +10,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A query and where it came from.
-pub struct Query {
-    /// Path relative to the source root, plus `#n` for the nth YAML
-    /// document or `:line` for a book example.
-    pub source: String,
-    pub text: String,
-    /// Why the query's source expects it to fail or skips it (a ztest's
-    /// `error` or `skip` field or an mdtest example's `fails` word), if it
-    /// does.  Only such a query may fail to compile.
-    pub may_fail: Option<String>,
-}
-
 /// Returns the query of every `spq` field in the YAML files under the
 /// `ztests` directories of `root`, in path order.
-pub fn ztest_queries(root: &Path) -> Vec<Query> {
+pub fn ztest_queries(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     walk(root, &mut files, &|p| {
         p.extension().is_some_and(|e| e == "yaml")
@@ -34,109 +22,10 @@ pub fn ztest_queries(root: &Path) -> Vec<Query> {
     for path in files {
         let text = fs::read_to_string(&path).unwrap();
         let rel = path.strip_prefix(root).unwrap().display().to_string();
-        for (n, doc) in split_documents(&text).iter().enumerate() {
-            if let Some(spq) = spq_field(doc, &rel) {
-                let may_fail = ["skip:", "error:"]
-                    .into_iter()
-                    .find(|k| doc.iter().any(|l| l.starts_with(k)))
-                    .map(|k| format!("ztest has {}", k.trim_end_matches(':')));
-                out.push(Query {
-                    source: format!("{rel}#{n}"),
-                    text: spq,
-                    may_fail,
-                });
-            }
-        }
+        let docs = split_documents(&text);
+        out.extend(docs.iter().filter_map(|doc| spq_field(doc, &rel)));
     }
     out
-}
-
-/// Returns the query of every `mdtest-spq` example in the Markdown files
-/// under `root/book`, in path order.  As in Go's mdtest, an example's query
-/// is the text between its first run of `#` lines and the next.
-/// `mdtest-spq-skip` examples aren't included, as mdtest doesn't run them.
-pub fn book_queries(root: &Path) -> Vec<Query> {
-    let mut files = Vec::new();
-    walk(&root.join("book"), &mut files, &|p| {
-        p.extension().is_some_and(|e| e == "md")
-    });
-    let mut out = Vec::new();
-    for path in files {
-        let text = fs::read_to_string(&path).unwrap();
-        let rel = path.strip_prefix(root).unwrap().display().to_string();
-        let lines: Vec<&str> = text.lines().collect();
-        let mut i = 0;
-        while i < lines.len() {
-            let line = lines[i];
-            let indent = line.len() - line.trim_start().len();
-            let trimmed = line.trim_start();
-            // A fence is a run of at least three backticks or tildes, closed
-            // by a run of at least as many of the same character.
-            let Some(c) = trimmed.chars().next().filter(|c| *c == '`' || *c == '~') else {
-                i += 1;
-                continue;
-            };
-            let n = trimmed.len() - trimmed.trim_start_matches(c).len();
-            if n < 3 {
-                i += 1;
-                continue;
-            }
-            let info = &trimmed[n..];
-            let closes = |l: &str| {
-                let l = l.trim();
-                l.len() >= n && l.chars().all(|x| x == c)
-            };
-            let start = i;
-            i += 1;
-            let mut body = Vec::new();
-            while i < lines.len() && !closes(lines[i]) {
-                body.push(lines[i].get(indent..).unwrap_or("").trim_end_matches('\r'));
-                i += 1;
-            }
-            i += 1;
-            let mut words = info.split_whitespace();
-            if words.next() != Some("mdtest-spq") {
-                continue;
-            }
-            let may_fail = words
-                .any(|w| w == "fails")
-                .then(|| "mdtest-spq fails".to_string());
-            // Sections are separated by runs of lines starting with '#'.
-            let mut j = 0;
-            while j < body.len() && body[j].starts_with('#') {
-                j += 1;
-            }
-            assert!(j > 0, "{rel}:{}: mdtest-spq must begin with '#'", start + 1);
-            let mut spq = String::new();
-            while j < body.len() && !body[j].starts_with('#') {
-                spq.push_str(body[j]);
-                spq.push('\n');
-                j += 1;
-            }
-            out.push(Query {
-                source: format!("{rel}:{}", start + 1),
-                text: spq,
-                may_fail,
-            });
-        }
-    }
-    out
-}
-
-/// Returns a query for each line of `path` that isn't empty or a comment
-/// (starting with `#`), with `name` and the line number as its source.
-/// None of them may fail.
-pub fn line_queries(path: &Path, name: &str) -> Vec<Query> {
-    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text.lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(|(i, l)| Query {
-            source: format!("{name}:{}", i + 1),
-            text: l.to_string(),
-            may_fail: None,
-        })
-        .collect()
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>, want: &dyn Fn(&Path) -> bool) {
