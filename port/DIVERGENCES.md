@@ -6118,6 +6118,16 @@ lists them as expected differences.
 - Why: the Rust compiler takes `&str` source.
 - Where: `crates/superdb-service/src/mcp/include.rs` (`read_in_root`).
 
+## mcp: include files reached through more than eight symbolic links
+
+- What: Go's `os.Root` fails to open a file whose path resolves through
+  more than eight symbolic links; Rust follows as many as the operating
+  system or `cap-std` allows (40 on Linux).  Both reject a path that
+  leaves the include directory.
+- Why: Rust resolves the path with the `cap-std` crate, which has its own
+  limit.
+- Where: `crates/superdb-service/src/mcp/include.rs` (`read_in_root`).
+
 ## mcp: a truncated load's "after N values" counts the values before the error
 
 - What: the load tool's error for data that ends mid-value ("load:

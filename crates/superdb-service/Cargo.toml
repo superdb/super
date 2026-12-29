@@ -19,6 +19,9 @@ tower-service = "0.3"
 futures-util = { version = "0.3", default-features = false }
 # The channel between a query's puller and its writer.
 crossbeam-channel = "0.5"
+# Keeps the MCP server's include files inside their directory.  4.0.3 fixes
+# a sandbox escape (RUSTSEC-2026-0482).
+cap-std = "4.0.3"
 # JWT validation (Go's golang-jwt with RS256 keys from a JWKS file).
 jsonwebtoken = "9"
 libc = "0.2"

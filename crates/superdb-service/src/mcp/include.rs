@@ -1,8 +1,12 @@
 //! The query tool's include files (Go's `include.go`).
 
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Read};
+use std::path::Path;
 
+use cap_std::ambient_authority;
+#[cfg(unix)]
+use cap_std::fs::OpenOptionsExt;
+use cap_std::fs::{Dir, OpenOptions};
 use superdb_compiler::srcfiles::Input;
 
 use super::json::{self, J, Node};
@@ -191,133 +195,25 @@ fn is_local(path: &str) -> bool {
     true
 }
 
-/// Go's `readInRoot`: the text of the regular file `name` in `dir`
-/// (Go's `os.OpenInRoot`), which fails if `name` resolves, following
-/// symbolic links, outside `dir`.
+/// Go's `readInRoot`: the text of the regular file `name` in `dir`, which
+/// fails if `name` resolves, following symbolic links, outside `dir`.
 fn read_in_root(dir: &Path, name: &str) -> std::io::Result<String> {
-    let root = dir.canonicalize()?;
-    let path = resolve_in_root(&root, name)?;
-    let meta = std::fs::metadata(&path)?;
-    if !meta.is_file() {
+    let root = Dir::open_ambient_dir(dir, ambient_authority())?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // Keep the open of a FIFO from waiting for a writer.
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+    let mut file = root.open_with(name, &options)?;
+    if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
-    let b = std::fs::read(&path)?;
+    let mut b = Vec::new();
+    file.read_to_end(&mut b)?;
     // Go keeps a file's bytes as they are where they aren't UTF-8; Rust's
     // source text is UTF-8, so such bytes become U+FFFD (see
     // DIVERGENCES.md).
     Ok(String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
-}
-
-/// Resolves `name` in `root`, a canonical directory, as Go's `os.Root`
-/// does (`doInRoot` in Go's `os/root_openat.go`): components are walked
-/// in order, each but the last must be a directory, a symbolic link is
-/// replaced by its target (an absolute target escapes), a ".." restarts
-/// the walk from the root with the components it removes deleted, and a
-/// path ending in a slash must name a directory.  It returns the path of
-/// the last component, which is not a symbolic link.
-fn resolve_in_root(root: &Path, name: &str) -> std::io::Result<PathBuf> {
-    const MAX_STEPS: usize = 255;
-    const MAX_RESTARTS: usize = 8;
-    // Go's rootMaxSymlinks.
-    const MAX_SYMLINKS: usize = 8;
-    let not_dir = || superdb_sio::goerr::errno(libc::ENOTDIR);
-    let (mut parts, mut ends_in_slash) = split_path_in_root(name, &[], &[])?;
-    let (mut i, mut steps, mut restarts, mut symlinks) = (0, 0, 0, 0);
-    loop {
-        steps += 1;
-        if steps > MAX_STEPS && restarts > MAX_RESTARTS {
-            return Err(superdb_sio::goerr::errno(libc::ENAMETOOLONG));
-        }
-        if parts[i] == ".." {
-            // Delete the components the ".." components remove and start
-            // over from the root.
-            restarts += 1;
-            let mut end = i + 1;
-            while end < parts.len() && parts[end] == ".." {
-                end += 1;
-            }
-            let count = end - i;
-            if count > i {
-                return Err(escapes());
-            }
-            parts.drain(i - count..end);
-            if parts.is_empty() {
-                parts.push(".".into());
-            }
-            i = 0;
-            continue;
-        }
-        let mut path = root.to_path_buf();
-        path.extend(&parts[..=i]);
-        let last = i == parts.len() - 1;
-        let meta = std::fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
-            symlinks += 1;
-            if symlinks > MAX_SYMLINKS {
-                return Err(superdb_sio::goerr::errno(libc::ELOOP));
-            }
-            let target = std::fs::read_link(&path)?;
-            let target = target.to_string_lossy();
-            let (newparts, new_ends_in_slash) =
-                split_path_in_root(&target, &parts[..i], &parts[i + 1..])?;
-            if last && new_ends_in_slash {
-                ends_in_slash = true;
-            }
-            // Go restarts from the root if a component already walked
-            // changed; walking from the root again by path is the same.
-            if newparts.len() < i || parts[..i] != newparts[..i] {
-                i = 0;
-            }
-            parts = newparts;
-            continue;
-        }
-        if last {
-            if ends_in_slash && !meta.is_dir() {
-                return Err(not_dir());
-            }
-            return Ok(path);
-        }
-        if !meta.is_dir() {
-            return Err(not_dir());
-        }
-        i += 1;
-    }
-}
-
-/// Go's `errPathEscapes`.
-fn escapes() -> std::io::Error {
-    std::io::Error::other("path escapes from parent")
-}
-
-/// Go's `splitPathInRoot` (Unix): the components of `s` between `prefix`
-/// and `suffix`, with "." components removed except at the end (and
-/// there too if a suffix follows), and whether `s` ends in a slash.  An
-/// absolute `s` escapes the root.
-fn split_path_in_root(
-    s: &str,
-    prefix: &[String],
-    suffix: &[String],
-) -> std::io::Result<(Vec<String>, bool)> {
-    if s.is_empty() {
-        return Err(std::io::Error::other("empty path"));
-    }
-    if s.starts_with('/') {
-        return Err(escapes());
-    }
-    let mut parts = prefix.to_vec();
-    let comps: Vec<&str> = s.split('/').filter(|c| !c.is_empty()).collect();
-    let ends_in_slash = s.ends_with('/');
-    for (k, c) in comps.iter().enumerate() {
-        if *c == "." && k + 1 < comps.len() {
-            continue;
-        }
-        parts.push(c.to_string());
-    }
-    if !suffix.is_empty() && parts.last().is_some_and(|p| p == ".") {
-        parts.pop();
-    }
-    parts.extend_from_slice(suffix);
-    Ok((parts, ends_in_slash))
 }
 
 /// Go's `CheckIncludeDir`: an error if `dir`, an include directory (see
@@ -339,6 +235,95 @@ pub fn check_include_dir(dir: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{is_local, parse_include_arg};
+
+    #[cfg(unix)]
+    #[test]
+    fn root_confinement() {
+        use std::fs::{create_dir_all, write};
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        let root = tmp.path().join("root");
+        create_dir_all(&outside).unwrap();
+        create_dir_all(root.join("sub/deep")).unwrap();
+        write(outside.join("secret"), "secret").unwrap();
+        write(root.join("a"), "a").unwrap();
+        write(root.join("sub/b"), "b").unwrap();
+        for (target, link) in [
+            ("a", "alias"),
+            ("../a", "sub/up"),
+            ("sub/deep", "deep"),
+            ("sub/", "subslash"),
+            ("../outside/secret", "file_out"),
+            ("../outside", "dir_out"),
+            ("../outside/", "dir_out_slash"),
+            ("dir_out", "dir_out_chain"),
+            ("sub/../../outside/secret", "dots_out"),
+            ("../root/a", "out_and_back"),
+            ("loop", "loop"),
+            ("missing", "dangling"),
+        ] {
+            symlink(target, root.join(link)).unwrap();
+        }
+        symlink(outside.join("secret"), root.join("abs_out")).unwrap();
+        symlink(root.join("a"), root.join("abs_in")).unwrap();
+        let fifo = std::ffi::CString::new(root.join("fifo").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        // The root itself may be a symbolic link.
+        let root_link = tmp.path().join("root_link");
+        symlink("root", &root_link).unwrap();
+
+        for dir in [&root, &root_link] {
+            let read = |name: &str| super::read_in_root(dir, name);
+            for (name, want) in [
+                ("a", "a"),
+                ("sub/b", "b"),
+                ("sub/../a", "a"),
+                ("alias", "a"),
+                ("sub/up", "a"),
+                ("subslash/b", "b"),
+                // ".." applies to the link's target.
+                ("deep/../b", "b"),
+            ] {
+                assert_eq!(read(name).unwrap(), want, "{name}");
+            }
+            for name in [
+                "../outside/secret",
+                "sub/../../outside/secret",
+                "deep/../../../outside/secret",
+                "../root/a",
+                "file_out",
+                "file_out/",
+                "dir_out/secret",
+                "dir_out/",
+                "dir_out/.",
+                "dir_out_slash/secret",
+                "dir_out_chain/secret",
+                "dir_out_chain/",
+                "dots_out",
+                "out_and_back",
+                "abs_out",
+                "abs_in",
+                "loop",
+                "a/",
+                "a/../a",
+                "sub",
+                "sub/",
+                ".",
+                "fifo",
+            ] {
+                let e = read(name).expect_err(name);
+                assert_ne!(e.kind(), std::io::ErrorKind::NotFound, "{name}: {e}");
+            }
+            let e = read(outside.join("secret").to_str().unwrap()).unwrap_err();
+            assert_ne!(e.kind(), std::io::ErrorKind::NotFound);
+            for name in ["missing", "missing/../a", "dangling"] {
+                let e = read(name).expect_err(name);
+                assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{name}");
+            }
+        }
+    }
 
     #[test]
     fn locality() {
