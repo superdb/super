@@ -1,0 +1,214 @@
+# The plans of subqueries, and other queries that fit nowhere else.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      drop this
+      values (a like (a like (a like 'x')))
+      values {(values 1)}
+      type t = t values <t>
+      type t = {a:t,b:u} values <t>
+      values {(values 1 | put x:=1)}
+      values {(values 1 | fork (pass) (pass) | sort this | aggregate count() by k:=this | head 1)}
+      values {(unnest [1,2] | switch this case 1 (pass) default (pass) | where this>0 | count())}
+      values {[unnest [1] into (values this)]}
+      values {(values 1 | skip 1)}
+      values {(values 1 | assert this==1)}
+      values {(values 1 | shapes)}
+      values {(values 1 | infer)}
+      values {(values 1 | count)}
+      values {(values 1 | cross join (values 2))}
+      values {(from :branches)}
+      values (a like (a like (a like 'x')))
+      values (from /a/)
+      values [from /a/]
+      where exists (from /a/)
+      values {(from /a/)}
+      values {(values {a:1} | cut a)}
+      values {(values f"x\ny")}
+
+outputs:
+  - name: stdout
+    data: |
+      ## drop this
+      cannot use 'this' as a field reference at line 1, column 6:
+      drop this
+           ~~~~
+      ## values (a like (a like (a like 'x')))
+      non-constant pattern for LIKE not supported at line 1, column 25:
+      values (a like (a like (a like 'x')))
+                              ~~~~~~~~~~
+      non-constant pattern for LIKE not supported at line 1, column 17:
+      values (a like (a like (a like 'x')))
+                      ~~~~~~~~~~~~~~~~~~~
+      no such field "a": . applied to null at line 1, column 9:
+      values (a like (a like (a like 'x')))
+              ~
+      no such field "a": . applied to null at line 1, column 17:
+      values (a like (a like (a like 'x')))
+                      ~
+      no such field "a": . applied to null at line 1, column 25:
+      values (a like (a like (a like 'x')))
+                              ~
+      ## values {(values 1)}
+      null
+      | values {"(values 1)":(
+        values 1)}
+      | output main
+      ## type t = t values <t>
+      named type "t" is bound to itself at line 1, column 10:
+      type t = t values <t>
+               ~
+      ## type t = {a:t,b:u} values <t>
+      no such type name: "u" at line 1, column 10:
+      type t = {a:t,b:u} values <t>
+               ~~~~~~~~~
+      ## values {(values 1 | put x:=1)}
+      null
+      | values {"(values 1 | put x:=1)":(
+        values 1
+        | put x:=1)}
+      | output main
+      ## values {(values 1 | fork (pass) (pass) | sort this | aggregate count() by k:=this | head 1)}
+      null
+      | values {"(values 1 | fork (pass) (pass) | sort this | aggregate count() by k:=this | head 1)":(
+        values 1
+        | fork
+          (
+            pass
+          )
+          (
+            pass
+          )
+        | sort this asc nulls last
+        | aggregate
+            count:=count() by k:=this
+        | head 1)}
+      | output main
+      ## values {(unnest [1,2] | switch this case 1 (pass) default (pass) | where this>0 | count())}
+      null
+      | values {"(unnest [1,2] | switch this case 1 (pass) default (pass) | where this>0 | aggregate count())":(
+        unnest [1,2]
+        | switch this
+          case 1 (
+            pass
+          )
+          default (
+            pass
+          )
+        | where this>0
+        | aggregate
+            count:=count()
+        | values count)}
+      | output main
+      ## values {[unnest [1] into (values this)]}
+      null
+      | values {"[unnest [1] into (values this)]":(
+        unnest (
+          unnest [1]
+          | values this
+          | aggregate
+              collect:=collect(this)
+          | values collect)
+        | aggregate
+            collect:=collect(this)
+        | values collect)}
+      | output main
+      ## values {(values 1 | skip 1)}
+      null
+      | values {"(values 1 | skip 1)":(
+        values 1
+        | skip 1)}
+      | output main
+      ## values {(values 1 | assert this==1)}
+      null
+      | values {"(values 1 | assert this==1)":(
+        values 1
+        | values (this==1) ? this : error({message:"assertion failed",expr:"this==1",on:this}))}
+      | output main
+      ## values {(values 1 | shapes)}
+      null
+      | values {"(values 1 | shapes)":(
+        values 1
+        | where this IS NOT NULL
+        | aggregate
+            sample:=any(this) by shape:=typeof(this)
+        | values sample)}
+      | output main
+      ## values {(values 1 | infer)}
+      null
+      | values {"(values 1 | infer)":(
+        values 1
+        | unknown operator: *dag.InferOp)}
+      | output main
+      ## values {(values 1 | count)}
+      null
+      | values {"(values 1 | count)":(
+        values 1
+        | count {that:this,count})}
+      | output main
+      ## values {(values 1 | cross join (values 2))}
+      null
+      | values {"(values 1 | cross join (values 2))":(
+        fork
+          (
+            values 1
+          )
+          (
+            values 2
+          )
+        | cross join as {left,right})}
+      | output main
+      ## values {(from :branches)}
+      let 0/subquery = materialized (
+        :branches
+      )
+      null
+      | values {"(from :branches)":materialized (
+        materialized 0)}
+      | output main
+      ## values (a like (a like (a like 'x')))
+      non-constant pattern for LIKE not supported at line 1, column 25:
+      values (a like (a like (a like 'x')))
+                              ~~~~~~~~~~
+      non-constant pattern for LIKE not supported at line 1, column 17:
+      values (a like (a like (a like 'x')))
+                      ~~~~~~~~~~~~~~~~~~~
+      no such field "a": . applied to null at line 1, column 9:
+      values (a like (a like (a like 'x')))
+              ~
+      no such field "a": . applied to null at line 1, column 17:
+      values (a like (a like (a like 'x')))
+                      ~
+      no such field "a": . applied to null at line 1, column 25:
+      values (a like (a like (a like 'x')))
+                              ~
+      ## values (from /a/)
+      cannot use regular expression with from operator on local file system at line 1, column 14:
+      values (from /a/)
+                   ~~~
+      ## values [from /a/]
+      cannot use regular expression with from operator on local file system at line 1, column 14:
+      values [from /a/]
+                   ~~~
+      ## where exists (from /a/)
+      cannot use regular expression with from operator on local file system at line 1, column 20:
+      where exists (from /a/)
+                         ~~~
+      ## values {(from /a/)}
+      cannot use regular expression with from operator on local file system at line 1, column 15:
+      values {(from /a/)}
+                    ~~~
+      ## values {(values {a:1} | cut a)}
+      null
+      | values {"(values {a:1} | cut a)":(
+        values {a:1}
+        | values {a:a})}
+      | output main
+      ## values {(values f"x\ny")}
+      null
+      | values {"(values f\"x\ny\")":(
+        values "x\ny")}
+      | output main

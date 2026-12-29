@@ -1,0 +1,328 @@
+# The plans of SQL queries.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      select a from (values {a:1}) group by 99999999999999999999
+      select a from (values {a:1}) order by 99999999999999999999
+      select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)
+      select (values 1 | pass) as x from (values {a:1}) group by (values 1 | pass)
+      select map{1:2,3:4} as x from (values {a:1}) group by map{1:2}
+      select map{1:2} as x from (values {a:1}) group by map{1:2,3:4}
+      select (values 1 | put x:=1) as y from (values {a:1})
+      select (values 1 | cut x:=1) as y from (values {a:1})
+      select (values {a:1} | rename b:=a) as y from (values {a:1})
+      select (values 1 | count() by k:=this) as y from (values {a:1})
+      select * from (values {a:1}) where exists (values 1 | put x:=1)
+      select * from (values {a:1}) order by (values 1 | put x:=1)
+      select [values 1 | put x:=1] as y from (values {a:1})
+      select * from (values 1) order by 1
+      select t.* from (values {a:1,b:2}) order by 1
+      select (select 1)
+      select exists (select 1)
+      select [values 1]
+      select 1 in (select 1)
+      select (select t.a, count(*) as c from (values {a:1}) as t join (values {a:1}) as u on t.a=u.a where t.a>0 group by t.a having count(*)>0 order by t.a limit 1)
+      select (select (select (select 1)))
+      select (with c as (select 1) select * from c union all select 2)
+      with t as (select 1 as a) select * from t join t as u on t.a=u.a
+      with t as (select 1 as a), u as (select * from t), v as (select * from u join t on true) select * from v, u
+      with t as materialized (select 1 as a) select (select a from t) as x, exists (select * from t) as y
+      with t as (values 1 | fork (values 2) (values 3)) select * from t
+      with t as (select 1 as a) values (from t), (from t)
+      with c as (select * from bad with ordinality) select * from c | select * from (values 1)
+      with c as (select * from bad with ordinality) select * from c | select * from 'a.json'
+      with c as (select * from bad with ordinality) select * from c | from :branches
+
+outputs:
+  - name: stdout
+    data: |
+      ## select a from (values {a:1}) group by 99999999999999999999
+      invalid integer: 99999999999999999999 at line 1, column 39:
+      select a from (values {a:1}) group by 99999999999999999999
+                                            ~~~~~~~~~~~~~~~~~~~~
+      column "a" must appear in GROUP BY clause at line 1, column 8:
+      select a from (values {a:1}) group by 99999999999999999999
+             ~
+      ## select a from (values {a:1}) order by 99999999999999999999
+      invalid integer: 99999999999999999999 at line 1, column 39:
+      select a from (values {a:1}) order by 99999999999999999999
+                                            ~~~~~~~~~~~~~~~~~~~~
+      invalid integer: 99999999999999999999 at line 1, column 39:
+      select a from (values {a:1}) order by 99999999999999999999
+                                            ~~~~~~~~~~~~~~~~~~~~
+      ## select (values 1 | count) as x from (values {a:1}) group by (values 1 | count)
+      null
+      | values {}
+      | values {}
+      | aggregate
+           by k0:=(
+            values 1
+            | count {that:this,count}
+            | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))??null
+      | values {x:k0}
+      | output main
+      ## select (values 1 | pass) as x from (values {a:1}) group by (values 1 | pass)
+      null
+      | values {}
+      | values {}
+      | aggregate
+           by k0:=(
+            values 1
+            | pass
+            | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))??null
+      | values {x:k0}
+      | output main
+      ## select map{1:2,3:4} as x from (values {a:1}) group by map{1:2}
+      null
+      | values {}
+      | aggregate
+           by k0:=map{1:2}
+      | values {x:map{1:2,3:4}}
+      | output main
+      ## select map{1:2} as x from (values {a:1}) group by map{1:2,3:4}
+      null
+      | values {}
+      | aggregate
+           by k0:=map{1:2,3:4}
+      | values {x:map{1:2}}
+      | output main
+      ## select (values 1 | put x:=1) as y from (values {a:1})
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 24:
+      select (values 1 | put x:=1) as y from (values {a:1})
+                             ~
+      ## select (values 1 | cut x:=1) as y from (values {a:1})
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 24:
+      select (values 1 | cut x:=1) as y from (values {a:1})
+                             ~
+      ## select (values {a:1} | rename b:=a) as y from (values {a:1})
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 31:
+      select (values {a:1} | rename b:=a) as y from (values {a:1})
+                                    ~
+      no such field "in" at line 1, column 34:
+      select (values {a:1} | rename b:=a) as y from (values {a:1})
+                                       ~
+      ## select (values 1 | count() by k:=this) as y from (values {a:1})
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 31:
+      select (values 1 | count() by k:=this) as y from (values {a:1})
+                                    ~
+      aggregate: output must call an aggregate function at line 1, column 20:
+      select (values 1 | count() by k:=this) as y from (values {a:1})
+                         ~~~~~~~
+      no such field "in": . applied to int64 at line 1, column 34:
+      select (values 1 | count() by k:=this) as y from (values {a:1})
+                                       ~~~~
+      ## select * from (values {a:1}) where exists (values 1 | put x:=1)
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 59:
+      select * from (values {a:1}) where exists (values 1 | put x:=1)
+                                                                ~
+      ## select * from (values {a:1}) order by (values 1 | put x:=1)
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 55:
+      select * from (values {a:1}) order by (values 1 | put x:=1)
+                                                            ~
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 55:
+      select * from (values {a:1}) order by (values 1 | put x:=1)
+                                                            ~
+      ## select [values 1 | put x:=1] as y from (values {a:1})
+      assignments in a pipe subquery of a SQL expression are not supported at line 1, column 24:
+      select [values 1 | put x:=1] as y from (values {a:1})
+                             ~
+      ## select * from (values 1) order by 1
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      select * from (values 1) order by 1
+             ~
+      column 1 is out of range at line 1, column 35:
+      select * from (values 1) order by 1
+                                        ~
+      ## select t.* from (values {a:1,b:2}) order by 1
+      column 1 is out of range at line 1, column 45:
+      select t.* from (values {a:1,b:2}) order by 1
+                                                  ~
+      ## select (select 1)
+      null
+      | values {}
+      | values {"(select 1)":(
+        values {}
+        | values {out:{"1":1}}
+        | values out
+        | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))}
+      | output main
+      ## select exists (select 1)
+      null
+      | values {}
+      | values {"exists (select 1)":len((
+        values {}
+        | values {out:{"1":1}}
+        | values out
+        | aggregate
+            collect:=collect(this)
+        | values collect))>0}
+      | output main
+      ## select [values 1]
+      null
+      | values {}
+      | values {"[values 1]":(
+        values 1
+        | aggregate
+            collect:=collect(this)
+        | values collect)}
+      | output main
+      ## select 1 in (select 1)
+      null
+      | values {}
+      | values {"1 in (select 1)":1 in (
+        values {}
+        | values {out:{"1":1}}
+        | values out
+        | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this})
+        | aggregate
+            collect:=collect(this)
+        | values collect)}
+      | output main
+      ## select (select t.a, count(*) as c from (values {a:1}) as t join (values {a:1}) as u on t.a=u.a where t.a>0 group by t.a having count(*)>0 order by t.a limit 1)
+      null
+      | values {}
+      | values {"(select t.a, count() as c from (values {a:1}) as t inner join (values {a:1}) as u on t.a=u.a where t.a>0 group by t.a having count()>0 order by t.a limit 1)":(
+        fork
+          (
+            values {a:1}
+          )
+          (
+            values {a:1}
+          )
+        | inner hashjoin as {left,right} on this!.a==this!.a
+        | where this!.left!.a>0
+        | values {in:this}
+        | aggregate
+            t0:=count() by k0:=this!.in!.left!.a
+        | where t0>0
+        | values {g:this}
+        | values {g:g,out:{a:g.k0,c:g.t0}}
+        | top 1 g.k0 asc nulls last
+        | values out
+        | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))}
+      | output main
+      ## select (select (select (select 1)))
+      null
+      | values {}
+      | values {"(select (select (select 1)))":(
+        values {}
+        | values {out:{"(select (select 1))":(
+          values {}
+          | values {out:{"(select 1)":(
+            values {}
+            | values {out:{"1":1}}
+            | values out
+            | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))}}
+          | values out
+          | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))}}
+        | values out
+        | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))}
+      | output main
+      ## select (with c as (select 1) select * from c union all select 2)
+      null
+      | values {}
+      | values {"(with c as (select 1) select * from c union all select 2)":(
+        fork
+          (
+            values {}
+            | values {out:{"1":1}}
+            | values out
+            | values {in:this}
+            | values {out:{"1":this!.in!.`1`}}
+            | values out
+          )
+          (
+            values {}
+            | values {out:{"2":2}}
+            | values out
+            | values {"1":this[0]}
+          )
+        | combine
+        | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this}))}
+      | output main
+      ## with t as (select 1 as a) select * from t join t as u on t.a=u.a
+      null
+      | fork
+        (
+          values {a:1}
+        )
+        (
+          values {a:1}
+        )
+      | inner hashjoin as {left,right} on this!.a==this!.a
+      | values {a:this!.left!.a,a_1:this!.right!.a}
+      | output main
+      ## with t as (select 1 as a), u as (select * from t), v as (select * from u join t on true) select * from v, u
+      null
+      | fork
+        (
+          fork
+            (
+              values {a:1}
+              | values {a:this!.a}
+            )
+            (
+              values {a:1}
+            )
+          | inner join as {left,right} on true
+          | values {a:this!.left!.a,a_1:this!.right!.a}
+        )
+        (
+          values {a:1}
+          | values {a:this!.a}
+        )
+      | cross join as {left,right}
+      | values {a:this!.left!.a,a_1:this!.left!.a_1,a_2:this!.right!.a}
+      | output main
+      ## with t as materialized (select 1 as a) select (select a from t) as x, exists (select * from t) as y
+      let 0/t = materialized (
+        null
+        | values {a:1}
+      )
+      let 1/subquery = materialized (
+        materialized 0
+        | values {a:this!.a}
+        | values (is_error(this)) ? this : (len(this)==1) ? this[0] : error({message:"subquery expression cannot have multiple columns",on:this})
+      )
+      let 2/subquery = materialized (
+        materialized 0
+        | values {a:this!.a}
+      )
+      null
+      | values {}
+      | values {x:materialized (
+        materialized 1),y:len(materialized (
+        materialized 2
+        | aggregate
+            collect:=collect(this)
+        | values collect))>0}
+      | output main
+      ## with t as (values 1 | fork (values 2) (values 3)) select * from t
+      parse error at line 1, column 19:
+      with t as (values 1 | fork (values 2) (values 3)) select * from t
+                    === ^ ===
+      ## with t as (select 1 as a) values (from t), (from t)
+      parse error at line 1, column 40:
+      with t as (select 1 as a) values (from t), (from t)
+                                         === ^ ===
+      ## with c as (select * from bad with ordinality) select * from c | select * from (values 1)
+      WITH ORDINALITY clause is not yet supported at line 1, column 29:
+      with c as (select * from bad with ordinality) select * from c | select * from (values 1)
+                                  ~~~~~~~~~~~~~~~~
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 72:
+      with c as (select * from bad with ordinality) select * from c | select * from (values 1)
+                                                                             ~
+      ## with c as (select * from bad with ordinality) select * from c | select * from 'a.json'
+      WITH ORDINALITY clause is not yet supported at line 1, column 29:
+      with c as (select * from bad with ordinality) select * from c | select * from 'a.json'
+                                  ~~~~~~~~~~~~~~~~
+      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 72:
+      with c as (select * from bad with ordinality) select * from c | select * from 'a.json'
+                                                                             ~
+      ## with c as (select * from bad with ordinality) select * from c | from :branches
+      WITH ORDINALITY clause is not yet supported at line 1, column 29:
+      with c as (select * from bad with ordinality) select * from c | from :branches
+                                  ~~~~~~~~~~~~~~~~

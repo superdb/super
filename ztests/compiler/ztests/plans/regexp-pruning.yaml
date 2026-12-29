@@ -1,0 +1,188 @@
+# The plans of regexp filters that can skip parts of a file.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      # These get no pruner, since one side ignores case.
+      from 'a.csup' | where a ~ '^(?:A|(?i:a)x)'
+      from 'a.csup' | where a ~ '^(?:A.|(?i:a)b)'
+      from 'a.csup' | where a ~ '^(?:A.|(?i:a)b)$'
+      from 'a.csup' | where a ~ '^(?:A|(?i:a)x)' or b == 1
+      from 'a.csup' | where a ~ '^(?:(?i:a)x|A)'
+      from 'a.csup' | where a ~ '^(?:A|a)x'
+      from 'a.csup' | where a ~ '^\\x{FFFD}'
+      from 'a.csup' | where a ~ 'b\\x{FFFD}c'
+      from 'a.csup' | where a ~ '^(?:a$|a\\z)'
+      from 'a.csup' | where a ~ '^a(?:$|\\z)b'
+      from 'a.csup' | where a ~ '[x\\pC]'
+      from 'a.csup' | where a ~ '^ab[c\\pC]'
+      from 'a.csup' | where a ~ '^abc(?:\\P{C}|x)*$'
+      from 'a.csup' | where a ~ '^ab[c\\p{Sidetic}]'
+      from 'a.csup' | where a ~ '^ab[c\\p{Tai_Yo}\\p{Cs}]'
+      from 'a.csup' | where a ~ '(?i)[ꟓ]'
+      from 'a.csup' | where a ~ 'x(?i)ꟓ'
+      from 'a.csup' | where a ~ '^ab(?i)\\p{Lc}'
+      from 'a.csup' | where a ~ '^ab[(?i)\\p{Lc}]'
+
+outputs:
+  - name: stdout
+    data: |
+      ## from 'a.csup' | where a ~ '^(?:A|(?i:a)x)'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/^(?:A|(?i:a)x)/, a)
+        )
+      | where regexp_match(/^(?:A|(?i:a)x)/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^(?:A.|(?i:a)b)'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/^(?:A.|(?i:a)b)/, a)
+        )
+      | where regexp_match(/^(?:A.|(?i:a)b)/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^(?:A.|(?i:a)b)$'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/^(?:A.|(?i:a)b)$/, a)
+        )
+      | where regexp_match(/^(?:A.|(?i:a)b)$/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^(?:A|(?i:a)x)' or b == 1
+      file a.csup
+        data-filter project [a,b] (
+          regexp_match(/^(?:A|(?i:a)x)/, a) or b==1
+        )
+      | where regexp_match(/^(?:A|(?i:a)x)/, a) or b==1
+      | output main
+      ## from 'a.csup' | where a ~ '^(?:(?i:a)x|A)'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/^(?:(?i:a)x|A)/, a)
+        )
+      | where regexp_match(/^(?:(?i:a)x|A)/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^(?:A|a)x'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/^(?:A|a)x/, a)
+        )
+      | where regexp_match(/^(?:A|a)x/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^\\x{FFFD}'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/^\x{FFFD}/, a)
+        )
+      | where regexp_match(/^\x{FFFD}/, a)
+      | output main
+      ## from 'a.csup' | where a ~ 'b\\x{FFFD}c'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/b\x{FFFD}c/, a)
+        )
+      | where regexp_match(/b\x{FFFD}c/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^(?:a$|a\\z)'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:a$|a\z)/, a)
+        )
+      | where regexp_match(/^(?:a$|a\z)/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^a(?:$|\\z)b'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^a(?:$|\z)b/, a)
+        )
+      | where regexp_match(/^a(?:$|\z)b/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '[x\\pC]'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/[x\pC]/, a)
+        )
+      | where regexp_match(/[x\pC]/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^ab[c\\pC]'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab[c\pC]/, a)
+        )
+      | where regexp_match(/^ab[c\pC]/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^abc(?:\\P{C}|x)*$'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("abc", max.a, true)<=0 and compare("abd", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^abc(?:\P{C}|x)*$/, a)
+        )
+      | where regexp_match(/^abc(?:\P{C}|x)*$/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^ab[c\\p{Sidetic}]'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab[c\p{Sidetic}]/, a)
+        )
+      | where regexp_match(/^ab[c\p{Sidetic}]/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^ab[c\\p{Tai_Yo}\\p{Cs}]'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab[c\p{Tai_Yo}\p{Cs}]/, a)
+        )
+      | where regexp_match(/^ab[c\p{Tai_Yo}\p{Cs}]/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '(?i)[ꟓ]'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/(?i)[ꟓ]/, a)
+        )
+      | where regexp_match(/(?i)[ꟓ]/, a)
+      | output main
+      ## from 'a.csup' | where a ~ 'x(?i)ꟓ'
+      file a.csup
+        data-filter project [a] (
+          regexp_match(/x(?i)ꟓ/, a)
+        )
+      | where regexp_match(/x(?i)ꟓ/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^ab(?i)\\p{Lc}'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab(?i)\p{Lc}/, a)
+        )
+      | where regexp_match(/^ab(?i)\p{Lc}/, a)
+      | output main
+      ## from 'a.csup' | where a ~ '^ab[(?i)\\p{Lc}]'
+      file a.csup
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab[(?i)\p{Lc}]/, a)
+        )
+      | where regexp_match(/^ab[(?i)\p{Lc}]/, a)
+      | output main

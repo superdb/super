@@ -1,0 +1,453 @@
+# The plans of queries of tables, their metadata and globs.
+script: source db-plans.sh
+
+inputs:
+  - name: db-plans.sh
+  - name: queries.spq
+    data: |
+      from asc
+      from asc@dev
+      from 'asc'@main
+      from asc@$MAIN
+      from '$ASC'
+      from "$ASC"@dev
+      from desc
+      from multi
+      from empty
+      from nosuch
+      from asc@nosuch
+      from asc:objects
+      from asc@dev:objects
+      from asc@$MAIN:objects
+      from asc:log
+      from asc:rawlog
+      from asc:partitions
+      from asc:branches
+      from asc:bogus
+      from :tables
+      from :branches
+      from asc*
+      from logs*
+      from /^logs/
+      from /^logs1$/
+      from /nomatch/
+      from nomatch*
+      from logs* | count()
+
+outputs:
+  - name: stdout
+    data: |
+      ## from asc
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc@dev
+      lister table <asc> commit <dev>
+      | slicer
+      | seqscan table <asc>
+      | output main
+      -- parallelized
+      lister table <asc> commit <dev>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from 'asc'@main
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc@$MAIN
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from '$ASC'
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from "$ASC"@dev
+      lister table <asc> commit <dev>
+      | slicer
+      | seqscan table <asc>
+      | output main
+      -- parallelized
+      lister table <asc> commit <dev>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from desc
+      lister table <desc> commit <main>
+      | slicer
+      | seqscan table <desc>
+      | output main
+      -- parallelized
+      lister table <desc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <desc>
+        )
+        (
+          seqscan table <desc>
+        )
+      | merge ts desc nulls first
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      ## from multi
+      lister table <multi> commit <main>
+      | slicer
+      | seqscan table <multi>
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]},{order:"asc",path:["ts"]}]}]}
+      ## from empty
+      lister table <empty> commit <main>
+      | slicer
+      | seqscan table <empty>
+      | output main
+      -- parallelized
+      lister table <empty> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <empty>
+        )
+        (
+          seqscan table <empty>
+        )
+      | combine
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"empty",id:<empty>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from nosuch
+      nosuch: table not found at line 1, column 6:
+      from nosuch
+           ~~~~~~
+      ## from asc@nosuch
+      "nosuch": branch not found at line 1, column 10:
+      from asc@nosuch
+               ~~~~~~
+      ## from asc:objects
+      table <asc>@<main>:objects
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc@dev:objects
+      table <asc>@<dev>:objects
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc@$MAIN:objects
+      table <asc>@<main>:objects
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc:log
+      table <asc>@<main>:log
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc:rawlog
+      table <asc>@<main>:rawlog
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc:partitions
+      table <asc>@<main>:partitions
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc:branches
+      table <asc>:branches
+      | output main
+      -- describe
+      unsupported source type *dag.TableMetaScan
+      ## from asc:bogus
+      unknown metadata type "bogus" at line 1, column 9:
+      from asc:bogus
+              ~~~~~~
+      ## from :tables
+      :tables
+      | output main
+      -- describe
+      {sources:[{kind:"DBMeta",meta:"tables"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from :branches
+      :branches
+      | output main
+      -- describe
+      {sources:[{kind:"DBMeta",meta:"branches"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc*
+      fork
+        (
+          lister table <asc> commit <main>
+          | slicer
+          | seqscan table <asc>
+          | output main
+        )
+      -- parallelized
+      fork
+        (
+          lister table <asc> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <asc>
+            )
+            (
+              seqscan table <asc>
+            )
+          | merge ts asc nulls last
+          | output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from logs*
+      fork
+        (
+          lister table <logs1> commit <main>
+          | slicer
+          | seqscan table <logs1>
+          | output main
+        )
+        (
+          lister table <logs2> commit <main>
+          | slicer
+          | seqscan table <logs2>
+          | output main
+        )
+      -- parallelized
+      fork
+        (
+          lister table <logs1> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <logs1>
+            )
+            (
+              seqscan table <logs1>
+            )
+          | merge id asc nulls last
+          | output main
+        )
+        (
+          lister table <logs2> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <logs2>
+            )
+            (
+              seqscan table <logs2>
+            )
+          | merge id asc nulls last
+          | output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"logs1",id:<logs1>},{kind:"Table",name:"logs2",id:<logs2>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from /^logs/
+      fork
+        (
+          lister table <logs1> commit <main>
+          | slicer
+          | seqscan table <logs1>
+          | output main
+        )
+        (
+          lister table <logs2> commit <main>
+          | slicer
+          | seqscan table <logs2>
+          | output main
+        )
+      -- parallelized
+      fork
+        (
+          lister table <logs1> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <logs1>
+            )
+            (
+              seqscan table <logs1>
+            )
+          | merge id asc nulls last
+          | output main
+        )
+        (
+          lister table <logs2> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <logs2>
+            )
+            (
+              seqscan table <logs2>
+            )
+          | merge id asc nulls last
+          | output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"logs1",id:<logs1>},{kind:"Table",name:"logs2",id:<logs2>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from /^logs1$/
+      fork
+        (
+          lister table <logs1> commit <main>
+          | slicer
+          | seqscan table <logs1>
+          | output main
+        )
+      -- parallelized
+      fork
+        (
+          lister table <logs1> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <logs1>
+            )
+            (
+              seqscan table <logs1>
+            )
+          | merge id asc nulls last
+          | output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"logs1",id:<logs1>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["id"]}]}]}
+      ## from /nomatch/
+      nomatch: table matching regexp not found at line 1, column 6:
+      from /nomatch/
+           ~~~~~~~~~
+      ## from nomatch*
+      nomatch*: table matching glob not found at line 1, column 6:
+      from nomatch*
+           ~~~~~~~~
+      ## from logs* | count()
+      fork
+        (
+          lister table <logs1> commit <main>
+          | seqscan table <logs1> project []
+          | aggregate partials-out
+              count:=count()
+        )
+        (
+          lister table <logs2> commit <main>
+          | seqscan table <logs2> project []
+          | aggregate partials-out
+              count:=count()
+        )
+      | aggregate partials-in
+          count:=count()
+      | values count
+      | output main
+      -- parallelized
+      fork
+        (
+          lister table <logs1> commit <main>
+          | scatter
+            (
+              seqscan table <logs1> project []
+            )
+            (
+              seqscan table <logs1> project []
+            )
+          | combine
+          | aggregate partials-out
+              count:=count()
+        )
+        (
+          lister table <logs2> commit <main>
+          | scatter
+            (
+              seqscan table <logs2> project []
+            )
+            (
+              seqscan table <logs2> project []
+            )
+          | combine
+          | aggregate partials-out
+              count:=count()
+        )
+      | aggregate partials-in
+          count:=count()
+      | values count
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"logs1",id:<logs1>},{kind:"Table",name:"logs2",id:<logs2>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}

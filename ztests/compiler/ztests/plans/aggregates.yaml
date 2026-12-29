@@ -1,0 +1,177 @@
+# The plans of aggregates.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      from 'a.json' | count() by a
+      from 'a.json' | sum(x) by a | sort a
+      from 'a.json' | select count(*) as n group by a having n > 1
+      from 'a.csup' | count()
+      from 'a.csup' | count() by s
+      from 'a.json' | where b==1 | count {a} | count() by a
+      # An aggregate already split into partials (after the inner fork) isn't split again.
+      values 1 | fork (fork (values 1) (values 2)) (values 3) | aggregate s:=sum(this)
+      from 'a.json' | fork (values 1) (values 2) | aggregate s:=sum(this)
+      from 'a.json' | fork (where a==1) (where b==1) | aggregate s:=sum(x) by k
+
+outputs:
+  - name: stdout
+    data: |
+      ## from 'a.json' | count() by a
+      file a.json format json unordered project [a]
+      | aggregate
+          count:=count() by a:=a
+      | output main
+      -- parallelized
+      file a.json format json unordered project [a]
+      | scatter
+        (
+          aggregate partials-out
+              count:=count() by a:=a
+        )
+        (
+          aggregate partials-out
+              count:=count() by a:=a
+        )
+      | combine
+      | aggregate partials-in
+          count:=count() by a:=a
+      | output main
+      ## from 'a.json' | sum(x) by a | sort a
+      file a.json format json unordered project [a,x]
+      | aggregate
+          sum:=sum(x) by a:=a
+      | sort a asc nulls last
+      | output main
+      -- parallelized
+      file a.json format json unordered project [a,x]
+      | scatter
+        (
+          aggregate partials-out
+              sum:=sum(x) by a:=a
+        )
+        (
+          aggregate partials-out
+              sum:=sum(x) by a:=a
+        )
+      | combine
+      | aggregate partials-in
+          sum:=sum(x) by a:=a
+      | sort a asc nulls last
+      | output main
+      ## from 'a.json' | select count(*) as n group by a having n > 1
+      column "n" must appear in GROUP BY clause at line 1, column 56:
+      from 'a.json' | select count(*) as n group by a having n > 1
+                                                             ~
+      ## from 'a.csup' | count()
+      file a.csup unordered project []
+      | aggregate
+          count:=count()
+      | values count
+      | output main
+      -- parallelized
+      file a.csup unordered project []
+      | scatter
+        (
+          aggregate partials-out
+              count:=count()
+        )
+        (
+          aggregate partials-out
+              count:=count()
+        )
+      | combine
+      | aggregate partials-in
+          count:=count()
+      | values count
+      | output main
+      ## from 'a.csup' | count() by s
+      file a.csup unordered project [s]
+      | aggregate
+          count:=count() by s:=s
+      | output main
+      -- parallelized
+      file a.csup unordered project [s]
+      | scatter
+        (
+          aggregate partials-out
+              count:=count() by s:=s
+        )
+        (
+          aggregate partials-out
+              count:=count() by s:=s
+        )
+      | combine
+      | aggregate partials-in
+          count:=count() by s:=s
+      | output main
+      ## from 'a.json' | where b==1 | count {a} | count() by a
+      file a.json format json project [a,b]
+        meta-filter project [max.b,min.b] (
+          compare(1, min.b, true)>=0 and compare(1, max.b, true)<=0
+        )
+        data-filter project [b] (
+          b==1
+        )
+      | where b==1
+      | count {a}
+      | aggregate
+          count:=count() by a:=a
+      | output main
+      ## values 1 | fork (fork (values 1) (values 2)) (values 3) | aggregate s:=sum(this)
+      null
+      | values 1
+      | fork
+        (
+          fork
+            (
+              values 1
+            )
+            (
+              values 2
+            )
+          | aggregate partials-out
+              s:=sum(this)
+        )
+        (
+          values 3
+          | aggregate partials-out
+              s:=sum(this)
+        )
+      | aggregate partials-in
+          s:=sum(this)
+      | output main
+      ## from 'a.json' | fork (values 1) (values 2) | aggregate s:=sum(this)
+      file a.json format json unordered project []
+      | fork
+        (
+          values 1
+          | aggregate partials-out
+              s:=sum(this)
+        )
+        (
+          values 2
+          | aggregate partials-out
+              s:=sum(this)
+        )
+      | aggregate partials-in
+          s:=sum(this)
+      | output main
+      ## from 'a.json' | fork (where a==1) (where b==1) | aggregate s:=sum(x) by k
+      file a.json format json unordered project [a,b,k,x]
+      | fork
+        (
+          where a==1
+          | aggregate partials-out
+              s:=sum(x) by k:=k
+        )
+        (
+          where b==1
+          | aggregate partials-out
+              s:=sum(x) by k:=k
+        )
+      | aggregate partials-in
+          s:=sum(x) by k:=k
+      | output main

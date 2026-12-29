@@ -1,0 +1,76 @@
+# Statements, and the parts of a query that few queries have.
+script: |
+  grep -v '^#' queries.spq | while IFS= read -r q; do
+    printf '## %s\n' "$q"
+    super compile -C "$q" 2>&1 || true
+  done
+
+inputs:
+  - name: queries.spq
+    data: |
+      # ArgExpr and ArgText
+      from http://x/ (method post headers {a:"b"} body "x")
+      from foo@main:objects (format json)
+      # DBMeta
+      from :pools
+      # TypeTableRef
+      values cast(1, <ref(3f1a3e3c-0d39-4c47-8c19-3f4c0d0e0a6b, int64)>)
+      # SQLFromItem with ordinality (FromItem and SQLPipe inputs)
+      select * from t with ordinality as u(a)
+      select * from (values (1)) with ordinality
+      # Script, QueryStmt
+      select 1; values 2
+      # CreateTableStmt and ColumnDef
+      create table t (a int)
+      create table if not exists t (a int not null, b varchar(10) null, c {x:int64}) order by a desc
+      # InsertStmt
+      insert into t values (1)
+      insert into t (a, b) values (1, 2)
+      # DropTableStmt
+      drop table t
+      drop table if exists t
+      # Decls with statements
+      type foo={a:int64} create super table t foo|string; insert into t (a) values (1); drop table if exists t
+
+outputs:
+  - name: stdout
+    data: |
+      ## from http://x/ (method post headers {a:"b"} body "x")
+      from "http://x/" ( method post headers {a:"b"} body "x" )
+      ## from foo@main:objects (format json)
+      from foo ( commit main meta objects format json )
+      ## from :pools
+      from :pools
+      ## values cast(1, <ref(3f1a3e3c-0d39-4c47-8c19-3f4c0d0e0a6b, int64)>)
+      values cast(1, <ref(3f1a3e3c-0d39-4c47-8c19-3f4c0d0e0a6b,int64)>)
+      ## select * from t with ordinality as u(a)
+      select *
+      from t as u (a)
+      ## select * from (values (1)) with ordinality
+      select *
+      from (
+        values (1)
+      )
+      ## select 1; values 2
+      select 1;
+      values 2
+      ## create table t (a int)
+      create table "t" (a int32)
+      ## create table if not exists t (a int not null, b varchar(10) null, c {x:int64}) order by a desc
+      create table if not exists "t" (a int32 not null, b string, c {x:int64}) order by a desc
+      ## insert into t values (1)
+      insert into "t"
+      values (1)
+      ## insert into t (a, b) values (1, 2)
+      insert into "t" (a, b)
+      values (1, 2)
+      ## drop table t
+      drop table "t"
+      ## drop table if exists t
+      drop table if exists "t"
+      ## type foo={a:int64} create super table t foo|string; insert into t (a) values (1); drop table if exists t
+      type foo = {a:int64}
+      create super table "t" (foo|string);
+      insert into "t" (a)
+      values (1);
+      drop table if exists "t"

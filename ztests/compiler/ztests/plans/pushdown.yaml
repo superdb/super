@@ -1,0 +1,489 @@
+# The plans of what a scan reads and filters.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      from 'a.json' | where a like 'foo%' and b like '%bar%' and c like 'baz'
+      from 'a.json' | where a like 'f_o%'
+      from 'a.json' | where a not like 'foo%'
+      from 'a.json' | where a > 'x' and a < 'z'
+      from 'a.json' | where a in [1,2,3] or b in |[4,5]|
+      from 'a.json' | where a == 1 or b == 2
+      from 'a.json' | where !(a == 1)
+      from 'a.json' | where 1 < a and a <= 10 and b != 3
+      from 'a.json' | where a.b.c >= 1.5 and x == null
+      from 'a.json' | where grep('foo', a)
+      from 'a.json' | search foo and a==1
+      from 'a.json' | where is(a, <int64>) | values a
+      from 'a.json' | where typeof(a) == <int64> | values a
+      from 'a.json' | values {a:a.b, c:typeof(d)} | values a, c
+      from 'a.json' | cut a, b.c | where b.c > 1
+      from 'a.json' | put z:=x | drop x | values z
+      from 'a.json' | rename y:=x | values y
+      from 'a.json' | values {...this, z:1} | values z
+      from 'a.json' | values {a:1, ...{b:2, c:3}, d:4}
+      from 'a.json' | values {...{a:1}, ...{a:2}}
+      from 'a.json' | where a==1 | where b==2 | where c==3
+      from 'a.json' | values {a:1} | values {b:this.a}
+      from 'a.json' | values {a:x, b:y} | where a == 1
+      from 'a.json' | fork (where a==1) (where b==2) | values c
+      from 'a.json' | switch a case 1 (values b) case 2 (values c) default (values d)
+      from 'a.json' | unnest a into (values this)
+      from 'a.json' | select a, b where c > 1 order by a limit 10
+      from 'a.json' | pass | pass | values a
+      from ('a.json' 'b.json') | values a
+      from 'a.parquet' | where a == 1 | values b
+      from 'a.csup' | where a == 1 and b like 'x%' | count()
+      from 'a.csup' | values a
+      from 'a.csup' | values {a, b}
+      from 'a.csup' | where a ~ '^foo' | values b
+      from 'a.csup' | assert a > 1 | values b
+      from 'a.json' | assert a > 1 | values b
+      from 'a.json' | values a::int64 | values this + 1
+      from 'a.json' | values [a, b][0]
+      from 'a.json' | values a[1:3]
+      from 'a.json' | values map(a, x => x.y)
+      from 'a.json' | values (values a | count())
+      from 'a.json' | values (from 'b.json' | where c == this.a | count())
+      from 'a.json' | where a in (from 'b.json' | values c)
+      from 'a.json' | debug a | values b
+      from 'a.json' | output x | values b
+      from 'a.json' | sort a | load foo
+      values 1, 2, 3 | values this + 1 | values this * 2
+      values {a:1} | values {b:a} | values {c:b}
+      from 'a.parquet' | yield a | values {p:d, q:b}
+
+outputs:
+  - name: stdout
+    data: |
+      ## from 'a.json' | where a like 'foo%' and b like '%bar%' and c like 'baz'
+      file a.json format json
+        meta-filter project [max.a,max.c,min.a,min.c] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0 and compare("baz", min.c, true)>=0 and compare("baz", max.c, true)<=0
+        )
+        data-filter project [a,b,c] (
+          prefix(a, "foo") and contains(b, "bar") and equal(c, "baz")
+        )
+      | where prefix(a, "foo") and contains(b, "bar") and equal(c, "baz")
+      | output main
+      ## from 'a.json' | where a like 'f_o%'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("f", max.a, true)<=0 and compare("g", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/(?s)^f.o.*?$/, a)
+        )
+      | where regexp_match(/(?s)^f.o.*?$/, a)
+      | output main
+      ## from 'a.json' | where a not like 'foo%'
+      file a.json format json
+        data-filter project [a] (
+          !prefix(a, "foo")
+        )
+      | where !prefix(a, "foo")
+      | output main
+      ## from 'a.json' | where a > 'x' and a < 'z'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare(max.a, "x", true)>0 and compare(min.a, "z", true)<0
+        )
+        data-filter project [a] (
+          a>"x" and a<"z"
+        )
+      | where a>"x" and a<"z"
+      | output main
+      ## from 'a.json' | where a in [1,2,3] or b in |[4,5]|
+      parse error at line 1, column 44:
+      from 'a.json' | where a in [1,2,3] or b in |[4,5]|
+                                             === ^ ===
+      ## from 'a.json' | where a == 1 or b == 2
+      file a.json format json
+        meta-filter project [max.a,max.b,min.a,min.b] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0 or compare(2, min.b, true)>=0 and compare(2, max.b, true)<=0
+        )
+        data-filter project [a,b] (
+          a==1 or b==2
+        )
+      | where a==1 or b==2
+      | output main
+      ## from 'a.json' | where !(a == 1)
+      file a.json format json
+        data-filter project [a] (
+          !(a==1)
+        )
+      | where !(a==1)
+      | output main
+      ## from 'a.json' | where 1 < a and a <= 10 and b != 3
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare(max.a, 1, true)>0 and compare(min.a, 10, true)<=0
+        )
+        data-filter project [a,b] (
+          1<a and a<=10 and b!=3
+        )
+      | where 1<a and a<=10 and b!=3
+      | output main
+      ## from 'a.json' | where a.b.c >= 1.5 and x == null
+      file a.json format json
+        meta-filter project [max.a.b.c] (
+          compare(max.a.b.c, 1.5, true)>=0
+        )
+        data-filter project [a.b.c,x] (
+          a.b.c>=1.5 and x==null
+        )
+      | where a.b.c>=1.5 and x==null
+      | output main
+      ## from 'a.json' | where grep('foo', a)
+      file a.json format json
+        data-filter project [a] (
+          regexp_search(r"foo", a)
+        )
+      | where regexp_search(r"foo", a)
+      | output main
+      ## from 'a.json' | search foo and a==1
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0
+        )
+        search-filter project [] (
+          search("foo") and a==1
+        )
+        data-filter project [] (
+          search("foo") and a==1
+        )
+      | where search("foo") and a==1
+      | output main
+      ## from 'a.json' | where is(a, <int64>) | values a
+      file a.json format json project [a]
+        data-filter project [typeof(a)] (
+          is(a, <int64>)
+        )
+      | where is(a, <int64>)
+      | values a
+      | output main
+      ## from 'a.json' | where typeof(a) == <int64> | values a
+      file a.json format json project [a]
+        data-filter project [shallowtypeof(a)] (
+          typeof(a)==<int64>
+        )
+      | where typeof(a)==<int64>
+      | values a
+      | output main
+      ## from 'a.json' | values {a:a.b, c:typeof(d)} | values a, c
+      file a.json format json project [a.b,shallowtypeof(d)]
+      | values a.b, typeof(d)
+      | output main
+      ## from 'a.json' | cut a, b.c | where b.c > 1
+      file a.json format json project [a,b.c]
+        meta-filter project [max.b.c] (
+          compare(max.b.c, 1, true)>0
+        )
+        data-filter project [b.c] (
+          b.c>1
+        )
+      | where b.c>1
+      | values {a:a,b:{c:b.c}}
+      | output main
+      ## from 'a.json' | put z:=x | drop x | values z
+      file a.json format json project [x]
+      | put z:=x
+      | drop x
+      | values z
+      | output main
+      ## from 'a.json' | rename y:=x | values y
+      file a.json format json project [x]
+      | rename y:=x
+      | values y
+      | output main
+      ## from 'a.json' | values {...this, z:1} | values z
+      file a.json format json project []
+      | values 1
+      | output main
+      ## from 'a.json' | values {a:1, ...{b:2, c:3}, d:4}
+      file a.json format json project []
+      | values {a:1,b:2,c:3,d:4}
+      | output main
+      ## from 'a.json' | values {...{a:1}, ...{a:2}}
+      file a.json format json project []
+      | values {a:2}
+      | output main
+      ## from 'a.json' | where a==1 | where b==2 | where c==3
+      file a.json format json
+        meta-filter project [max.a,max.b,max.c,min.a,min.b,min.c] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0 and compare(2, min.b, true)>=0 and compare(2, max.b, true)<=0 and compare(3, min.c, true)>=0 and compare(3, max.c, true)<=0
+        )
+        data-filter project [a,b,c] (
+          a==1 and b==2 and c==3
+        )
+      | where a==1 and b==2 and c==3
+      | output main
+      ## from 'a.json' | values {a:1} | values {b:this.a}
+      file a.json format json project []
+      | values {b:1}
+      | output main
+      ## from 'a.json' | values {a:x, b:y} | where a == 1
+      file a.json format json project [x,y]
+        meta-filter project [max.x,min.x] (
+          compare(1, min.x, true)>=0 and compare(1, max.x, true)<=0
+        )
+        data-filter project [x] (
+          x==1
+        )
+      | where x==1
+      | values {a:x,b:y}
+      | output main
+      ## from 'a.json' | fork (where a==1) (where b==2) | values c
+      file a.json format json project [a,b,c]
+      | fork
+        (
+          where a==1
+          | values c
+        )
+        (
+          where b==2
+          | values c
+        )
+      | output main
+      ## from 'a.json' | switch a case 1 (values b) case 2 (values c) default (values d)
+      file a.json format json project [a,b,c,d]
+      | switch a
+        case 1 (
+          values b
+          | output main
+        )
+        case 2 (
+          values c
+          | output main
+        )
+        default (
+          values d
+          | output main
+        )
+      ## from 'a.json' | unnest a into (values this)
+      file a.json format json project [a]
+      | unnest (
+        unnest a
+        | values this
+        | aggregate
+            collect:=collect(this)
+        | values collect)
+      | output main
+      ## from 'a.json' | select a, b where c > 1 order by a limit 10
+      file a.json format json project [a,b,c]
+        meta-filter project [max.c] (
+          compare(max.c, 1, true)>0
+        )
+        data-filter project [c] (
+          this!.c>1
+        )
+      | where this!.c>1
+      | values {out:{a:this!.a,b:this!.b}}
+      | top 10 this!.out!.a asc nulls last
+      | values out
+      | output main
+      ## from 'a.json' | pass | pass | values a
+      file a.json format json project [a]
+      | values a
+      | output main
+      ## from ('a.json' 'b.json') | values a
+      parse error at line 1, column 16:
+      from ('a.json' 'b.json') | values a
+                 === ^ ===
+      ## from 'a.parquet' | where a == 1 | values b
+      file a.parquet format parquet project [a,b]
+        meta-filter project [max.a,min.a] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0
+        )
+        data-filter project [a] (
+          a==1
+        )
+      | where a==1
+      | values b
+      | output main
+      ## from 'a.csup' | where a == 1 and b like 'x%' | count()
+      file a.csup unordered project [a,b]
+        meta-filter project [max.a,max.b,min.a,min.b] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0 and compare("x", max.b, true)<=0 and compare("y", min.b, true)>0
+        )
+        data-filter project [a,b] (
+          a==1 and prefix(b, "x")
+        )
+      | where a==1 and prefix(b, "x")
+      | aggregate
+          count:=count()
+      | values count
+      | output main
+      -- parallelized
+      file a.csup unordered project [a,b]
+        meta-filter project [max.a,max.b,min.a,min.b] (
+          compare(1, min.a, true)>=0 and compare(1, max.a, true)<=0 and compare("x", max.b, true)<=0 and compare("y", min.b, true)>0
+        )
+        data-filter project [a,b] (
+          a==1 and prefix(b, "x")
+        )
+      | scatter
+        (
+          where a==1 and prefix(b, "x")
+          | aggregate partials-out
+              count:=count()
+        )
+        (
+          where a==1 and prefix(b, "x")
+          | aggregate partials-out
+              count:=count()
+        )
+      | combine
+      | aggregate partials-in
+          count:=count()
+      | values count
+      | output main
+      ## from 'a.csup' | values a
+      file a.csup project [a]
+      | values a
+      | output main
+      ## from 'a.csup' | values {a, b}
+      file a.csup project [a,b]
+      | values {a:a,b:b}
+      | output main
+      ## from 'a.csup' | where a ~ '^foo' | values b
+      file a.csup project [a,b]
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "foo")
+        )
+      | where prefix(a, "foo")
+      | values b
+      | output main
+      ## from 'a.csup' | assert a > 1 | values b
+      file a.csup
+      | values (a>1) ? this : error({message:"assertion failed",expr:"a > 1",on:this})
+      | values b
+      | output main
+      ## from 'a.json' | assert a > 1 | values b
+      file a.json format json
+      | values (a>1) ? this : error({message:"assertion failed",expr:"a > 1",on:this})
+      | values b
+      | output main
+      ## from 'a.json' | values a::int64 | values this + 1
+      file a.json format json project [a]
+      | values cast(a, <int64>)
+      | values this+1
+      | output main
+      ## from 'a.json' | values [a, b][0]
+      file a.json format json project [a,b]
+      | values [a,b][0]
+      | output main
+      ## from 'a.json' | values a[1:3]
+      file a.json format json project [a]
+      | values a[1:3]
+      | output main
+      ## from 'a.json' | values map(a, x => x.y)
+      parse error at line 1, column 34:
+      from 'a.json' | values map(a, x => x.y)
+                                   === ^ ===
+      ## from 'a.json' | values (values a | count())
+      file a.json format json project [a]
+      | values (
+        values a
+        | aggregate
+            count:=count()
+        | values count)
+      | output main
+      ## from 'a.json' | values (from 'b.json' | where c == this.a | count())
+      let 0/subquery = materialized (
+        file b.json format json unordered project [a,c]
+          data-filter project [a,c] (
+            c==a
+          )
+        | where c==a
+        | aggregate
+            count:=count()
+        | values count
+      )
+      file a.json format json project []
+      | values materialized (
+        materialized 0)
+      | output main
+      -- parallelized
+      let 0/subquery = materialized (
+        file b.json format json unordered project [a,c]
+          data-filter project [a,c] (
+            c==a
+          )
+        | scatter
+          (
+            where c==a
+            | aggregate partials-out
+                count:=count()
+          )
+          (
+            where c==a
+            | aggregate partials-out
+                count:=count()
+          )
+        | combine
+        | aggregate partials-in
+            count:=count()
+        | values count
+      )
+      file a.json format json project []
+      | values materialized (
+        materialized 0)
+      | output main
+      ## from 'a.json' | where a in (from 'b.json' | values c)
+      let 0/subquery = materialized (
+        file b.json format json project [c]
+        | values c
+      )
+      file a.json format json
+        data-filter project [a] (
+          a in materialized (
+            materialized 0
+            | aggregate
+                collect:=collect(this)
+            | values collect)
+        )
+      | where a in materialized (
+          materialized 0
+          | aggregate
+              collect:=collect(this)
+          | values collect)
+      | output main
+      ## from 'a.json' | debug a | values b
+      file a.json format json project [a,b]
+      | debug a
+      | values b
+      | output main
+      ## from 'a.json' | output x | values b
+      output operator must be a flowgraph leaf at line 1, column 17:
+      from 'a.json' | output x | values b
+                      ~~~~~~~~
+      ## from 'a.json' | sort a | load foo
+      load operator cannot be used without an attached database at line 1, column 26:
+      from 'a.json' | sort a | load foo
+                               ~~~~~~~~
+      ## values 1, 2, 3 | values this + 1 | values this * 2
+      null
+      | values 1, 2, 3
+      | values this+1
+      | values this*2
+      | output main
+      ## values {a:1} | values {b:a} | values {c:b}
+      null
+      | values {c:1}
+      | output main
+      ## from 'a.parquet' | yield a | values {p:d, q:b}
+      no such user operator: "yield" at line 1, column 20:
+      from 'a.parquet' | yield a | values {p:d, q:b}
+                         ~~~~~~~
+      no such field "d": . applied to null at line 1, column 40:
+      from 'a.parquet' | yield a | values {p:d, q:b}
+                                             ~
+      no such field "b": . applied to null at line 1, column 45:
+      from 'a.parquet' | yield a | values {p:d, q:b}
+                                                  ~

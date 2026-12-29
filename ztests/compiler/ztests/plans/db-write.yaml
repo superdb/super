@@ -1,0 +1,118 @@
+# The plans of load, get, put and deref.
+script: source db-plans.sh
+
+inputs:
+  - name: db-plans.sh
+  - name: queries.spq
+    data: |
+      values get(asc, 1)
+      values get("asc@dev", 1)
+      values get("asc@$MAIN", 1)
+      values get(nosuch, 1)
+      values get("asc@nosuch", 1)
+      values put(asc, {ts:9})
+      values put(asc, {ts:9}) | values deref(this)
+      values put(asc, {ts:"a"})
+      values put("asc@$MAIN", {ts:9})
+      values put(empty, {ts:9})
+      values deref(1)
+      values {ts:1} | load asc
+      values {ts:1} | load asc@dev (author me message msg meta m)
+      values {ts:1} | load asc (commit dev)
+      values {ts:1} | load '$ASC'
+      values {ts:1} | load nosuch
+
+outputs:
+  - name: stdout
+    data: |
+      ## values get(asc, 1)
+      null
+      | values get("<asc>", "main", "<main>", 1)
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values get("asc@dev", 1)
+      null
+      | values get("<asc>", "dev", "<dev>", 1)
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values get("asc@$MAIN", 1)
+      null
+      | values get("<asc>", "<main>", "<main>", 1)
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values get(nosuch, 1)
+      nosuch: table not found at line 1, column 12:
+      values get(nosuch, 1)
+                 ~~~~~~
+      ## values get("asc@nosuch", 1)
+      "nosuch": branch not found at line 1, column 12:
+      values get("asc@nosuch", 1)
+                 ~~~~~~~~~~~~
+      ## values put(asc, {ts:9})
+      null
+      | values put("<asc>", "main", "<main>", {ts:9})
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values put(asc, {ts:9}) | values deref(this)
+      null
+      | values put("<asc>", "main", "<main>", {ts:9})
+      | values deref(this)
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values put(asc, {ts:"a"})
+      null
+      | values put("<asc>", "main", "<main>", {ts:"a"})
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values put("asc@$MAIN", {ts:9})
+      put: cannot write to commit <main> (name a branch) at line 1, column 12:
+      values put("asc@<main>", {ts:9})
+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      ## values put(empty, {ts:9})
+      null
+      | values put("<empty>", "main", "<main>", {ts:9})
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values deref(1)
+      deref: argument of type int64 is not a ref at line 1, column 14:
+      values deref(1)
+                   ~
+      ## values {ts:1} | load asc
+      null
+      | values {ts:1}
+      | load <asc>
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values {ts:1} | load asc@dev (author me message msg meta m)
+      null
+      | values {ts:1}
+      | load <asc>@dev author me message msg meta m
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values {ts:1} | load asc (commit dev)
+      null
+      | values {ts:1}
+      | load <asc>@dev
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values {ts:1} | load '$ASC'
+      null
+      | values {ts:1}
+      | load <asc>
+      | output main
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## values {ts:1} | load nosuch
+      nosuch: table not found at line 1, column 17:
+      values {ts:1} | load nosuch
+                      ~~~~~~~~~~~

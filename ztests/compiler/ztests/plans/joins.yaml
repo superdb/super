@@ -1,0 +1,195 @@
+# The plans of joins.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y
+      from 'a.json' | join (from 'b.json') on left.x=right.y | where right.x==right.y
+      from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==left.y
+      from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where right.x==right.y and left.a>1
+      from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where this==this
+      from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==right.x
+      from 'a.json' | values this | join (from 'b.json' | values this) on left=right.y | where left==1
+      from 'a.json' | left join (from 'b.json' | values this) on left.x=right.y | where right.x==1
+      from 'a.json' | anti join (from 'b.json' | values this) on left.x=right.y | where left.x==1
+      from 'a.json' | join (from 'b.json') on left.x=right.y and left.z=right.w | where left.a==right.b
+      # An equality across the sides of an outer or anti join stays a filter.
+      from 'a.json' | left join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+      from 'a.json' | right join (from 'b.json') on left.a=right.b | where coalesce(left.c, 1)==right.d
+      from 'a.json' | anti join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+      from 'a.json' | join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+
+outputs:
+  - name: stdout
+    data: |
+      ## from 'a.json' | join (from 'b.json') on left.x=right.y | where left.x==left.y
+      fork
+        (
+          file a.json format json
+            data-filter project [x,y] (
+              x==y
+            )
+          | where x==y
+        )
+        (
+          file b.json format json
+        )
+      | inner hashjoin as {left,right} on x==y
+      | output main
+      ## from 'a.json' | join (from 'b.json') on left.x=right.y | where right.x==right.y
+      fork
+        (
+          file a.json format json
+        )
+        (
+          file b.json format json
+            data-filter project [x,y] (
+              x==y
+            )
+          | where x==y
+        )
+      | inner hashjoin as {left,right} on x==y
+      | output main
+      ## from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==left.y
+      fork
+        (
+          file a.json format json
+          | values this
+          | where x==y
+        )
+        (
+          file b.json format json
+          | values this
+        )
+      | inner hashjoin as {left,right} on x==y
+      | output main
+      ## from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where right.x==right.y and left.a>1
+      fork
+        (
+          file a.json format json
+          | values this
+          | where a>1
+        )
+        (
+          file b.json format json
+          | values this
+          | where x==y
+        )
+      | inner hashjoin as {left,right} on x==y
+      | output main
+      ## from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where this==this
+      fork
+        (
+          file a.json format json
+          | values this
+        )
+        (
+          file b.json format json
+          | values this
+        )
+      | inner hashjoin as {left,right} on x==y
+      | where this==this
+      | output main
+      ## from 'a.json' | values this | join (from 'b.json' | values this) on left.x=right.y | where left.x==right.x
+      fork
+        (
+          file a.json format json
+          | values this
+        )
+        (
+          file b.json format json
+          | values this
+        )
+      | inner hashjoin as {left,right} on {c0:x,c1:x}=={c0:y,c1:x}
+      | output main
+      ## from 'a.json' | values this | join (from 'b.json' | values this) on left=right.y | where left==1
+      fork
+        (
+          file a.json format json
+          | values this
+          | where this==1
+        )
+        (
+          file b.json format json
+          | values this
+        )
+      | inner hashjoin as {left,right} on this==y
+      | output main
+      ## from 'a.json' | left join (from 'b.json' | values this) on left.x=right.y | where right.x==1
+      fork
+        (
+          file a.json format json
+        )
+        (
+          file b.json format json
+          | values this
+          | where x==1
+        )
+      | inner hashjoin as {left,right} on x==y
+      | output main
+      ## from 'a.json' | anti join (from 'b.json' | values this) on left.x=right.y | where left.x==1
+      fork
+        (
+          file a.json format json
+            meta-filter project [max.x,min.x] (
+              compare(1, min.x, true)>=0 and compare(1, max.x, true)<=0
+            )
+            data-filter project [x] (
+              x==1
+            )
+          | where x==1
+        )
+        (
+          file b.json format json
+          | values this
+        )
+      | anti hashjoin as {left,right} on x==y
+      | output main
+      ## from 'a.json' | join (from 'b.json') on left.x=right.y and left.z=right.w | where left.a==right.b
+      fork
+        (
+          file a.json format json
+        )
+        (
+          file b.json format json
+        )
+      | inner hashjoin as {left,right} on {c0:x,c1:z,c2:a}=={c0:y,c1:w,c2:b}
+      | output main
+      ## from 'a.json' | left join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+      fork
+        (
+          file a.json format json
+        )
+        (
+          file b.json format json
+        )
+      | left hashjoin as {left,right} on a==b
+      | where left.c==coalesce(right.d, 1)
+      | output main
+      ## from 'a.json' | right join (from 'b.json') on left.a=right.b | where coalesce(left.c, 1)==right.d
+      fork
+        (
+          file a.json format json
+        )
+        (
+          file b.json format json
+        )
+      | right hashjoin as {left,right} on a==b
+      | where coalesce(left.c, 1)==right.d
+      | output main
+      ## from 'a.json' | anti join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+      no such field "right" at line 1, column 86:
+      from 'a.json' | anti join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+                                                                                           ~~~~~
+      ## from 'a.json' | join (from 'b.json') on left.a=right.b | where left.c==coalesce(right.d, 1)
+      fork
+        (
+          file a.json format json
+        )
+        (
+          file b.json format json
+        )
+      | inner hashjoin as {left,right} on {c0:a,c1:c}=={c0:b,c1:coalesce(d, 1)}
+      | output main
