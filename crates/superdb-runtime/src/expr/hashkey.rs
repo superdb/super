@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
-use superdb_vector::Any;
+use superdb::Field;
+use superdb_vector::types::Type;
+use superdb_vector::{APPLY_RIP_UNIONS, Any, Error as ErrorVec, Null, Record};
 
 use crate::context::Context;
-use crate::expr::{BoxEval, Evaluator, SuperDefuse};
+use crate::expr::{BoxEval, Evaluator, SuperDefuse, apply_all};
 use crate::op::aggregate::unwrap_options;
 
 /// Evaluates an expression for values used as keys compared by their
@@ -32,5 +34,58 @@ impl Evaluator for HashKey {
     fn eval(&mut self, this: &Any) -> Any {
         let vec = self.expr.eval(this);
         unwrap_options(&self.defuse.eval(&vec))
+    }
+}
+
+/// Evaluates the key of a join on more than one equality: a record of the
+/// value of each side of them, or null if any of these is null, since an
+/// equality with null is never true.  The values of unions are taken out of
+/// them, as a join does for a key that isn't a tuple, so that, e.g., a key
+/// from a nullable column matches one from a column that isn't.
+pub struct JoinTupleKey {
+    rctx: Arc<Context>,
+    names: Vec<String>,
+    keys: Vec<HashKey>,
+}
+
+impl JoinTupleKey {
+    pub fn new(rctx: &Arc<Context>, elems: Vec<(String, BoxEval)>) -> JoinTupleKey {
+        let (names, keys) = elems
+            .into_iter()
+            .map(|(name, e)| (name, HashKey::new(rctx, e)))
+            .unzip();
+        JoinTupleKey {
+            rctx: rctx.clone(),
+            names,
+            keys,
+        }
+    }
+}
+
+impl Evaluator for JoinTupleKey {
+    fn eval(&mut self, this: &Any) -> Any {
+        let vecs = self.keys.iter_mut().map(|k| k.eval(this)).collect();
+        apply_all(
+            APPLY_RIP_UNIONS,
+            |vecs| {
+                let len = vecs[0].len();
+                if vecs.iter().any(|vec| vec.typ() == Type::NULL) {
+                    return Null::new(len).into();
+                }
+                // A none is left out, as in a record expression.
+                let (fields, vecs) = self
+                    .names
+                    .iter()
+                    .zip(vecs)
+                    .filter(|(_, vec)| vec.typ() != Type::NONE)
+                    .map(|(name, vec)| (Field::new(name, vec.typ()), vec.clone()))
+                    .unzip();
+                match self.rctx.sctx.lookup_type_record(fields) {
+                    Ok(typ) => Record::new(typ, vecs, len).into(),
+                    Err(err) => ErrorVec::new_string(&self.rctx.sctx, &err.to_string(), len).into(),
+                }
+            },
+            vecs,
+        )
     }
 }

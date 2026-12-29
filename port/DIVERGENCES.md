@@ -2860,6 +2860,20 @@ lists them as expected differences.
   `compiler/ztests/sort-skip-head-to-top.yaml`.  Go has this in
   superdb/super#7848, which wasn't merged.
 
+## joins: a null in a key of several equalities matches a null (Go bug, fixed in Rust)
+
+- What: a join on more than one equality hashes a record of their values,
+  and Go matches records with equal nulls, so `on l.a=r.a and l.b=r.b`
+  joins `{a:null,b:1}` with `{a:null,b:1}`.  It also compares the types of
+  the records' fields, so a key of type `int64|null` doesn't match one of
+  type `int64`.  In Rust, a key with a null in it is null, which matches
+  nothing, and the values in it are taken out of their unions, both as for
+  a join on one equality.
+- Why: `null=null` isn't true, so the join gave wrong rows, and rows with
+  equal values should match.
+- Where: `JoinTupleKey` in `crates/superdb-runtime/src/expr/hashkey.rs`;
+  tested by `compiler/ztests/sql/join-null-tuple-key.yaml`.
+
 ## joins: full joins drop unmatched rows (Go bug, fixed in Rust)
 
 - What: Go's full joins don't emit all the unmatched rows.  The hash

@@ -29,7 +29,7 @@ use crate::expr::call::Call;
 use crate::expr::compare::Compare;
 use crate::expr::dot::{DotEntity, DotExpr, new_dotted_expr};
 use crate::expr::function;
-use crate::expr::hashkey::HashKey;
+use crate::expr::hashkey::{HashKey, JoinTupleKey};
 use crate::expr::index::Index;
 use crate::expr::inexpr::{In, IsNull};
 use crate::expr::listexpr::{ArrayExpr, Entry, ListElem, MapExpr, SetExpr};
@@ -208,8 +208,8 @@ impl Builder {
             }
             Op::HashJoinOp(o) => {
                 let (left, right) = join_parents(parents)?;
-                let left_key = self.compile_tuple_key(&o.left_key, o.tuple)?;
-                let right_key = self.compile_tuple_key(&o.right_key, o.tuple)?;
+                let left_key = self.compile_join_key(&o.left_key, o.tuple)?;
+                let right_key = self.compile_join_key(&o.right_key, o.tuple)?;
                 let join = HashJoin::new(
                     &self.rctx,
                     Style::parse(&o.style)?,
@@ -309,6 +309,22 @@ impl Builder {
             exits.extend(self.compile_seq(seq, parents)?);
         }
         Ok(exits)
+    }
+
+    /// Compiles the key of a side of a hash join, which is a record of the
+    /// keys of its equalities if `tuple`.
+    fn compile_join_key(&mut self, e: &Option<dag::Expr>, tuple: bool) -> Result<BoxEval> {
+        let Some(dag::Expr::RecordExpr(rec)) = e.as_ref().filter(|_| tuple) else {
+            return self.compile_expr_opt(e);
+        };
+        let mut elems = Vec::with_capacity(rec.elems.len());
+        for elem in &rec.elems {
+            let dag::RecordElem::Field(f) = elem else {
+                return Err(Error::new("internal error: bad join key"));
+            };
+            elems.push((f.name.clone(), self.compile_expr_opt(&f.value)?));
+        }
+        Ok(Box::new(JoinTupleKey::new(&self.rctx, elems)))
     }
 
     /// Go's `compileTupleKey`: compiles the key of a hash join.  If
