@@ -1231,6 +1231,14 @@ pub fn vacate_spec() -> Spec {
     )
 }
 
+/// Parses an RFC 3339 timestamp into nanoseconds since the Unix epoch.
+fn parse_timestamp(s: &str) -> Result<i64, String> {
+    chrono::DateTime::parse_from_rfc3339(s)
+        .map_err(|e| format!("invalid timestamp {s:?}: {e}"))?
+        .timestamp_nanos_opt()
+        .ok_or_else(|| format!("invalid timestamp {s:?}: out of range"))
+}
+
 struct Vacate {
     table: TableFlags,
     dryrun: Rc<Cell<bool>>,
@@ -1253,7 +1261,7 @@ impl Sub for Vacate {
         let db = d.flags.open()?;
         let at = self.table.head()?;
         let ts = match args.first() {
-            Some(s) => crate::gotime::parse_rfc3339_nano(s)?,
+            Some(s) => parse_timestamp(s)?,
             None => {
                 superdb_db::api::get_commit(&*db, &at.table, &at.branch)
                     .map_err(err)?
@@ -1373,5 +1381,26 @@ mod tests {
             .map(|c| c.name)
             .collect();
         assert_eq!(left, ["kept"]);
+    }
+
+    #[test]
+    fn timestamps() {
+        for (s, ns) in [
+            ("2024-01-01T00:00:00Z", 1_704_067_200_000_000_000),
+            ("2024-01-01T00:00:00.5Z", 1_704_067_200_500_000_000),
+            ("2024-01-01T00:00:00+01:00", 1_704_063_600_000_000_000),
+        ] {
+            assert_eq!(parse_timestamp(s), Ok(ns), "{s}");
+        }
+        for (s, err) in [
+            ("2024-01-01", "premature end of input"),
+            ("2024-13-01T00:00:00Z", "input is out of range"),
+            ("2024-02-30T00:00:00Z", "input is out of range"),
+            ("2024-01-01T00:00:00Zx", "trailing input"),
+            ("3000-01-01T00:00:00Z", "out of range"),
+        ] {
+            let want = format!("invalid timestamp {s:?}: {err}");
+            assert_eq!(parse_timestamp(s), Err(want), "{s}");
+        }
     }
 }

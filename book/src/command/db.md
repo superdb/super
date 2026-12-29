@@ -712,7 +712,7 @@ If the `-monitor` option is specified and the database is
 via service connection, `super db manage` will run continuously and perform updates
 as needed.  By default a check is performed once per minute to determine if
 updates are necessary.  The `-interval` option may be used to specify an
-alternate check frequency as a [duration](../super-sql/types/time.md).
+alternate check frequency as a duration, e.g., `90s`, `1h30m`, or `1day`.
 
 If `-monitor` is not specified, a single maintenance pass is performed on the
 database.
@@ -1039,9 +1039,10 @@ The `vacate` command truncates a table's commit history by removing old commits.
 
 If `-use` is specified, all commits timestamped older than that of the
 given committish will be deleted. If the optional `timestamp` argument is
-supplied, all commits older than that timestamp will be deleted. If
-neither `-use` nor `timestamp` is given, only the most recent commit in the
-history will be kept and all others deleted.
+supplied, all commits older than that timestamp will be deleted. The timestamp
+is in RFC 3339 format, e.g., `2024-01-01T00:00:00Z`. If neither `-use` nor
+`timestamp` is given, only the most recent commit in the history will be kept
+and all others deleted.
 
 **DANGER ZONE.** Once the table's commit history has been truncated and old
 commits are deleted, they cannot be recovered.  You must confirm that you want

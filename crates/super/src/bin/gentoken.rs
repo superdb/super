@@ -14,25 +14,23 @@ mod charm;
 #[path = "../goflag.rs"]
 mod goflag;
 #[allow(dead_code)]
-#[path = "../gotime.rs"]
-mod gotime;
-#[allow(dead_code)]
 #[path = "../terminal.rs"]
 mod terminal;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use charm::{CommandRef, Error, Spec};
 use goflag::{DurationValue, FlagSet};
 
 /// 4h, the default expiration.
-const FOUR_HOURS: i64 = 4 * 3600 * 1_000_000_000;
+const FOUR_HOURS: Duration = Duration::from_secs(4 * 3600);
 
 struct Command {
     audience: Rc<RefCell<String>>,
     domain: Rc<RefCell<String>>,
-    expiration: Rc<Cell<i64>>,
+    expiration: Rc<Cell<Duration>>,
     private_key_file: Rc<RefCell<String>>,
     key_id: Rc<RefCell<String>>,
     tenant_id: Rc<RefCell<String>>,
@@ -76,10 +74,12 @@ impl charm::Command for Command {
         if key_file.is_empty() {
             return Err("must specify a keyfile".into());
         }
+        let expiration = i64::try_from(self.expiration.get().as_nanos())
+            .map_err(|_| "expiration is too long")?;
         let token = superdb_service::auth::generate_access_token(
             &self.key_id.borrow(),
             &key_file,
-            self.expiration.get(),
+            expiration,
             &self.audience.borrow(),
             &self.domain.borrow(),
             &self.tenant_id.borrow(),
