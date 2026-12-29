@@ -466,7 +466,7 @@ compiler/ztests/from-delim.yaml  75c86381
 compiler/ztests/from-error.yaml  9b406263
 compiler/ztests/from-file-format.yaml  96ebf282
 compiler/ztests/from-fork.yaml  75744dde
-compiler/ztests/from-unused-input.yaml/1  0d993192
+compiler/ztests/from-unused-input.yaml/1  4d5c182c
 compiler/ztests/from-unused-input.yaml/2  0f1b3b9d
 compiler/ztests/head.yaml  993dd25e
 compiler/ztests/implied-values-function.yaml  a144acc0

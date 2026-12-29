@@ -15,6 +15,9 @@ script: |
   ! super -s -c "values 1,2 | from 'http://localhost/a' (method POST body 'b')"
   ! super -s -c "values [from a.sup | from b.sup] | head 1+1"
   ! super -s -c "values 1 | select * from (from a.sup)"
+  ! super -s -c "values 1,2 | fork (pass) (select sum(a) from (from a.sup))"
+  ! super -s -c "values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)"
+  ! super -s -c "values 1,2 | unnest [this] into (select sum(a) from (from a.sup))"
 
 inputs:
   - name: a.sup
@@ -76,7 +79,27 @@ outputs:
       SELECT cannot have both an embedded FROM clause and input from parents at line 1, column 12:
       values 1 | select * from (from a.sup)
                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
-
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 52:
+      values 1,2 | fork (pass) (select sum(a) from (from a.sup))
+                                                         ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 49:
+      values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
+                                                      ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 69:
+      values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
+                                                                          ~~~~~
+      "x" is not a column or table at line 1, column 81:
+      values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
+                                                                                      ~~~
+      "y" is not a column or table at line 1, column 85:
+      values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
+                                                                                          ~~~
+      "x" is not a column or table at line 1, column 34:
+      values 1,2 | fork (pass) (select x.a from (from a.sup) x join (from a.sup) y on x.a=y.a)
+                                       ~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 59:
+      values 1,2 | unnest [this] into (select sum(a) from (from a.sup))
+                                                                ~~~~~
 ---
 
 # These start a query or use their input.

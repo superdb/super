@@ -149,6 +149,15 @@ const tests = {
     ]) {
       expect(await within(mod.run({ useLoaded: true, program, outputFormat: "sup" })), want)
     }
+    // Without the scan, these would drop the inputs that the other paths read.
+    for (const program of [
+      "fork (pass) (from a.sup)",
+      "const x=1 fork (from a.sup) (select a)",
+      "switch a case 1 (from a.sup) default (pass)",
+    ]) {
+      const msg = await failure(mod.run({ useLoaded: true, program, outputFormat: "sup" }))
+      if (!msg.includes("from operator doesn't use its input")) throw new Error(`${program}: ${msg}`)
+    }
   },
 
   // A query naming a file that isn't an input fails to compile with "file
