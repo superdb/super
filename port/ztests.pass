@@ -1961,6 +1961,7 @@ sio/csvio/ztests/quoted-space.yaml/2  0812722a
 sio/csvio/ztests/quoted-space.yaml/3  13a0a0d0
 sio/csvio/ztests/read-big.yaml  144fc09a
 sio/csvio/ztests/reader-delim.yaml  fdd085f2
+sio/csvio/ztests/reader-numbers.yaml  5025a75f
 sio/csvio/ztests/reader.yaml  24c0db03
 sio/csvio/ztests/record-flat.yaml  8ab72994
 sio/csvio/ztests/record-nested.yaml  313fa9e5

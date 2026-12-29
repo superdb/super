@@ -1,0 +1,22 @@
+spq: values s
+
+flags: -i csv
+
+input: |
+  s
+  1.5e3
+  .5
+  -inf
+  -nan
+  1e400
+  0x1p3
+  1_0
+
+output: |
+  1500.
+  0.5
+  -Inf
+  NaN
+  "1e400"
+  "0x1p3"
+  "1_0"

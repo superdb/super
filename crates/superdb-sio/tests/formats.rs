@@ -846,7 +846,7 @@ fn handwritten_cases() -> Vec<ReadCase> {
     add(
         "csv",
         "values",
-        "a,b,c,d\ninf,0x1p3,1_0,True\nnan,-0,T,1e400\n".into(),
+        "a,b,c,d\ninf,1.5e3,.5,True\nnan,-0,T,1e400\n".into(),
     );
     add("csv", "crlf", "a,b\r\n1,2\r\n".into());
     add("csv", "blank lines", "a,b\n\n1,2\n\n".into());

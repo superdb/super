@@ -3012,6 +3012,22 @@ lists them as expected differences.
 - Why: a field name must be valid UTF-8.
 - Where: `crates/superdb-sio/src/csvio/mod.rs`.
 
+## csvio, tsv and zeekio: only decimal floats are read
+
+- What: Go's readers parse floats with `strconv.ParseFloat`, which takes
+  hexadecimal floats and underscores between digits, so a CSV field
+  `0x1p3` is 8. and `1_0` is 10.  Rust uses the standard library's
+  parser, which takes neither: a CSV or TSV field like these is a
+  string, and one in a Zeek `double`, `time` or `interval` column is an
+  error.  Rust also reads a NaN with a sign (`-nan`), which Go doesn't.
+  A Zeek `int` that's too large and has a bad character at its end
+  (`9999999999999999999x`) can be out of range in Rust where Go calls it
+  invalid syntax; it's an error in both.
+- Why: the standard library replaces a port of `strconv`.
+- Where: `crates/superdb-sio/src/util/strconv.rs`; Go's
+  `sio/csvio/reader.go` and `sio/zeekio/builder.go`.  Pinned by
+  `ztests/sio/csvio/ztests/reader-numbers.yaml`.
+
 ## jsonio: JSON detection reads on after a syntax error (Go bug, fixed in Rust)
 
 - What: on input that isn't JSON, Go's value reader fills and then

@@ -431,9 +431,9 @@ fn build_primitive(typ: &Type, val: &[u8]) -> Result<Value, Error> {
     let s = || String::from_utf8_lossy(val);
     use superdb::Primitive as P;
     let v = match inner.under().primitive() {
-        Some(P::Int64) => Value::Int64(strconv::parse_int(val, 64)?),
-        Some(P::Uint16) => Value::Uint16(strconv::parse_uint(val, 16)? as u16),
-        Some(P::Uint64) => Value::Uint64(strconv::parse_uint(val, 64)?),
+        Some(P::Int64) => Value::Int64(strconv::parse_int(val)?),
+        Some(P::Uint16) => Value::Uint16(strconv::parse_uint(val)?),
+        Some(P::Uint64) => Value::Uint64(strconv::parse_uint(val)?),
         Some(P::Duration) => Value::Duration(parse_time(val)?),
         Some(P::Timestamp) => Value::Timestamp(parse_time(val)?),
         Some(P::Float64) => Value::Float64(strconv::parse_float64(val)?),

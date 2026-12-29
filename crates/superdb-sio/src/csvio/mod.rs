@@ -32,8 +32,8 @@ impl Default for ReaderOpts {
 
 /// Reads CSV (or, with a tab delimiter, TSV) whose first record is a
 /// header naming the fields (Go's `csvio.Reader`).  Each later record is
-/// a record value whose fields are float64 if Go's `strconv.ParseFloat`
-/// accepts them, else bool if `strconv.ParseBool` does, else strings,
+/// a record value whose fields are float64 if they parse as decimal
+/// floats, else bool if Go's `strconv.ParseBool` accepts them, else strings,
 /// with empty fields null.  Leading spaces before a field are dropped
 /// unless the delimiter is a space.
 pub struct Reader<R: BufRead> {
