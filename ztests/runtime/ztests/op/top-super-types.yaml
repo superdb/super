@@ -1,0 +1,20 @@
+# Super values in vectors whose types were numbered apart compare by value.
+script: |
+  super -s -c "top -r 1 k" a.sup b.sup
+
+inputs:
+  - name: a.sup
+    data: |
+      {k:-73.5}
+      {k:"a"::enum(a,b,c)::any}
+      {k:true}
+      {k:79::int32}
+      {k:69.0.0.0/8}
+  - name: b.sup
+    data: |
+      {k:"c"::enum(a,b,c)::any}
+
+outputs:
+  - name: stdout
+    data: |
+      {k:"c"::enum(a,b,c)}
