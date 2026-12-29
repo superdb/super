@@ -98,7 +98,7 @@ outputs:
       ## from 'a.csup' | where a ~ '^a(?:$|\\z)b'
       file a.csup
         meta-filter project [max.a,min.a] (
-          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
         )
         data-filter project [a] (
           regexp_match(/^a(?:$|\z)b/, a)
@@ -133,38 +133,26 @@ outputs:
       | where regexp_match(/^abc(?:\P{C}|x)*$/, a)
       | output main
       ## from 'a.csup' | where a ~ '^ab[c\\p{Sidetic}]'
-      file a.csup
-        meta-filter project [max.a,min.a] (
-          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
-        )
-        data-filter project [a] (
-          regexp_match(/^ab[c\p{Sidetic}]/, a)
-        )
-      | where regexp_match(/^ab[c\p{Sidetic}]/, a)
-      | output main
+      error parsing regexp: Unicode property not found: `^ab[c\p{Sidetic}]` at line 1, column 27:
+      from 'a.csup' | where a ~ '^ab[c\\p{Sidetic}]'
+                                ~~~~~~~~~~~~~~~~~~~~
       ## from 'a.csup' | where a ~ '^ab[c\\p{Tai_Yo}\\p{Cs}]'
-      file a.csup
-        meta-filter project [max.a,min.a] (
-          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
-        )
-        data-filter project [a] (
-          regexp_match(/^ab[c\p{Tai_Yo}\p{Cs}]/, a)
-        )
-      | where regexp_match(/^ab[c\p{Tai_Yo}\p{Cs}]/, a)
-      | output main
+      error parsing regexp: Unicode property not found: `^ab[c\p{Tai_Yo}\p{Cs}]` at line 1, column 27:
+      from 'a.csup' | where a ~ '^ab[c\\p{Tai_Yo}\\p{Cs}]'
+                                ~~~~~~~~~~~~~~~~~~~~~~~~~~
       ## from 'a.csup' | where a ~ '(?i)[ꟓ]'
       file a.csup
         data-filter project [a] (
-          regexp_match(/(?i)[ꟓ]/, a)
+          contains(a, "ꟓ")
         )
-      | where regexp_match(/(?i)[ꟓ]/, a)
+      | where contains(a, "ꟓ")
       | output main
       ## from 'a.csup' | where a ~ 'x(?i)ꟓ'
       file a.csup
         data-filter project [a] (
-          regexp_match(/x(?i)ꟓ/, a)
+          contains(a, "xꟓ")
         )
-      | where regexp_match(/x(?i)ꟓ/, a)
+      | where contains(a, "xꟓ")
       | output main
       ## from 'a.csup' | where a ~ '^ab(?i)\\p{Lc}'
       file a.csup

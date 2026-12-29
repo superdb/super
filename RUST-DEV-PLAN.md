@@ -130,7 +130,7 @@ with:
   | `superdb-db` | storage engines, journal, tables, branches, commits, writer | `db`, `pkg/storage` |
   | `superdb-service` | `super db serve`, MCP | `service` |
   | `superdb-client` | HTTP client, query I/O | `api/client`, `api/queryio` |
-  | `superdb-regexp` | Go-compatible regular expressions | Go's `regexp` |
+  | `superdb-regexp` | regular expressions | Go's `regexp` |
   | `super` | the `super` command and `gentoken` | `cmd/super`, `cmd/gentoken` |
   | `xtask` | ztest runner, pass and skip lists | `ztest` |
 

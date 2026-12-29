@@ -1,25 +1,12 @@
-//! Go's regular expressions (the `regexp`, `regexp/syntax` and `unicode`
-//! packages, RE2 syntax), shared by the compiler, which checks patterns
-//! and looks at their shape with [`syntax`], and the runtime, which
-//! matches with [`Regexp`] on the `regex-automata` crate.
+//! Regular expressions, shared by the compiler, which checks patterns and
+//! looks at their shape with [`syntax`], and the runtime, which matches with
+//! [`Regexp`], whose API is that of Go's `regexp` package.
 //!
-//! Go's syntax and the regex crates' differ in places, so a pattern is
-//! parsed as Go's `regexp/syntax` parser parses it, reporting the errors
-//! Go reports (code and offending text), and translated into the
-//! `regex-syntax` crate's high-level IR, which `regex-automata`'s meta
-//! regex engine (the engine behind the `regex` crate) compiles; see
-//! [`syntax`].  Its classes and case folding come from Go's Unicode tables,
-//! in [`unicode`].
-//!
-//! Matching semantics (leftmost-first, submatches, empty matches in
-//! `ReplaceAll`) are the same.  Groups are extracted from a match's span
-//! only when they're needed, by engines whose memory is bounded as Go's
-//! is (see [`Regexp`]).  Go's limits on nesting (`expression nests too
-//! deeply`) and size (`expression too large`) are Go's parser's.  The meta
-//! engine's NFA is over bytes, so a Unicode class costs it hundreds of
-//! states and a `.` about ten where each costs Go one instruction;
-//! patterns that Go accepts can exceed [`NFA_SIZE_LIMIT`] (see
-//! port/DIVERGENCES.md).
+//! The `regex-syntax` crate parses a pattern (see [`syntax`]) and
+//! `regex-automata`'s meta regex engine (the engine behind the `regex`
+//! crate) compiles it.  Groups are extracted from a match's span only when
+//! they're needed, by engines whose memory is bounded as Go's is (see
+//! [`Regexp`]).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,12 +25,10 @@ pub use syntax::{ErrorCode, SyntaxError};
 
 /// The limit on the size of the meta engine's NFA, in bytes of heap (the
 /// `regex` crate's `size_limit`).  Peak memory while compiling is a few
-/// times this.  Go's own limits (Go's `maxSize` and `maxRunes`) are
-/// checked first, so this only rejects patterns Go accepts: long literal
-/// strings and many classes or `.`s.
+/// times this.
 pub const NFA_SIZE_LIMIT: usize = 256 << 20;
 
-/// A compiled Go regular expression (Go's `regexp.Regexp`).
+/// A compiled regular expression (Go's `regexp.Regexp`).
 ///
 /// Matches are found by a meta regex compiled without the explicit
 /// capture groups, and groups are extracted from each match's span only
@@ -78,12 +63,12 @@ impl Regexp {
             let code = if large {
                 ErrorCode::Large
             } else {
-                ErrorCode::InternalError
+                ErrorCode::Internal
             };
             SyntaxError::new(code, expr)
         };
         // The NFA compiler recurses on the nesting of the expression,
-        // which Go limits to about 1000 levels.
+        // which the parser limits.
         let groups = if t.names.len() > 1 {
             let nfa = stacker::grow(64 << 20, || {
                 thompson::Compiler::new()
@@ -498,241 +483,30 @@ fn extract(s: &str) -> Option<(&str, Option<usize>, &str)> {
 mod tests {
     use super::*;
 
-    fn err(expr: &str) -> String {
-        match Regexp::compile(expr) {
-            Ok(_) => "<nil>".to_string(),
-            Err(err) => err.to_string(),
-        }
-    }
-
-    /// Errors as Go 1.27's regexp.Compile reports them.
     #[test]
     fn errors() {
         for (expr, want) in [
-            (
-                "a**",
-                "error parsing regexp: invalid nested repetition operator: `**`",
-            ),
-            (
-                "a*?*",
-                "error parsing regexp: invalid nested repetition operator: `*?*`",
-            ),
-            (
-                "*",
-                "error parsing regexp: missing argument to repetition operator: `*`",
-            ),
-            (
-                "(*)",
-                "error parsing regexp: missing argument to repetition operator: `*`",
-            ),
-            (
-                "a|*",
-                "error parsing regexp: missing argument to repetition operator: `*`",
-            ),
-            (
-                "x{1001}",
-                "error parsing regexp: invalid repeat count: `{1001}`",
-            ),
-            (
-                "(x{500}){3}",
-                "error parsing regexp: invalid repeat count: `{3}`",
-            ),
-            (
-                "(?:a{1000}){1000}",
-                "error parsing regexp: invalid repeat count: `{1000}`",
-            ),
-            (
-                r"\xZZ",
-                "error parsing regexp: invalid escape sequence: `\\xZZ`",
-            ),
-            (
-                r"\x",
-                "error parsing regexp: invalid escape sequence: `\\x`",
-            ),
-            (
-                r"\xA",
-                "error parsing regexp: invalid escape sequence: `\\xA`",
-            ),
-            (
-                r"\x{}",
-                "error parsing regexp: invalid escape sequence: `\\x{}`",
-            ),
-            (
-                r"\x{110000}",
-                "error parsing regexp: invalid escape sequence: `\\x{110000`",
-            ),
-            (
-                "[z-a]",
-                "error parsing regexp: invalid character class range: `z-a`",
-            ),
-            (
-                "[a--b]",
-                "error parsing regexp: invalid character class range: `a--`",
-            ),
-            ("[a", "error parsing regexp: missing closing ]: `[a`"),
-            (
-                "[[:foo:]]",
-                "error parsing regexp: invalid character class range: `[:foo:]`",
-            ),
-            (
-                r"\p{Foo}",
-                "error parsing regexp: invalid character class range: `\\p{Foo}`",
-            ),
-            (r"\pZ", "<nil>"),
-            (
-                r"\p",
-                "error parsing regexp: invalid character class range: `\\p`",
-            ),
-            ("(?P<1a>x)", "<nil>"),
-            (
-                "(?P<a",
-                "error parsing regexp: invalid named capture: `(?P<a`",
-            ),
-            (
-                "(?P<>a)",
-                "error parsing regexp: invalid named capture: `(?P<>`",
-            ),
-            (
-                "(?x)",
-                "error parsing regexp: invalid or unsupported Perl syntax: `(?x`",
-            ),
-            (
-                "(?i-)",
-                "error parsing regexp: invalid or unsupported Perl syntax: `(?i-)`",
-            ),
-            (
-                "(?P=a)",
-                "error parsing regexp: invalid or unsupported Perl syntax: `(?P`",
-            ),
-            (
-                r"\8",
-                "error parsing regexp: invalid escape sequence: `\\8`",
-            ),
-            (
-                r"\q",
-                "error parsing regexp: invalid escape sequence: `\\q`",
-            ),
-            (
-                "\\",
-                "error parsing regexp: trailing backslash at end of expression: ``",
-            ),
-            ("a)", "error parsing regexp: unexpected ): `a)`"),
-            ("(a", "error parsing regexp: missing closing ): `(a`"),
-            (
-                r"\C",
-                "error parsing regexp: invalid escape sequence: `\\C`",
-            ),
-            (
-                r"[\b]",
-                "error parsing regexp: invalid escape sequence: `\\b`",
-            ),
-            (
-                "x{2}{3}",
-                "error parsing regexp: invalid nested repetition operator: `{2}{3}`",
-            ),
-            (
-                "(?i)*",
-                "error parsing regexp: missing argument to repetition operator: `*`",
-            ),
-            ("a(?i)*", "<nil>"),
-            ("^*", "<nil>"),
-            (r"\p{Old_Italic}", "<nil>"),
-            ("[]", "error parsing regexp: missing closing ]: `[]`"),
-            ("[^]", "error parsing regexp: missing closing ]: `[^]`"),
-            (
-                &"(".repeat(999).to_string(),
-                "error parsing regexp: missing closing ): `",
-            ),
+            ("*", "repetition operator missing expression: ``"),
+            (r"a\8", r"backreferences are not supported: `\8`"),
+            (r"é\q", r"unrecognized escape sequence: `\q`"),
+            ("(a", "unclosed group: `(`"),
+            ("a)", "unopened group: `)`"),
+            ("[a", "unclosed character class: `[`"),
+            (r"\p{Foo}", r"Unicode property not found: `\p{Foo}`"),
+            (r"(?-u:\W)", r"pattern can match invalid UTF-8: `\W`"),
+            (r"\pL{100000}", r"expression too large: `\pL{100000}`"),
         ] {
-            let got = err(expr);
-            assert!(got.starts_with(want), "{expr}: got {got}, want {want}");
-        }
-        let deep = format!("{}{}", "(".repeat(999), ")".repeat(999));
-        assert_eq!(err(&deep), "<nil>");
-        let deep = format!("{}a{}", "(".repeat(1001), ")".repeat(1001));
-        assert!(err(&deep).starts_with("error parsing regexp: expression nests too deeply"));
-        let deep = format!("{}a{}", "(?:".repeat(5000), ")".repeat(5000));
-        assert_eq!(err(&deep), "<nil>");
-        assert_eq!(err(&"a*".repeat(3000)), "<nil>");
-        assert_eq!(err(r"\pL{1000}"), "<nil>");
-    }
-
-    /// Go's size limits, at the boundaries Go 1.27 has.
-    #[test]
-    fn large() {
-        let large = |expr: &str| {
-            let t = translate(expr);
-            matches!(
-                t,
-                Err(SyntaxError {
-                    code: ErrorCode::Large,
-                    ..
-                })
-            )
-        };
-        // Runes: 684 ranges in \pL, more folded.
-        assert!(!large(&r"\pL".repeat(24528)));
-        assert!(large(&r"\pL".repeat(24529)));
-        assert!(!large(&format!("(?i){}", r"\pL".repeat(24492))));
-        assert!(large(&format!("(?i){}", r"\pL".repeat(24493))));
-        // Size.
-        assert!(!large(&"a{1000}".repeat(3355)));
-        assert!(large(&"a{1000}".repeat(3356)));
-        assert!(large(&format!("{}a{{1000}})", "a{1000}".repeat(3355))));
-        // Size, once the node count reaches Go's limit.
-        assert!(!large(&"ab*".repeat(1118480)));
-        assert!(large(&"ab*".repeat(1118481)));
-        // The first error Go finds.
-        assert!(large(&format!("{})", r"\pL".repeat(24529))));
-    }
-
-    /// Go's limits where Go's parser shapes the tree first: it factors
-    /// alternations (`a{1000}b|a{1000}c` is `a{1000}[bc]`), merges
-    /// literals (`ab` is one node) and alternatives of one character
-    /// (`a|b` is `[ab]`), and collapses what's open before it sees a `(`
-    /// is missing.  Go 1.27's results; the runtime's first port, which
-    /// approximated Go's accounting, got each of these wrong.
-    #[test]
-    fn limits_after_shaping() {
-        let nest = |open: &str, inner: &str, n: usize| {
-            format!("{}{inner}{}", open.repeat(n), ")".repeat(n))
-        };
-        for (expr, want) in [
-            ("(?:a{1000}b|a{1000}c)".repeat(2000), Ok(0)),
-            ("(?:a{1000}b|a{1000}c)".repeat(4000), Err(ErrorCode::Large)),
-            (
-                format!("({}", "a{1000}".repeat(3356)),
-                Err(ErrorCode::Large),
-            ),
-            (nest("(", "ab|ac", 998), Ok(998)),
-            (nest("(", "ab|cd", 998), Ok(998)),
-            (nest("(", "a|b", 999), Ok(999)),
-            (nest("(", "a*", 999), Err(ErrorCode::NestingDepth)),
-            (
-                format!("{0}|{0}", "x{1000}".repeat(3355)),
-                Err(ErrorCode::NestingDepth),
-            ),
-        ] {
-            let got = Regexp::compile(&expr)
-                .map(|re| re.num_subexp())
-                .map_err(|err| err.code);
-            assert_eq!(got, want, "{}...", &expr[..40]);
+            let got = Regexp::compile(expr).unwrap_err().to_string();
+            assert_eq!(got, format!("error parsing regexp: {want}"), "{expr}");
         }
     }
 
-    /// A pattern that repeats a case-folded `\p` class folds it once, and
-    /// a class's ranges are appended in place, not copied for each item
-    /// (each took more than 10 s before).
     #[test]
-    fn large_classes_parse_quickly() {
-        let any = format!("(?i){}", r"\p{Any}".repeat(30_000));
-        let class: String = (0..300_000)
-            .map(|i| char::from_u32(0x20000 + 2 * i).unwrap())
-            .collect();
-        let class = format!("[{class}]");
-        for expr in [any, class] {
-            within(5, move || syntax::check(&expr).unwrap());
-        }
+    fn nesting() {
+        let nest = |n| format!("{}a{}", "(".repeat(n), ")".repeat(n));
+        assert_eq!(Regexp::compile(&nest(1000)).unwrap().num_subexp(), 1000);
+        let err = Regexp::compile(&nest(1001)).unwrap_err();
+        assert!(err.to_string().contains("maximum number of nested"));
     }
 
     fn submatch(expr: &str, s: &str) -> Option<Vec<String>> {
@@ -771,7 +545,6 @@ mod tests {
         }
     }
 
-    /// Matches as Go's FindStringSubmatch finds them.
     #[test]
     fn matches() {
         for (expr, s, want) in [
@@ -779,36 +552,24 @@ mod tests {
             (r"\d+", "x١23", Some(vec!["23"])),
             (r"\w+", "héllo", Some(vec!["h"])),
             (r"\s", "\u{b}", None),
+            (r"\S\D\W", "\u{b}é\u{a0}", Some(vec!["\u{b}é\u{a0}"])),
+            (r"[^\w\s&&[^é]]", "a é-", Some(vec!["é"])),
+            (r"\<é?foo\>", "éfoo", Some(vec!["foo"])),
+            (r"(?x) a\ \d # b", "a 1", Some(vec!["a 1"])),
             (r"[[:alpha:]]+", "abc1", Some(vec!["abc"])),
             (r"\pL+", "héllo1", Some(vec!["héllo"])),
             (r"\p{Greek}+", "αβγ", Some(vec!["αβγ"])),
-            (r"\p{^Greek}+", "aαβγ", Some(vec!["a"])),
-            (r"\Q.*\E", "a.*b", Some(vec![".*"])),
-            (r"\Q.*", "a.*b", Some(vec![".*"])),
-            ("a{,2}", "a{,2}", Some(vec!["a{,2}"])),
-            (r"\<", "<", Some(vec!["<"])),
-            ("[[]", "[", Some(vec!["["])),
             ("[]a]+", "]a", Some(vec!["]a"])),
-            ("[a&&b]", "&", Some(vec!["&"])),
-            ("[+--]+", "+,-", Some(vec!["+,-"])),
-            ("[a~~b]", "~", Some(vec!["~"])),
-            (r"\101", "A", Some(vec!["A"])),
-            (r"\0", "\0", Some(vec!["\0"])),
             (r"\x41\x{42}", "AB", Some(vec!["AB"])),
-            ("a(?i)*", "aaa", Some(vec!["aaa"])),
             ("^*x", "x", Some(vec!["x"])),
             ("(?U)a+", "aaa", Some(vec!["a"])),
             ("(?U)a+?", "aaa", Some(vec!["aaa"])),
             ("(?U:a+)a", "aaa", Some(vec!["aa"])),
-            ("(?P<1a>x)", "x", Some(vec!["x", "x"])),
             (r"\bfoo\b", "éfooé", Some(vec!["foo"])),
             ("(?m)^b$", "a\nb\nc", Some(vec!["b"])),
             ("(?s).+", "a\nb", Some(vec!["a\nb"])),
             (".+", "a\nb", Some(vec!["a"])),
             ("[^a]", "\n", Some(vec!["\n"])),
-            (r"\x{D800}|b", "b", Some(vec!["b"])),
-            (r"[\x{D800}-\x{E000}]", "\u{E000}", Some(vec!["\u{E000}"])),
-            (r"[^\x{D800}]", "a", Some(vec!["a"])),
             ("(?i)k", "\u{212A}", Some(vec!["\u{212A}"])),
             ("(?i:a)b", "Ab", Some(vec!["Ab"])),
             ("(?i:a)b", "AB", None),
@@ -816,36 +577,22 @@ mod tests {
             ("", "abc", Some(vec![""])),
             (r"\p{Any}", "\u{10FFFF}", Some(vec!["\u{10FFFF}"])),
             (r"\P{Any}", "a", None),
-            (r"\p{Cs}", "a", None),
             (r"\p{Lc}", "a", Some(vec!["a"])),
             (r"\p{letter}", "a", Some(vec!["a"])),
             (r"\p{ascii}+", "aé", Some(vec!["a"])),
             (r"[\d\s]+", "1 2x", Some(vec!["1 2"])),
             (r"[^\D]+", "a12", Some(vec!["12"])),
-            // Go's Unicode 17 tables, not the regex crate's.
-            (r"\p{Lu}", "\u{A7CE}", Some(vec!["\u{A7CE}"])),
-            (r"\p{Latin}", "\u{A7CE}", Some(vec!["\u{A7CE}"])),
-            (r"\pL", "\u{A7DD}", None),
-            (r"\p{Cn}", "\u{A7DD}", Some(vec!["\u{A7DD}"])),
-            (r"\p{Assigned}", "\u{A7DD}", None),
-            (r"\p{Sidetic}", "\u{10940}", Some(vec!["\u{10940}"])),
-            (r"\p{Han}", "\u{31350}", Some(vec!["\u{31350}"])),
-            // Go's case folding.
-            ("(?i)ɤ", "\u{A7CB}", Some(vec!["\u{A7CB}"])),
-            ("(?i)[ɤ]", "\u{A7CB}", Some(vec!["\u{A7CB}"])),
-            ("(?i)[^ɤ]", "\u{A7CB}", None),
             (r"(?i)\w", "\u{212A}", Some(vec!["\u{212A}"])),
             (r"(?i)\W", "\u{212A}", None),
             (r"(?i)[^\W]", "\u{17F}", Some(vec!["\u{17F}"])),
             ("(?i)[[:upper:]]", "\u{17F}", Some(vec!["\u{17F}"])),
-            (r"(?i)\p{Lu}", "\u{A7CF}", Some(vec!["\u{A7CF}"])),
-            (r"(?i)\P{Lu}", "\u{A7CF}", None),
+            (r"(?i)\p{Lu}", "é", Some(vec!["é"])),
+            (r"(?i)\P{Lu}", "é", None),
             (r"(?i)\p{ascii}", "\u{212A}", Some(vec!["\u{212A}"])),
             ("(?i)k(?-i)k", "\u{212A}K", None),
             // The meta engine's is_match says no (see Regexp::is_match).
             (r"ſ|\B", "sſS", Some(vec!["ſ"])),
             (r"\B|ſ", "sſS", Some(vec!["ſ"])),
-            (r"(?i)\Qss\E", "\u{17F}S", Some(vec!["\u{17F}S"])),
         ] {
             let want = want.map(|v| v.into_iter().map(str::to_string).collect::<Vec<_>>());
             assert_eq!(submatch(expr, s), want, "{expr} on {s:?}");
@@ -864,7 +611,7 @@ mod tests {
             ),
             ("a*", "baaac", "X", "XbXcX"),
             ("", "abc", "-", "-a-b-c-"),
-            ("(?P<n>a)|(?P<n>b)", "aXbX", "<$n>", "<a>X<b>X"),
+            ("(?P<n>a)|(?P<m>b)", "aXbX", "<$n>", "<a>X<>X"),
             (r"\b", "héllo", "|", "|h|é|llo|"),
             ("x*", "aé", "-", "-a-é-"),
             ("a(x*)b", "-ab-axxb-", "$1", "--xx-"),
@@ -872,16 +619,6 @@ mod tests {
         ] {
             let re = Regexp::compile(expr).expect("valid");
             assert_eq!(re.replace_all(s, repl), want, "{expr}");
-        }
-    }
-
-    #[test]
-    fn unicode_names() {
-        for (name, ..) in unicode::tables::UNICODE_CLASSES {
-            for expr in [format!(r"\p{{{name}}}"), format!(r"(?i)[^\P{{{name}}}]")] {
-                let re = Regexp::compile(&expr);
-                assert!(re.is_ok(), "{expr}");
-            }
         }
     }
 
@@ -980,7 +717,7 @@ mod tests {
             let x = pattern(rand, depth - 1);
             match rand(10) {
                 0 => format!("({x})"),
-                1 => format!("(?P<n>{x})"),
+                1 => format!("(?:{x})"),
                 2 => format!("(?:{x})*"),
                 3 => format!("({x})+?"),
                 4 => format!("({x})?"),

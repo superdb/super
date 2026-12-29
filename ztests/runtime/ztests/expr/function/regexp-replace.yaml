@@ -22,5 +22,5 @@ output: |
   null
   null
   "foo bar"
-  error({message:"regexp_replace: invalid regular expression: missing closing )",on:"foo(.?"})
+  error({message:"regexp_replace: invalid regular expression: unclosed group",on:"foo(.?"})
   error({message:"regexp_replace: string arg required",on:4})

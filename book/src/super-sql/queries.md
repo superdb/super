@@ -130,13 +130,14 @@ where len(regexp(r'\w+(foo|bar)', this)) > 0
 
 ### Regular Expression
 
-Regular expressions follow the syntax and semantics of the
-[RE2 regular expression library](https://github.com/google/re2),
-which is documented in the
-[RE2 Wiki](https://github.com/google/re2/wiki/Syntax).
+Regular expressions follow the
+[syntax](https://docs.rs/regex/latest/regex/#syntax) and semantics of the
+Rust [regex](https://docs.rs/regex) crate, which are similar to those of
+[RE2](https://github.com/google/re2/wiki/Syntax),
+except that `\d`, `\s`, `\w`, and `\b` consider only ASCII characters.
 
 When used in an expression, e.g., as a parameter to a function, the
-RE2 text is simply passed as a string, e.g.,
+regular expression is simply passed as a string, e.g.,
 ```
 regexp('foo|bar', this)
 ```
@@ -151,7 +152,7 @@ regexp(r'\w+(foo|bar)', this)
 But when used outside of expressions where an explicit indication of
 a regular expression is required (e.g., in a
 [search](operators/search.md) or
-[from](operators/from.md#tables) operator), the RE2 is instead
+[from](operators/from.md#tables) operator), the regular expression is instead
 prefixed and suffixed with a `/`, e.g.,
 ```
 /foo|bar/

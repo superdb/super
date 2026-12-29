@@ -7,9 +7,7 @@
 //! Go's `NewRegexpMatcher` avoids the regexp engine for a pattern that is
 //! a literal, or a literal ignoring case, with substring searches that
 //! give the same results as the engine.  Here the engine always runs (it
-//! has its own literal fast paths), which gives the same results except
-//! for a literal with a surrogate escape, which Go searches for as U+FFFD
-//! (a Go bug; see port/DIVERGENCES.md).
+//! has its own literal fast paths), which gives the same results.
 
 use std::sync::Arc;
 

@@ -217,8 +217,7 @@ pub fn like_to_regexp(pat: &str, escape: char, escape_itself: bool) -> String {
     ret
 }
 
-/// Go's `expr.CompileRegexp`, for its error only: Go's `regexp.Compile`
-/// fails only where `syntax.Parse` does, and its error quotes the whole
+/// Go's `expr.CompileRegexp`, for its error only, which quotes the whole
 /// pattern.
 pub fn compile_regexp(pattern: &str) -> Result<(), String> {
     superdb_regexp::syntax::check(pattern)

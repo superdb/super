@@ -1,4 +1,4 @@
-//! What the Go-differential tests share.
+//! What the Go-differential test uses to run Go and generate patterns.
 
 use std::io::Write;
 use std::path::PathBuf;

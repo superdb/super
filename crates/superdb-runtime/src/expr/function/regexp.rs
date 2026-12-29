@@ -1,6 +1,5 @@
 //! Regular expression functions (Go's `runtime/expr/function`
-//! `regexp.go` and `grep.go`), with Go's regular expressions (see
-//! [`superdb_regexp`]).
+//! `regexp.go` and `grep.go`).  See [`superdb_regexp`].
 
 use std::sync::Arc;
 

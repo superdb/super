@@ -21,8 +21,6 @@
 //!
 //! Every query is compiled by Go (`super compile`, as the ztest runner
 //! does), run by Go on the same input, and run on the Rust runtime.
-//! Differences that are Go bugs, logged in port/DIVERGENCES.md, are
-//! listed in [`expected_difference`].
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
 //! they pass without checking anything.  SUPER_TEST_SCALE=full checks
@@ -389,7 +387,6 @@ const PATTERNS: &[&str] = &[
     "[[:alpha:]]+\\\\.",
     "a\\\\*b",
     "\\\\(x\\\\)",
-    "\\\\x{D800}",
     "\\\\x{FFFD}",
     "(?s)a.b",
     "a\\nb",
@@ -500,19 +497,6 @@ const FIXED_QUERIES: &[&str] = &[
     "values match a with b:=this when string b when error(int64) error(this) else typeof(this)",
 ];
 
-/// Go bugs that make Go's output differ from Rust's, which are logged in
-/// port/DIVERGENCES.md: whether `got` (Rust) and `want` (Go) differ only
-/// as one of them explains.
-fn expected_difference(query: &str, want: &str, got: &str) -> bool {
-    // Go's literal fast path searches for U+FFFD for a surrogate escape,
-    // which matches nothing in Rust ("functions: wrong results (Go bug)",
-    // grep and a literal with a surrogate escape).  (Go's optimizer makes
-    // `~` of one a match of U+FFFD too, which Rust's doesn't, but these
-    // queries run Go's DAG: "optimizer: a regexp match of a surrogate
-    // escape becomes a match of U+FFFD".)
-    query.contains("x{D800}") && want.replace(":true", ":false") == got.replace(":true", ":false")
-}
-
 /// Checks each of `queries` on `input` against Go: the Rust runtime runs
 /// the first query of each pair, compiled by Go, and Go runs the second.
 /// Each Go failure (e.g., a panic) is a difference to explain, as are
@@ -576,7 +560,7 @@ fn check(sup: &Path, input: &[String], queries: &[(String, String)]) -> Vec<Stri
             continue;
         }
         for (row, (g, w)) in got.iter().zip(&want).enumerate() {
-            if g != w && !expected_difference(query, w, g) {
+            if g != w {
                 failures.push(format!(
                     "{query}\nrow:  {}\nwant: {w}\ngot:  {g}",
                     input.get(row).map_or("?", |s| s.as_str())
@@ -751,14 +735,4 @@ fn go_bugs_fixed() {
     assert_eq!(got, ["{s:\"ſ\"}", "{s:\"aſb\"}"]);
     let got = run_rust_compiled("from 'stdio:stdin' | search a*b", input);
     assert_eq!(got, ["{s:\"aſb\"}"]);
-
-    // Go's optimizer makes a regexp match of a surrogate escape a match of
-    // U+FFFD (port/DIVERGENCES.md, "optimizer: a regexp match of a
-    // surrogate escape becomes a match of U+FFFD").
-    let query = "values this ~ \"\\\\x{D800}\"";
-    let input = "\"\\ufffd\"";
-    let go = run_go(&sup, &["-s", "-c", query, "-"], input).unwrap();
-    assert_eq!(go.trim_end(), "true", "Go now gives false for {query}");
-    let got = run_rust_compiled(&format!("from 'stdio:stdin' | {query}"), input);
-    assert_eq!(got, ["false"], "{query}");
 }

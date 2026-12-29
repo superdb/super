@@ -617,7 +617,7 @@ mod tests {
         );
         assert_eq!(
             host.add("X", "("),
-            Err("error parsing regexp: missing closing ): `(`".to_string())
+            Err("error parsing regexp: unclosed group: `(`".to_string())
         );
         assert_eq!(cap_count(r"(a)(?:b)(?i)\(c"), 1);
     }

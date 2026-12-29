@@ -50,8 +50,8 @@ output: |
   true
   true
   false
-  error({message:"grep: invalid regular expression: missing closing )",on:"("})
-  error({message:"grep: invalid regular expression: missing closing )",on:"("})
+  error({message:"grep: invalid regular expression: unclosed group",on:"("})
+  error({message:"grep: invalid regular expression: unclosed group",on:"("})
   false
 
 ---

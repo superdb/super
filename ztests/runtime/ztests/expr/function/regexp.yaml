@@ -12,7 +12,7 @@ input: |
 output: |
   ["abc"]
   ["food fool friend","d","fool"]
-  error({message:"regexp: invalid regular expression: missing closing )",on:"foo(.?"})
+  error({message:"regexp: invalid regular expression: unclosed group",on:"foo(.?"})
   []
   null
   null

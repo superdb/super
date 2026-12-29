@@ -267,20 +267,23 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^a{0}b'
       file a.json format json
-        data-filter project [a] (
-          regexp_match(/^a{0}b/, a)
+        meta-filter project [max.a,min.a] (
+          compare("b", max.a, true)<=0 and compare("c", min.a, true)>0
         )
-      | where regexp_match(/^a{0}b/, a)
+        data-filter project [a] (
+          prefix(a, "b")
+        )
+      | where prefix(a, "b")
       | output main
       ## from 'a.json' | where a ~ '^a{1}b'
       file a.json format json
         meta-filter project [max.a,min.a] (
-          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
         )
         data-filter project [a] (
-          regexp_match(/^a{1}b/, a)
+          prefix(a, "ab")
         )
-      | where regexp_match(/^a{1}b/, a)
+      | where prefix(a, "ab")
       | output main
       ## from 'a.json' | where a ~ '^a{0,}b'
       file a.json format json
@@ -443,6 +446,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^(?:a{2}x|a{2}y)'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("aa", max.a, true)<=0 and compare("ab", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^(?:a{2}x|a{2}y)/, a)
         )
@@ -480,7 +486,7 @@ outputs:
       ## from 'a.json' | where a ~ '^x(?:|)y'
       file a.json format json
         meta-filter project [max.a,min.a] (
-          compare("x", max.a, true)<=0 and compare("y", min.a, true)>0
+          compare("xy", max.a, true)<=0 and compare("xz", min.a, true)>0
         )
         data-filter project [a] (
           regexp_match(/^x(?:|)y/, a)
@@ -638,6 +644,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^a{2,}'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("aa", max.a, true)<=0 and compare("ab", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^a{2,}/, a)
         )
@@ -645,6 +654,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^a{2,3}'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("aa", max.a, true)<=0 and compare("ab", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^a{2,3}/, a)
         )
@@ -653,12 +665,12 @@ outputs:
       ## from 'a.json' | where a ~ '^a{1,1}b'
       file a.json format json
         meta-filter project [max.a,min.a] (
-          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
         )
         data-filter project [a] (
-          regexp_match(/^a{1,1}b/, a)
+          prefix(a, "ab")
         )
-      | where regexp_match(/^a{1,1}b/, a)
+      | where prefix(a, "ab")
       | output main
       ## from 'a.json' | where a ~ '^a{0,1}'
       file a.json format json
@@ -670,15 +682,18 @@ outputs:
       ## from 'a.json' | where a ~ '^(?:ab){1}c'
       file a.json format json
         meta-filter project [max.a,min.a] (
-          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+          compare("abc", max.a, true)<=0 and compare("abd", min.a, true)>0
         )
         data-filter project [a] (
-          regexp_match(/^(?:ab){1}c/, a)
+          prefix(a, "abc")
         )
-      | where regexp_match(/^(?:ab){1}c/, a)
+      | where prefix(a, "abc")
       | output main
       ## from 'a.json' | where a ~ '^(ab)'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^(ab)/, a)
         )
@@ -686,6 +701,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^(?P<n>ab)c'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("abc", max.a, true)<=0 and compare("abd", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^(?P<n>ab)c/, a)
         )
@@ -693,6 +711,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^(?<n>ab)c'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("abc", max.a, true)<=0 and compare("abd", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^(?<n>ab)c/, a)
         )
@@ -711,7 +732,7 @@ outputs:
       ## from 'a.json' | where a ~ '^ab+'
       file a.json format json
         meta-filter project [max.a,min.a] (
-          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
         )
         data-filter project [a] (
           regexp_match(/^ab+/, a)
@@ -843,6 +864,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^(?:ab|ab)+c'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^(?:ab|ab)+c/, a)
         )
@@ -850,6 +874,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^a|^a'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^a|^a/, a)
         )
@@ -857,6 +884,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^ab|^ab'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/^ab|^ab/, a)
         )
@@ -990,7 +1020,7 @@ outputs:
       ## from 'a.json' | where a ~ '^(?:foo|foo)bar'
       file a.json format json
         meta-filter project [max.a,min.a] (
-          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+          compare("foobar", max.a, true)<=0 and compare("foobas", min.a, true)>0
         )
         data-filter project [a] (
           regexp_match(/^(?:foo|foo)bar/, a)
@@ -1057,6 +1087,9 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '(?:^foo|^foo)'
       file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
         data-filter project [a] (
           regexp_match(/(?:^foo|^foo)/, a)
         )
@@ -1074,8 +1107,11 @@ outputs:
       | output main
       ## from 'a.json' | where a ~ '^(?:)foo'
       file a.json format json
-        data-filter project [a] (
-          regexp_match(/^(?:)foo/, a)
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
         )
-      | where regexp_match(/^(?:)foo/, a)
+        data-filter project [a] (
+          prefix(a, "foo")
+        )
+      | where prefix(a, "foo")
       | output main

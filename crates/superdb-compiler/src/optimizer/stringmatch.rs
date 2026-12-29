@@ -5,7 +5,7 @@
 use superdb_dag::{Expr, Main, StringMatchExpr};
 
 use super::walk::{ExprFn, walk_main};
-use superdb_regexp::syntax::{self, Node};
+use superdb_regexp::syntax::{self, Dot, Extractor, Hir, HirKind, Look};
 
 /// Replaces each `RegexpMatchExpr` in `main` whose pattern is a literal
 /// that the string must equal, start with, end with, or contain with a
@@ -37,19 +37,19 @@ pub(super) fn rewrite_string_matches(main: &mut Main) {
 /// there is one.  Patterns of the forms lit, ^lit, lit$, and ^lit$
 /// qualify, as do those with .* before or after lit.  lit can't ignore case
 /// or contain U+FFFD, which the regexp engine matches against invalid
-/// UTF-8, or a surrogate, which the regexp engine never matches.
+/// UTF-8.
 fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
     let re = syntax::parse(pattern)?;
-    let mut subs: &[Node] = match &re {
-        Node::Literal { .. } => std::slice::from_ref(&re),
-        Node::Concat(subs) => subs,
+    let mut subs: &[Hir] = match re.kind() {
+        HirKind::Literal(_) => std::slice::from_ref(&re),
+        HirKind::Concat(subs) => subs,
         _ => return None,
     };
     // An unanchored .* matches the empty string, so it doesn't matter.  An
     // anchored one cancels the anchor if . matches every character.
     let mut begin = false;
     let mut end = false;
-    if let Some(Node::BeginText) = subs.first() {
+    if subs.first().is_some_and(|s| is_look(s, Look::Start)) {
         begin = true;
         subs = &subs[1..];
         if subs.first().is_some_and(|s| is_any_star(s, true)) {
@@ -59,7 +59,7 @@ fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
     } else if subs.first().is_some_and(|s| is_any_star(s, false)) {
         subs = &subs[1..];
     }
-    if let Some(Node::EndText) = subs.last() {
+    if subs.last().is_some_and(|s| is_look(s, Look::End)) {
         end = true;
         subs = &subs[..subs.len() - 1];
         if subs.last().is_some_and(|s| is_any_star(s, true)) {
@@ -69,19 +69,10 @@ fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
     } else if subs.last().is_some_and(|s| is_any_star(s, false)) {
         subs = &subs[..subs.len() - 1];
     }
-    let [Node::Literal { runes, fold: false }] = subs else {
+    let [lit] = subs else {
         return None;
     };
-    // Go also rewrites a literal with a surrogate escape (e.g.,
-    // `\x{D800}`), which matches nothing, as a match of U+FFFD, which Go's
-    // string conversion makes of the surrogate (a Go bug; see
-    // port/DIVERGENCES.md).
-    if runes
-        .iter()
-        .any(|&r| r == 0xFFFD || (0xD800..=0xDFFF).contains(&r))
-    {
-        return None;
-    }
+    let lit = literal(lit)?;
     let op = match (begin, end) {
         // XXX This could be == if a match of a value that isn't a string
         // were a type mismatch, as a comparison is, rather than false.
@@ -90,49 +81,54 @@ fn string_match_of(pattern: &str) -> Option<(&'static str, String)> {
         (false, true) => "suffix",
         (false, false) => "contains",
     };
-    Some((op, runes_string(runes)))
+    Some((op, lit))
+}
+
+fn is_look(re: &Hir, look: Look) -> bool {
+    matches!(re.kind(), HirKind::Look(l) if *l == look)
 }
 
 /// Reports whether `re` is .*, where . must match newline if `nl` is true.
-fn is_any_star(re: &Node, nl: bool) -> bool {
-    let Node::Star(sub, _) = re else {
+fn is_any_star(re: &Hir, nl: bool) -> bool {
+    let HirKind::Repetition(rep) = re.kind() else {
         return false;
     };
-    match **sub {
-        Node::AnyChar { nl: true } => true,
-        Node::AnyChar { nl: false } => !nl,
-        _ => false,
-    }
+    (rep.min, rep.max) == (0, None)
+        && (*rep.sub == Hir::dot(Dot::AnyChar) || !nl && *rep.sub == Hir::dot(Dot::AnyCharExceptLF))
+}
+
+/// The string that `re` matches if it's a literal without U+FFFD.
+fn literal(re: &Hir) -> Option<String> {
+    let HirKind::Literal(lit) = re.kind() else {
+        return None;
+    };
+    let s = std::str::from_utf8(&lit.0).ok()?;
+    (!s.contains(char::REPLACEMENT_CHARACTER)).then(|| s.to_string())
 }
 
 /// Go's `regexpPrefix`: the prefix of the regular expression `s` (if one
 /// exists) only if the regular expression matches the beginning of a
 /// string.
 pub(super) fn regexp_prefix(s: &str) -> String {
-    let Some(Node::Concat(subs)) = syntax::parse(s) else {
+    let Some(re) = syntax::parse(s) else {
         return String::new();
     };
-    match subs.as_slice() {
-        // The regexp matches U+FFFD against any invalid UTF-8 byte, so a
-        // prefix containing it doesn't bound the matching strings.
-        [Node::BeginText, Node::Literal { runes, fold: false }, ..] if !runes.contains(&0xFFFD) => {
-            runes_string(runes)
-        }
-        _ => String::new(),
+    if !re.properties().look_set_prefix().contains(Look::Start) {
+        return String::new();
     }
-}
-
-/// Go's `string(runes)`, which writes U+FFFD for a surrogate.
-fn runes_string(runes: &[i32]) -> String {
-    runes
-        .iter()
-        .map(|&r| char::from_u32(r as u32).unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
+    let seq = Extractor::new().extract(&re);
+    let prefix = seq.longest_common_prefix().unwrap_or_default();
+    // The prefix may end inside a character.
+    let prefix = prefix.utf8_chunks().next().map_or("", |c| c.valid());
+    // The regexp matches U+FFFD against any invalid UTF-8 byte, so a prefix
+    // containing it doesn't bound the matching strings.
+    let prefix = prefix.split(char::REPLACEMENT_CHARACTER).next();
+    prefix.unwrap_or_default().to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::string_match_of;
+    use super::{regexp_prefix, string_match_of};
 
     #[test]
     fn literals_become_string_matches() {
@@ -141,12 +137,40 @@ mod tests {
         assert_eq!(string_match_of("(?i)ab"), None);
     }
 
-    /// A surrogate matches nothing, so it isn't a match of U+FFFD, as Go
-    /// makes it (port/DIVERGENCES.md).
     #[test]
-    fn surrogates_stay_regexps() {
-        assert_eq!(string_match_of(r"\x{D800}"), None);
-        assert_eq!(string_match_of(r"^a\x{DFFF}"), None);
-        assert_eq!(string_match_of("\u{FFFD}"), None);
+    fn any_star() {
+        for (pattern, want) in [
+            ("^ab.*", Some("prefix")),
+            ("^.*ab", None),
+            ("(?s)^.*ab", Some("contains")),
+            ("(?s)^.*?ab$", Some("suffix")),
+            ("^.+ab", None),
+            ("^.{0,3}ab", None),
+            ("\u{FFFD}", None),
+        ] {
+            let got = string_match_of(pattern).map(|(op, _)| op);
+            assert_eq!(got, want, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn prefixes() {
+        for (pattern, want) in [
+            ("^abc", "abc"),
+            ("^ab+c", "ab"),
+            ("^(?:foo|foobar|foobaz)", "foo"),
+            ("^ab|^ac", "a"),
+            ("^(?:aé|aè)", "a"),
+            ("^ab\u{FFFD}c", "ab"),
+            ("(?m)^ab", ""),
+            ("^ab|ac", ""),
+            ("^*ab", ""),
+            ("^a*b", ""),
+            ("(?i)^ab", ""),
+            ("ab", ""),
+            ("^", ""),
+        ] {
+            assert_eq!(regexp_prefix(pattern), want, "{pattern}");
+        }
     }
 }

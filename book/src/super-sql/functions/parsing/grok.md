@@ -98,14 +98,14 @@ the use of the `grok` function, review the tips below.
 4. The Grok implementation for Logstash uses the
    [Oniguruma](https://github.com/kkos/oniguruma) regular expressions library
    while SuperSQL's `grok` uses
-   [RE2 syntax](https://github.com/google/re2/wiki/Syntax). These
+   [its own](../../queries.md#regular-expression). These
    implementations share the same basic syntax which should suffice for most
    parsing needs. But per a detailed
    [comparison](https://en.wikipedia.org/wiki/Comparison_of_regular_expression_engines),
-   Oniguruma does provide some advanced syntax not available in RE2,
+   Oniguruma does provide some advanced syntax not available in SuperSQL,
    such as recursion, look-ahead, look-behind, and backreferences. To
    avoid compatibility issues, we recommend building configurations starting
-   from the RE2-based [included patterns](#included-patterns).
+   from the [included patterns](#included-patterns).
 
 >[!NOTE]
 > If you absolutely require features of Logstash's Grok that are not currently
