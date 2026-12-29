@@ -488,6 +488,10 @@ compiler/ztests/join-filter-no-pushdown.yaml  140270a1
 compiler/ztests/join-hash-conjunction.yaml  7292e55e
 compiler/ztests/join-hash-key-types.yaml/1  9924b249
 compiler/ztests/join-hash-key-types.yaml/2  bb9626c2
+compiler/ztests/join-hash-residual.yaml/1  2fb988fb
+compiler/ztests/join-hash-residual.yaml/2  d270cded
+compiler/ztests/join-hash-residual.yaml/3  ef8720e3
+compiler/ztests/join-hash-residual.yaml/4  8842579f
 compiler/ztests/join-using-this-field.yaml  97b3b2c7
 compiler/ztests/join-values.yaml  5c39bcf6
 compiler/ztests/join.yaml  aeef41d7

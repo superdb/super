@@ -2890,6 +2890,18 @@ lists them as expected differences.
   `hash_join_agrees_with_equality` in
   `crates/superdb-runtime/src/op/join_tests.rs`.
 
+## optimizer: a join on an equality and other conditions is a hash join
+
+- What: Go makes a join a hash join only if its condition is nothing but
+  equalities between its sides.  Rust moves the other conditions of an
+  inner join to a filter after it, and those of an outer or anti join on
+  only the side whose unmatched rows it drops to a filter on that side's
+  input.  A condition with a volatile function stays where it is.
+- Why: a nested loop join compares every pair of rows.
+- Where: `split_join_conditions` in
+  `crates/superdb-compiler/src/optimizer/join.rs`; tested by
+  `compiler/ztests/join-hash-residual.yaml`.
+
 ## joins: full joins drop unmatched rows (Go bug, fixed in Rust)
 
 - What: Go's full joins don't emit all the unmatched rows.  The hash

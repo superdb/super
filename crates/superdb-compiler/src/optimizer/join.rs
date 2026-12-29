@@ -4,8 +4,10 @@
 
 use superdb_dag::{Expr, Field, HashJoinOp, Op, RecordExpr, Seq};
 
-use super::walk::{ExprFn, OpFn, walk_expr, walk_ops};
-use super::{build_conjunction, new_binary, new_filter, pushable_sides, split_predicate};
+use super::walk::{ExprFn, OpFn, SeqFn, walk_expr, walk_ops, walk_seq};
+use super::{
+    Optimizer, build_conjunction, new_binary, new_filter, pushable_sides, split_predicate,
+};
 use crate::semantic::grow;
 
 pub(super) fn lift_filters_into_joins(mut seq: Seq) -> Seq {
@@ -101,6 +103,72 @@ fn lift_filter_into_join(seq: &mut [Op], lhs: Expr, rhs: Expr) -> bool {
         join.cond = Some(cond);
         true
     })
+}
+
+impl Optimizer<'_> {
+    /// Moves the conjuncts that aren't equalities between the two sides out
+    /// of the condition of each join that also has such an equality, so that
+    /// [`replace_join_with_hash_join`] can hash the equalities rather than
+    /// leave a nested loop join to compare every pair of rows.
+    ///
+    /// For an inner join, they move to a filter after the join.  For an outer
+    /// or anti join, that would drop the rows it keeps as unmatched, but a
+    /// conjunct on only the other side's input can filter that input, since a
+    /// row it rejects matches nothing.  Other conjuncts stay, and so does the
+    /// nested loop join.
+    pub(super) fn split_join_conditions(&self, seq: &mut Seq) {
+        walk_seq(
+            seq,
+            &mut SeqFn(|seq: &mut Seq| {
+                // Go backward, as this may insert a filter after a join.
+                for i in (0..seq.len().saturating_sub(1)).rev() {
+                    if let Some(filter) = self.split_join_condition(&mut seq[i..]) {
+                        seq.insert(i + 2, filter);
+                    }
+                }
+            }),
+        );
+    }
+
+    /// Splits the condition of the join at `seq[1]` after the fork at
+    /// `seq[0]`, if they are such, and returns the filter to put after it.
+    fn split_join_condition(&self, seq: &mut [Op]) -> Option<Op> {
+        let [Op::ForkOp(fork), Op::JoinOp(join), ..] = seq else {
+            return None;
+        };
+        if fork.paths.len() != 2 {
+            return None;
+        }
+        let cond = join.cond.as_ref()?;
+        // Moving a volatile call would change how many times it's called.
+        if self.volatile.call(cond) {
+            return None;
+        }
+        let (keys, rest): (Vec<Expr>, Vec<Expr>) = split_predicate(cond.clone())
+            .into_iter()
+            .partition(|e| equi_join_key_exprs(e, &join.left_alias, &join.right_alias).is_some());
+        if keys.is_empty() || rest.is_empty() {
+            return None;
+        }
+        let (path, alias) = match join.style.as_str() {
+            "inner" => {
+                join.cond = Some(build_conjunction(keys));
+                return Some(new_filter(build_conjunction(rest)));
+            }
+            "left" | "anti" => (1, &join.right_alias),
+            "right" => (0, &join.left_alias),
+            _ => return None,
+        };
+        let mut conds = keys;
+        for e in rest {
+            match self.implied_filter(alias, &e) {
+                Some((filter, true)) => fork.paths[path].push(new_filter(filter)),
+                _ => conds.push(e),
+            }
+        }
+        join.cond = Some(build_conjunction(conds));
+        None
+    }
 }
 
 pub(super) fn replace_join_with_hash_join(seq: &mut Seq) {
