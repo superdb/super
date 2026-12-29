@@ -844,12 +844,9 @@ mod tests {
         let low = |s: &str| call("lower", &[strings(&[s])]);
         assert_eq!(up("straße ŉ ᾀ ﬁ"), r#""STRAßE ŉ ᾈ ﬁ""#);
         assert_eq!(low("İSTANBUL ΣΑΣ"), r#""istanbul σασ""#);
-        // Go's tables (Unicode 17), not Rust's standard library's.
-        assert_eq!(
-            up("ɷɼꭋꭌ\u{1DF41}\u{1DF7F}ɤ"),
-            "\"ɷɼꭋꭌ\u{1DF41}\u{1DF7F}\u{A7CB}\""
-        );
-        assert_eq!(low("\u{A7DD}\u{A7CB}\u{A7CE}"), "\"\u{A7DD}ɤ\u{A7CF}\"");
+        // Go's uppercase of ɤ, and of ɷ since Unicode 18.
+        assert_eq!(up("ɤɷ"), "\"\u{A7CB}\u{A7DD}\"");
+        assert_eq!(low("\u{A7DD}\u{A7CB}\u{A7CE}"), "\"ɷɤ\u{A7CF}\"");
     }
 
     /// Go's `ParseURI` (crates/superdb-runtime/tests/parse_uri.rs checks

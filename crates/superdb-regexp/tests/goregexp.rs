@@ -10,10 +10,12 @@
 //! 1.27 or later (its `Regexp.Equal` compares case folding), which
 //! `goregexp/go.mod` asks for.
 //!
-//! The Unicode tables are generated from Go 1.27's, so classes are
-//! compared exactly, characters and all.
+//! Classes are compared exactly, characters and all, except for the
+//! characters that aren't assigned in the fixture's Go but are in
+//! `superdb_regexp`'s newer version of Unicode, and their case variants.
 
 use superdb_regexp::syntax;
+use superdb_regexp::unicode::simple_fold;
 
 mod common;
 
@@ -31,13 +33,83 @@ fn go_dumps(patterns: &[String]) -> Option<Vec<String>> {
     Some(dumps)
 }
 
+/// The ranges of a dump's class, whose brackets hold `s`.
+fn ranges(s: &str) -> Vec<(u32, u32)> {
+    let n: Vec<u32> = s.split_whitespace().map(|n| n.parse().unwrap()).collect();
+    n.chunks(2).map(|r| (r[0], r[1])).collect()
+}
+
+/// `a` less the ranges in `b`, both sorted.
+fn subtract(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for &(a_lo, hi) in a {
+        let mut lo = a_lo;
+        for &(blo, bhi) in b.iter().filter(|b| b.1 >= a_lo && b.0 <= hi) {
+            if blo > lo {
+                out.push((lo, blo - 1));
+            }
+            lo = lo.max(bhi + 1);
+        }
+        if lo <= hi {
+            out.push((lo, hi));
+        }
+    }
+    out
+}
+
+/// The characters that Go's `\p{^Assigned}` in the fixture has and Rust's
+/// doesn't, and their case variants, whose folding differs.
+fn new_characters() -> Vec<(u32, u32)> {
+    let text = std::fs::read_to_string(dir().join("data/goregexp.txt")).unwrap();
+    let go = text
+        .lines()
+        .find_map(|l| l.strip_suffix("\t\\p{^Assigned}"))
+        .expect("fixture has \\p{^Assigned}");
+    let class = |dump: &str| {
+        let (_, class) = dump.split_once('[').unwrap();
+        ranges(class.strip_suffix(']').unwrap())
+    };
+    let mut new = subtract(&class(go), &class(&syntax::dump(r"\p{Cn}")));
+    for r in new.clone().into_iter().flat_map(|(lo, hi)| lo..=hi) {
+        let mut f = simple_fold(r);
+        while f != r {
+            new.push((f, f));
+            f = simple_fold(f);
+        }
+    }
+    new.sort_unstable();
+    new
+}
+
+/// `dump` with the characters `new` removed from its classes.
+fn without(dump: &str, new: &[(u32, u32)]) -> String {
+    if dump.starts_with("err ") {
+        return dump.to_string();
+    }
+    let mut parts = dump.split('[');
+    let mut out = parts.next().unwrap().to_string();
+    for part in parts {
+        let node = out.rsplit(['(', ',']).next().unwrap();
+        let is_class = node.starts_with("4/");
+        out.push('[');
+        match part.split_once(']') {
+            Some((class, rest)) if is_class => {
+                out += &format!("{:?}]{rest}", subtract(&ranges(class), new));
+            }
+            _ => out += part,
+        }
+    }
+    out
+}
+
 /// Compares Rust's dumps of `patterns` with `want` and panics with the
 /// first few mismatches.
 fn compare(what: &str, patterns: &[String], want: &[String]) {
+    let new = new_characters();
     let mut bad = Vec::new();
     for (p, w) in patterns.iter().zip(want) {
         let got = syntax::dump(p);
-        if got != *w {
+        if got != *w && without(&got, &new) != without(w, &new) {
             bad.push(format!("  pattern {p:?}\n    go:   {w}\n    rust: {got}"));
         }
     }

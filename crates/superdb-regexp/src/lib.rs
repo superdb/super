@@ -670,11 +670,14 @@ mod tests {
                 })
             )
         };
-        // Runes: 684 ranges in \pL, more folded.
-        assert!(!large(&r"\pL".repeat(24528)));
-        assert!(large(&r"\pL".repeat(24529)));
-        assert!(!large(&format!("(?i){}", r"\pL".repeat(24492))));
-        assert!(large(&format!("(?i){}", r"\pL".repeat(24493))));
+        // Runes: Go's limit over the size of the class (two per range).
+        let max = |expr: &str| (128 << 20) / 4 / syntax::dump(expr).split(' ').count();
+        let n = max(r"\pL");
+        assert!(!large(&r"\pL".repeat(n)));
+        assert!(large(&r"\pL".repeat(n + 1)));
+        let folded = max(r"(?i)\pL");
+        assert!(!large(&format!("(?i){}", r"\pL".repeat(folded))));
+        assert!(large(&format!("(?i){}", r"\pL".repeat(folded + 1))));
         // Size.
         assert!(!large(&"a{1000}".repeat(3355)));
         assert!(large(&"a{1000}".repeat(3356)));
@@ -683,7 +686,7 @@ mod tests {
         assert!(!large(&"ab*".repeat(1118480)));
         assert!(large(&"ab*".repeat(1118481)));
         // The first error Go finds.
-        assert!(large(&format!("{})", r"\pL".repeat(24529))));
+        assert!(large(&format!("{})", r"\pL".repeat(n + 1))));
     }
 
     /// Go's limits where Go's parser shapes the tree first: it factors
@@ -822,12 +825,12 @@ mod tests {
             (r"\p{ascii}+", "aé", Some(vec!["a"])),
             (r"[\d\s]+", "1 2x", Some(vec!["1 2"])),
             (r"[^\D]+", "a12", Some(vec!["12"])),
-            // Go's Unicode 17 tables, not the regex crate's.
+            // ICU4X's tables (Unicode 18 or later), not the regex crate's.
             (r"\p{Lu}", "\u{A7CE}", Some(vec!["\u{A7CE}"])),
             (r"\p{Latin}", "\u{A7CE}", Some(vec!["\u{A7CE}"])),
-            (r"\pL", "\u{A7DD}", None),
-            (r"\p{Cn}", "\u{A7DD}", Some(vec!["\u{A7DD}"])),
-            (r"\p{Assigned}", "\u{A7DD}", None),
+            (r"\pL", "\u{A7DD}", Some(vec!["\u{A7DD}"])),
+            (r"\p{Cn}", "\u{A7DD}", None),
+            (r"\p{Assigned}", "\u{A7DD}", Some(vec!["\u{A7DD}"])),
             (r"\p{Sidetic}", "\u{10940}", Some(vec!["\u{10940}"])),
             (r"\p{Han}", "\u{31350}", Some(vec!["\u{31350}"])),
             // Go's case folding.
@@ -877,7 +880,20 @@ mod tests {
 
     #[test]
     fn unicode_names() {
-        for (name, ..) in unicode::tables::UNICODE_CLASSES {
+        for name in [
+            "Any",
+            "Ascii",
+            "Assigned",
+            "L",
+            "Lc",
+            "Cn",
+            "Cs",
+            "Punct",
+            "Decimal_Number",
+            "Greek",
+            "Han",
+            "Sidetic",
+        ] {
             for expr in [format!(r"\p{{{name}}}"), format!(r"(?i)[^\P{{{name}}}]")] {
                 let re = Regexp::compile(&expr);
                 assert!(re.is_ok(), "{expr}");

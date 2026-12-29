@@ -13,12 +13,11 @@
 //! repeats a node) and its free list (whose allocation count gates the size
 //! and height limits) carry over.
 //!
-//! Go's Unicode tables (for `\p{...}`) and its simple case folding
-//! (`unicode.SimpleFold`) are generated from Go 1.27's (Unicode 17.0), in
-//! [`unicode`](crate::unicode).  A class's characters matter where a class
-//! of one character becomes a literal, where the factoring compares
-//! classes, where the optimizer turns a pattern into a string match, and
-//! of course in matching.
+//! The Unicode tables (for `\p{...}`) and simple case folding (Go's
+//! `unicode.SimpleFold`) are in [`unicode`](crate::unicode).  A class's
+//! characters matter where a class of one character becomes a literal,
+//! where the factoring compares classes, where the optimizer turns a
+//! pattern into a string match, and of course in matching.
 //!
 //! The parse tree is used three ways:
 //!
@@ -1562,12 +1561,9 @@ impl Parser {
             name = n;
         }
         let name = canonical_name(name);
-        let Some((table, fold, negate)) = unicode::unicode_class(&name) else {
+        let Some((table, fold)) = unicode::unicode_class(&name) else {
             return Err(SyntaxError::new(ErrorCode::InvalidCharRange, seq));
         };
-        if negate {
-            sign = -sign;
-        }
         let fold = self.flags & FOLD_CASE != 0 && fold;
         let tab = self
             .unicode_tables

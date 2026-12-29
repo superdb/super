@@ -8,6 +8,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Unicode properties and simple case mapping.
+icu_casemap = "2.4"
+icu_properties = "2.4"
 # Go's regexp (RE2) runs on the regex crate's engine, compiled from the
 # IR that syntax.rs translates Go's parse tree into.
 regex-automata = "0.4"
