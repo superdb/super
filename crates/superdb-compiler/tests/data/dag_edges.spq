@@ -1,6 +1,6 @@
-# Queries for dag_corpus.rs that the ztest and book corpus doesn't have:
-# the cases where Go's semantic pass panics (see port/DIVERGENCES.md) and
-# other edges.  One query per line.
+# Queries for plans.rs that the ztests and the book don't have: the cases
+# where Go's semantic pass panics (see port/DIVERGENCES.md) and other
+# edges.  One query per line.
 drop this
 select a from (values {a:1}) group by 99999999999999999999
 select a from (values {a:1}) order by 99999999999999999999
@@ -52,6 +52,7 @@ from f"{1.0}.json"
 from f"{trim(' a ')}.json"
 values grep(trim(" a "), this)
 values {a:1} | values this[trim(" a ")]
+values a | from f"{trim(' a ')}.json"
 values this["a"+"b"]
 select (select 1)
 select exists (select 1)

@@ -152,8 +152,8 @@ fn const_eval_matches_go() {
             let args = mode.args;
             let g = run(go, dir.path(), go_home.path(), mode, q);
             if String::from_utf8_lossy(&g.stderr).starts_with("panic:") {
-                // Go bugs: port/DIVERGENCES.md lists the ones the
-                // corpus tests pin; Rust mustn't panic.
+                // Go bugs, many of them in port/DIVERGENCES.md; Rust
+                // mustn't panic.
                 go_panics += 1;
                 let r = run(rust, dir.path(), rust_home.path(), mode, q);
                 if String::from_utf8_lossy(&r.stderr).contains("panicked") {

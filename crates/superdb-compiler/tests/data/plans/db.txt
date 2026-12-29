@@ -1,0 +1,1559 @@
+## from asc
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc@dev
+lister table 03030303-0303-0303-0303-030303030303 commit 20202020-2020-2020-2020-202020202020
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 20202020-2020-2020-2020-202020202020
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from 'asc'@main
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc@10101010-1010-1010-1010-101010101010
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from '03030303-0303-0303-0303-030303030303'
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from "03030303-0303-0303-0303-030303030303"@dev
+lister table 03030303-0303-0303-0303-030303030303 commit 20202020-2020-2020-2020-202020202020
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 20202020-2020-2020-2020-202020202020
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from desc
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 04040404-0404-0404-0404-040404040404
+| output main
+-- parallelized
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404
+  )
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404
+  )
+| merge ts desc nulls first
+| output main
+-- describe
+{sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+
+## from multi
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]},{order:"asc",path:["ts"]}]}]}
+
+## from empty
+lister table 06060606-0606-0606-0606-060606060606 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 06060606-0606-0606-0606-060606060606
+| output main
+-- parallelized
+lister table 06060606-0606-0606-0606-060606060606 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 06060606-0606-0606-0606-060606060606
+  )
+  (
+    seqscan table 06060606-0606-0606-0606-060606060606
+  )
+| combine
+| output main
+-- describe
+{sources:[{kind:"Table",name:"empty",id:06060606-0606-0606-0606-060606060606}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from nosuch
+nosuch: table not found at line 1, column 6:
+from nosuch
+     ~~~~~~
+
+## from asc@nosuch
+"nosuch": branch not found at line 1, column 10:
+from asc@nosuch
+         ~~~~~~
+
+## from asc:objects
+table 03030303-0303-0303-0303-030303030303@10101010-1010-1010-1010-101010101010:objects
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc@dev:objects
+table 03030303-0303-0303-0303-030303030303@20202020-2020-2020-2020-202020202020:objects
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc@10101010-1010-1010-1010-101010101010:objects
+table 03030303-0303-0303-0303-030303030303@10101010-1010-1010-1010-101010101010:objects
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc:log
+table 03030303-0303-0303-0303-030303030303@10101010-1010-1010-1010-101010101010:log
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc:rawlog
+table 03030303-0303-0303-0303-030303030303@10101010-1010-1010-1010-101010101010:rawlog
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc:partitions
+table 03030303-0303-0303-0303-030303030303@10101010-1010-1010-1010-101010101010:partitions
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc:branches
+table 03030303-0303-0303-0303-030303030303:branches
+| output main
+-- describe
+unsupported source type *dag.TableMetaScan
+
+## from asc:bogus
+unknown metadata type "bogus" at line 1, column 9:
+from asc:bogus
+        ~~~~~~
+
+## from :tables
+:tables
+| output main
+-- describe
+{sources:[{kind:"DBMeta",meta:"tables"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from :branches
+:branches
+| output main
+-- describe
+{sources:[{kind:"DBMeta",meta:"branches"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from :bogus
+unknown database metadata type "bogus" in from operator at line 1, column 6:
+from :bogus
+     ~~~~~~
+
+## from asc | where ts > 1
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(1, superdefuse(max), true)>=0)
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(1, superdefuse(max), true)>=0)
+    meta-filter project [max.ts] (
+      compare(max.ts, 1, true)>0
+    )
+    data-filter project [ts] (
+      ts>1
+    )
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(1, superdefuse(max), true)>=0)
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(1, superdefuse(max), true)>=0)
+        meta-filter project [max.ts] (
+          compare(max.ts, 1, true)>0
+        )
+        data-filter project [ts] (
+          ts>1
+        )
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(1, superdefuse(max), true)>=0)
+        meta-filter project [max.ts] (
+          compare(max.ts, 1, true)>0
+        )
+        data-filter project [ts] (
+          ts>1
+        )
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc | where ts >= 2 and ts < 5
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+    meta-filter project [max.ts,min.ts] (
+      compare(max.ts, 2, true)>=0 and compare(min.ts, 5, true)<0
+    )
+    data-filter project [ts] (
+      ts>=2 and ts<5
+    )
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+        meta-filter project [max.ts,min.ts] (
+          compare(max.ts, 2, true)>=0 and compare(min.ts, 5, true)<0
+        )
+        data-filter project [ts] (
+          ts>=2 and ts<5
+        )
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+        meta-filter project [max.ts,min.ts] (
+          compare(max.ts, 2, true)>=0 and compare(min.ts, 5, true)<0
+        )
+        data-filter project [ts] (
+          ts>=2 and ts<5
+        )
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc | where 2 <= ts
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(2, superdefuse(max), true)>0)
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(2, superdefuse(max), true)>0)
+    meta-filter project [max.ts] (
+      compare(max.ts, 2, true)>=0
+    )
+    data-filter project [ts] (
+      2<=ts
+    )
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(2, superdefuse(max), true)>0)
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(2, superdefuse(max), true)>0)
+        meta-filter project [max.ts] (
+          compare(max.ts, 2, true)>=0
+        )
+        data-filter project [ts] (
+          2<=ts
+        )
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(2, superdefuse(max), true)>0)
+        meta-filter project [max.ts] (
+          compare(max.ts, 2, true)>=0
+        )
+        data-filter project [ts] (
+          2<=ts
+        )
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from desc | where ts == 3
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010 pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+| slicer
+| seqscan table 04040404-0404-0404-0404-040404040404 pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+    meta-filter project [max.ts,min.ts] (
+      compare(3, min.ts, true)>=0 and compare(3, max.ts, true)<=0
+    )
+    data-filter project [ts] (
+      ts==3
+    )
+| output main
+-- parallelized
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010 pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+| slicer
+| scatter
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+        meta-filter project [max.ts,min.ts] (
+          compare(3, min.ts, true)>=0 and compare(3, max.ts, true)<=0
+        )
+        data-filter project [ts] (
+          ts==3
+        )
+  )
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+        meta-filter project [max.ts,min.ts] (
+          compare(3, min.ts, true)>=0 and compare(3, max.ts, true)<=0
+        )
+        data-filter project [ts] (
+          ts==3
+        )
+  )
+| merge ts desc nulls first
+| output main
+-- describe
+{sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+
+## from desc | where ts > 1 or ts < 0
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010 pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+| slicer
+| seqscan table 04040404-0404-0404-0404-040404040404 pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+    meta-filter project [max.ts,min.ts] (
+      compare(max.ts, 1, true)>0 or compare(min.ts, 0, true)<0
+    )
+    data-filter project [ts] (
+      ts>1 or ts<0
+    )
+| output main
+-- parallelized
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010 pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+| slicer
+| scatter
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+        meta-filter project [max.ts,min.ts] (
+          compare(max.ts, 1, true)>0 or compare(min.ts, 0, true)<0
+        )
+        data-filter project [ts] (
+          ts>1 or ts<0
+        )
+  )
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+        meta-filter project [max.ts,min.ts] (
+          compare(max.ts, 1, true)>0 or compare(min.ts, 0, true)<0
+        )
+        data-filter project [ts] (
+          ts>1 or ts<0
+        )
+  )
+| merge ts desc nulls first
+| output main
+-- describe
+{sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+
+## from multi | where host == "a"
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010 pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505 pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+    meta-filter project [max.host,min.host] (
+      compare("a", min.host, true)>=0 and compare("a", max.host, true)<=0
+    )
+    data-filter project [host] (
+      host=="a"
+    )
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]},{order:"asc",path:["ts"]}]}]}
+
+## from multi | where host == "a" and ts > 1
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010 pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505 pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+    meta-filter project [max.host,max.ts,min.host] (
+      compare("a", min.host, true)>=0 and compare("a", max.host, true)<=0 and compare(max.ts, 1, true)>0
+    )
+    data-filter project [host,ts] (
+      host=="a" and ts>1
+    )
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]},{order:"asc",path:["ts"]}]}]}
+
+## from empty | where ts > 1
+lister table 06060606-0606-0606-0606-060606060606 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 06060606-0606-0606-0606-060606060606
+    meta-filter project [max.ts] (
+      compare(max.ts, 1, true)>0
+    )
+    data-filter project [ts] (
+      ts>1
+    )
+| output main
+-- parallelized
+lister table 06060606-0606-0606-0606-060606060606 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 06060606-0606-0606-0606-060606060606
+        meta-filter project [max.ts] (
+          compare(max.ts, 1, true)>0
+        )
+        data-filter project [ts] (
+          ts>1
+        )
+  )
+  (
+    seqscan table 06060606-0606-0606-0606-060606060606
+        meta-filter project [max.ts] (
+          compare(max.ts, 1, true)>0
+        )
+        data-filter project [ts] (
+          ts>1
+        )
+  )
+| combine
+| output main
+-- describe
+{sources:[{kind:"Table",name:"empty",id:06060606-0606-0606-0606-060606060606}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | where x == 1
+type mismatch: int64|string == int64 at line 1, column 18:
+from asc | where x == 1
+                 ~~~~~~
+
+## from asc | where x == 2 | count()
+type mismatch: int64|string == int64 at line 1, column 18:
+from asc | where x == 2 | count()
+                 ~~~~~~
+
+## from asc | where y > 1
+no such field "y" at line 1, column 18:
+from asc | where y > 1
+                 ~
+
+## from asc@dev | where y > 1
+field may be missing (consider ok() or ?.) at line 1, column 22:
+from asc@dev | where y > 1
+                     ~
+
+## from asc | count() by ts
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 project [ts]
+| aggregate
+    count:=count() by ts:=ts
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts]
+    | aggregate partials-out
+        count:=count() by ts:=ts
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts]
+    | aggregate partials-out
+        count:=count() by ts:=ts
+  )
+| merge ts asc nulls last
+| aggregate partials-in
+    count:=count() by ts:=ts
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[["ts"]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | count() by x
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303 project [x]
+| aggregate
+    count:=count() by x:=x
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [x]
+    | aggregate partials-out
+        count:=count() by x:=x
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [x]
+    | aggregate partials-out
+        count:=count() by x:=x
+  )
+| combine
+| aggregate partials-in
+    count:=count() by x:=x
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[["x"]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from desc | sum(ts) by s
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 04040404-0404-0404-0404-040404040404 project [s,ts]
+| aggregate
+    sum:=sum(ts) by s:=s
+| output main
+-- parallelized
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 project [s,ts]
+    | aggregate partials-out
+        sum:=sum(ts) by s:=s
+  )
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 project [s,ts]
+    | aggregate partials-out
+        sum:=sum(ts) by s:=s
+  )
+| combine
+| aggregate partials-in
+    sum:=sum(ts) by s:=s
+| output main
+-- describe
+{sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[["s"]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | collect(x) by ts
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+| aggregate
+    collect:=collect(x) by ts:=ts
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+    | aggregate partials-out
+        collect:=collect(x) by ts:=ts
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+    | aggregate partials-out
+        collect:=collect(x) by ts:=ts
+  )
+| combine
+| aggregate partials-in
+    collect:=collect(x) by ts:=ts
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[["ts"]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | sort ts | head 2
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303
+| top 2 ts asc nulls last
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | top 2 ts asc nulls last
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | top 2 ts asc nulls last
+  )
+| merge ts asc nulls last
+| head 2
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc | sort ts desc
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303
+| sort ts desc nulls last
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | sort ts desc nulls last
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | sort ts desc nulls last
+  )
+| merge ts desc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+
+## from desc | sort ts desc | head 1
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 04040404-0404-0404-0404-040404040404
+| top 1 ts desc nulls last
+| output main
+-- parallelized
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404
+    | top 1 ts desc nulls last
+  )
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404
+    | top 1 ts desc nulls last
+  )
+| merge ts desc nulls last
+| head 1
+| output main
+-- describe
+{sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+
+## from asc | put y:=1 | sort ts
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303
+| put y:=1
+| sort ts asc nulls last
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | put y:=1
+    | sort ts asc nulls last
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | put y:=1
+    | sort ts asc nulls last
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc | fork (where ts > 1) (count())
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| fork
+  (
+    where ts>1
+    | output main
+  )
+  (
+    aggregate
+        count:=count()
+    | values count
+    | output main
+  )
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| fork
+  (
+    where ts>1
+    | output main
+  )
+  (
+    aggregate
+        count:=count()
+    | values count
+    | output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | fork (pass) (pass)
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| fork
+  (
+    output main
+  )
+  (
+    output main
+  )
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| fork
+  (
+    output main
+  )
+  (
+    output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## fork (from asc) (from desc) | put foo:="bar"
+fork
+  (
+    lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 03030303-0303-0303-0303-030303030303
+    | put foo:="bar"
+  )
+  (
+    lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 04040404-0404-0404-0404-040404040404
+    | put foo:="bar"
+  )
+| output main
+-- parallelized
+fork
+  (
+    lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 03030303-0303-0303-0303-030303030303
+        | put foo:="bar"
+      )
+      (
+        seqscan table 03030303-0303-0303-0303-030303030303
+        | put foo:="bar"
+      )
+    | merge ts asc nulls last
+  )
+  (
+    lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 04040404-0404-0404-0404-040404040404
+        | put foo:="bar"
+      )
+      (
+        seqscan table 04040404-0404-0404-0404-040404040404
+        | put foo:="bar"
+      )
+    | merge ts desc nulls first
+  )
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303},{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | values x
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+| values x
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+  )
+| merge ts asc nulls last
+| values x
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | x
+no such user operator: "x" at line 1, column 12:
+from asc | x
+           ~
+
+## from asc | search x
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+    search-filter project [] (
+      search("x")
+    )
+    data-filter project [] (
+      search("x")
+    )
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+        search-filter project [] (
+          search("x")
+        )
+        data-filter project [] (
+          search("x")
+        )
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+        search-filter project [] (
+          search("x")
+        )
+        data-filter project [] (
+          search("x")
+        )
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from asc | from desc
+from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 17:
+from asc | from desc
+                ~~~~
+
+## from asc*
+fork
+  (
+    lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 03030303-0303-0303-0303-030303030303
+    | output main
+  )
+-- parallelized
+fork
+  (
+    lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 03030303-0303-0303-0303-030303030303
+      )
+      (
+        seqscan table 03030303-0303-0303-0303-030303030303
+      )
+    | merge ts asc nulls last
+    | output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+
+## from logs*
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 02020202-0202-0202-0202-020202020202
+    | output main
+  )
+  (
+    lister table 01010101-0101-0101-0101-010101010101 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 01010101-0101-0101-0101-010101010101
+    | output main
+  )
+-- parallelized
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202
+      )
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202
+      )
+    | merge id asc nulls last
+    | output main
+  )
+  (
+    lister table 01010101-0101-0101-0101-010101010101 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 01010101-0101-0101-0101-010101010101
+      )
+      (
+        seqscan table 01010101-0101-0101-0101-010101010101
+      )
+    | merge id asc nulls last
+    | output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"logs1",id:02020202-0202-0202-0202-020202020202},{kind:"Table",name:"logs2",id:01010101-0101-0101-0101-010101010101}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from /^logs/
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 02020202-0202-0202-0202-020202020202
+    | output main
+  )
+  (
+    lister table 01010101-0101-0101-0101-010101010101 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 01010101-0101-0101-0101-010101010101
+    | output main
+  )
+-- parallelized
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202
+      )
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202
+      )
+    | merge id asc nulls last
+    | output main
+  )
+  (
+    lister table 01010101-0101-0101-0101-010101010101 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 01010101-0101-0101-0101-010101010101
+      )
+      (
+        seqscan table 01010101-0101-0101-0101-010101010101
+      )
+    | merge id asc nulls last
+    | output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"logs1",id:02020202-0202-0202-0202-020202020202},{kind:"Table",name:"logs2",id:01010101-0101-0101-0101-010101010101}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from /^logs1$/
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | seqscan table 02020202-0202-0202-0202-020202020202
+    | output main
+  )
+-- parallelized
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | slicer
+    | scatter
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202
+      )
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202
+      )
+    | merge id asc nulls last
+    | output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"logs1",id:02020202-0202-0202-0202-020202020202}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["id"]}]}]}
+
+## from /nomatch/
+nomatch: table matching regexp not found at line 1, column 6:
+from /nomatch/
+     ~~~~~~~~~
+
+## from nomatch*
+nomatch*: table matching glob not found at line 1, column 6:
+from nomatch*
+     ~~~~~~~~
+
+## from logs* | count()
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | seqscan table 02020202-0202-0202-0202-020202020202 project []
+    | aggregate partials-out
+        count:=count()
+  )
+  (
+    lister table 01010101-0101-0101-0101-010101010101 commit 10101010-1010-1010-1010-101010101010
+    | seqscan table 01010101-0101-0101-0101-010101010101 project []
+    | aggregate partials-out
+        count:=count()
+  )
+| aggregate partials-in
+    count:=count()
+| values count
+| output main
+-- parallelized
+fork
+  (
+    lister table 02020202-0202-0202-0202-020202020202 commit 10101010-1010-1010-1010-101010101010
+    | scatter
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202 project []
+      )
+      (
+        seqscan table 02020202-0202-0202-0202-020202020202 project []
+      )
+    | combine
+    | aggregate partials-out
+        count:=count()
+  )
+  (
+    lister table 01010101-0101-0101-0101-010101010101 commit 10101010-1010-1010-1010-101010101010
+    | scatter
+      (
+        seqscan table 01010101-0101-0101-0101-010101010101 project []
+      )
+      (
+        seqscan table 01010101-0101-0101-0101-010101010101 project []
+      )
+    | combine
+    | aggregate partials-out
+        count:=count()
+  )
+| aggregate partials-in
+    count:=count()
+| values count
+| output main
+-- describe
+{sources:[{kind:"Table",name:"logs1",id:02020202-0202-0202-0202-020202020202},{kind:"Table",name:"logs2",id:01010101-0101-0101-0101-010101010101}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## select * from asc
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+| values {ts:this!.ts,x:this!.x}
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+    | values {ts:this!.ts,x:this!.x}
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+    | values {ts:this!.ts,x:this!.x}
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## select ts from asc where ts > 1
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(1, superdefuse(max), true)>=0)
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(1, superdefuse(max), true)>=0) project [ts]
+    meta-filter project [max.ts] (
+      compare(max.ts, 1, true)>0
+    )
+    data-filter project [ts] (
+      this!.ts>1
+    )
+| values {ts:this!.ts}
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010 pruner (compare(1, superdefuse(max), true)>=0)
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(1, superdefuse(max), true)>=0) project [ts]
+        meta-filter project [max.ts] (
+          compare(max.ts, 1, true)>0
+        )
+        data-filter project [ts] (
+          this!.ts>1
+        )
+    | values {ts:this!.ts}
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 pruner (compare(1, superdefuse(max), true)>=0) project [ts]
+        meta-filter project [max.ts] (
+          compare(max.ts, 1, true)>0
+        )
+        data-filter project [ts] (
+          this!.ts>1
+        )
+    | values {ts:this!.ts}
+  )
+| merge ts asc nulls last
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## select s, count(*) as c from desc group by s
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 04040404-0404-0404-0404-040404040404 project [s]
+| aggregate
+    t0:=count() by k0:=this!.s
+| values {s:k0,c:t0}
+| output main
+-- parallelized
+lister table 04040404-0404-0404-0404-040404040404 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 project [s]
+    | aggregate partials-out
+        t0:=count() by k0:=this!.s
+  )
+  (
+    seqscan table 04040404-0404-0404-0404-040404040404 project [s]
+    | aggregate partials-out
+        t0:=count() by k0:=this!.s
+  )
+| combine
+| aggregate partials-in
+    t0:=count() by k0:=k0
+| values {s:k0,c:t0}
+| output main
+-- describe
+{sources:[{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[["in","s"]],sort:[]::[{order:string,path:[string]}]}]}
+
+## select * from asc a join desc d on a.ts = d.ts
+fork
+  (
+    table 03030303-0303-0303-0303-030303030303 type {ts:int64,x:super(int64|string)}
+  )
+  (
+    table 04040404-0404-0404-0404-040404040404 type {ts:int64,s:string}
+  )
+| inner hashjoin as {left,right} on this!.ts==this!.ts
+| values {ts:this!.left!.ts,x:this!.left!.x,ts_1:this!.right!.ts,s:this!.right!.s}
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303},{kind:"Table",name:"desc",id:04040404-0404-0404-0404-040404040404}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## select * from asc order by ts
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+| values {out:{ts:this!.ts,x:this!.x}}
+| sort this!.out!.ts asc nulls last
+| values out
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303 project [ts,x]
+  )
+| merge ts asc nulls last
+| values {out:{ts:this!.ts,x:this!.x}}
+| sort this!.out!.ts asc nulls last
+| values out
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## with t as (select * from multi) select * from t
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505 project [host,ts]
+| values {host:this!.host,ts:this!.ts}
+| values {host:this!.host,ts:this!.ts}
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values get(asc, 1)
+null
+| values get("03030303-0303-0303-0303-030303030303", "main", "10101010-1010-1010-1010-101010101010", 1)
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values get("asc@dev", 1)
+null
+| values get("03030303-0303-0303-0303-030303030303", "dev", "20202020-2020-2020-2020-202020202020", 1)
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values get("asc@10101010-1010-1010-1010-101010101010", 1)
+null
+| values get("03030303-0303-0303-0303-030303030303", "10101010-1010-1010-1010-101010101010", "10101010-1010-1010-1010-101010101010", 1)
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values get(nosuch, 1)
+nosuch: table not found at line 1, column 12:
+values get(nosuch, 1)
+           ~~~~~~
+
+## values get("asc@nosuch", 1)
+"nosuch": branch not found at line 1, column 12:
+values get("asc@nosuch", 1)
+           ~~~~~~~~~~~~
+
+## values put(asc, {ts:9})
+null
+| values put("03030303-0303-0303-0303-030303030303", "main", "10101010-1010-1010-1010-101010101010", {ts:9})
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values put(asc, {ts:9}) | values deref(this)
+null
+| values put("03030303-0303-0303-0303-030303030303", "main", "10101010-1010-1010-1010-101010101010", {ts:9})
+| values deref(this)
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values put(asc, {ts:"a"})
+null
+| values put("03030303-0303-0303-0303-030303030303", "main", "10101010-1010-1010-1010-101010101010", {ts:"a"})
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values put("asc@10101010-1010-1010-1010-101010101010", {ts:9})
+put: cannot write to commit 10101010-1010-1010-1010-101010101010 (name a branch) at line 1, column 12:
+values put("asc@10101010-1010-1010-1010-101010101010", {ts:9})
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+## values put(empty, {ts:9})
+null
+| values put("06060606-0606-0606-0606-060606060606", "main", "10101010-1010-1010-1010-101010101010", {ts:9})
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values deref(1)
+deref: argument of type int64 is not a ref at line 1, column 14:
+values deref(1)
+             ~
+
+## values {ts:1} | load asc
+null
+| values {ts:1}
+| load 03030303-0303-0303-0303-030303030303
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values {ts:1} | load asc@dev (author me message msg meta m)
+null
+| values {ts:1}
+| load 03030303-0303-0303-0303-030303030303@dev author me message msg meta m
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values {ts:1} | load asc (commit dev)
+null
+| values {ts:1}
+| load 03030303-0303-0303-0303-030303030303@dev
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values {ts:1} | load '03030303-0303-0303-0303-030303030303'
+null
+| values {ts:1}
+| load 03030303-0303-0303-0303-030303030303
+| output main
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## values {ts:1} | load nosuch
+nosuch: table not found at line 1, column 17:
+values {ts:1} | load nosuch
+                ~~~~~~~~~~~
+
+## let q = materialized (from asc) from q
+let 0/q = materialized (
+  table 03030303-0303-0303-0303-030303030303 type {ts:int64,x:super(int64|string)}
+)
+materialized 0
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## type port = uint16 from asc | fork (output main) (values "bar" | output secondary)
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| fork
+  (
+    output main
+  )
+  (
+    values "bar"
+    | output secondary
+  )
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| fork
+  (
+    output main
+  )
+  (
+    values "bar"
+    | output secondary
+  )
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]},{name:"secondary",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | sum(this)
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303
+| aggregate
+    sum:=sum(this)
+| values sum
+| output main
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | aggregate partials-out
+        sum:=sum(this)
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+    | aggregate partials-out
+        sum:=sum(this)
+  )
+| combine
+| aggregate partials-in
+    sum:=sum(this)
+| values sum
+| output main
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from multi | put host:=1
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505
+| put host:=1
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from multi | rename h:=host
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505
+| rename h:=host
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["h"]},{order:"asc",path:["ts"]}]}]}
+
+## from multi | drop ts
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505
+| drop ts
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]}]}]}
+
+## from multi | count() by host
+lister table 05050505-0505-0505-0505-050505050505 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 05050505-0505-0505-0505-050505050505 project [host,ts]
+| aggregate
+    count:=count() by host:=host
+| output main
+-- describe
+{sources:[{kind:"Table",name:"multi",id:05050505-0505-0505-0505-050505050505}],channels:[{name:"main",aggregation_keys:[["host"]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | switch ts case 1 (pass) case 2 (pass)
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| seqscan table 03030303-0303-0303-0303-030303030303
+| switch ts
+  case 1 (
+    pass
+    | output main
+  )
+  case 2 (
+    pass
+    | output main
+  )
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| slicer
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| merge ts asc nulls last
+| switch ts
+  case 1 (
+    pass
+    | output main
+  )
+  case 2 (
+    pass
+    | output main
+  )
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+
+## from asc | switch ts case 1 (count() by x | output a) case 2 (sort ts desc | output b)
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| seqscan table 03030303-0303-0303-0303-030303030303
+| switch ts
+  case 1 (
+    aggregate
+        count:=count() by x:=x
+    | output a
+  )
+  case 2 (
+    sort ts desc nulls last
+    | output b
+  )
+-- parallelized
+lister table 03030303-0303-0303-0303-030303030303 commit 10101010-1010-1010-1010-101010101010
+| scatter
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+  (
+    seqscan table 03030303-0303-0303-0303-030303030303
+  )
+| combine
+| switch ts
+  case 1 (
+    aggregate
+        count:=count() by x:=x
+    | output a
+  )
+  case 2 (
+    sort ts desc nulls last
+    | output b
+  )
+-- describe
+{sources:[{kind:"Table",name:"asc",id:03030303-0303-0303-0303-030303030303}],channels:[{name:"a",aggregation_keys:[["x"]],sort:[]::[{order:string,path:[string]}]},{name:"b",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+
+## fork (values 1 | output a) (values 2 | output a) (values 3 | output b) (values 4 | output b)
+null
+| fork
+  (
+    values 1
+    | output a
+  )
+  (
+    values 2
+    | output a
+  )
+  (
+    values 3
+    | output b
+  )
+  (
+    values 4
+    | output b
+  )
+-- describe
+{sources:[{kind:"Null"}],channels:[{name:"a",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]},{name:"b",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}

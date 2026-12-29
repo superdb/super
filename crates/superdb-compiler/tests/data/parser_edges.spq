@@ -1,4 +1,4 @@
-# Queries at the edges of tokens, for parser_corpus.rs: whitespace inside
+# Queries at the edges of tokens, for plans.rs: whitespace inside
 # and around operators, brackets and slices, where the grammar allows it
 # in some places and not others.  One query per line.
 values x[:1]

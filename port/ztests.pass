@@ -431,9 +431,11 @@ compiler/ztests/aggregate-func-err.yaml  815e2542
 compiler/ztests/aggregate-lhs-error.yaml  6147bfd2
 compiler/ztests/aggregate.yaml  5d8130df
 compiler/ztests/anycase-funcs.yaml  dffd264e
+compiler/ztests/body-join-subquery.yaml  d120f8e7
 compiler/ztests/call-less-op-subquery.yaml  c457dc55
 compiler/ztests/call-op.yaml  dc1607d1
 compiler/ztests/cast.yaml  d452cf79
+compiler/ztests/checker-func-types.yaml  91906404
 compiler/ztests/const-err.yaml  a631ee35
 compiler/ztests/const-from.yaml  f69eea83
 compiler/ztests/const-named-type.yaml  1990d212
@@ -536,6 +538,7 @@ compiler/ztests/record-literal.yaml  a5c054e9
 compiler/ztests/regexp-search.yaml  08fd3033
 compiler/ztests/remove-passops.yaml  ac46776f
 compiler/ztests/repeated-from-subquery.yaml  71bcb2e7
+compiler/ztests/scope-join-subquery.yaml  f88d9d17
 compiler/ztests/scoped-this.yaml  2a913649
 compiler/ztests/script-format.yaml  876118f5
 compiler/ztests/script.yaml  0c3249f0
@@ -858,6 +861,7 @@ runtime/ztests/expr/cast/none-option.yaml/5  1d600353
 runtime/ztests/expr/cast/none.yaml/1  f3e2b7d3
 runtime/ztests/expr/cast/none.yaml/2  52503a9e
 runtime/ztests/expr/cast/none.yaml/3  0fb6a5a9
+runtime/ztests/expr/cast/null-any.yaml  a023fdeb
 runtime/ztests/expr/cast/null-named.yaml  f5ffdd12
 runtime/ztests/expr/cast/null-to-option.yaml/1  c416c727
 runtime/ztests/expr/cast/null-to-option.yaml/2  21f1b701
@@ -1516,6 +1520,7 @@ runtime/ztests/op/aggregate/union.yaml/2  04e0ca0f
 runtime/ztests/op/aggregate/union.yaml/3  43e23bb8
 runtime/ztests/op/aggregate/union.yaml/4  ca903364
 runtime/ztests/op/assert.yaml  61f3beea
+runtime/ztests/op/count-alias-existing.yaml  d0d44bab
 runtime/ztests/op/count.yaml  b80da888
 runtime/ztests/op/cut-both-foo-bar.yaml  c1a9945d
 runtime/ztests/op/cut-empty-record.yaml  0209a54a

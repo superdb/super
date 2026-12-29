@@ -28,7 +28,7 @@ pub type ErrList = Vec<ErrLoc>;
 
 #[derive(Default)]
 pub struct CheckerState {
-    checked: HashMap<Type, Type>,
+    checked: HashMap<(String, Type), Type>,
     estack: Vec<ErrList>,
     has_super: SuperChecker,
 }
@@ -1575,14 +1575,15 @@ impl Translator {
             .map(|(p, t)| Field::new(p.clone(), t.clone()))
             .collect();
         let args_type = self.sctx.must_lookup_type_record(fields);
-        if let Some(t) = self.checker.checked.get(&args_type) {
+        let key = (call.tag.clone(), args_type.clone());
+        if let Some(t) = self.checker.checked.get(&key) {
             return t.clone();
         }
         // For recursive calls, we use unknown for the base type to halt the
         // recursion then fill the actual type computed from it.
-        self.checker.checked.insert(args_type.clone(), Type::ANY);
+        self.checker.checked.insert(key.clone(), Type::ANY);
         let typ = self.ck_opt_expr(&args_type, body.as_ref());
-        self.checker.checked.insert(args_type, typ.clone());
+        self.checker.checked.insert(key, typ.clone());
         typ
     }
 

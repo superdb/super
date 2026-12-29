@@ -50,11 +50,15 @@ pub const UNUSED_INPUT: &str =
 
 impl Translator {
     pub fn seq(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {
-        self.off_sql_rows(|t| t.seq_ops(input, typ))
+        self.seq_after(input, Seq::new(), typ)
     }
 
-    fn seq_ops(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {
-        let mut seq = Seq::new();
+    /// [`Translator::seq`] with the ops of `input` after those of `seq`.
+    fn seq_after(&mut self, input: &[ast::Op], seq: Seq, typ: Type) -> (Seq, Type) {
+        self.off_sql_rows(|t| t.seq_ops(input, seq, typ))
+    }
+
+    fn seq_ops(&mut self, input: &[ast::Op], mut seq: Seq, typ: Type) -> (Seq, Type) {
         let mut typ = typ;
         let mut input = input;
         while !input.is_empty() {
@@ -1013,10 +1017,10 @@ impl Translator {
         })
     }
 
-    fn scope_op(&mut self, op: &ast::ScopeOp, parent: &Seq, in_type: &Type) -> (Seq, Type) {
+    fn scope_op(&mut self, op: &ast::ScopeOp, parent: Seq, in_type: &Type) -> (Seq, Type) {
         self.scope = Scope::new(Some(self.scope.clone()));
         self.decls(&op.decls);
-        let out = self.body_seq(parent, &op.body, in_type.clone());
+        let out = self.seq_after(&op.body, parent, in_type.clone());
         self.exit_scope();
         out
     }
@@ -1367,12 +1371,7 @@ impl Translator {
                 let typ = self.ck_fuse(&types);
                 (seq, typ)
             }
-            ast::Op::ScopeOp(o) => {
-                let (ops, typ) = self.scope_op(o, &seq, in_type);
-                let mut seq = seq;
-                seq.extend(ops);
-                (seq, typ)
-            }
+            ast::Op::ScopeOp(o) => self.scope_op(o, seq, in_type),
             ast::Op::SwitchOp(o) => {
                 let (seq, types) = self.switch_op(o, seq, in_type);
                 let typ = self.ck_fuse(&types);
@@ -1915,7 +1914,11 @@ impl Translator {
                 }
             }
         }
-        fields.push(Field::new(alias.clone(), Type::INT64));
+        // The count replaces a field of the same name, as at run time.
+        match fields.iter_mut().find(|f| f.name == alias) {
+            Some(f) => f.ty = Type::INT64,
+            None => fields.push(Field::new(alias.clone(), Type::INT64)),
+        }
         let typ = self.sctx.must_lookup_type_record(fields);
         (
             push(
@@ -2011,7 +2014,12 @@ impl Translator {
                 self.error(op.loc, "join with subquery requires a single pipe parent");
                 return (push(parent, sem::Op::bad()), bad_type());
             }
-            let (s, t) = self.with_in_body(false, |t| t.seq(&op.right_input, Type::NULL));
+            let (mut s, t) = self.with_in_body(false, |t| t.seq(&op.right_input, Type::NULL));
+            if self.in_body && super::reads_input(&s) {
+                // The fork below gives the subquery the body's input, but
+                // the subquery runs once, not once per value of it.
+                s.insert(0, sem::Op::NullScan(sem::NullScan { node: sem::NONE }));
+            }
             subquery = Some(s);
             right_type = t;
         } else {

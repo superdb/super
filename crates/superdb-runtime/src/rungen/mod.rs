@@ -462,7 +462,10 @@ impl Builder {
             Op::HeadOp(o) => Box::new(Head::new(need(parent)?, o.count)),
             Op::InferOp(o) => Box::new(crate::op::Infer::new(&self.rctx, need(parent)?, o.limit)),
             Op::MaterializedScan(o) => self.compile_materialized_scan(o.tag)?,
-            Op::NullScan(_) => null_puller(),
+            Op::NullScan(_) => match parent {
+                Some(parent) => Box::new(crate::op::NullScan::new(parent)),
+                None => null_puller(),
+            },
             Op::OutputOp(o) => match parent {
                 None => return Ok(None),
                 Some(parent) => Box::new(Output::new(
@@ -1068,7 +1071,7 @@ fn need(parent: Option<BoxPuller>) -> Result<BoxPuller> {
 
 /// Go's `isEntry`.  It recurses through forks, which nest as deeply as
 /// the parser allows.
-fn is_entry(seq: &dag::Seq, file_scan_is_entry: bool) -> bool {
+fn is_entry(seq: &dag::Seq, scan_is_entry: bool) -> bool {
     use dag::Op;
     superdb_vector::stack::grow(|| match seq.first() {
         None => false,
@@ -1079,12 +1082,13 @@ fn is_entry(seq: &dag::Seq, file_scan_is_entry: bool) -> bool {
             | Op::DBMetaScan(_)
             | Op::TableMetaScan(_)
             | Op::CommitMetaScan(_)
-            | Op::NullScan(_)
             | Op::MaterializedScan(_),
         ) => true,
-        Some(Op::FileScan(_)) => file_scan_is_entry,
+        // In a fork, a file scan runs once per value of its input, and a
+        // null scan once per stream.
+        Some(Op::FileScan(_) | Op::NullScan(_)) => scan_is_entry,
         Some(Op::ForkOp(f)) => {
-            !f.paths.is_empty() && f.paths.iter().all(|s| is_entry(s, file_scan_is_entry))
+            !f.paths.is_empty() && f.paths.iter().all(|s| is_entry(s, scan_is_entry))
         }
         _ => false,
     })

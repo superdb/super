@@ -1,0 +1,21 @@
+# A join's subquery in a scope's body reads its input once, and the file
+# arguments go to the join's left side only.
+script: |
+  super -s -c "op o: ( values this ) o | join (from side.sup) as {a, b} on a.k == b.k | values {k:a.k, v:b.v} | sort k" in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {k:1}
+      {k:2}
+      {k:3}
+  - name: side.sup
+    data: |
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+
+outputs:
+  - name: stdout
+    data: |
+      {k:1,v:"x"}
+      {k:2,v:"y"}

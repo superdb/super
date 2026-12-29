@@ -22,4 +22,3 @@ superdb-vector = { path = "../superdb-vector" }
 [dev-dependencies]
 # The thread CPU time of the tests of linear growth.
 superdb-testutil = { path = "../superdb-testutil" }
-tempfile = "3"

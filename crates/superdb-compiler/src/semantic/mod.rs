@@ -156,6 +156,20 @@ pub fn has_source(seq: &sem::Seq) -> bool {
     })
 }
 
+/// Reports whether the results of `seq` depend on its input.  A file scan's
+/// do, since it runs once per value of its input.
+pub fn reads_input(seq: &sem::Seq) -> bool {
+    let Some(first) = sem::first_op(seq) else {
+        return true;
+    };
+    use sem::Op::*;
+    grow(|| match first {
+        FileScan(_) => true,
+        Fork(op) => op.paths.iter().any(reads_input),
+        _ => !has_source(seq),
+    })
+}
+
 /// Go's `reporter`: collects errors in the source files' error list.
 pub struct Reporter {
     files: List,

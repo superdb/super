@@ -914,8 +914,7 @@ lists them as expected differences.
   `sup/formatter.go`.  The SUP harness (`crates/xtask/tests/sup.rs`,
   `go_text`) computes Go's output from Rust's for these.  Not yet fixed
   in Go.  A DAG's literal shows it too: `values -0.0` compiles to the
-  primitive `-0.` (Go: `0.`), an expected difference in
-  `crates/superdb-compiler/tests/dag_corpus.rs`.
+  primitive `-0.` (Go: `0.`).
 - Issue: [#6536](https://github.com/superdb/super/issues/6536)
 
 ## parser: queries that panic Go's parser are parse errors (Go bug)
@@ -934,8 +933,7 @@ lists them as expected differences.
     (`with -limit 99999999999999999999 values 1` is a plain parse error
     in both.)
 - Why: crashing is never right, and the rejected inputs are all
-  malformed or unsupported.  `parser_corpus.rs` counts these as "Go
-  panics" rather than mismatches.
+  malformed or unsupported.
 - Where: `crates/superdb-compiler/src/parser/grammar.rs` (calls to
   `go_panic`); Go's `compiler/parser/parser.peg`.
 
@@ -948,8 +946,7 @@ lists them as expected differences.
   "distinct")`, which doesn't fold U+0130.
 - Why: the keyword matched, so the aggregate is DISTINCT.
 - Where: `AggFunc` in `crates/superdb-compiler/src/parser/grammar.rs`
-  (test `dotted_capital_i_distinct`); `parser_corpus.rs` expects the
-  difference (`expected_ast_difference`).  Go's `parser.peg` line 405.
+  (test `dotted_capital_i_distinct`).  Go's `parser.peg` line 405.
 
 ## parser: nesting is bounded, and the stack grows
 
@@ -1052,9 +1049,7 @@ lists them as expected differences.
   column 3 of `| ,` in Rust.
 - Why: Rust reports the error where it is.
 - Where: `concat` in `crates/superdb-compiler/src/srcfiles.rs` (test
-  `separator_doesnt_offset_file`); `files_match_go` in
-  `parser_corpus.rs` expects these differences.  Go's
-  `compiler/srcfiles/list.go`.
+  `separator_doesnt_offset_file`).  Go's `compiler/srcfiles/list.go`.
 
 ## srcfiles: a cut multibyte character in an error's source line
 
@@ -1076,7 +1071,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `eq_op`, `eq_expr` in
   `crates/superdb-compiler/src/semantic/compare.rs`; the queries are in
-  `tests/data/dag_edges.spq`, and `dag_corpus.rs` expects them.
+  `tests/data/dag_edges.spq`.
 
 ## semantic: comparing map expressions ignores their lengths (Go bug)
 
@@ -1288,9 +1283,7 @@ lists them as expected differences.
 - Where: `ast_expr_one_line` in
   `crates/superdb-compiler/src/semantic/sfmt.rs`, used by
   `derive_name_from_expr` in `expr.rs`;
-  `tests/data/dag_edges.spq`, whose queries `tests/dag_corpus.rs`
-  checks against Go's DAGs with Go's names put on one line;
-  `tests/subquery_names.rs`.
+  `tests/data/dag_edges.spq`; `tests/subquery_names.rs`.
 - Also: Go's translator rewrites `cut a` to `cut a:=a` in the AST before
   it names the column, so its name for `values {(values {a:1} | cut a)}`
   is "(  values {a:1}\n  | cut a:=a\n)".  Rust rewrites a copy, and
@@ -1385,9 +1378,8 @@ lists them as expected differences.
   `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
   `compiler/optimizer/parallelize.go`.  Checked by
   `order_sensitive_ops_end_the_parallel_section` in
-  `crates/superdb-compiler/tests/optimizer_units.rs`; `dag_corpus.rs`
-  checks the difference from Go's parallelized DAG
-  (`tests/data/dag_edges.spq`).  Not yet fixed in Go.
+  `crates/superdb-compiler/tests/optimizer_units.rs`;
+  `tests/data/dag_edges.spq`.  Not yet fixed in Go.
 
 ## optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)
 
@@ -1405,8 +1397,7 @@ lists them as expected differences.
   `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
   `compiler/optimizer/parallelize.go`.  Checked by
   `ordered_file_scans_are_not_parallelized` in
-  `crates/superdb-compiler/tests/optimizer_units.rs`, and by
-  `dag_corpus.rs`.  Not fixed in Go.
+  `crates/superdb-compiler/tests/optimizer_units.rs`.  Not fixed in Go.
 
 ## resolve: a union of refs keeps unresolved members in its type (Go bug, fixed in Rust)
 
@@ -1465,7 +1456,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `lift_filter_into_join` in
   `crates/superdb-compiler/src/optimizer/join.rs`;
-  `tests/data/dag_edges.spq` (pinned in `tests/dag_corpus.rs`).
+  `tests/data/dag_edges.spq`.
 
 ## optimizer: a filter on `this` after a join panics (Go bug)
 
@@ -1483,13 +1474,11 @@ lists them as expected differences.
 
 - What: Go builds the projections of a scan's pushdown (and of its
   filters and type assertions) from a map, so their order changes from
-  run to run.  Rust's are sorted.  The DAG corpus test sorts both sides'
-  before comparing.
+  run to run.  Rust's are sorted.
 - Why: a DAG should be deterministic.
 - Where: `Demand` (BTreeMap) in
   `crates/superdb-compiler/src/optimizer/demand.rs` and
-  `projection_tree.rs`; `sort_projections` in
-  `crates/superdb-compiler/tests/dag_corpus.rs`.
+  `projection_tree.rs`.
 
 ## optimizer: put and rename over projected scans (Go bug, fixed in Rust)
 
@@ -4820,8 +4809,8 @@ lists them as expected differences.
 - Where: `crates/superdb-compiler/src/semantic/op.rs` (`match_tables`)
   over `superdb_db::Root::list_tables`; Go's
   `compiler/semantic/op.go` (`matchTables`) and `db/journal/store.go`
-  (`Store.All`).  `crates/super/tests/dag_db.rs` sorts the
-  paths before comparing with Go and checks Rust's order.
+  (`Store.All`).  Checked by `from logs*` in
+  `crates/superdb-compiler/tests/data/db.spq`.
 
 ## describe: an aggregation key that isn't a field (Go bug, fixed in Rust)
 
@@ -4834,8 +4823,8 @@ lists them as expected differences.
   `["v1"]`, as in Go).
 - Why: a valid query must not crash the describe endpoint.
 - Where: `crates/superdb-compiler/src/describe.rs` (`describe_op_aggs`);
-  Go's `compiler/describe/analyze.go`.  Pinned in
-  `crates/super/tests/dag_db.rs` (`GO_PANICS`).
+  Go's `compiler/describe/analyze.go`.  Tested by
+  `describe::tests::table_sources_and_sort_keys`.
 
 ## describe: a query that ends in a switch (Go bug, fixed in Rust)
 
@@ -4853,8 +4842,7 @@ lists them as expected differences.
 - Why: a valid query must not crash the describe endpoint.
 - Where: `crates/superdb-compiler/src/describe.rs`
   (`switches_to_forks`); Go's `compiler/describe/analyze.go`.  Tested
-  by `describe::tests::switch_outputs` and pinned in
-  `crates/super/tests/dag_db.rs` (`GO_PANICS`).
+  by `describe::tests::switch_outputs`.
 
 ## describe: repeated output names clear the wrong channel (Go bug, fixed in Rust)
 
@@ -4871,8 +4859,7 @@ lists them as expected differences.
 - Why: describe must report each channel's keys.
 - Where: `crates/superdb-compiler/src/describe.rs` (`analyze_dag`); Go's
   `compiler/describe/analyze.go`.  Tested by
-  `describe::tests::repeated_outputs` and pinned in
-  `crates/super/tests/dag_db.rs` (`GO_PANICS`).
+  `describe::tests::repeated_outputs`.
 
 ## db delete-where: fails whenever another writer moves the tip during the delete (Go bug, fixed in Rust)
 
@@ -6782,3 +6769,18 @@ merging duplicate members.
   already exists", as superdb/super#7826 does.
 - Where: `crates/superdb-db/src/tables.rs` (`Store::add`); Go's
   `db/tables/store.go`.  Checked by `store` in `tables.rs`.
+
+## join: a subquery in the body of an operator runs once per input value (Go bug, fixed in Rust)
+
+- What: a join with a subquery becomes a fork of the join's input and the
+  subquery.  In the body of an `op`, a path of a `fork` or `switch`, or the
+  body of an `unnest`, Go gives the subquery's path the body's input, so a
+  `from` or `values` in it runs once per value and the join's output is
+  repeated.  In Rust, the path begins with a null scan, which produces one
+  null per run of the body, so the subquery runs once, as it does outside of
+  a body.  A `from` in a body that isn't a join's subquery still runs once
+  per value.
+- Where: `crates/superdb-compiler/src/semantic/op.rs` (`join_op`),
+  `crates/superdb-runtime/src/op/null_scan.rs`; Go's
+  `compiler/semantic/op.go`.  Checked by
+  `ztests/compiler/ztests/body-join-subquery.yaml`.  Not yet fixed in Go.
