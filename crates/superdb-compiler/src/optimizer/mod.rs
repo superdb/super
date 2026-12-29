@@ -1081,6 +1081,10 @@ fn merge_values_pair(v1: &Op, next: &Op, vol: &deadfields::Volatile) -> Option<O
         return None;
     }
     let (fields, spread) = record_elems_fields_and_spread(&re1.elems)?;
+    // Merging would compute a field used more than once once per use.
+    if repeats_computed_field(next, &fields, spread) {
+        return None;
+    }
     let mut merge_ok = true;
     let mut propagate = |e: &mut Expr| {
         if !merge_ok {
@@ -1124,6 +1128,49 @@ fn merge_values_pair(v1: &Op, next: &Op, vol: &deadfields::Volatile) -> Option<O
     }
     inline_record_expr_spreads_in_op(&mut merged);
     Some(merged)
+}
+
+/// Reports whether `next` refers more than once to a field of `fields` (or,
+/// through `spread`, to fields outside them) whose expression is computed.
+fn repeats_computed_field(next: &Op, fields: &HashMap<&str, &Expr>, spread: Option<&Expr>) -> bool {
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    let mut count = |e: &mut Expr| {
+        if let Expr::ThisExpr(this) = e
+            && let Some(first) = this.chain.first()
+        {
+            let key = if fields.contains_key(first.id.as_str()) {
+                first.id.clone()
+            } else {
+                String::new()
+            };
+            *uses.entry(key).or_insert(0) += 1;
+        }
+    };
+    match next {
+        Op::AggregateOp(op) => {
+            let mut op = op.clone();
+            for k in op.keys.iter_mut() {
+                walk::opt_expr(&mut k.rhs, &mut ExprFn(&mut count));
+            }
+            for a in op.aggs.iter_mut() {
+                walk::opt_expr(&mut a.rhs, &mut ExprFn(&mut count));
+            }
+        }
+        Op::ValuesOp(op) => {
+            let mut op = op.clone();
+            walk::exprs(&mut op.exprs, &mut ExprFn(&mut count));
+        }
+        _ => return false,
+    }
+    let computed = |e: &Expr| !matches!(e, Expr::ThisExpr(_) | Expr::PrimitiveExpr(_));
+    uses.iter().any(|(id, &n)| {
+        n > 1
+            && if id.is_empty() {
+                spread.is_some_and(computed)
+            } else {
+                fields.get(id.as_str()).is_some_and(|e| computed(e))
+            }
+    })
 }
 
 /// Reports whether `op` contains a subquery that references this after the
