@@ -472,6 +472,13 @@ impl<'a> Dagen<'a> {
                 lambda: Some(self.call(&e.lambda)),
             }
             .into(),
+            Expr::IterateCall(e) => dag::IterateCallExpr {
+                expr: Some(self.expr(&e.expr)),
+                lambda: Some(self.call(&e.lambda)),
+                max: e.max,
+                done: e.done.as_ref().map(|d| self.call(d)),
+            }
+            .into(),
             Expr::Map(e) => dag::MapExpr {
                 entries: e
                     .entries
@@ -827,6 +834,15 @@ pub(crate) fn visit_expr_children(e: &mut DExpr, f: &mut dyn FnMut(&mut Option<D
             f(&mut e.expr);
             if let Some(l) = &mut e.lambda {
                 vec(&mut l.args, f);
+            }
+        }
+        DExpr::IterateCallExpr(e) => {
+            f(&mut e.expr);
+            if let Some(l) = &mut e.lambda {
+                vec(&mut l.args, f);
+            }
+            if let Some(d) = &mut e.done {
+                vec(&mut d.args, f);
             }
         }
         DExpr::MapExpr(e) => {

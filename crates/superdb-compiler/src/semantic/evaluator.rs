@@ -314,6 +314,13 @@ impl Evaluator<'_> {
                 ok
             }
             Expr::MapCall(e) => self.expr(&e.expr) && self.call(&e.lambda),
+            // Like map: constant when its value is and its functions,
+            // called on `this` (the current value), are.
+            Expr::IterateCall(e) => {
+                self.expr(&e.expr)
+                    && self.call(&e.lambda)
+                    && e.done.as_ref().is_none_or(|d| self.call(d))
+            }
             Expr::Map(e) => {
                 let mut is_const = true;
                 for entry in &e.entries {

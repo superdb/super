@@ -619,6 +619,7 @@ impl Builder {
                 | Expr::SetExpr(_)
                 | Expr::MapExpr(_)
                 | Expr::MapCallExpr(_)
+                | Expr::IterateCallExpr(_)
                 | Expr::SubqueryExpr(_)
                 | Expr::RegexpMatchExpr(_)
                 | Expr::RegexpSearchExpr(_)
@@ -670,6 +671,7 @@ impl Builder {
             Expr::BinaryExpr(e) => self.compile_binary(e),
             Expr::CallExpr(e) => self.compile_call(e),
             Expr::MapCallExpr(e) => self.compile_map_call(e),
+            Expr::IterateCallExpr(e) => self.compile_iterate_call(e),
             Expr::DotExpr(e) => self.compile_dot_expr(e),
             Expr::PrimitiveExpr(e) => {
                 let val = superdb::sup::parse_value(self.sctx(), &e.value)?;

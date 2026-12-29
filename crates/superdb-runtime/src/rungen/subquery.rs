@@ -179,6 +179,8 @@ impl Classifier<'_> {
             // The type of an array that map returns depends on the results for
             // the elements of all of the arrays.
             Expr::MapCallExpr(_) => Differs,
+            // So may iterate's, whose rounds run on the rows still changing.
+            Expr::IterateCallExpr(_) => Differs,
             Expr::BadExpr(_) => Differs,
         }
     }

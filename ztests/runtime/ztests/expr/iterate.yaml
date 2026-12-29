@@ -1,0 +1,315 @@
+# iterate(x, &f, max) applies f to its own result until it stops changing.
+# Each row stops at its own round; the others go on.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn half(x): x > 1 ? x / 2 : x
+      values iterate(this, &half, 100)
+  - name: in.sup
+    data: |
+      1
+      8
+      100
+      1000000
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      1
+      1
+      1
+
+---
+
+# A row that hasn't stopped after max rounds gets an error with its last
+# value, and the other rows are untouched.  Round 3 of 4 finds 4 unchanged.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn half(x): x > 1 ? x / 2 : x
+      values iterate(this, &half, 3)
+  - name: in.sup
+    data: |
+      4
+      8
+      2
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      error({message:"iterate: not converged after 3 rounds",on:1})
+      1
+
+---
+
+# With a done function, a row stops at the first round where done is true
+# for its value, or before any round if done is true for x.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(this, lambda v: v + 1, 1000, lambda v: v >= 10)
+  - name: in.sup
+    data: |
+      1
+      10
+      20
+
+outputs:
+  - name: stdout
+    data: |
+      10
+      10
+      20
+
+---
+
+# An error from done stops the row with that error.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(this, lambda v: v + 1, 1000, lambda v: v = 5 ? error("five") : v >= 10)
+  - name: in.sup
+    data: |
+      1
+      7
+
+outputs:
+  - name: stdout
+    data: |
+      error("five")
+      10
+
+---
+
+# done replaces the equality test: a fixed point that isn't done runs to max.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(this, lambda v: v, 5, lambda v: v > 100)
+  - name: in.sup
+    data: |
+      1
+
+outputs:
+  - name: stdout
+    data: |
+      error({message:"iterate: not converged after 5 rounds",on:1})
+
+---
+
+# Errors and nulls (from x or from f) stop the row and come out as they are.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(x, lambda v: v < 3 ? v + 1 : (v = 3 ? null : error("big")), 10)
+  - name: in.sup
+    data: |
+      {x:0}
+      {x:3}
+      {x:7}
+      {x:null}
+      {x:error("e")}
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      null
+      error("big")
+      null
+      error("e")
+
+---
+
+# x may be a constant (evaluated for each row) or come from a field.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      values {c:iterate(1, lambda v: v < 4 ? v + 1 : v, 10), f:iterate(a, lambda v: v < 4 ? v + 1 : v, 10)}
+  - name: in.sup
+    data: |
+      {a:0}
+      {a:9}
+
+outputs:
+  - name: stdout
+    data: |
+      {c:4,f:4}
+      {c:4,f:9}
+
+---
+
+# iterate in a user operator and in a function, and inside map.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn half(x): x > 1 ? x / 2 : x
+      fn halve_all(a): map(a, lambda v: iterate(v, &half, 100))
+      op halve n: ( values {one:iterate(this[0], &half, n), all:halve_all(this)} )
+      halve 100
+  - name: in.sup
+    data: |
+      [8,3,1000]
+
+outputs:
+  - name: stdout
+    data: |
+      {one:1,all:[1,1,1]}
+
+---
+
+# Sets, arrays and records as the state.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn grow(s): set[...s, ...map(s, lambda x: (x * 2) % 7)]
+      fn sort_step(a): map(a, lambda x: x)
+      values {s:iterate(s, &grow, 10), r:iterate(r, lambda r: {n:r.n + 1, k:r.k}, 10, lambda r: r.n = r.k)}
+  - name: in.sup
+    data: |
+      {s:set[1],r:{n:0,k:3}}
+      {s:set[0],r:{n:5,k:5}}
+
+outputs:
+  - name: stdout
+    data: |
+      {s:set[1,2,4],r:{n:3,k:3}}
+      {s:set[0],r:{n:5,k:5}}
+
+---
+
+# A set still growing when max is reached.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn grow(s): set[...s, ...map(s, lambda x: (x * 2) % 7)]
+      values iterate(this, &grow, 2)
+  - name: in.sup
+    data: |
+      set[1]
+      set[0]
+
+outputs:
+  - name: stdout
+    data: |
+      error({message:"iterate: not converged after 2 rounds",on:set[1,2,4]})
+      set[0]
+
+---
+
+# Values of different types.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(this, lambda x: x, 3)
+  - name: in.sup
+    data: |
+      1
+      "a"
+      2.5
+      [1,"a"]
+      {a:1}
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      "a"
+      2.5
+      [1,"a"]
+      {a:1}
+
+---
+
+# Connected components of small graphs: each node's label becomes the
+# smallest label among its neighbors and itself (each node has a self
+# loop) until no label changes.  The chain 0-1-2-3 with labels 0..3 takes
+# 3 rounds and a 4th to see no change; the reversed chain of 6 nodes
+# takes 5 and a 6th.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn step(s): {
+        edges: s.edges,
+        labels: (
+          unnest e:=s.edges with l:=s.labels
+          | values {n:e.a, v:l[e.b]}, {n:e.b, v:l[e.a]}
+          | m:=min(v) by n
+          | sort n
+          | collect(m)
+        )
+      }
+      values {four:iterate(this, &step, 4).labels, six:iterate(this, &step, 6).labels}
+  - name: in.sup
+    data: |
+      {edges:[{a:0,b:0},{a:1,b:1},{a:2,b:2},{a:3,b:3},{a:4,b:4},{a:5,b:5},{a:4,b:5},{a:0,b:1},{a:2,b:3},{a:1,b:2}],labels:[0,1,2,3,4,5]}
+      {edges:[{a:0,b:0},{a:1,b:1},{a:2,b:2},{a:3,b:3},{a:4,b:4},{a:5,b:5},{a:4,b:5},{a:3,b:4},{a:2,b:3},{a:1,b:2},{a:0,b:1}],labels:[5,4,3,2,1,0]}
+
+outputs:
+  - name: stdout
+    data: |
+      {four:[0,0,0,0,4,4],six:[0,0,0,0,4,4]}
+      {four:error({message:"iterate: not converged after 4 rounds",on:{edges:[{a:0,b:0},{a:1,b:1},{a:2,b:2},{a:3,b:3},{a:4,b:4},{a:5,b:5},{a:4,b:5},{a:3,b:4},{a:2,b:3},{a:1,b:2},{a:0,b:1}],labels:[1,0,0,0,0,0]}}),six:[0,0,0,0,0,0]}
+
+---
+
+# Newton's method for square roots, stopped by done within a tolerance.
+script: |
+  super -s -c "$(cat q.spq)" in.sup
+
+inputs:
+  - name: q.spq
+    data: |
+      fn newton(s): {a:s.a, x:(s.x + s.a / s.x) / 2.}
+      fn close(s): abs(s.x * s.x - s.a) < 1e-9
+      values iterate({a:this, x:this}, &newton, 100, &close).x
+  - name: in.sup
+    data: |
+      9.
+      1e6
+      2.
+
+outputs:
+  - name: stdout
+    data: |
+      3.
+      1000.
+      1.4142135623746899
