@@ -10,17 +10,17 @@
 //! (The `super` binary, `superdb-runtime` and `superdb-compiler` each have
 //! a private copy of some of this from before this module existed.)
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 mod errnos;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// Go's text for an errno (its `syscall.Errno.Error`), e.g., "no such
-/// file or directory".  On macOS and Linux it comes from Go's own tables
-/// (an errno Go doesn't name is "errno N", as in Go); elsewhere, from the
-/// C library's message with a lowercase first letter, except on Windows,
-/// where Go's text is the system's message (FormatMessage), as Rust's is.
+/// file or directory".  On Linux it comes from Go's own table (an errno Go
+/// doesn't name is "errno N", as in Go); elsewhere, from the C library's
+/// message with a lowercase first letter, except on Windows, where Go's
+/// text is the system's message (FormatMessage), as Rust's is.
 pub fn errno_text(e: &io::Error) -> String {
     let Some(code) = e.raw_os_error() else {
         // Rust refuses a path with a NUL byte itself, where the system
@@ -41,30 +41,27 @@ pub fn errno_text(e: &io::Error) -> String {
     if cfg!(windows) {
         return s.to_string();
     }
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
-        None => String::new(),
+    // Go's mkerrors.sh, which makes its tables from the C library's
+    // messages, leaves a leading acronym alone ("RPC struct is bad").
+    match s.as_bytes() {
+        [b'A'..=b'Z', b'a'..=b'z', ..] => s[..1].to_ascii_lowercase() + &s[1..],
+        _ => s.to_string(),
     }
 }
 
-/// Go's text for `code` from its tables, on the systems they're here for.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+/// Go's text for `code` from its table, on Linux.
+#[cfg(target_os = "linux")]
 fn go_errno_text(code: i32) -> Option<String> {
-    // Go's x86_64 tables lack one entry of the arm64 tables here.
-    let missing = if cfg!(target_arch = "x86_64") {
-        if cfg!(target_os = "macos") { 106 } else { 133 }
-    } else {
-        -1
-    };
+    // Go's x86_64 table lacks one entry of the arm64 table here.
+    let missing = cfg!(target_arch = "x86_64") && code == 133;
     let text = errnos::ERRNOS
         .iter()
-        .find(|(n, _)| *n == code && code != missing)
+        .find(|(n, _)| *n == code && !missing)
         .map(|(_, t)| t.to_string());
     Some(text.unwrap_or_else(|| format!("errno {code}")))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn go_errno_text(_: i32) -> Option<String> {
     None
 }
@@ -167,17 +164,19 @@ pub fn mkdir_all(path: &Path, perm: u32) -> Result<(), (io::Error, String)> {
 mod tests {
     use super::*;
 
-    /// Errnos whose C library text differs from Go's, from Go 1.27 on
-    /// darwin/arm64.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    /// Go 1.27's texts on darwin/arm64, which are the C library's but for
+    /// the case of the first letter.
+    #[cfg(target_os = "macos")]
     #[test]
     fn errnos_as_go_on_macos() {
         for (code, text) in [
+            (6, "device not configured"),
+            (35, "resource temporarily unavailable"),
+            (59, "too many references: can't splice"),
             (72, "RPC struct is bad"),
             (95, "EMULTIHOP (Reserved)"),
             (101, "STREAM ioctl timeout"),
             (106, "interface output queue is full"),
-            (107, "errno 107"),
         ] {
             assert_eq!(errno_text(&errno(code)), text, "{code}");
         }
