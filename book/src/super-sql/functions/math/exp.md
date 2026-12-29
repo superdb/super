@@ -33,7 +33,7 @@ values {in:this, exp:exp(this)}
 1000
 # expected output
 {in:0,exp:1.}
-{in:1,exp:2.718281828459045}
+{in:1,exp:2.7182818284590455}
 {in:-1,exp:0.36787944117144233}
 {in:1000,exp:+Inf}
 ```

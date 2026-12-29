@@ -2256,15 +2256,21 @@ lists them as expected differences.
   `github.com/araddon/dateparse`.  Checked by `go_bugs_fixed` in
   `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
 
-## math: results match Go on arm64
+## math: results differ from Go in the last digits
 
-- What: Go's math results depend on the platform (amd64 uses assembly
-  for exp and log; arm64 fuses multiply-adds), so the last bit of some
-  results differs between them.  Rust ports Go's math routines and
-  matches Go on arm64 bit for bit, on every platform; about 1% of
-  arguments may differ in the last bit from Go on amd64.
-- Why: one result on every platform.  Rust's libm differs from both.
-- Where: `crates/superdb-runtime/src/expr/function/math/gomath.rs`.
+- What: Rust computes acos, asin, atan, atan2, cos, exp, log, pow, sin
+  and tan with the libm crate, whose results are the same on every
+  platform.  Go's aren't (amd64 uses assembly for exp; arm64 fuses
+  multiply-adds), and often differ from Rust's in the last digit, e.g.,
+  sin(2) is 0.9092974268256817 in Rust and 0.9092974268256816 in Go.
+  They differ by more for pow with a fractional exponent and acos near 1,
+  where Go is less accurate.
+- Also: exp gives a subnormal where Go on arm64 gives 0 (exp(-745.1)), and
+  atan2(y, x) for a negative y so small that y/x is 0 and a negative x is
+  -pi, not pi.
+- Why: libm is maintained elsewhere, and is more accurate and faster than
+  a port of Go's routines.
+- Where: `crates/superdb-runtime/src/expr/function/math.rs`.
 
 ## functions: regexp "expression too large" comes sooner
 

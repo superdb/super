@@ -31,7 +31,7 @@ values {in:this, acos:acos(this)}
 1.5
 # expected output
 {in:1,acos:0.}
-{in:0.5,acos:1.0471975511965976}
+{in:0.5,acos:1.0471975511965979}
 {in:0,acos:1.5707963267948966}
 {in:-1,acos:3.141592653589793}
 {in:1.5,acos:error({message:"acos: illegal argument",on:1.5})}

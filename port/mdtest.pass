@@ -294,13 +294,13 @@ book/src/super-sql/functions/generics/unwrap.md:39  1bd1f009
 book/src/super-sql/functions/generics/unwrap.md:54  2d3aa2a5
 book/src/super-sql/functions/generics/unwrap.md:70  da2e882c
 book/src/super-sql/functions/math/abs.md:22  8441f7b0
-book/src/super-sql/functions/math/acos.md:23  c3ae66f3
+book/src/super-sql/functions/math/acos.md:23  fe2bdb41
 book/src/super-sql/functions/math/asin.md:23  19597ba3
-book/src/super-sql/functions/math/atan.md:26  8a78558c
+book/src/super-sql/functions/math/atan.md:26  53179c5c
 book/src/super-sql/functions/math/atan2.md:27  4d3e0ab5
 book/src/super-sql/functions/math/ceil.md:22  68375ee3
-book/src/super-sql/functions/math/cos.md:23  2feb06fe
-book/src/super-sql/functions/math/exp.md:26  f2c90ba3
+book/src/super-sql/functions/math/cos.md:23  b40d6245
+book/src/super-sql/functions/math/exp.md:26  a049a831
 book/src/super-sql/functions/math/floor.md:22  eef7e564
 book/src/super-sql/functions/math/greatest.md:33  31d60c21
 book/src/super-sql/functions/math/greatest.md:50  571f8e98

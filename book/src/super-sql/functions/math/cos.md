@@ -31,6 +31,6 @@ values {deg:this, cos:cos(this*pi()/180)}
 # expected output
 {deg:0,cos:1.}
 {deg:60,cos:0.5000000000000001}
-{deg:90,cos:6.123233995736757e-17}
+{deg:90,cos:6.123233995736766e-17}
 {deg:180,cos:-1.}
 ```

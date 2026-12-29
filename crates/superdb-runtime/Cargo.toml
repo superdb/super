@@ -11,6 +11,9 @@ publish = false
 # The hash function.
 blake3 = "1"
 crossbeam-channel = "0.5"
+# The math functions, in Rust so that results don't depend on the
+# platform's C library, as those of f64's methods do.
+libm = "0.2.16"
 # Substring search for the string matchers of search, ~ and like.
 memchr = "2"
 # Recursive walks of types grow the stack as superdb's do.

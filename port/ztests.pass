@@ -1025,7 +1025,7 @@ runtime/ztests/expr/function/downcast.yaml/7  9227b01a
 runtime/ztests/expr/function/downcast.yaml/8  84466c5d
 runtime/ztests/expr/function/downcast.yaml/9  1b0fcaec
 runtime/ztests/expr/function/error.yaml  e20bff20
-runtime/ztests/expr/function/exp.yaml  c42014bc
+runtime/ztests/expr/function/exp.yaml  36e7fe06
 runtime/ztests/expr/function/flatten.yaml/1  091f4b50
 runtime/ztests/expr/function/flatten.yaml/2  1a5ac99e
 runtime/ztests/expr/function/float16.yaml  0ae5c693
@@ -1141,7 +1141,7 @@ runtime/ztests/expr/function/superdefuse.yaml/9  6df7b503
 runtime/ztests/expr/function/supertypeof.yaml/1  77a99fb9
 runtime/ztests/expr/function/supertypeof.yaml/2  1b0ffd21
 runtime/ztests/expr/function/trig.yaml/1  b2e03d1f
-runtime/ztests/expr/function/trig.yaml/2  62a3c557
+runtime/ztests/expr/function/trig.yaml/2  886b1d3d
 runtime/ztests/expr/function/trig.yaml/3  d282c725
 runtime/ztests/expr/function/trig.yaml/4  db40d365
 runtime/ztests/expr/function/trim.yaml  79e9a549

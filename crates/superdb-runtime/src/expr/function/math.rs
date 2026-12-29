@@ -7,7 +7,6 @@
 //! | Module        | Go source                                                  |
 //! |---------------|------------------------------------------------------------|
 //! | this module   | `math.go`                                                  |
-//! | [`gomath`]    | the parts of Go's `math` package used here                 |
 //! | [`time`]      | `time.go`                                                  |
 //! | [`strftime`]  | `github.com/lestrrat-go/strftime`                          |
 //! | [`gotime`]    | the parts of Go's `time.Time` used here                    |
@@ -31,7 +30,6 @@ use crate::expr::{CATCH_ALL, catch_first, unsupported};
 
 pub mod compare;
 pub mod datepart;
-pub mod gomath;
 pub mod gotime;
 pub mod greatest;
 pub mod network;
@@ -43,21 +41,21 @@ pub(super) fn lookup(rctx: &Arc<Context>, name: &str) -> Option<Spec> {
     let unary = |name: &'static str, f: fn(f64) -> f64| Spec::unary(UnaryMath::new(rctx, name, f));
     Some(match name {
         "abs" => Spec::unary(Abs::new(rctx)),
-        "acos" => unary("acos", gomath::acos),
-        "asin" => unary("asin", gomath::asin),
-        "atan" => unary("atan", gomath::atan),
+        "acos" => unary("acos", libm::acos),
+        "asin" => unary("asin", libm::asin),
+        "atan" => unary("atan", libm::atan),
         "atan2" => Spec::new(Atan2::new(rctx), 2, 2),
         "ceil" => Spec::unary(Ceil::new(rctx)),
-        "cos" => unary("cos", gomath::cos),
-        "exp" => unary("exp", gomath::exp),
+        "cos" => unary("cos", libm::cos),
+        "exp" => unary("exp", libm::exp),
         "floor" => Spec::unary(Floor::new(rctx)),
         "log" => Spec::unary(Log::new(rctx)),
         "pi" => Spec::new(Pi, 0, 0),
         "pow" => Spec::new(Pow::new(rctx), 2, 2),
         "round" => Spec::unary(Round::new(rctx)),
-        "sin" => unary("sin", gomath::sin),
+        "sin" => unary("sin", libm::sin),
         "sqrt" => Spec::unary(Sqrt::new(rctx)),
-        "tan" => unary("tan", gomath::tan),
+        "tan" => unary("tan", libm::tan),
         "bucket" => Spec::new(time::Bucket::new(rctx, name), 2, 2),
         "now" => Spec::new(time::Now, 0, 0),
         "strftime" => Spec::new(time::Strftime::new(rctx), 2, 2),
@@ -218,7 +216,7 @@ impl Function for Atan2 {
             }
         }
         let vals = (0..y.len())
-            .map(|i| gomath::atan2(float64_at(y, i), float64_at(x, i)))
+            .map(|i| libm::atan2(float64_at(y, i), float64_at(x, i)))
             .collect();
         Float::new(Type::FLOAT64, vals).into()
     }
@@ -329,7 +327,7 @@ impl Function for Log {
                 errs.push(i);
                 continue;
             }
-            floats.push(gomath::log(v));
+            floats.push(libm::log(v));
         }
         let out: Any = Float::new(Type::FLOAT64, floats).into();
         if !errs.is_empty() {
@@ -383,7 +381,7 @@ impl Function for Pow {
             }
         }
         let vals = (0..a.len())
-            .map(|i| gomath::pow(float64_at(a, i), float64_at(b, i)))
+            .map(|i| libm::pow(float64_at(a, i), float64_at(b, i)))
             .collect();
         Float::new(Type::FLOAT64, vals).into()
     }
@@ -691,7 +689,7 @@ mod tests {
         assert_eq!(
             call(&r, "atan2", vec![a, b]),
             [
-                "1.3258176636680323",
+                "1.3258176636680326",
                 "-0.",
                 "3.141592653589793",
                 "error({message:\"atan2: not a number\",on:\"x\"})"

@@ -2170,6 +2170,7 @@ dependencies = [
  "blake3",
  "crossbeam-channel",
  "js-sys",
+ "libm",
  "memchr",
  "stacker",
  "superdb",
