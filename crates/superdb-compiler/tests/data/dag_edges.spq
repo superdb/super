@@ -405,3 +405,6 @@ from 'a.csup' | where a ~ '(?i)[ꟓ]'
 from 'a.csup' | where a ~ 'x(?i)ꟓ'
 from 'a.csup' | where a ~ '^ab(?i)\\p{Lc}'
 from 'a.csup' | where a ~ '^ab[(?i)\\p{Lc}]'
+# Values operators stay apart when merging them would repeat a computed field.
+values {x:this > 1 ? this * 2 : this * 3} | values x + x
+from 'a.csup' | values {x:a} | values x + x
