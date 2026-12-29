@@ -434,6 +434,7 @@ compiler/ztests/anycase-funcs.yaml  dffd264e
 compiler/ztests/call-less-op-subquery.yaml  c457dc55
 compiler/ztests/call-op.yaml  dc1607d1
 compiler/ztests/cast.yaml  d452cf79
+compiler/ztests/checker-func-types.yaml  91906404
 compiler/ztests/const-err.yaml  a631ee35
 compiler/ztests/const-from.yaml  f69eea83
 compiler/ztests/const-named-type.yaml  1990d212
