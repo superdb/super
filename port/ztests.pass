@@ -2035,6 +2035,9 @@ sio/supio/ztests/enum.yaml  8176399c
 sio/supio/ztests/first-test.yaml  ab6eddca
 sio/supio/ztests/sup-bsup.yaml  6aa33230
 sio/supio/ztests/tv.yaml  489e4e74
+sio/zeekio/ztests/addr-subnet.yaml/1  e73c197d
+sio/zeekio/ztests/addr-subnet.yaml/2  eddb9a97
+sio/zeekio/ztests/addr-subnet.yaml/3  8864b08d
 sio/zeekio/ztests/close-date.yaml  5c4052f3
 sio/zeekio/ztests/close-nodate.yaml  8fb622e1
 sio/zeekio/ztests/complex-array-incompat.yaml  889a8b84

@@ -20,6 +20,8 @@ bytes = "1.12.2"
 # miniz_oxide backend.
 flate2 = "1"
 half = "2"
+# IP networks in the Zeek reader.
+ipnet = "2"
 # Go's errno names (goerr).
 libc = "0.2"
 # Substring search for the JSON reader's guard checks.

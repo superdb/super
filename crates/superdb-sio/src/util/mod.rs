@@ -1,7 +1,6 @@
 //! Helpers shared by the formats: ports of the parts of Go's standard
 //! library they use, with Go's error messages, and set normalization.
 
-pub mod netip;
 pub mod strconv;
 
 use superdb::Value;

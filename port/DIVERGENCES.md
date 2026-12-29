@@ -2880,6 +2880,25 @@ lists them as expected differences.
 - Where: `crates/superdb-sio/src/zeekio/escape.rs` (`escape_zeek_hex`);
   Go's `sio/zeekio/escape.go` (`EscapeZeekHex`).  Not yet fixed in Go.
 
+## zeekio: addresses and subnets are parsed by Rust libraries
+
+- What: the Zeek reader parses an `addr` with `std::net::IpAddr` and a
+  `subnet` with `ipnet::IpNet` instead of ports of Go's
+  `netip.ParseAddr` and `netip.ParsePrefix`.
+  - Errors don't give a reason: `invalid IP address "1.2.3"` and
+    `invalid network "10.0.0.0/33"`, where Go says `ParseAddr("1.2.3"):
+    IPv4 address too short` and `netip.ParsePrefix("10.0.0.0/33"):
+    prefix length out of range`.
+  - An IPv6 address with a zone (`fe80::1%eth0`) is an error.  Go drops
+    the zone.
+  - A prefix length may have leading zeros, up to two digits for IPv4
+    and three for IPv6 (`10.0.0.0/08`, `fe80::/064`).  In Go they're an
+    error.
+- Why: the libraries replace a hand-written parser, and Zeek writes
+  neither zones nor leading zeros.
+- Where: `crates/superdb-sio/src/zeekio/reader.rs` (`build_primitive`);
+  Go's `sio/zeekio/builder.go`.
+
 ## csvio: a quoted field in a final line without a newline (Go bug, fixed in Rust)
 
 - What: Go's CSV preprocessor rewrites a field like `"x,y" z` (text

@@ -1,0 +1,46 @@
+# Test that addresses are read in every form and that a subnet's host bits
+# are cleared.
+spq: pass
+
+input: |
+  #separator \x09
+  #fields	a	n
+  #types	addr	subnet
+  10.1.2.3	10.1.2.3/8
+  ::ffff:1.2.3.4	fe80::1:2/64
+  ::	0.0.0.0/0
+
+output: |
+  {a:10.1.2.3::(ip|null),n:10.0.0.0/8::(net|null)}
+  {a:::ffff:1.2.3.4::(ip|null),n:fe80::/64::(net|null)}
+  {a:::::(ip|null),n:0.0.0.0/0::(net|null)}
+
+---
+
+spq: pass
+
+flags: -i zeek
+
+input: |
+  #separator \x09
+  #fields	a
+  #types	addr
+  010.1.2.3
+
+error: |
+  stdio:stdin: line 4: invalid IP address "010.1.2.3"
+
+---
+
+spq: pass
+
+flags: -i zeek
+
+input: |
+  #separator \x09
+  #fields	n
+  #types	subnet
+  10.0.0.0/33
+
+error: |
+  stdio:stdin: line 4: invalid network "10.0.0.0/33"

@@ -1,13 +1,15 @@
 //! Reading Zeek TSV logs (Go's `sio/zeekio/{reader,parser,builder}.go`).
 
 use std::io::{BufRead, Read};
+use std::net::IpAddr;
 
+use ipnet::IpNet;
 use superdb::{Context, Field, Type, Value};
 
 use super::escape::{escape_zeek_hex, unescape_zeek_string};
 use super::time::parse_time;
 use crate::Error;
-use crate::util::{netip, normalize_set, strconv};
+use crate::util::{go_quote, normalize_set, strconv};
 
 /// Go's `MaxLineSize`: the size of its scanner buffer, which must hold a
 /// line and its "\n", so the longest line accepted is one byte shorter.
@@ -448,10 +450,17 @@ fn build_primitive(typ: &Type, val: &[u8]) -> Result<Value, Error> {
             let s = String::from_utf8(b).expect("escaped to valid UTF-8");
             Value::String(superdb::nfc(&s).into_owned())
         }
-        Some(P::Ip) => Value::Ip(netip::parse_addr(&s())?),
+        Some(P::Ip) => {
+            let ip = s()
+                .parse::<IpAddr>()
+                .map_err(|_| Error::new(format!("invalid IP address {}", go_quote(val))))?;
+            Value::Ip(ip)
+        }
         Some(P::Net) => {
-            let (ip, bits) = netip::parse_prefix(&s())?;
-            Value::Net(ip, bits)
+            let net = s()
+                .parse::<IpNet>()
+                .map_err(|_| Error::new(format!("invalid network {}", go_quote(val))))?;
+            Value::Net(net.network(), net.prefix_len())
         }
         _ => panic!("zeekio: unexpected type {inner:?}"),
     };

@@ -1095,6 +1095,14 @@ fn known_read_mismatch(
         if rust_reads_as_go(rewrite_bad_hex_escapes(d)) {
             return Some("Go decodes a \\x escape with one bad hex digit (zeek reader)");
         }
+        // Rust's errors for bad addresses and subnets don't give Go's reason.
+        if let Ok(ReadResult { err: Some(g), .. }) = go
+            && let Some(r) = &rust.err
+            && ((g.contains(": ParseAddr(") && r.contains(": invalid IP address "))
+                || (g.contains(": netip.ParsePrefix(") && r.contains(": invalid network ")))
+        {
+            return Some("errors for bad addresses and subnets (zeek reader)");
+        }
         // Go escapes a U+FFFD in an otherwise invalid string as the hex
         // of its bytes, since utf8.DecodeRune returns RuneError for it.
         if let Ok(go) = go
