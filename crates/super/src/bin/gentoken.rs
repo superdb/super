@@ -5,7 +5,7 @@
 //!
 //! Like Go's, it is a separate program, not a `super` subcommand.  The
 //! ztests run it from `super`'s directory on PATH, where cargo puts it.
-//! It shares `super`'s ports of Go's `flag` and `charm` packages.
+//! It shares `super`'s flags and its port of Go's `charm` package.
 
 #[allow(dead_code)]
 #[path = "../charm.rs"]

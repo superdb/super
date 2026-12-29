@@ -34,6 +34,7 @@ alloc-jemalloc = ["dep:tikv-jemallocator"]
 
 [dependencies]
 crossbeam-channel = "0.5"
+go-flag = "0.1"
 libc = "0.2"
 # The global allocator and its settings (see alloc.rs).
 libmimalloc-sys = { version = "0.1.49", optional = true, default-features = false, features = ["extended"] }

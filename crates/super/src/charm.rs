@@ -194,7 +194,7 @@ impl Path<'_> {
                     Err(Error::Msg(format!(
                         "\"{}\": no such sub-command {}: options are: {}",
                         self.pathname(),
-                        crate::goflag::quote(&args[0]),
+                        superdb_sio::go_quote(args[0].as_bytes()),
                         self.sub_commands()
                     )))
                 }

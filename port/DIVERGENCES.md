@@ -3637,6 +3637,16 @@ lists them as expected differences.
   differ.
 - Issue: [#4921](https://github.com/superdb/super/issues/4921)
 
+## super: an integer flag's range error is "parse error"
+
+- What: for an integer flag whose value is out of range (e.g.,
+  `-pretty 99999999999999999999`), Go's error ends in "value out of
+  range"; the port's ends in "parse error".  The port also accepts a sign
+  after a base prefix and an underscore (e.g., `0x_-5`), which Go rejects.
+- Why: the `go-flag` crate parses the flags, and it doesn't say why an
+  integer is invalid.
+- Where: `crates/super/src/goflag.rs` (`CellValue`).
+
 ## super: the profiling flags do nothing
 
 - What: the hidden flags `-cpuprofile`, `-memprofile`, and `-trace` are

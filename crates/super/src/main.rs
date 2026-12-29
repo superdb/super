@@ -3,7 +3,7 @@
 //! `super` runs a SuperSQL query over files or standard input, compiled
 //! by superdb-compiler and run on superdb-runtime, reading and writing
 //! with superdb-sio.  Its flags, help, error messages and exit codes are
-//! Go's: flags parse with a port of Go's `flag` package ([`goflag`]) and
+//! Go's: flags parse as Go's `flag` package parses them ([`goflag`]) and
 //! commands are dispatched with a port of Go's `pkg/charm` ([`charm`]).
 //! `super db` is a stub until the database is ported (P4).
 
