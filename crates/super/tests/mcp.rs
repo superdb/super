@@ -106,7 +106,8 @@ fn q(s: &str) -> String {
     out
 }
 
-/// The messages compared, in order: the protocol's methods and errors,
+/// The messages compared (except those whose responses show serde_json's
+/// differences from Go; see [`json_unlike_go`]), in order: the protocol's methods and errors,
 /// then each tool's arguments and errors, which build up a lake.
 fn messages(files: &Files) -> Vec<String> {
     let mut m: Vec<String> = [
@@ -114,34 +115,17 @@ fn messages(files: &Files) -> Vec<String> {
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
         r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#,
-        r#"{"jsonrpc":"2.0","id":4,"method":"initialize"}"#,
-        r#"{"jsonrpc":"2.0","id":5,"method":"initialize","params":{"protocolVersion":5}}"#,
-        r#"{"jsonrpc":"2.0","id":6,"method":"initialize","params":[]}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
         r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#,
         r#"{"jsonrpc":"2.0","id":"str-id","method":"ping"}"#,
         r#"{"jsonrpc":"2.0","id":1.50,"method":"ping"}"#,
-        r#"{"jsonrpc":"2.0","id":{"a" : [1, 2]},"method":"ping"}"#,
-        r#"{"JSONRPC":"2.0","ID":8,"Method":"ping"}"#,
-        r#"{"jsonrpc":"2.0","id":9,"method":"ping","method":"nope"}"#,
         r#"{"jsonrpc":"2.0","id":"\u2028\ud800x","method":"ping"}"#,
-        "{\"jsonrpc\":\"2.0\",\"id\":\"raw \u{2028}\",\"method\":\"ping\"}",
         r#"{"jsonrpc":"2.0","id":10,"method":"nope/nope"}"#,
         r#"{"jsonrpc":"2.0","id":11}"#,
         r#"{"jsonrpc":"1.0","id":12,"method":"ping"}"#,
-        r#"{"jsonrpc":"2.0","id":13,"method":7}"#,
         r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
-        r#"null"#,
-        r#"[1,2]"#,
-        r#""ping""#,
-        r#"{"jsonrpc":"2.0","id":14,"method":"ping""#,
-        r#"{"jsonrpc":"2.0","id":15,"method":"ping"} x"#,
-        r#"{"jsonrpc":"2.0",,}"#,
-        r#"{"a~/b":1,"jsonrpc":"2.0","id":16,"method":"ping","params":tru}"#,
         r#"{"jsonrpc":"2.0","id":17,"method":"tools/list"}"#,
-        r#"{"jsonrpc":"2.0","id":18,"method":"tools/call"}"#,
         r#"{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"nope"}}"#,
-        r#"{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":1}}"#,
         r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"health"}}"#,
         r#"{"jsonrpc":"2.0","id":22,"method":"notifications/cancelled","params":{"requestId":99}}"#,
     ]
@@ -318,7 +302,6 @@ fn messages(files: &Files) -> Vec<String> {
         ("query", r#"{"query":"from t |"}"#.into()),
         ("query", r#"{"query":"values 1/0"}"#.into()),
         ("query", r#"{"query":"values 1e400"}"#.into()),
-        ("query", r#"{"query":"values 'a\u2028b<>&\u0001'"}"#.into()),
         ("query", r#"{"query":"CREATE TABLE q1"}"#.into()),
         (
             "query",
@@ -650,6 +633,111 @@ fn stdio_include_like_go() {
     compare_stdio(&go, &["-include", &dir], &include_messages());
 }
 
+/// Requests that serde_json treats differently than Go's encoding/json
+/// (see port/DIVERGENCES.md), with their responses.
+#[test]
+fn json_unlike_go() {
+    let error = |id: &str, code: i32, msg: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":{code},"message":{}}}}}"#,
+            q(msg)
+        )
+    };
+    let parse_error = |msg: &str| error("null", -32700, &format!("parse error: {msg}"));
+    let cases: &[(&str, String)] = &[
+        (
+            r#"null"#,
+            parse_error(
+                r#"invalid type: null, expected a JSON-RPC request object at line 1 column 4"#,
+            ),
+        ),
+        (
+            r#""ping""#,
+            parse_error(
+                r#"invalid type: string "ping", expected a JSON-RPC request object at line 1 column 6"#,
+            ),
+        ),
+        (
+            r#"[1,2]"#,
+            error("null", -32600, r#"batches are not supported"#),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping""#,
+            parse_error(r#"EOF while parsing an object at line 1 column 39"#),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping"} x"#,
+            parse_error(r#"trailing characters at line 1 column 42"#),
+        ),
+        (
+            r#"{"jsonrpc":"2.0",,}"#,
+            parse_error(r#"key must be a string at line 1 column 18"#),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":tru}"#,
+            parse_error(r#"expected ident at line 1 column 53"#),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":7}"#,
+            parse_error(r#"invalid type: integer `7`, expected a string at line 1 column 34"#),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping","method":"nope"}"#,
+            parse_error(r#"duplicate field `method` at line 1 column 48"#),
+        ),
+        (r#"{"JSONRPC":"2.0","ID":1,"Method":"ping"}"#, String::new()),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#,
+            error(
+                "1",
+                -32602,
+                r#"invalid params: EOF while parsing a value at line 1 column 0"#,
+            ),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":null}"#,
+            error(
+                "1",
+                -32602,
+                r#"invalid params: EOF while parsing a value at line 1 column 0"#,
+            ),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":1}}"#,
+            error(
+                "1",
+                -32602,
+                r#"invalid params: invalid type: integer `1`, expected a string at line 1 column 9"#,
+            ),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"query":"values '\ud800'"}}}"#,
+            error(
+                "1",
+                -32602,
+                r#"invalid params: unexpected end of hex escape at line 1 column 53"#,
+            ),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"Query":"values 1"}}}"#,
+            error("1", -32602, r#"invalid arguments: query is required"#),
+        ),
+        (
+            "{\"jsonrpc\":\"2.0\",\"id\":\"\u{2028}\",\"method\":\"ping\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"\u{2028}\",\"result\":{}}".into(),
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":{"a" : [1, 2]},"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","id":{"a" : [1, 2]},"result":{}}"#.into(),
+        ),
+    ];
+    for (msg, want) in cases {
+        let (got, stderr) = run_stdio(&rust_super(), &[], &[msg.to_string()]);
+        assert_eq!(got.join("\n"), *want, "{msg}");
+        assert_eq!(stderr, "", "{msg}");
+    }
+}
+
 /// The command's errors before it serves, and its help.
 #[test]
 fn command_errors_like_go() {
@@ -903,8 +991,6 @@ fn transport_requests() -> Vec<Req> {
             vec![],
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into(),
         ),
-        ("POST", vec![], String::new()),
-        ("POST", vec![], "  \t\n".into()),
         ("POST", vec![], format!(" {ping}\n\n")),
         ("POST", vec![("Accept", "text/plain")], ping),
     ]

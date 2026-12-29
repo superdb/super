@@ -8,8 +8,7 @@ use axum::http::{HeaderValue, Method, StatusCode};
 use axum::response::Response;
 use futures_util::StreamExt;
 
-use super::json::{self, J};
-use super::{CODE_INVALID_REQUEST, PROTOCOL_VERSIONS, Server, error_response};
+use super::{PROTOCOL_VERSIONS, Server};
 use crate::Core;
 use crate::request::{Request, Writer};
 
@@ -101,27 +100,18 @@ pub(crate) async fn serve_http(
             Err(e) => return http_error(&w, StatusCode::BAD_REQUEST, &e.to_string()),
         }
     }
-    let msg = json::trim_space(&body).to_vec();
-    let resp = if msg.first() == Some(&b'[') {
-        // MCP 2025-06-18 removed JSON-RPC batching.
-        Some(error_response(
-            b"null",
-            CODE_INVALID_REQUEST,
-            "batches are not supported",
-        ))
-    } else {
-        // The request's context is canceled if the client goes away,
-        // which drops this future and so `w`.
-        let ctx = w.rctx().clone();
-        match c
-            .run_blocking(move || server.handle(&ctx, &author, &msg))
-            .await
-        {
-            Ok(resp) => resp,
-            Err(p) => {
-                crate::router::log_panic(&c.logger, &id, &p);
-                return w.empty(StatusCode::OK);
-            }
+    let msg = body.trim_ascii().to_vec();
+    // The request's context is canceled if the client goes away, which
+    // drops this future and so `w`.
+    let ctx = w.rctx().clone();
+    let resp = match c
+        .run_blocking(move || server.handle(&ctx, &author, &msg))
+        .await
+    {
+        Ok(resp) => resp,
+        Err(p) => {
+            crate::router::log_panic(&c.logger, &id, &p);
+            return w.empty(StatusCode::OK);
         }
     };
     let Some(resp) = resp else {
@@ -130,11 +120,9 @@ pub(crate) async fn serve_http(
     respond(&w, &resp)
 }
 
-/// Writes `resp` as Go's `json.Encoder` does, which net/http sends
-/// chunked if it's longer than its buffer.
-fn respond(w: &Writer, resp: &J) -> Response {
-    let mut b = resp.encode();
-    b.push(b'\n');
+/// Writes `resp`, chunked if it's longer than Go's net/http buffer.
+fn respond(w: &Writer, resp: &super::Response) -> Response {
+    let b = resp.encode();
     let body = if b.len() > BUFFER_BEFORE_CHUNKING {
         let first = Bytes::from(b);
         Body::from_stream(futures_util::stream::once(async move {

@@ -3,9 +3,9 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
 use superdb_compiler::srcfiles::Input;
 
-use super::json::{self, J, Node};
 use super::{Server, ToolError, invalid_args};
 
 /// Bounds the number of include files listed in the server's instructions
@@ -15,45 +15,37 @@ const MAX_LISTED_INCLUDES: usize = 50;
 /// Decodes the include argument of the query tool (Go's
 /// `includeArg.UnmarshalJSON`): an array of file names or, for clients
 /// whose forms make arrays awkward (e.g., n8n), a string of file names
-/// separated by commas.  `raw` is a valid JSON value.
-pub(super) fn parse_include_arg(raw: &[u8]) -> Result<Vec<String>, String> {
-    const MSG: &str = "include must be an array of strings or a string";
-    let node = json::parse(raw).map_err(|_| MSG.to_string())?;
-    match &node {
-        // null unmarshals into a string without error.
-        Node::Null(_) => Ok(Vec::new()),
-        Node::String(_) => {
-            let s = json::unquote(raw);
-            Ok(s.split(',')
-                .map(|name| String::from_utf8_lossy(json::trim_space(name.as_bytes())).into_owned())
-                .filter(|name| !name.is_empty())
-                .collect())
-        }
-        Node::Array(elems, _) => elems
-            .iter()
+/// separated by commas.
+pub(super) fn parse_include_arg(arg: Value) -> Result<Vec<String>, ToolError> {
+    let err = || invalid_args("include must be an array of strings or a string");
+    match arg {
+        Value::String(s) => Ok(s
+            .split(',')
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect()),
+        Value::Array(elems) => elems
+            .into_iter()
             .map(|e| match e {
                 // null leaves an element empty.
-                Node::Null(_) => Ok(String::new()),
-                Node::String(_) => {
-                    let (a, b) = e.span();
-                    Ok(json::unquote(&raw[a..b]))
-                }
-                _ => Err(MSG.to_string()),
+                Value::Null => Ok(String::new()),
+                Value::String(s) => Ok(s),
+                _ => Err(err()),
             })
             .collect(),
-        _ => Err(MSG.to_string()),
+        _ => Err(err()),
     }
 }
 
 impl Server {
     /// Go's `includeSchema`.
-    pub(super) fn include_schema(&self) -> J {
+    pub(super) fn include_schema(&self) -> Value {
         let mut desc = r#"SuperSQL source files on the server whose text precedes the query in the
 order given, e.g., ["common.spq"], so the query may use the constants, functions,
 and operators they declare.  The names are relative to the server's include
 directory.  A string of names separated by commas is also accepted."#
             .to_string();
-        let mut items = vec![("type".to_string(), J::str("string"))];
+        let mut items = json!({"type": "string"});
         let files = self.include_files();
         if !files.is_empty() {
             desc.push_str(&format!("  The include files are {}.", files.join(", ")));
@@ -61,14 +53,9 @@ directory.  A string of names separated by commas is also accepted."#
             // them as choices (e.g., n8n prefills the argument with the
             // first).  The list is a snapshot, so a client sees a file
             // added later when it lists the tools again.
-            items.push(("enum".into(), J::strs(&files)));
+            items["enum"] = json!(files);
         }
-        J::Obj(vec![
-            ("type".into(), J::str("array")),
-            ("items".into(), J::Obj(items).sorted()),
-            ("description".into(), J::Str(desc)),
-        ])
-        .sorted()
+        json!({"type": "array", "items": items, "description": desc})
     }
 
     /// Go's `includeFiles`: the names of the .spq files in the include
@@ -338,6 +325,8 @@ pub fn check_include_dir(dir: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::{is_local, parse_include_arg};
 
     #[test]
@@ -352,15 +341,10 @@ mod tests {
 
     #[test]
     fn include_arg() {
-        assert_eq!(
-            parse_include_arg(br#"" a.spq, ,b.spq ""#).unwrap(),
-            vec!["a.spq", "b.spq"]
-        );
-        assert_eq!(
-            parse_include_arg(br#"["a",null]"#).unwrap(),
-            vec!["a".to_string(), String::new()]
-        );
-        assert!(parse_include_arg(b"[1]").is_err());
-        assert!(parse_include_arg(b"null").unwrap().is_empty());
+        let parse = |v| parse_include_arg(v).ok();
+        assert_eq!(parse(json!(" a.spq, ,b.spq ")).unwrap(), ["a.spq", "b.spq"]);
+        assert_eq!(parse(json!(["a", null])).unwrap(), ["a", ""]);
+        assert!(parse(json!([1])).is_none());
+        assert!(parse(json!(7)).is_none());
     }
 }

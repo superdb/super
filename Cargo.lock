@@ -2205,7 +2205,6 @@ dependencies = [
  "superdb-compiler",
  "superdb-dag",
  "superdb-db",
- "superdb-regexp",
  "superdb-runtime",
  "superdb-sio",
  "superdb-vector",

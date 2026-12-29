@@ -6118,6 +6118,36 @@ lists them as expected differences.
 - Why: the Rust compiler takes `&str` source.
 - Where: `crates/superdb-service/src/mcp/include.rs` (`read_in_root`).
 
+## mcp: serde_json reads and writes the JSON
+
+- What: Rust's MCP server uses serde_json, which differs from Go's
+  `encoding/json` on some input and output:
+  - The messages of JSON syntax errors, and of type errors in a request
+    or its `params`, are serde_json's (e.g., "expected ident at line 1
+    column 2" for `not json`).
+  - Keys match only exactly.  Go also matches ignoring case, so it
+    answers `{"JSONRPC":"2.0","ID":1,"Method":"ping"}`, which Rust takes
+    for a notification since it has no `id`.
+  - A duplicate `jsonrpc`, `id`, `method` or `params` in a request, or
+    `name` or `arguments` in `params`, is an error.  Go uses the last.
+    (In a tool's arguments, both use the last.)
+  - Invalid UTF-8 and unpaired surrogate escapes are errors in what the
+    server decodes.  Go replaces them with U+FFFD.
+  - A tool's arguments may nest at most about 125 deep, rather than
+    10,000.
+  - `null` as a message is a parse error, rather than a notification,
+    and as `params` is the same as no `params`.
+  - `params` may be an array of the values in order.
+  - A batch over stdio is rejected with "batches are not supported", as
+    over HTTP, rather than with a parse error.
+  - Only ASCII white space is trimmed around a message.
+  - U+2028 and U+2029 aren't escaped in strings.
+  - White space inside a request's `id` is kept in the response.
+- Why: matching Go took a JSON parser and writer of our own, and no
+  client should depend on these.
+- Where: `crates/superdb-service/src/mcp/mod.rs`; test `json_unlike_go`
+  in `crates/super/tests/mcp.rs`.
+
 ## mcp: a truncated load's "after N values" counts the values before the error
 
 - What: the load tool's error for data that ends mid-value ("load:

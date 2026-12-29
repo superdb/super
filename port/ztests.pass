@@ -80,7 +80,7 @@ cmd/super/db/ztests/init-hint.yaml  6d924262
 cmd/super/db/ztests/init-requires-path.yaml  261fd54b
 cmd/super/db/ztests/mcp-folders.yaml  701a4ece
 cmd/super/db/ztests/mcp-include.yaml  848b939c
-cmd/super/db/ztests/mcp.yaml  229f0c9c
+cmd/super/db/ztests/mcp.yaml  54a26a01
 cmd/super/db/ztests/no-db-location.yaml  7ff07a41
 cmd/super/db/ztests/not-attached.yaml  fca201c1
 cmd/super/db/ztests/query-stats.yaml  6a724500

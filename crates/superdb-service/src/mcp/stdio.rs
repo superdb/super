@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crossbeam_channel::{bounded, select, unbounded};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use superdb_runtime::context::Context;
 
-use super::Server;
-use super::json::{self, J};
+use super::{Request, Response, Server, decode_params};
 
 /// What the reader thread reads.
 enum Input {
@@ -35,8 +36,8 @@ struct Shared {
     /// Protects the output, which is also used to write the responses
     /// of other requests.
     out: Mutex<Box<dyn Write + Send>>,
-    /// Pending tool calls by request ID.
-    calls: Mutex<HashMap<Vec<u8>, Call>>,
+    /// Pending tool calls by request ID, as the client wrote it.
+    calls: Mutex<HashMap<String, Call>>,
     /// The contexts of all pending tool calls, which a canceled transport
     /// cancels (Go's child contexts), including calls whose entries in
     /// `calls` a call with the same ID replaced.
@@ -120,7 +121,7 @@ pub fn serve(
         };
         match input {
             Input::Line(line) => {
-                let line = json::trim_space(&line);
+                let line = line.trim_ascii();
                 if !line.is_empty() {
                     handle(&shared, &queue_tx, line);
                 }
@@ -153,19 +154,17 @@ fn handle(
     queue: &crossbeam_channel::Sender<Box<dyn FnOnce() + Send>>,
     line: &[u8],
 ) {
-    if let Ok(req) = super::decode_request(line) {
-        if req.is_notification() && req.method == "notifications/cancelled" {
-            cancel(shared, req.params);
-            return;
-        }
-        if !req.is_notification() && req.method == "tools/call" {
-            enqueue(
-                shared,
-                queue,
-                req.id.unwrap_or_default().to_vec(),
-                line.to_vec(),
-            );
-            return;
+    if let Ok(req) = serde_json::from_slice::<Request>(line) {
+        match (req.id, req.method()) {
+            (None, "notifications/cancelled") => {
+                cancel(shared, req.params);
+                return;
+            }
+            (Some(id), "tools/call") => {
+                enqueue(shared, queue, id.get().to_string(), line.to_vec());
+                return;
+            }
+            _ => {}
         }
     }
     let ctx = Context::new(superdb::Context::new());
@@ -179,7 +178,7 @@ fn handle(
 fn enqueue(
     shared: &Arc<Shared>,
     queue: &crossbeam_channel::Sender<Box<dyn FnOnce() + Send>>,
-    id: Vec<u8>,
+    id: String,
     line: Vec<u8>,
 ) {
     let ctx = Context::new(superdb::Context::new());
@@ -221,17 +220,16 @@ fn enqueue(
 }
 
 /// Go's `stdio.cancel`.
-fn cancel(shared: &Shared, params: Option<&[u8]>) {
-    const PARAMS: json::Decoder = json::Decoder {
-        struct_name: "",
-        go_type: "",
-        fields: &[("requestId", json::FieldType::Raw)],
-    };
-    let Ok(p) = PARAMS.decode(params.unwrap_or_default(), &|_, _| Ok(())) else {
+fn cancel(shared: &Shared, params: Option<&RawValue>) {
+    #[derive(Deserialize)]
+    struct Params<'a> {
+        #[serde(borrow, rename = "requestId")]
+        request_id: &'a RawValue,
+    }
+    let Ok(p) = decode_params::<Params>(params) else {
         return;
     };
-    let key = p.raw(0).unwrap_or_default();
-    if let Some(c) = shared.calls.lock().unwrap().get(key) {
+    if let Some(c) = shared.calls.lock().unwrap().get(p.request_id.get()) {
         c.canceled.store(true, Ordering::SeqCst);
         c.ctx.cancel();
     }
@@ -240,9 +238,8 @@ fn cancel(shared: &Shared, params: Option<&[u8]>) {
 /// Go's `stdio.write`.  An encoding error can't be reported to the
 /// client, which reads from the stream we failed to write, but a closed
 /// output cancels the transport.
-fn write(shared: &Shared, resp: &J) {
-    let mut b = resp.encode();
-    b.push(b'\n');
+fn write(shared: &Shared, resp: &Response) {
+    let b = resp.encode();
     let mut out = shared.out.lock().unwrap();
     if let Err(e) = out.write_all(&b).and_then(|_| out.flush())
         && e.kind() == std::io::ErrorKind::BrokenPipe
