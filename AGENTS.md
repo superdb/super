@@ -38,9 +38,12 @@ These apply to everyone, including the SuperDB team.
 * SuperDB is written in Rust, as a Cargo workspace whose crates are in
   `crates/`.  [CONTRIBUTING.md](CONTRIBUTING.md#development) explains how to
   build and test it.
-* Before proposing a change, run `make fmt` and `make test-ci`, which runs what
-  CI runs: a formatting check, clippy, the tests, the ztests, and the book's
-  examples.
+* Before proposing a change, run `make fmt` and `make test-quick`, which runs
+  what a pull request's CI runs: a formatting check, clippy, the tests (with
+  fewer cases in the slowest), the ztests, and the book's examples.  If the
+  change is risky (it touches threading, storage, a file format, or the
+  optimizer), run `make test-ci` instead, the complete gate.  A nightly run
+  has every random case.
 * Add tests for bug fixes and new behavior.  Most tests are ztests: YAML files in
   directories named `ztests` under `ztests/`.  Make sure a new test fails without
   the fix.  Only the ztests and book examples listed in `port/ztests.pass` and

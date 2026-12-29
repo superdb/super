@@ -17,23 +17,20 @@ use crate::expr::lval::{Lval, LvalElem};
 use crate::expr::putter::Putter;
 use crate::expr::recordexpr::{PutField, RecordElem, RecordExpr};
 use crate::expr::renamer::Renamer;
-use crate::op::Values;
-use crate::vio::BoxPuller;
 
 impl Builder {
     /// Go's `PutOp` case: `put a:=x, b.c:=y` becomes `values {...this,
     /// a:x, b:{...this.b, c:y}}` with put's record expressions, wrapped in
     /// a [`Putter`].  (Go adds the spreads with `mergeRecordExprWithChain`;
     /// here put's record expressions add them: see [`PutField`].)
-    pub(super) fn compile_put(&mut self, o: &dag::PutOp, parent: BoxPuller) -> Result<BoxPuller> {
+    pub(super) fn compile_put(&mut self, o: &dag::PutOp) -> Result<BoxEval> {
         let rec = record_expr_from_assignments(&o.args)?;
         let e = Box::new(self.compile_put_record_expr(&rec)?);
-        let putter: BoxEval = Box::new(Putter::new(&self.rctx, e));
-        Ok(Box::new(Values::new(parent, vec![putter])))
+        Ok(Box::new(Putter::new(&self.rctx, e)))
     }
 
     /// Go's `DropOp` case.
-    pub(super) fn compile_drop(&mut self, o: &dag::DropOp, parent: BoxPuller) -> Result<BoxPuller> {
+    pub(super) fn compile_drop(&mut self, o: &dag::DropOp) -> Result<BoxEval> {
         let fields = o
             .args
             .iter()
@@ -45,24 +42,18 @@ impl Builder {
                 )),
             })
             .collect::<Result<Vec<Vec<String>>>>()?;
-        let dropper: BoxEval = Box::new(Dropper::new(&self.rctx, &fields));
-        Ok(Box::new(Values::new(parent, vec![dropper])))
+        Ok(Box::new(Dropper::new(&self.rctx, &fields)))
     }
 
     /// Go's `RenameOp` case, with `compileAssignmentsToLvals`.
-    pub(super) fn compile_rename(
-        &mut self,
-        o: &dag::RenameOp,
-        parent: BoxPuller,
-    ) -> Result<BoxPuller> {
+    pub(super) fn compile_rename(&mut self, o: &dag::RenameOp) -> Result<BoxEval> {
         let mut srcs = Vec::with_capacity(o.args.len());
         let mut dsts = Vec::with_capacity(o.args.len());
         for a in &o.args {
             srcs.push(self.compile_lval(&a.rhs)?);
             dsts.push(self.compile_lval(&a.lhs)?);
         }
-        let renamer: BoxEval = Box::new(Renamer::new(&self.rctx, srcs, dsts));
-        Ok(Box::new(Values::new(parent, vec![renamer])))
+        Ok(Box::new(Renamer::new(&self.rctx, srcs, dsts)))
     }
 
     /// Go's `compileLval`.  An index (as in `this[x]`) is compiled as a

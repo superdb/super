@@ -462,7 +462,7 @@ fn check_random(input: &str) {
 /// A second seed, at full scale only (see `superdb_testutil::SCALE_VAR`).
 #[test]
 fn random_values_other_seed() {
-    if !superdb_testutil::full_scale() {
+    if superdb_testutil::scale() != superdb_testutil::Scale::Full {
         return;
     }
     check_random(&random_input(1530, 0xbeef_cafe));

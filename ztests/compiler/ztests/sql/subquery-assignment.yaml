@@ -1,0 +1,7 @@
+# Assignments aren't supported in a pipe subquery of a SQL expression.
+spq: select (values 1 | put x:=1) as y from (values {a:1})
+
+error: |
+  assignments in a pipe subquery of a SQL expression are not supported at line 1, column 24:
+  select (values 1 | put x:=1) as y from (values {a:1})
+                         ~

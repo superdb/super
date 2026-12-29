@@ -31,7 +31,7 @@ impl Marshal for Lit {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Lit",
-            path: "main",
+            scope: "example.com/main",
         })
     }
 }
@@ -180,7 +180,7 @@ impl Marshal for Pair {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Pair",
-            path: "main",
+            scope: "example.com/main",
         })
     }
 }
@@ -326,16 +326,17 @@ fn named_types() {
     assert_eq!(fields[3].1.typ(m.context()).to_string(), "Lit");
 
     let mut m = Marshaler::new(&Context::new());
-    m.decorate(TypeStyle::Package);
+    m.decorate(TypeStyle::Scoped);
     let v = m.marshal(&lit("Lit", "")).unwrap();
-    assert_eq!(v.typ(m.context()).to_string(), r#""main.Lit""#);
+    let Value::Named(named, _) = &v else { panic!() };
+    assert_eq!((named.scope(), named.name()), ("example.com/main", "Lit"));
 
     let mut m = Marshaler::new(&Context::new());
     m.named_bindings(&[(
         "MyLit",
         GoType {
             name: "Lit",
-            path: "main",
+            scope: "example.com/main",
         },
     )]);
     let v = m.marshal(&vec![Some(Box::new(lit("Lit", "")))]).unwrap();

@@ -61,10 +61,12 @@ impl Inputs {
     }
 }
 
-/// The parallelism the optimizer is given.  Go uses `GOMAXPROCS`; the
-/// Rust runtime doesn't run parallelized DAGs (scatter) yet, so the
-/// optimizer doesn't parallelize (port/DIVERGENCES.md).
-const PARALLELISM: usize = 1;
+/// The parallelism the optimizer is given: the number of physical cores,
+/// as for the BSUP reader's threads, where Go uses `GOMAXPROCS`
+/// (port/DIVERGENCES.md).
+fn parallelism() -> usize {
+    superdb_sio::anyio::default_concurrent_readers()
+}
 
 /// Compiles `ast` with the Rust compiler (Go's `Analyze` and
 /// `Optimize`).
@@ -75,7 +77,7 @@ pub fn compile(
 ) -> Result<superdb_dag::Main, String> {
     let env = inputs.compiler_env(sources);
     let mut main = comp::analyze(ast, &env, false).map_err(|e| e.to_string())?;
-    comp::optimize(&mut main, &env, PARALLELISM)?;
+    comp::optimize(&mut main, &env, parallelism())?;
     Ok(main)
 }
 

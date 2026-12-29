@@ -14,8 +14,11 @@
 //! The input is read from stdin, so the static type checker (which runs on
 //! files) doesn't reject queries for the types of one form or the other.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const INPUTS: &[&str] = &[
     r##"{"c":{"x":1,"y":2},"g":1,"a":[1,2],"s":"x"}
@@ -285,34 +288,56 @@ fn strips_decorators() {
     assert_eq!(strip_decorators("error({on:[1]::[x]})"), "error({on:[1]})");
 }
 
+/// How the results of `query` over `input` (number `i`) read as SUP and as
+/// JSON differ, if they do.
+fn compare(cap: &str, i: usize, input: &str, query: &str) -> Option<String> {
+    let (sup, sup_ok) = run(query, "sup", cap, input);
+    let (json, json_ok) = run(query, "json", cap, input);
+    if !sup_ok && !json_ok && !EXPECTED_ERRORS.contains(&query) {
+        return Some(format!(
+            "-inputcap {cap}, input {i}, query {query:?} fails on both sides:\n{sup}"
+        ));
+    }
+    if SAME_VALUES.contains(&query) {
+        return (strip_decorators(&sup) != strip_decorators(&json)).then(|| {
+            format!(
+                "-inputcap {cap}, input {i}, query {query:?} (types ignored)\n-i sup:\n{sup}\n-i json:\n{json}"
+            )
+        });
+    }
+    (sup != json).then(|| {
+        format!("-inputcap {cap}, input {i}, query {query:?}\n-i sup:\n{sup}\n-i json:\n{json}")
+    })
+}
+
 #[test]
 fn json_input_same_as_sup() {
-    let mut failures = Vec::new();
     // Small batches (-inputcap) put a run of values, or the rows with a
     // key, in different vectors of JSON input, some fused and some not.
+    let mut cases = Vec::new();
     for cap in ["0", "1", "2", "3"] {
         for (i, input) in INPUTS.iter().enumerate() {
-            for query in QUERIES {
-                let (sup, sup_ok) = run(query, "sup", cap, input);
-                let (json, json_ok) = run(query, "json", cap, input);
-                if !sup_ok && !json_ok && !EXPECTED_ERRORS.contains(query) {
-                    failures.push(format!(
-                        "-inputcap {cap}, input {i}, query {query:?} fails on both sides:\n{sup}"
-                    ));
-                } else if SAME_VALUES.contains(query) {
-                    if strip_decorators(&sup) != strip_decorators(&json) {
-                        failures.push(format!(
-                            "-inputcap {cap}, input {i}, query {query:?} (types ignored)\n-i sup:\n{sup}\n-i json:\n{json}"
-                        ));
-                    }
-                } else if sup != json {
-                    failures.push(format!(
-                        "-inputcap {cap}, input {i}, query {query:?}\n-i sup:\n{sup}\n-i json:\n{json}"
-                    ));
-                }
-            }
+            cases.extend(QUERIES.iter().map(|query| (cap, i, *input, *query)));
         }
     }
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(BTreeMap::new());
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(cap, i, input, query)) = cases.get(k) else {
+                        return;
+                    };
+                    if let Some(diff) = compare(cap, i, input, query) {
+                        failures.lock().unwrap().insert(k, diff);
+                    }
+                }
+            });
+        }
+    });
+    let failures: Vec<String> = failures.into_inner().unwrap().into_values().collect();
     assert!(
         failures.is_empty(),
         "{} queries differ:\n\n{}",

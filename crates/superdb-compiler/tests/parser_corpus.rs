@@ -15,6 +15,9 @@
 //! It runs `$SUPER` on the queries in the workspace's `ztests/`
 //! and `book/`.  Without `SUPER` it reports that it skipped and
 //! passes.
+//!
+//! With SUPER_TEST_SCALE=quick, the mutated queries come from about a fifth
+//! of the corpus, at least one query from each directory.
 
 #[allow(dead_code)] // `may_fail` isn't used here.
 mod corpus;
@@ -60,12 +63,14 @@ fn parser_matches_go() {
 /// Syntax errors in the corpus are few (Go rejects only a handful of its
 /// queries), so this checks the parser's errors, and more ASTs, on
 /// variants of each corpus query: cut at a third and at two thirds of its
-/// length, and with a stray `)` in the middle.
+/// length, and with a stray `)` in the middle.  At the quick scale, it
+/// takes a sample of the ztests' queries.
 #[test]
 fn mutated_queries_match_go() {
-    let Some((sup, queries)) = setup("mutated_queries_match_go") else {
+    let Some((sup, mut queries)) = setup("mutated_queries_match_go") else {
         return;
     };
+    superdb_testutil::sample(&mut queries, 5, |q| q.source.clone());
     let mut seen = std::collections::HashSet::new();
     let mut texts = Vec::new();
     let mut sources = Vec::new();

@@ -1,6 +1,6 @@
 # SuperDB
 
-> SuperDB is an open-source analytics database and command-line query engine
+> SuperDB is a source-available analytics database and command-line query engine
 > built on the algebraic data model, which unifies relational tables and JSON
 > in one type system of records, unions, arrays, sets, and maps. Its query
 > language, SuperSQL, is a pipe SQL that is backward-compatible with SQL.

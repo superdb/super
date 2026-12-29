@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use super::decls::Decls;
 use super::{format_duration, format_float, format_timestamp, lexer};
 use std::cmp::Ordering;
 
@@ -60,13 +61,6 @@ impl<'a> Ty<'a> {
             Value::Option(t, _) => Ty::Opt(t),
             Value::Super(t, ..) => Ty::Sup(t),
             v => Ty::Prim(v.primitive().expect("primitive value")),
-        }
-    }
-
-    fn name(self) -> Option<&'a str> {
-        match self {
-            Ty::Named(n) => Some(n.name()),
-            _ => None,
         }
     }
 
@@ -267,7 +261,7 @@ fn is_option_none(v: &Value) -> bool {
 /// Go's `formatterT` and `formatter`: the text being built and the
 /// indentation.
 pub(super) struct Fmt {
-    tab: usize,
+    pub(super) tab: usize,
     newline: &'static str,
     pub(super) out: String,
     /// The memo of [`Ty::implied`] for the value being formatted.
@@ -282,6 +276,9 @@ pub(super) struct Fmt {
     depth: usize,
     /// Terminal colors, as Go's formatter writes when `color.Enabled`.
     pub(super) colors: Stack,
+    /// What's been declared, or `None` to format without declarations,
+    /// where a type in a scope is written with its scope, for people.
+    pub(super) decls: Option<Box<Decls>>,
 }
 
 impl Fmt {
@@ -294,6 +291,7 @@ impl Fmt {
             defused: true,
             depth: 0,
             colors: Stack::default(),
+            decls: None,
         }
     }
 
@@ -313,7 +311,7 @@ impl Fmt {
         self.colors.end(&mut self.out);
     }
 
-    fn build(&mut self, s: &str) {
+    pub(super) fn build(&mut self, s: &str) {
         self.out.push_str(s);
     }
 
@@ -503,7 +501,7 @@ impl Fmt {
     fn decorate(&mut self, ty: Ty, empty: bool, is_typed_none: bool, indent: usize) {
         if (!empty && ty.implied(&mut self.implied))
             || (empty && inner_empty_type(ty, self.defused))
-            || (ty.is_option() && ty.name().is_none() && !is_typed_none)
+            || (ty.is_option() && !matches!(ty, Ty::Named(_)) && !is_typed_none)
         {
             return;
         }
@@ -514,9 +512,13 @@ impl Fmt {
 
     /// The decorator [`Fmt::decorate`] colors, once it's needed.
     fn decorate_(&mut self, ty: Ty, empty: bool, is_typed_none: bool, indent: usize) {
-        if let Some(name) = ty.name() {
+        if let Ty::Named(n) = ty {
             self.build("::");
-            self.build(&quote_hexy(quoted_type_name(name)));
+            if n.scope().is_empty() {
+                self.build(&quote_hexy(quoted_type_name(n.name())));
+            } else {
+                self.named(n);
+            }
             return;
         }
         // (Go also requires that the value not be a typed none here, but the
@@ -561,8 +563,10 @@ impl Fmt {
         crate::stack::grow(|| match d {
             Defused::T(t) => {
                 let mut f = Fmt::new(0);
+                f.decls = self.decls.take();
                 f.ty(0, Ty::of_type(t), parens);
-                self.build(&f.out);
+                self.decls = f.decls;
+                self.out.push_str(&f.out);
             }
             Defused::Record(fields) => {
                 self.build("{");
@@ -751,7 +755,7 @@ impl Fmt {
     fn ty_(&mut self, indent: usize, ty: Ty, parens: bool) {
         match ty {
             Ty::Prim(p) => self.build(p.name()),
-            Ty::Named(n) => self.build(&quoted_name(n.name())),
+            Ty::Named(n) => self.named(n),
             Ty::Ref(r) => {
                 self.build("ref(");
                 self.build(&format_uuid(&r.0));
@@ -806,6 +810,16 @@ impl Fmt {
                 Type::Option(t) => self.wrapped("option(", indent, t, ")"),
                 Type::Decimal(d) => self.build(&format!("decimal({},{})", d.0, d.1)),
             },
+        }
+    }
+
+    fn named(&mut self, n: &Arc<NamedType>) {
+        if n.scope().is_empty() {
+            self.build(&quoted_name(n.name()));
+        } else if let Some(s) = self.decls.as_mut().and_then(|d| d.spell(n)) {
+            self.out.push_str(s);
+        } else {
+            self.out.push_str(&n.to_string());
         }
     }
 
@@ -1239,74 +1253,11 @@ pub fn push_int(s: &mut String, v: i64) {
     push_uint(s, v.unsigned_abs());
 }
 
-/// Go's `StreamFormatter.formatTypeDecls`: emits a declaration of each
-/// named type in `ty` not already in `decls`, and returns true if `ty`
-/// may hold type values (with Go's quirk that a named type declared
-/// earlier doesn't count).
-pub(super) fn type_decls(f: &mut Fmt, decls: &mut HashSet<String>, ty: Ty) -> bool {
-    crate::stack::grow(|| match ty {
-        Ty::Prim(p) => p == Primitive::Type,
-        Ty::Named(n) => {
-            let mut has = false;
-            if decls.insert(n.name().to_string()) {
-                has = type_decls(f, decls, Ty::of_type(n.inner()));
-                f.build("type ");
-                f.build(&quoted_name(n.name()));
-                let space = if f.tab != 0 { " " } else { "" };
-                f.build(space);
-                f.build("=");
-                f.build(space);
-                f.ty(0, Ty::of_type(n.inner()), false);
-                f.build("\n");
-            }
-            has
-        }
-        Ty::Ref(r) => type_decls(f, decls, Ty::of_type(&r.1)),
-        Ty::Rec(fields) => {
-            let mut has = false;
-            for (_, v) in fields {
-                has |= type_decls(f, decls, Ty::of(v));
-            }
-            has
-        }
-        Ty::Err(x) => type_decls(f, decls, Ty::of(x)),
-        Ty::Arr(t) | Ty::Set(t) | Ty::Opt(t) | Ty::Sup(t) => type_decls(f, decls, Ty::of_type(t)),
-        Ty::Map(k, v) => {
-            type_decls(f, decls, Ty::of_type(k)) || type_decls(f, decls, Ty::of_type(v))
-        }
-        Ty::T(t) => match t {
-            Type::Primitive(_) | Type::Named(_) | Type::Ref(_) => {
-                type_decls(f, decls, Ty::of_type(t))
-            }
-            Type::Record(fields) => {
-                let mut has = false;
-                for field in fields.iter() {
-                    has |= type_decls(f, decls, Ty::of_type(&field.ty));
-                }
-                has
-            }
-            Type::Array(t) | Type::Set(t) | Type::Error(t) | Type::Super(t) | Type::Option(t) => {
-                type_decls(f, decls, Ty::of_type(t))
-            }
-            Type::Union(types) => {
-                let mut has = false;
-                for t in types.iter() {
-                    has |= type_decls(f, decls, Ty::of_type(t));
-                }
-                has
-            }
-            Type::Map(kv) => {
-                type_decls(f, decls, Ty::of_type(&kv.0)) || type_decls(f, decls, Ty::of_type(&kv.1))
-            }
-            Type::Enum(_) | Type::Decimal(_) => false,
-        },
-    })
-}
-
-/// [`type_decls`] of the type of `v`, where the type of a container whose
+/// Enters in `d` the named types in the type of `v` and returns whether it
+/// may hold type values (see [`Decls::types`]),, where the type of a container whose
 /// element type has a super type in it (as a value defused for display
 /// keeps) is that of its elements.
-pub(super) fn value_type_decls(f: &mut Fmt, decls: &mut HashSet<String>, v: &Value) -> bool {
+pub(super) fn value_type_decls(d: &mut Decls, defused: bool, v: &Value) -> bool {
     fn unwrap(v: &Value) -> &Value {
         match v {
             Value::Union(_, x) => x,
@@ -1317,64 +1268,63 @@ pub(super) fn value_type_decls(f: &mut Fmt, decls: &mut HashSet<String>, v: &Val
         Value::Record(fields) => {
             let mut has = false;
             for (_, x) in fields {
-                has |= value_type_decls(f, decls, x);
+                has |= value_type_decls(d, defused, x);
             }
             has
         }
-        Value::Error(x) => value_type_decls(f, decls, x),
-        Value::Array(t, vals) | Value::Set(t, vals) if f.defused && has_super(t) => {
+        Value::Error(x) => value_type_decls(d, defused, x),
+        Value::Array(t, vals) | Value::Set(t, vals) if defused && has_super(t) => {
             let mut has = false;
             for x in vals {
-                has |= value_type_decls(f, decls, unwrap(x));
+                has |= value_type_decls(d, defused, unwrap(x));
             }
             has
         }
-        Value::Map(k, t, entries) if f.defused && (has_super(k) || has_super(t)) => {
-            // As Go's || (in type_decls), the value's declarations are
-            // skipped if the key's type has type values.
+        Value::Map(k, t, entries) if defused && (has_super(k) || has_super(t)) => {
             let mut has = false;
             for (k, _) in entries {
-                has |= value_type_decls(f, decls, unwrap(k));
+                has |= value_type_decls(d, defused, unwrap(k));
             }
-            if !has {
-                for (_, x) in entries {
-                    has |= value_type_decls(f, decls, unwrap(x));
-                }
+            for (_, x) in entries {
+                has |= value_type_decls(d, defused, unwrap(x));
             }
             has
         }
-        Value::Option(t, Some(x)) if f.defused && has_super(t) => value_type_decls(f, decls, x),
-        v => type_decls(f, decls, Ty::of(v)),
+        Value::Option(t, Some(x)) if defused && has_super(t) => value_type_decls(d, defused, x),
+        v => d.types(Ty::of(v)),
     })
 }
 
-/// Go's `StreamFormatter.formatTypeValueDecls`: emits the declarations of
-/// the named types in the type values in `v`, walking `v` as Go's
-/// `super.Walk` does (which doesn't descend into option values).
-pub(super) fn type_value_decls(f: &mut Fmt, decls: &mut HashSet<String>, v: &Value) {
+/// Go's `StreamFormatter.formatTypeValueDecls`: enters the named types in
+/// the type values in `v`.
+pub(super) fn type_value_decls(d: &mut Decls, v: &Value) {
     crate::stack::grow(|| match v {
         Value::Type(t) => {
-            type_decls(f, decls, Ty::of_type(t));
+            d.types(Ty::of_type(t));
         }
         Value::Named(_, x)
         | Value::Ref(_, x)
         | Value::Union(_, x)
         | Value::Error(x)
-        | Value::Super(_, x, _) => type_value_decls(f, decls, x),
+        | Value::Option(_, Some(x)) => type_value_decls(d, x),
+        Value::Super(_, x, t) => {
+            type_value_decls(d, x);
+            d.types(Ty::of_type(t));
+        }
         Value::Record(fields) => {
             for (_, x) in fields {
-                type_value_decls(f, decls, x)
+                type_value_decls(d, x)
             }
         }
         Value::Array(_, vals) | Value::Set(_, vals) => {
             for x in vals {
-                type_value_decls(f, decls, x)
+                type_value_decls(d, x)
             }
         }
         Value::Map(_, _, entries) => {
             for (k, x) in entries {
-                type_value_decls(f, decls, k);
-                type_value_decls(f, decls, x);
+                type_value_decls(d, k);
+                type_value_decls(d, x);
             }
         }
         _ => {}

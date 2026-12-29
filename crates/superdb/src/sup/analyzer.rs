@@ -4,11 +4,13 @@
 //! Go source: `sup/analyzer.go` and `sup/builder.go`.  The error messages
 //! are Go's.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
-use super::ast::{AstType, AstValue, TypeDecl};
+use super::ast::{AstType, AstValue, Decl, TypeName};
 use super::literal;
 use super::parser::quote;
+use super::text::Text;
 use crate::context::{check_decimal, Context};
 use crate::error::{Error, Result};
 use crate::types::{Field, NamedType, Primitive, Type};
@@ -81,7 +83,7 @@ impl Typed {
     }
 }
 
-fn err<T>(msg: impl Into<String>) -> Result<T> {
+pub(super) fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Message(msg.into()))
 }
 
@@ -90,7 +92,7 @@ fn qtype(t: &Type) -> String {
     quote(&format_type(t))
 }
 
-fn format_type(t: &Type) -> String {
+pub(super) fn format_type(t: &Type) -> String {
     super::format_type(t)
 }
 
@@ -116,7 +118,7 @@ fn union_has(t: &Type, member: &Type) -> bool {
 
 /// Returns an error if a type under an option can't be `t`: missing, none
 /// or another option type, named or not.
-fn check_option_type(t: &Type) -> Result<()> {
+pub(super) fn check_option_type(t: &Type) -> Result<()> {
     match under(t) {
         Some(under) if matches!(under, Type::Option(_)) => err(format!(
             "option some type cannot be type {}",
@@ -129,7 +131,7 @@ fn check_option_type(t: &Type) -> Result<()> {
 /// Returns an error if the type of an optional field can't be `t`: missing
 /// or none.  (Unlike in `option(t)`, `t` may be an option type, which the
 /// field's type then is.)
-fn check_some_type(t: &Type) -> Result<()> {
+pub(super) fn check_some_type(t: &Type) -> Result<()> {
     match under(t) {
         Some(under) if *under == Type::MISSING || *under == Type::NONE => err(format!(
             "option some type cannot be type {}",
@@ -140,12 +142,14 @@ fn check_some_type(t: &Type) -> Result<()> {
 }
 
 pub(crate) struct Analyzer<'a> {
-    sctx: &'a Context,
+    pub(super) sctx: &'a Context,
+    /// What the text has declared before the value being analyzed.
+    pub(super) text: &'a RefCell<Text>,
 }
 
 impl<'a> Analyzer<'a> {
-    pub(crate) fn new(sctx: &'a Context) -> Analyzer<'a> {
-        Analyzer { sctx }
+    pub(crate) fn new(sctx: &'a Context, text: &'a RefCell<Text>) -> Analyzer<'a> {
+        Analyzer { sctx, text }
     }
 
     /// Types `val` and builds its value.
@@ -161,7 +165,7 @@ impl<'a> Analyzer<'a> {
     fn convert_value_inner(&self, val: &AstValue) -> Result<Typed> {
         match val {
             AstValue::Decls(decls, val) => {
-                self.bind_type_decls(decls)?;
+                self.bind_decls(decls)?;
                 self.convert_value(val)
             }
             AstValue::Decorated(val, typ) => {
@@ -246,20 +250,36 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    fn bind_decls(&self, decls: &[Decl]) -> Result<()> {
+        for decl in decls {
+            if let Decl::Scope(prefix, scope) = decl {
+                self.text.borrow_mut().declare_scope(prefix, scope)?;
+            }
+        }
+        if self.text.borrow().has_scoped(decls) {
+            return self.bind_block(decls);
+        }
+        let globals = decls.iter().filter_map(|d| match d {
+            Decl::Type(name, typ) => Some((name.name.as_str(), typ)),
+            Decl::Scope(..) => None,
+        });
+        self.bind_type_decls(&globals.collect::<Vec<_>>())
+    }
+
     /// Go's `bindTypeDecls`.  As in Go, the declarations of names that
     /// aren't bound yet are bound first, in order, and then the others are
     /// checked against their bindings.  (Go deadlocks on a name declared
     /// twice in one block; here the second is checked against the first;
     /// see port/DIVERGENCES.md.)
-    fn bind_type_decls(&self, decls: &[TypeDecl]) -> Result<()> {
+    fn bind_type_decls(&self, decls: &[(&str, &AstType)]) -> Result<()> {
         let mut declared: Vec<(Arc<NamedType>, Option<crate::NamedPatch>)> = Vec::new();
-        for decl in decls {
-            if let Some((named, _)) = declared.iter().find(|(n, _)| n.name() == decl.name) {
+        for (name, _) in decls {
+            if let Some((named, _)) = declared.iter().find(|(n, _)| n.name() == *name) {
                 let named = named.clone();
                 declared.push((named, None));
                 continue;
             }
-            let (named, patch) = self.sctx.declare_type_named(&decl.name)?;
+            let (named, patch) = self.sctx.declare_type_named(name)?;
             declared.push((named, patch));
         }
         let binds: Vec<bool> = declared.iter().map(|(_, p)| p.is_some()).collect();
@@ -269,11 +289,11 @@ impl<'a> Analyzer<'a> {
         // fails, when dropping the patches forgets the names declared
         // here.
         let mut binding_err = None;
-        for (k, decl) in decls.iter().enumerate() {
+        for (k, (_, typ)) in decls.iter().enumerate() {
             let Some(patch) = declared[k].1.take() else {
                 continue;
             };
-            match self.convert_type(&decl.typ) {
+            match self.convert_type(typ) {
                 Ok(typ) if binding_err.is_none() => {
                     if let Err(e) = self.sctx.bind_type_named(patch, &typ) {
                         binding_err = Some(e);
@@ -291,11 +311,11 @@ impl<'a> Analyzer<'a> {
         }
         // The declarations of names bound already (or declared earlier in
         // the block) must match their bindings.
-        for (k, decl) in decls.iter().enumerate() {
+        for (k, (_, typ)) in decls.iter().enumerate() {
             if binds[k] {
                 continue;
             }
-            let typ = self.convert_type(&decl.typ)?;
+            let typ = self.convert_type(typ)?;
             let named = &declared[k].0;
             if *named.inner() != typ {
                 return err(format!("type {} redefined", quote(named.name())));
@@ -620,6 +640,10 @@ impl<'a> Analyzer<'a> {
         Ok(Typed::Record(decorator.clone(), out))
     }
 
+    pub(super) fn convert_name(&self, name: &TypeName) -> Result<Type> {
+        self.text.borrow().resolve(self.sctx, name)
+    }
+
     /// Go's `convertType`.
     pub(crate) fn convert_type(&self, typ: &AstType) -> Result<Type> {
         crate::stack::grow(|| self.convert_type_inner(typ))
@@ -675,10 +699,7 @@ impl<'a> Analyzer<'a> {
                 sctx.lookup_type_enum(symbols.clone())
             }
             AstType::Error(t) => sctx.lookup_type_error(&self.convert_type(t)?),
-            AstType::Name(name) => match sctx.lookup_by_name(name) {
-                Some(t) => t,
-                None => return err(format!("no such type name: {}", quote(name))),
-            },
+            AstType::Name(name) => self.convert_name(name)?,
             AstType::Super(t) => sctx.lookup_type_super(&self.convert_type(t)?)?,
             AstType::Decimal(precision, scale) => {
                 check_decimal(*precision, *scale)?;

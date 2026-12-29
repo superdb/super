@@ -181,8 +181,8 @@ enum Control {
 /// as Go's unmarshaler, bound to the control types, does.
 fn unmarshal_control(v: &Value) -> std::result::Result<Control, String> {
     let wrap = |e: String| format!("unable to unmarshal control message: {e} ");
-    let name = type_name(v).unwrap_or("");
-    let is = |go: &str| binds(name, "github.com/superdb/super/api", go);
+    let name = type_name(v).unwrap_or_default();
+    let is = |go: &str| binds(name, "superdb.ai/api", go);
     let ctrl = if is("QueryChannelSet") {
         Control::ChannelSet(QueryChannelSet::from_value(v).map_err(wrap)?)
     } else if is("QueryChannelEnd") {

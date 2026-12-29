@@ -1,0 +1,2025 @@
+{
+  "about": "Inputs for the scoped type vectors. See ../scoped-types-spec.md. A type is a primitive's name, or {\"record\":[[name,type],...]}, {\"array\":t}, {\"set\":t}, {\"map\":[k,v]}, {\"union\":[t,...]} (in any order), {\"enum\":[symbol,...]}, {\"enum_n\":n} (symbol0 to symbol<n-1>), {\"error\":t}, {\"option\":t}, {\"super\":t}, {\"decimal\":[p,s]}, {\"ref\":[uuid,t]} or {\"named\":key}, where key is a key of the case's types. Keys are local to a case and are never encoded.",
+  "scopes": {
+    "valid": [
+      "",
+      "acme.com",
+      "acme.com/billing",
+      "github.com/acme/monorepo/services/billing",
+      "github.com/Acme/Repo",
+      "gist.github.com/mccanne/3f9a",
+      "a.b-c.io/x_y~z+1/v1.2",
+      "xn--bcher-kva.example/a",
+      "3m.com",
+      "a1.co/...",
+      "superdb.ai/db/tables",
+      "urn:uuid:3b1f0c9e-52a7-4c1d-9b43-0f2f6f6f0a11"
+    ],
+    "invalid": [
+      "acme",
+      "localhost",
+      "https://acme.com/billing",
+      "Acme.com",
+      "acme.com/",
+      "acme.com//billing",
+      "/acme.com",
+      "acme.com/./a",
+      "acme.com/a/..",
+      "acme.com:443/a",
+      "ann@acme.com/a",
+      "acme.com/a b",
+      "acme.com/a?b",
+      "acme.com/a#b",
+      "acme.com/a%20b",
+      "acme.com/café",
+      "bücher.example",
+      "acme..com",
+      ".acme.com",
+      "acme.com.",
+      "-acme.com",
+      "acme-.com",
+      "ac_me.com",
+      "192.168.0.1/a",
+      "acme.com\\a",
+      " acme.com",
+      "acme.com/a\n",
+      "urn:uuid:",
+      "urn:uuid:3B1F0C9E-52A7-4C1D-9B43-0F2F6F6F0A11",
+      "urn:uuid:3b1f0c9e52a74c1d9b430f2f6f6f0a11",
+      "urn:uuid:{3b1f0c9e-52a7-4c1d-9b43-0f2f6f6f0a11}",
+      "urn:uuid:3b1f0c9e-52a7-4c1d-9b43-0f2f6f6f0a11/a",
+      "URN:uuid:3b1f0c9e-52a7-4c1d-9b43-0f2f6f6f0a11",
+      "urn:isbn:0451450523"
+    ]
+  },
+  "names": {
+    "valid": [
+      "User",
+      "my type",
+      "@foo",
+      "0",
+      "café",
+      "a/b",
+      "uint",
+      "scope"
+    ],
+    "invalid": [
+      "",
+      ".",
+      "a.b",
+      "User.",
+      ".User",
+      "string",
+      "timestamp(3)",
+      "all",
+      "any",
+      "null",
+      "type"
+    ]
+  },
+  "cases": [
+    {
+      "name": "global",
+      "about": "type port=uint16 in the global scope",
+      "types": {
+        "port": {
+          "scope": "",
+          "name": "port",
+          "def": "uint16",
+          "canonical": "000004706f727401",
+          "identity": "0c7943d04faa727928555826a8fba4c9",
+          "type_value": "3704706f727401"
+        }
+      },
+      "typedefs": "01000704706f727400000001"
+    },
+    {
+      "name": "simple",
+      "about": "The note's billing.User v1, labeled",
+      "types": {
+        "User": {
+          "scope": "acme.com/billing",
+          "name": "User",
+          "label": 1,
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ],
+              [
+                "email",
+                "string"
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67045573657230020269640805656d61696c1d",
+          "identity": "92ea7ba8fb019f723fe199d836cb5222",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d"
+        }
+      },
+      "typedefs": "030012310c1061636d652e636f6d2f62696c6c696e670d30045573657292ea7ba8fb019f723fe199d836cb5222000000010000003200020269640805656d61696c1d"
+    },
+    {
+      "name": "scope matters",
+      "about": "One name and definition in the global scope, two scopes and a urn",
+      "types": {
+        "g": {
+          "scope": "",
+          "name": "User",
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "00000455736572300102696408",
+          "identity": "75d10e0fd98baa51e28f1032e46f6966",
+          "type_value": "370455736572300102696408"
+        },
+        "a": {
+          "scope": "acme.com",
+          "name": "User",
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "000861636d652e636f6d0455736572300102696408",
+          "identity": "c7e26e4be9c44a87ffcf63650136b6ae",
+          "type_value": "3d0861636d652e636f6d045573657200300102696408"
+        },
+        "b": {
+          "scope": "globex.com",
+          "name": "User",
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "000a676c6f6265782e636f6d0455736572300102696408",
+          "identity": "1aa99c7eb0d6bf4ee4c7361a4af0f453",
+          "type_value": "3d0a676c6f6265782e636f6d045573657200300102696408"
+        },
+        "u": {
+          "scope": "urn:uuid:3b1f0c9e-52a7-4c1d-9b43-0f2f6f6f0a11",
+          "name": "User",
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "002d75726e3a757569643a33623166306339652d353261372d346331642d396234332d3066326636663666306131310455736572300102696408",
+          "identity": "aa03ca8dc065a6a42fbf2c892058094d",
+          "type_value": "3d2d75726e3a757569643a33623166306339652d353261372d346331642d396234332d306632663666366630613131045573657200300102696408"
+        }
+      },
+      "typedefs": "08000a101a3945649301070455736572000000310001026964080c0861636d652e636f6d0d320455736572c7e26e4be9c44a87ffcf63650136b6ae00000000000000310c0a676c6f6265782e636f6d0d3404557365721aa99c7eb0d6bf4ee4c7361a4af0f45300000000000000310c2d75726e3a757569643a33623166306339652d353261372d346331642d396234332d3066326636663666306131310d360455736572aa03ca8dc065a6a42fbf2c892058094d0000000000000031"
+    },
+    {
+      "name": "boundaries",
+      "about": "Scope, name and field name bytes that are the same when joined",
+      "types": {
+        "a": {
+          "scope": "acme.com/a",
+          "name": "bc",
+          "def": {
+            "record": []
+          },
+          "canonical": "000a61636d652e636f6d2f610262633000",
+          "identity": "7e3272ed9ee2d233f5068f92eacfe06b",
+          "type_value": "3d0a61636d652e636f6d2f61026263003000"
+        },
+        "b": {
+          "scope": "acme.com/ab",
+          "name": "c",
+          "def": {
+            "record": []
+          },
+          "canonical": "000b61636d652e636f6d2f616201633000",
+          "identity": "82956f6a16c990a5f8ef78fd1af277cb",
+          "type_value": "3d0b61636d652e636f6d2f61620163003000"
+        },
+        "c": {
+          "scope": "acme.com/a",
+          "name": "x",
+          "def": {
+            "record": [
+              [
+                "ab",
+                "int64"
+              ],
+              [
+                "c",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f610178300202616208016308",
+          "identity": "032111ffffbae5cc9d2b4e26b1e95d31",
+          "type_value": "3d0a61636d652e636f6d2f61017800300202616208016308"
+        },
+        "d": {
+          "scope": "acme.com/a",
+          "name": "x",
+          "def": {
+            "record": [
+              [
+                "a",
+                "int64"
+              ],
+              [
+                "bc",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f610178300201610802626308",
+          "identity": "341bc84effc6319d32ee2c802199d95b",
+          "type_value": "3d0a61636d652e636f6d2f61017800300201610802626308"
+        }
+      },
+      "typedefs": "09000c292b3854707995010c0a61636d652e636f6d2f610d300262637e3272ed9ee2d233f5068f92eacfe06b000000000000003200000c0b61636d652e636f6d2f61620d33016382956f6a16c990a5f8ef78fd1af277cb00000000000000320d300178032111ffffbae5cc9d2b4e26b1e95d3100000000000000360002026162080163080d300178341bc84effc6319d32ee2c802199d95b0000000000000038000201610802626308"
+    },
+    {
+      "name": "every kind",
+      "about": "A field of each kind of type",
+      "types": {
+        "All": {
+          "scope": "acme.com/x",
+          "name": "All",
+          "def": {
+            "record": [
+              [
+                "array",
+                {
+                  "array": "int64"
+                }
+              ],
+              [
+                "set",
+                {
+                  "set": "ip"
+                }
+              ],
+              [
+                "map",
+                {
+                  "map": [
+                    "string",
+                    "float64"
+                  ]
+                }
+              ],
+              [
+                "union",
+                {
+                  "union": [
+                    "string",
+                    "int64",
+                    "null"
+                  ]
+                }
+              ],
+              [
+                "enum",
+                {
+                  "enum": [
+                    "HEADS",
+                    "TAILS"
+                  ]
+                }
+              ],
+              [
+                "error",
+                {
+                  "error": "string"
+                }
+              ],
+              [
+                "option",
+                {
+                  "option": "bytes"
+                }
+              ],
+              [
+                "super",
+                {
+                  "super": "all"
+                }
+              ],
+              [
+                "decimal",
+                {
+                  "decimal": [
+                    38,
+                    9
+                  ]
+                }
+              ],
+              [
+                "ref",
+                {
+                  "ref": [
+                    "01a2655e-0000-7000-8000-000000000000",
+                    "bytes"
+                  ]
+                }
+              ],
+              [
+                "empty",
+                {
+                  "record": []
+                }
+              ],
+              [
+                "café",
+                "timestamp(3)"
+              ],
+              [
+                "",
+                "any"
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f7803416c6c300d056172726179310803736574321e036d6170331d1a05756e696f6e3403081d2504656e756d3502054845414453055441494c53056572726f72361d066f7074696f6e3a1c057375706572392807646563696d616c3b2609037265663c01a2655e0000700080000000000000001c05656d707479300005636166c3a90c003928",
+          "identity": "0d37a27dc294b3dc6ca8f9af4f0ab09b",
+          "type_value": "3d0a61636d652e636f6d2f7803416c6c00300d056172726179310803736574321e036d6170331d1a05756e696f6e3403081d2504656e756d3502054845414453055441494c53056572726f72361d066f7074696f6e3a1c057375706572392807646563696d616c3b2609037265663c01a2655e0000700080000000000000001c05656d707479300005636166c3a90c003928"
+        }
+      },
+      "typedefs": "0e000c2a2c2e31364446484a4d5f610c0a61636d652e636f6d2f780d3003416c6c0d37a27dc294b3dc6ca8f9af4f0ab09b000000000000003d0108021e031d1a0403081d250502054845414453055441494c53061d091c08280a26090b01a2655e0000700080000000000000001c0000000d056172726179320373657433036d61703405756e696f6e3504656e756d36056572726f7237066f7074696f6e380573757065723907646563696d616c3a037265663b05656d7074793c05636166c3a90c0039"
+    },
+    {
+      "name": "every primitive",
+      "about": "All but all and any, in the order of their IDs",
+      "types": {
+        "P": {
+          "scope": "acme.com/x",
+          "name": "P",
+          "def": {
+            "record": [
+              [
+                "0",
+                "uint8"
+              ],
+              [
+                "1",
+                "uint16"
+              ],
+              [
+                "2",
+                "uint32"
+              ],
+              [
+                "3",
+                "uint64"
+              ],
+              [
+                "4",
+                "uint128"
+              ],
+              [
+                "5",
+                "int8"
+              ],
+              [
+                "6",
+                "int16"
+              ],
+              [
+                "7",
+                "int32"
+              ],
+              [
+                "8",
+                "int64"
+              ],
+              [
+                "9",
+                "int128"
+              ],
+              [
+                "10",
+                "duration"
+              ],
+              [
+                "11",
+                "timestamp(0)"
+              ],
+              [
+                "12",
+                "timestamp(3)"
+              ],
+              [
+                "13",
+                "timestamp(6)"
+              ],
+              [
+                "14",
+                "timestamp"
+              ],
+              [
+                "15",
+                "timestamp_ntz(0)"
+              ],
+              [
+                "16",
+                "timestamp_ntz(3)"
+              ],
+              [
+                "17",
+                "timestamp_ntz(6)"
+              ],
+              [
+                "18",
+                "timestamp_ntz"
+              ],
+              [
+                "19",
+                "date"
+              ],
+              [
+                "20",
+                "time(0)"
+              ],
+              [
+                "21",
+                "time(3)"
+              ],
+              [
+                "22",
+                "time(6)"
+              ],
+              [
+                "23",
+                "time"
+              ],
+              [
+                "24",
+                "float16"
+              ],
+              [
+                "25",
+                "float32"
+              ],
+              [
+                "26",
+                "float64"
+              ],
+              [
+                "27",
+                "bool"
+              ],
+              [
+                "28",
+                "bytes"
+              ],
+              [
+                "29",
+                "string"
+              ],
+              [
+                "30",
+                "ip"
+              ],
+              [
+                "31",
+                "net"
+              ],
+              [
+                "32",
+                "interval"
+              ],
+              [
+                "33",
+                "uuid"
+              ],
+              [
+                "34",
+                "geometry"
+              ],
+              [
+                "35",
+                "geography"
+              ],
+              [
+                "36",
+                "type"
+              ],
+              [
+                "37",
+                "null"
+              ],
+              [
+                "38",
+                "missing"
+              ],
+              [
+                "39",
+                "none"
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f78015030280130000131010132020133030134040135050136060137070138080139090231300a0231310b0231320c0231330d0231340e0231350f023136100231371102313812023139130232301402323115023232160232331702323418023235190232361a0232371b0232381c0232391d0233301e0233311f0233322002333321023334220233352302333624023337250233382602333927",
+          "identity": "13432f376e0478b39ade7bf5362c7e14",
+          "type_value": "3d0a61636d652e636f6d2f7801500030280130000131010132020133030134040135050136060137070138080139090231300a0231310b0231320c0231330d0231340e0231350f023136100231371102313812023139130232301402323115023232160232331702323418023235190232361a0232371b0232381c0232391d0233301e0233311f0233322002333321023334220233352302333624023337250233382602333927"
+        }
+      },
+      "typedefs": "03000c280c0a61636d652e636f6d2f780d30015013432f376e0478b39ade7bf5362c7e14000000000000003200280130000131010132020133030134040135050136060137070138080139090231300a0231310b0231320c0231330d0231340e0231350f023136100231371102313812023139130232301402323115023232160232331702323418023235190232361a0232371b0232381c0232391d0233301e0233311f0233322002333321023334220233352302333624023337250233382602333927"
+    },
+    {
+      "name": "any",
+      "about": "any in a definition is super(all), and a union with any is too",
+      "types": {
+        "a": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "array": "any"
+          },
+          "canonical": "000a61636d652e636f6d2f780154313928",
+          "identity": "47c7ea6fbf76c9cd11df22ed27465a1a",
+          "type_value": "3d0a61636d652e636f6d2f78015400313928"
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "array": {
+              "super": "all"
+            }
+          },
+          "canonical": "000a61636d652e636f6d2f780154313928",
+          "identity": "47c7ea6fbf76c9cd11df22ed27465a1a",
+          "type_value": "3d0a61636d652e636f6d2f78015400313928"
+        },
+        "c": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "array": {
+              "union": [
+                "int64",
+                "any"
+              ]
+            }
+          },
+          "canonical": "000a61636d652e636f6d2f780154313928",
+          "identity": "47c7ea6fbf76c9cd11df22ed27465a1a",
+          "type_value": "3d0a61636d652e636f6d2f78015400313928"
+        }
+      },
+      "typedefs": "04000c282a0c0a61636d652e636f6d2f780d30015447c7ea6fbf76c9cd11df22ed27465a1a000000000000003308280132"
+    },
+    {
+      "name": "field order",
+      "about": "Reordering fields makes a new version",
+      "types": {
+        "ab": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "a",
+                "int64"
+              ],
+              [
+                "b",
+                "string"
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f780154300201610801621d",
+          "identity": "1d53f43bd7d659397938b5e04e051155",
+          "type_value": "3d0a61636d652e636f6d2f78015400300201610801621d"
+        },
+        "ba": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "b",
+                "string"
+              ],
+              [
+                "a",
+                "int64"
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f780154300201621d016108",
+          "identity": "40d8b35be4aa2ba85e962d3a36f009ee",
+          "type_value": "3d0a61636d652e636f6d2f78015400300201621d016108"
+        }
+      },
+      "typedefs": "05000c28304c0c0a61636d652e636f6d2f780d3001541d53f43bd7d659397938b5e04e0511550000000000000032000201610801621d0d30015440d8b35be4aa2ba85e962d3a36f009ee0000000000000034000201621d016108"
+    },
+    {
+      "name": "union order",
+      "about": "The order in which a union's members are written doesn't matter",
+      "types": {
+        "a": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              "int64",
+              {
+                "record": [
+                  [
+                    "a",
+                    "int64"
+                  ]
+                ]
+              },
+              {
+                "array": "string"
+              },
+              "null"
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f780154340408253001016108311d",
+          "identity": "47e78cdaaeb6dc120811e034908e176a",
+          "type_value": "3d0a61636d652e636f6d2f78015400340408253001016108311d"
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              "null",
+              {
+                "array": "string"
+              },
+              {
+                "record": [
+                  [
+                    "a",
+                    "int64"
+                  ]
+                ]
+              },
+              "int64"
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f780154340408253001016108311d",
+          "identity": "47e78cdaaeb6dc120811e034908e176a",
+          "type_value": "3d0a61636d652e636f6d2f78015400340408253001016108311d"
+        }
+      },
+      "typedefs": "05000c282d2f0c0a61636d652e636f6d2f780d30015447e78cdaaeb6dc120811e034908e176a00000000000000340001016108011d040408253233"
+    },
+    {
+      "name": "pinned",
+      "about": "Changing User gives Order a new version",
+      "types": {
+        "User1": {
+          "scope": "acme.com/billing",
+          "name": "User",
+          "label": 1,
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ],
+              [
+                "email",
+                "string"
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67045573657230020269640805656d61696c1d",
+          "identity": "92ea7ba8fb019f723fe199d836cb5222",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d"
+        },
+        "User2": {
+          "scope": "acme.com/billing",
+          "name": "User",
+          "label": 2,
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ],
+              [
+                "email",
+                "string"
+              ],
+              [
+                "name",
+                {
+                  "option": "string"
+                }
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67045573657230030269640805656d61696c1d046e616d653a1d",
+          "identity": "cf2a9b3a9e261eff7b5f54ce0e5d7068",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6704557365720030030269640805656d61696c1d046e616d653a1d"
+        },
+        "Order1": {
+          "scope": "acme.com/billing/orders",
+          "name": "Order",
+          "def": {
+            "record": [
+              [
+                "user",
+                {
+                  "named": "User1"
+                }
+              ],
+              [
+                "total",
+                "float64"
+              ]
+            ]
+          },
+          "canonical": "001761636d652e636f6d2f62696c6c696e672f6f7264657273054f72646572300204757365723f1061636d652e636f6d2f62696c6c696e67045573657292ea7ba8fb019f723fe199d836cb522205746f74616c1a",
+          "identity": "cc20cd9d0afd6bfb221390128562f4cf",
+          "type_value": "3d1761636d652e636f6d2f62696c6c696e672f6f7264657273054f7264657200300204757365723d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d05746f74616c1a"
+        },
+        "Order2": {
+          "scope": "acme.com/billing/orders",
+          "name": "Order",
+          "def": {
+            "record": [
+              [
+                "user",
+                {
+                  "named": "User2"
+                }
+              ],
+              [
+                "total",
+                "float64"
+              ]
+            ]
+          },
+          "canonical": "001761636d652e636f6d2f62696c6c696e672f6f7264657273054f72646572300204757365723f1061636d652e636f6d2f62696c6c696e670455736572cf2a9b3a9e261eff7b5f54ce0e5d706805746f74616c1a",
+          "identity": "4cab727c77056609cebb3977e771ca35",
+          "type_value": "3d1761636d652e636f6d2f62696c6c696e672f6f7264657273054f7264657200300204757365723d1061636d652e636f6d2f62696c6c696e6704557365720030030269640805656d61696c1d046e616d653a1d05746f74616c1a"
+        }
+      },
+      "typedefs": "0b0012313e5d5f728b01ab01ba01da010c1061636d652e636f6d2f62696c6c696e670d30045573657292ea7ba8fb019f723fe199d836cb5222000000010000003200020269640805656d61696c1d0d300455736572cf2a9b3a9e261eff7b5f54ce0e5d70680000000200000035091d00030269640805656d61696c1d046e616d65340c1761636d652e636f6d2f62696c6c696e672f6f72646572730d36054f72646572cc20cd9d0afd6bfb221390128562f4cf0000000000000038000204757365723105746f74616c1a0d36054f726465724cab727c77056609cebb3977e771ca35000000000000003a000204757365723305746f74616c1a"
+    },
+    {
+      "name": "contains global",
+      "about": "A scoped type that contains a global type, and a named type of a named type",
+      "types": {
+        "port": {
+          "scope": "",
+          "name": "port",
+          "def": "uint16",
+          "canonical": "000004706f727401",
+          "identity": "0c7943d04faa727928555826a8fba4c9",
+          "type_value": "3704706f727401"
+        },
+        "web": {
+          "scope": "acme.com/net",
+          "name": "web",
+          "def": {
+            "named": "port"
+          },
+          "canonical": "000c61636d652e636f6d2f6e6574037765623f0004706f72740c7943d04faa727928555826a8fba4c9",
+          "identity": "86a2efcae07610be2831c619b9714737",
+          "type_value": "3d0c61636d652e636f6d2f6e657403776562003704706f727401"
+        },
+        "conn": {
+          "scope": "acme.com/net",
+          "name": "conn",
+          "def": {
+            "record": [
+              [
+                "src",
+                {
+                  "named": "port"
+                }
+              ],
+              [
+                "dst",
+                {
+                  "named": "web"
+                }
+              ]
+            ]
+          },
+          "canonical": "000c61636d652e636f6d2f6e657404636f6e6e3002037372633f0004706f72740c7943d04faa727928555826a8fba4c9036473743f0c61636d652e636f6d2f6e65740377656286a2efcae07610be2831c619b9714737",
+          "identity": "1511bf9bf7815da32bdc8cb526d0ff5e",
+          "type_value": "3d0c61636d652e636f6d2f6e657404636f6e6e003002037372633704706f727401036473743d0c61636d652e636f6d2f6e657403776562003804706f7274"
+        }
+      },
+      "typedefs": "05000a1836550704706f7274000000010c0c61636d652e636f6d2f6e65740d310377656286a2efcae07610be2831c619b971473700000000000000300d3104636f6e6e1511bf9bf7815da32bdc8cb526d0ff5e0000000000000034000203737263300364737432"
+    },
+    {
+      "name": "union of named types",
+      "about": "A sum type whose members are named types of one scope, another scope and the global scope",
+      "types": {
+        "Circle": {
+          "scope": "acme.com/shapes",
+          "name": "Circle",
+          "def": {
+            "record": [
+              [
+                "r",
+                "float64"
+              ]
+            ]
+          },
+          "canonical": "000f61636d652e636f6d2f73686170657306436972636c65300101721a",
+          "identity": "2033fb928954fe66c53372a08147a137",
+          "type_value": "3d0f61636d652e636f6d2f73686170657306436972636c6500300101721a"
+        },
+        "Square": {
+          "scope": "acme.com/shapes",
+          "name": "Square",
+          "def": {
+            "record": [
+              [
+                "side",
+                "float64"
+              ]
+            ]
+          },
+          "canonical": "000f61636d652e636f6d2f73686170657306537175617265300104736964651a",
+          "identity": "cf18cd169263a00e1cbfe5bee36d9c68",
+          "type_value": "3d0f61636d652e636f6d2f7368617065730653717561726500300104736964651a"
+        },
+        "Circle2": {
+          "scope": "globex.com/shapes",
+          "name": "Circle",
+          "def": {
+            "record": [
+              [
+                "r",
+                "float64"
+              ]
+            ]
+          },
+          "canonical": "0011676c6f6265782e636f6d2f73686170657306436972636c65300101721a",
+          "identity": "c34b1ffcfaf0ec9c1fcc886e341662ac",
+          "type_value": "3d11676c6f6265782e636f6d2f73686170657306436972636c6500300101721a"
+        },
+        "Blob": {
+          "scope": "",
+          "name": "Blob",
+          "def": "bytes",
+          "canonical": "000004426c6f621c",
+          "identity": "763bba2d2f9321af0b4c534b55992222",
+          "type_value": "3704426c6f621c"
+        },
+        "Shape": {
+          "scope": "acme.com/shapes",
+          "name": "Shape",
+          "def": {
+            "union": [
+              {
+                "named": "Square"
+              },
+              "null",
+              {
+                "named": "Circle2"
+              },
+              {
+                "named": "Circle"
+              },
+              {
+                "named": "Blob"
+              }
+            ]
+          },
+          "canonical": "000f61636d652e636f6d2f7368617065730553686170653405253f0004426c6f62763bba2d2f9321af0b4c534b559922223f0f61636d652e636f6d2f73686170657306436972636c652033fb928954fe66c53372a08147a1373f0f61636d652e636f6d2f73686170657306537175617265cf18cd169263a00e1cbfe5bee36d9c683f11676c6f6265782e636f6d2f73686170657306436972636c65c34b1ffcfaf0ec9c1fcc886e341662ac",
+          "identity": "60af086d0f186cf6a1041b46aa80ceab",
+          "type_value": "3d0f61636d652e636f6d2f7368617065730553686170650034053704426c6f621c3d0f61636d652e636f6d2f73686170657306436972636c6500300101721a3d0f61636d652e636f6d2f7368617065730653717561726500300104736964651a3d11676c6f6265782e636f6d2f73686170657306436972636c6500300101721a25"
+        }
+      },
+      "typedefs": "0a0011323758607394019e01be010c0f61636d652e636f6d2f7368617065730d3006436972636c652033fb928954fe66c53372a08147a1370000000000000032000101721a0d3006537175617265cf18cd169263a00e1cbfe5bee36d9c680000000000000034000104736964651a0c11676c6f6265782e636f6d2f7368617065730d3506436972636c65c34b1ffcfaf0ec9c1fcc886e341662ac00000000000000320704426c6f620000001c0d3005536861706560af086d0f186cf6a1041b46aa80ceab000000000000003904053731333625"
+    },
+    {
+      "name": "two versions in one type",
+      "about": "A union of three versions of a family, one of a named type of the same name in another scope, and arrays of two versions",
+      "types": {
+        "v1": {
+          "scope": "acme.com/billing",
+          "name": "User",
+          "label": 1,
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ],
+              [
+                "email",
+                "string"
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67045573657230020269640805656d61696c1d",
+          "identity": "92ea7ba8fb019f723fe199d836cb5222",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d"
+        },
+        "v2": {
+          "scope": "acme.com/billing",
+          "name": "User",
+          "label": 2,
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ],
+              [
+                "email",
+                "string"
+              ],
+              [
+                "name",
+                {
+                  "option": "string"
+                }
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67045573657230030269640805656d61696c1d046e616d653a1d",
+          "identity": "cf2a9b3a9e261eff7b5f54ce0e5d7068",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6704557365720030030269640805656d61696c1d046e616d653a1d"
+        },
+        "v3": {
+          "scope": "acme.com/billing",
+          "name": "User",
+          "def": {
+            "record": [
+              [
+                "id",
+                "string"
+              ],
+              [
+                "email",
+                "string"
+              ],
+              [
+                "name",
+                {
+                  "option": "string"
+                }
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67045573657230030269641d05656d61696c1d046e616d653a1d",
+          "identity": "e4235b0c932eb63acad22587f2e25233",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6704557365720030030269641d05656d61696c1d046e616d653a1d"
+        },
+        "Any": {
+          "scope": "acme.com/billing",
+          "name": "AnyUser",
+          "def": {
+            "union": [
+              {
+                "named": "v3"
+              },
+              {
+                "named": "v1"
+              },
+              {
+                "named": "v2"
+              }
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e6707416e795573657234033f1061636d652e636f6d2f62696c6c696e67045573657292ea7ba8fb019f723fe199d836cb52223f1061636d652e636f6d2f62696c6c696e670455736572cf2a9b3a9e261eff7b5f54ce0e5d70683f1061636d652e636f6d2f62696c6c696e670455736572e4235b0c932eb63acad22587f2e25233",
+          "identity": "df18cc43f5b58b63fc58071067a248c0",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e6707416e79557365720034033d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d3d1061636d652e636f6d2f62696c6c696e6704557365720030030269640805656d61696c1d046e616d653a1d3d1061636d652e636f6d2f62696c6c696e6704557365720030030269641d05656d61696c1d046e616d653a1d"
+        },
+        "Lists": {
+          "scope": "acme.com/billing",
+          "name": "Lists",
+          "def": {
+            "union": [
+              {
+                "array": {
+                  "named": "v2"
+                }
+              },
+              {
+                "array": {
+                  "named": "v1"
+                }
+              }
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e67054c697374733402313f1061636d652e636f6d2f62696c6c696e67045573657292ea7ba8fb019f723fe199d836cb5222313f1061636d652e636f6d2f62696c6c696e670455736572cf2a9b3a9e261eff7b5f54ce0e5d7068",
+          "identity": "7fa72a3c4611e6e18f1fdf9700de28f2",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e67054c69737473003402313d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d313d1061636d652e636f6d2f62696c6c696e6704557365720030030269640805656d61696c1d046e616d653a1d"
+        },
+        "Pair": {
+          "scope": "acme.com/billing",
+          "name": "Pair",
+          "def": {
+            "record": [
+              [
+                "old",
+                {
+                  "named": "v1"
+                }
+              ],
+              [
+                "new",
+                {
+                  "named": "v2"
+                }
+              ],
+              [
+                "old2",
+                {
+                  "named": "v1"
+                }
+              ]
+            ]
+          },
+          "canonical": "001061636d652e636f6d2f62696c6c696e6704506169723003036f6c643f1061636d652e636f6d2f62696c6c696e67045573657292ea7ba8fb019f723fe199d836cb5222036e65773f1061636d652e636f6d2f62696c6c696e670455736572cf2a9b3a9e261eff7b5f54ce0e5d7068046f6c64323f1061636d652e636f6d2f62696c6c696e67045573657292ea7ba8fb019f723fe199d836cb5222",
+          "identity": "0d8d7afeb5400fcf807a440f3b5a2834",
+          "type_value": "3d1061636d652e636f6d2f62696c6c696e670450616972003003036f6c643d1061636d652e636f6d2f62696c6c696e6704557365720030020269640805656d61696c1d036e65773d1061636d652e636f6d2f62696c6c696e6704557365720030030269640805656d61696c1d046e616d653a1d046f6c64323e01"
+        }
+      },
+      "typedefs": "100012313e5d5f729101a401c601cb01eb01ed01ef01f30192020c1061636d652e636f6d2f62696c6c696e670d30045573657292ea7ba8fb019f723fe199d836cb5222000000010000003200020269640805656d61696c1d0d300455736572cf2a9b3a9e261eff7b5f54ce0e5d70680000000200000035091d00030269640805656d61696c1d046e616d65340d300455736572e4235b0c932eb63acad22587f2e25233000000000000003700030269641d05656d61696c1d046e616d65340d3007416e7955736572df18cc43f5b58b63fc58071067a248c0000000000000003904033133360d30054c697374737fa72a3c4611e6e18f1fdf9700de28f2000000000000003d0131013304023b3c0d3004506169720d8d7afeb5400fcf807a440f3b5a2834000000000000003f0003036f6c6431036e657733046f6c643231"
+    },
+    {
+      "name": "recursive",
+      "about": "type List={val:string,next?:List}",
+      "types": {
+        "List": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        }
+      },
+      "typedefs": "04000c2b2d0c0a61636d652e636f6d2f780d30044c69737423af88c2aaa0cf89b7ec6730f3e075a20000000000000033093100020376616c1d046e65787432"
+    },
+    {
+      "name": "recursive global",
+      "about": "The same in the global scope, and a scoped type that contains it",
+      "types": {
+        "List": {
+          "scope": "",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "0100044c69737430020376616c1d046e6578743a4000",
+          "canonical": "0100044c697374bc58cd2d7ac21c317a776063ffbace2b7b2fd9c77448cb66c5a245558d24648700",
+          "identity": "6c5aec2154d6e0d1531c0f148ec2682c",
+          "type_value": "37044c69737430020376616c1d046e6578743a38044c697374"
+        },
+        "Box": {
+          "scope": "acme.com/x",
+          "name": "Box",
+          "def": {
+            "array": {
+              "named": "List"
+            }
+          },
+          "canonical": "000a61636d652e636f6d2f7803426f78313f00044c6973746c5aec2154d6e0d1531c0f148ec2682c",
+          "identity": "0e15959286f26bec2d187ff31e11850c",
+          "type_value": "3d0a61636d652e636f6d2f7803426f78003137044c69737430020376616c1d046e6578743a38044c697374"
+        }
+      },
+      "typedefs": "06000a0c19254307044c69737400000032093000020376616c1d046e657874310c0a61636d652e636f6d2f780d3303426f780e15959286f26bec2d187ff31e11850c00000000000000350130"
+    },
+    {
+      "name": "recursive unrolled",
+      "about": "One List written five ways, which are one type: itself, one with a copy of its first cell (head), and a loop of two (a and b)",
+      "types": {
+        "List": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        },
+        "head": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        },
+        "head2": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "a"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        },
+        "a": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "b"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "a"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        }
+      },
+      "typedefs": "04000c2b2d0c0a61636d652e636f6d2f780d30044c69737423af88c2aaa0cf89b7ec6730f3e075a20000000000000033093100020376616c1d046e65787432"
+    },
+    {
+      "name": "not the same list",
+      "about": "wrap contains List but has another name, and old is a List whose cells are unlike its first one, so neither is List",
+      "types": {
+        "List": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        },
+        "wrap": {
+          "scope": "acme.com/x",
+          "name": "Wrap",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f78045772617030020376616c1d046e6578743a3f0a61636d652e636f6d2f78044c69737423af88c2aaa0cf89b7ec6730f3e075a2",
+          "identity": "faa63082809c4690df32664999a0f72c",
+          "type_value": "3d0a61636d652e636f6d2f7804577261700030020376616c1d046e6578743a3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e01"
+        },
+        "old": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "bytes"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f78044c69737430020376616c1c046e6578743a3f0a61636d652e636f6d2f78044c69737423af88c2aaa0cf89b7ec6730f3e075a2",
+          "identity": "a9b1db404d78a9e4b80e52dd264d3e11",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1c046e6578743a3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e01"
+        }
+      },
+      "typedefs": "07000c2b2d3a59780c0a61636d652e636f6d2f780d30044c69737423af88c2aaa0cf89b7ec6730f3e075a20000000000000033093100020376616c1d046e657874320d300457726170faa63082809c4690df32664999a0f72c00000000000000330d30044c697374a9b1db404d78a9e4b80e52dd264d3e11000000000000003600020376616c1c046e65787432"
+    },
+    {
+      "name": "mutually recursive",
+      "about": "type tree={value:int64,children:forest} type forest=[tree]",
+      "types": {
+        "tree": {
+          "scope": "acme.com/x",
+          "name": "tree",
+          "def": {
+            "record": [
+              [
+                "value",
+                "int64"
+              ],
+              [
+                "children",
+                {
+                  "named": "forest"
+                }
+              ]
+            ]
+          },
+          "cycle": "020a61636d652e636f6d2f7806666f726573743140010a61636d652e636f6d2f78047472656530020576616c756508086368696c6472656e4000",
+          "canonical": "010a61636d652e636f6d2f780474726565b0b32547361ec20080487f81a356edfc79a50168c28de21af50742838e68b73401",
+          "identity": "9827c6a451e1d6dc5e1380b354ba70f7",
+          "type_value": "3d0a61636d652e636f6d2f7804747265650030020576616c756508086368696c6472656e3d0a61636d652e636f6d2f7806666f7265737400313e00"
+        },
+        "forest": {
+          "scope": "acme.com/x",
+          "name": "forest",
+          "def": {
+            "array": {
+              "named": "tree"
+            }
+          },
+          "cycle": "020a61636d652e636f6d2f7806666f726573743140010a61636d652e636f6d2f78047472656530020576616c756508086368696c6472656e4000",
+          "canonical": "010a61636d652e636f6d2f7806666f72657374b0b32547361ec20080487f81a356edfc79a50168c28de21af50742838e68b73400",
+          "identity": "67ea18d94c28ce603c4d58c3916e72cc",
+          "type_value": "3d0a61636d652e636f6d2f7806666f7265737400313d0a61636d652e636f6d2f7804747265650030020576616c756508086368696c6472656e3e00"
+        }
+      },
+      "typedefs": "05000c2b4c4e0c0a61636d652e636f6d2f780d3004747265659827c6a451e1d6dc5e1380b354ba70f700000000000000340d3006666f7265737467ea18d94c28ce603c4d58c3916e72cc0000000000000033013100020576616c756508086368696c6472656e32"
+    },
+    {
+      "name": "mutually recursive across scopes",
+      "about": "A cycle through two scopes and the global scope that also contains a type outside the cycle",
+      "types": {
+        "a": {
+          "scope": "acme.com",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "b",
+                {
+                  "option": {
+                    "named": "b"
+                  }
+                }
+              ],
+              [
+                "port",
+                {
+                  "named": "port"
+                }
+              ]
+            ]
+          },
+          "cycle": "03000154300101613a40010861636d652e636f6d0154300201623a400204706f72743f0861636d652e636f6d04706f7274fdde1a246aa0b299d591a362bb910d8c0a676c6f6265782e636f6d0154300101673a4000",
+          "canonical": "010861636d652e636f6d0154abfab3e282b711ee830f8ff0f4769f7dcc5c309760a21b65e75ede15590ad38701",
+          "identity": "327917209793f2e47750a7bebb6142c0",
+          "type_value": "3d0861636d652e636f6d015400300201623a3d0a676c6f6265782e636f6d015400300101673a370154300101613a3e0004706f72743d0861636d652e636f6d04706f72740001"
+        },
+        "b": {
+          "scope": "globex.com",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "g",
+                {
+                  "option": {
+                    "named": "g"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "03000154300101613a40010861636d652e636f6d0154300201623a400204706f72743f0861636d652e636f6d04706f7274fdde1a246aa0b299d591a362bb910d8c0a676c6f6265782e636f6d0154300101673a4000",
+          "canonical": "010a676c6f6265782e636f6d0154abfab3e282b711ee830f8ff0f4769f7dcc5c309760a21b65e75ede15590ad38702",
+          "identity": "2fbafee6a7cc2cb12634b1843ec6743d",
+          "type_value": "3d0a676c6f6265782e636f6d015400300101673a370154300101613a3d0861636d652e636f6d015400300201623a3e0004706f72743d0861636d652e636f6d04706f72740001"
+        },
+        "g": {
+          "scope": "",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "a",
+                {
+                  "option": {
+                    "named": "a"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "03000154300101613a40010861636d652e636f6d0154300201623a400204706f72743f0861636d652e636f6d04706f7274fdde1a246aa0b299d591a362bb910d8c0a676c6f6265782e636f6d0154300101673a4000",
+          "canonical": "01000154abfab3e282b711ee830f8ff0f4769f7dcc5c309760a21b65e75ede15590ad38700",
+          "identity": "4094ae36dba6b58729532dcc21f2f18a",
+          "type_value": "370154300101613a3d0861636d652e636f6d015400300201623a3d0a676c6f6265782e636f6d015400300101673a38015404706f72743d0861636d652e636f6d04706f72740001"
+        },
+        "port": {
+          "scope": "acme.com",
+          "name": "port",
+          "def": "uint16",
+          "canonical": "000861636d652e636f6d04706f727401",
+          "identity": "fdde1a246aa0b299d591a362bb910d8c",
+          "type_value": "3d0861636d652e636f6d04706f72740001"
+        }
+      },
+      "typedefs": "0c000a26324e55575c5e636584010c0861636d652e636f6d0d300154327917209793f2e47750a7bebb6142c0000000000000003b0c0a676c6f6265782e636f6d0d3201542fbafee6a7cc2cb12634b1843ec6743d000000000000003807015400000036093100010161350934000101673709330d3004706f7274fdde1a246aa0b299d591a362bb910d8c0000000000000001000201623904706f72743a"
+    },
+    {
+      "name": "JSON",
+      "about": "A recursive union",
+      "types": {
+        "JSON": {
+          "scope": "acme.com/x",
+          "name": "JSON",
+          "def": {
+            "union": [
+              "float64",
+              "bool",
+              "string",
+              "null",
+              {
+                "array": {
+                  "named": "JSON"
+                }
+              },
+              {
+                "map": [
+                  "string",
+                  {
+                    "named": "JSON"
+                  }
+                ]
+              }
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044a534f4e34061a1b1d25314000331d4000",
+          "canonical": "010a61636d652e636f6d2f78044a534f4e9c73263e7e7f11ecfcc55497e55cec018ed10621af74fa0666fc760e24c244dd00",
+          "identity": "1ffcc46b24ce23aa88025cc49388e54e",
+          "type_value": "3d0a61636d652e636f6d2f78044a534f4e0034061a1b1d25313e00331d3e00"
+        }
+      },
+      "typedefs": "05000c2b2d300c0a61636d652e636f6d2f780d30044a534f4e1ffcc46b24ce23aa88025cc49388e54e00000000000000340131031d3104061a1b1d253233"
+    },
+    {
+      "name": "two versions in one cycle",
+      "about": "v1 and v2 of Node refer to each other and are members of one union, so the union's order can't wait for their identities",
+      "types": {
+        "v1": {
+          "scope": "acme.com/x",
+          "name": "Node",
+          "label": 1,
+          "def": {
+            "record": [
+              [
+                "id",
+                "int64"
+              ],
+              [
+                "kids",
+                {
+                  "array": {
+                    "union": [
+                      {
+                        "named": "v2"
+                      },
+                      {
+                        "named": "v1"
+                      }
+                    ]
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "020a61636d652e636f6d2f78044e6f6465300202696408046b696473313402400040010a61636d652e636f6d2f78044e6f646530020269641d046b69647331340240004001",
+          "canonical": "010a61636d652e636f6d2f78044e6f6465e6961ef1db2af406325c6d94b73420c13e1c5fa053f277965b7db868e26b34c700",
+          "identity": "dc48dc4a43e83873be8574390c00071f",
+          "type_value": "3d0a61636d652e636f6d2f78044e6f646500300202696408046b6964733134023e003d0a61636d652e636f6d2f78044e6f64650030020269641d046b6964733134023e003e01"
+        },
+        "v2": {
+          "scope": "acme.com/x",
+          "name": "Node",
+          "label": 2,
+          "def": {
+            "record": [
+              [
+                "id",
+                "string"
+              ],
+              [
+                "kids",
+                {
+                  "array": {
+                    "union": [
+                      {
+                        "named": "v1"
+                      },
+                      {
+                        "named": "v2"
+                      }
+                    ]
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "020a61636d652e636f6d2f78044e6f6465300202696408046b696473313402400040010a61636d652e636f6d2f78044e6f646530020269641d046b69647331340240004001",
+          "canonical": "010a61636d652e636f6d2f78044e6f6465e6961ef1db2af406325c6d94b73420c13e1c5fa053f277965b7db868e26b34c701",
+          "identity": "ff016f80d8df7a42f0aab70fde8aa794",
+          "type_value": "3d0a61636d652e636f6d2f78044e6f64650030020269641d046b6964733134023d0a61636d652e636f6d2f78044e6f646500300202696408046b6964733134023e013e003e00"
+        }
+      },
+      "typedefs": "07000c2b4a4e505c0c0a61636d652e636f6d2f780d30044e6f6465dc48dc4a43e83873be8574390c00071f00000001000000360d30044e6f6465ff016f80d8df7a42f0aab70fde8aa794000000020000003504023132013300020269641d046b69647334000202696408046b69647334"
+    },
+    {
+      "name": "late difference",
+      "about": "Four versions in one cycle that differ only far from where they start, so ordering them takes several rounds",
+      "types": {
+        "n1": {
+          "scope": "acme.com/x",
+          "name": "N",
+          "def": {
+            "record": [
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "n2"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "050a61636d652e636f6d2f78014d3001046e6578743a40040a61636d652e636f6d2f78014e3001046e6578743a40000a61636d652e636f6d2f78014e3001046e6578743a40010a61636d652e636f6d2f78014e3001046e6578743a40020a61636d652e636f6d2f78014e3001046e6578743a4003",
+          "canonical": "010a61636d652e636f6d2f78014e02f24840c8954498644e00beaa5132bba7aa434bf7766fd3fa0e0883d37135fc04",
+          "identity": "ea15168a299e9f0230e0929b123ae107",
+          "type_value": "3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014d003001046e6578743a3e00"
+        },
+        "n2": {
+          "scope": "acme.com/x",
+          "name": "N",
+          "def": {
+            "record": [
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "n3"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "050a61636d652e636f6d2f78014d3001046e6578743a40040a61636d652e636f6d2f78014e3001046e6578743a40000a61636d652e636f6d2f78014e3001046e6578743a40010a61636d652e636f6d2f78014e3001046e6578743a40020a61636d652e636f6d2f78014e3001046e6578743a4003",
+          "canonical": "010a61636d652e636f6d2f78014e02f24840c8954498644e00beaa5132bba7aa434bf7766fd3fa0e0883d37135fc03",
+          "identity": "010ef665af07160285d902681fbc6df4",
+          "type_value": "3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014d003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3e00"
+        },
+        "n3": {
+          "scope": "acme.com/x",
+          "name": "N",
+          "def": {
+            "record": [
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "n4"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "050a61636d652e636f6d2f78014d3001046e6578743a40040a61636d652e636f6d2f78014e3001046e6578743a40000a61636d652e636f6d2f78014e3001046e6578743a40010a61636d652e636f6d2f78014e3001046e6578743a40020a61636d652e636f6d2f78014e3001046e6578743a4003",
+          "canonical": "010a61636d652e636f6d2f78014e02f24840c8954498644e00beaa5132bba7aa434bf7766fd3fa0e0883d37135fc02",
+          "identity": "f364bea76139bb050e6be1e309d36c76",
+          "type_value": "3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014d003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3e00"
+        },
+        "n4": {
+          "scope": "acme.com/x",
+          "name": "N",
+          "def": {
+            "record": [
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "m"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "050a61636d652e636f6d2f78014d3001046e6578743a40040a61636d652e636f6d2f78014e3001046e6578743a40000a61636d652e636f6d2f78014e3001046e6578743a40010a61636d652e636f6d2f78014e3001046e6578743a40020a61636d652e636f6d2f78014e3001046e6578743a4003",
+          "canonical": "010a61636d652e636f6d2f78014e02f24840c8954498644e00beaa5132bba7aa434bf7766fd3fa0e0883d37135fc01",
+          "identity": "98caa9c322039a7d033d3f20487cb06f",
+          "type_value": "3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014d003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3e00"
+        },
+        "m": {
+          "scope": "acme.com/x",
+          "name": "M",
+          "def": {
+            "record": [
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "n1"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "050a61636d652e636f6d2f78014d3001046e6578743a40040a61636d652e636f6d2f78014e3001046e6578743a40000a61636d652e636f6d2f78014e3001046e6578743a40010a61636d652e636f6d2f78014e3001046e6578743a40020a61636d652e636f6d2f78014e3001046e6578743a4003",
+          "canonical": "010a61636d652e636f6d2f78014d02f24840c8954498644e00beaa5132bba7aa434bf7766fd3fa0e0883d37135fc00",
+          "identity": "d6165818fa840628e3afe5f274deded9",
+          "type_value": "3d0a61636d652e636f6d2f78014d003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3d0a61636d652e636f6d2f78014e003001046e6578743a3e00"
+        }
+      },
+      "typedefs": "10000c2844607c98019a01a201a401ac01ae01b601b801c001c2010c0a61636d652e636f6d2f780d30014eea15168a299e9f0230e0929b123ae107000000000000003f0d30014e010ef665af07160285d902681fbc6df4000000000000003d0d30014ef364bea76139bb050e6be1e309d36c76000000000000003b0d30014e98caa9c322039a7d033d3f20487cb06f00000000000000390d30014dd6165818fa840628e3afe5f274deded9000000000000003709310001046e6578743609350001046e6578743809340001046e6578743a09330001046e6578743c09320001046e6578743e"
+    },
+    {
+      "name": "cycle over a cycle",
+      "about": "outer types refer to each other and to a cycle below them that isn't theirs",
+      "types": {
+        "List": {
+          "scope": "acme.com/x",
+          "name": "List",
+          "def": {
+            "record": [
+              [
+                "val",
+                "string"
+              ],
+              [
+                "next",
+                {
+                  "option": {
+                    "named": "List"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f78044c69737430020376616c1d046e6578743a4000",
+          "canonical": "010a61636d652e636f6d2f78044c6973742d607ef1f9cbf7d8e6abd9fa7ab6bc4c4696b4bc13c479f3480f671960092a6300",
+          "identity": "23af88c2aaa0cf89b7ec6730f3e075a2",
+          "type_value": "3d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e00"
+        },
+        "p": {
+          "scope": "acme.com/x",
+          "name": "P",
+          "def": {
+            "record": [
+              [
+                "q",
+                {
+                  "option": {
+                    "named": "q"
+                  }
+                }
+              ],
+              [
+                "list",
+                {
+                  "named": "List"
+                }
+              ]
+            ]
+          },
+          "cycle": "020a61636d652e636f6d2f780150300201713a4001046c6973743f0a61636d652e636f6d2f78044c69737423af88c2aaa0cf89b7ec6730f3e075a20a61636d652e636f6d2f780151300101703a4000",
+          "canonical": "010a61636d652e636f6d2f7801505537948531b910be984f8f1536ab21b68f2bb7e0146852c69eb79852abc049a000",
+          "identity": "9a26d08854ebf02c4ed81f47f7348863",
+          "type_value": "3d0a61636d652e636f6d2f78015000300201713a3d0a61636d652e636f6d2f78015100300101703a3e00046c6973743d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e02"
+        },
+        "q": {
+          "scope": "acme.com/x",
+          "name": "Q",
+          "def": {
+            "record": [
+              [
+                "p",
+                {
+                  "option": {
+                    "named": "p"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "020a61636d652e636f6d2f780150300201713a4001046c6973743f0a61636d652e636f6d2f78044c69737423af88c2aaa0cf89b7ec6730f3e075a20a61636d652e636f6d2f780151300101703a4000",
+          "canonical": "010a61636d652e636f6d2f7801515537948531b910be984f8f1536ab21b68f2bb7e0146852c69eb79852abc049a001",
+          "identity": "3e5e87fa2e6827d34f3e13e6e57f30b9",
+          "type_value": "3d0a61636d652e636f6d2f78015100300101703a3d0a61636d652e636f6d2f78015000300201713a3e00046c6973743d0a61636d652e636f6d2f78044c6973740030020376616c1d046e6578743a3e02"
+        }
+      },
+      "typedefs": "0a000c2b2d3a567274797b0c0a61636d652e636f6d2f780d30044c69737423af88c2aaa0cf89b7ec6730f3e075a20000000000000033093100020376616c1d046e657874320d3001509a26d08854ebf02c4ed81f47f734886300000000000000390d3001513e5e87fa2e6827d34f3e13e6e57f30b900000000000000370934000101703609350002017138046c69737431"
+    },
+    {
+      "name": "cycle that folds",
+      "about": "a and b are a loop that also refers to T, and all three are the same type",
+      "types": {
+        "T": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "l",
+                {
+                  "option": {
+                    "named": "T"
+                  }
+                }
+              ],
+              [
+                "r",
+                {
+                  "option": {
+                    "named": "T"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f7801543002016c3a400001723a4000",
+          "canonical": "010a61636d652e636f6d2f7801547bc262d2e745ba718bc32283cc1937d8eba73b88c560b037ca5cdcf22963af1200",
+          "identity": "481c13702f4a792817448b3f3d51712d",
+          "type_value": "3d0a61636d652e636f6d2f780154003002016c3a3e0001723a3e00"
+        },
+        "a": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "l",
+                {
+                  "option": {
+                    "named": "b"
+                  }
+                }
+              ],
+              [
+                "r",
+                {
+                  "option": {
+                    "named": "T"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f7801543002016c3a400001723a4000",
+          "canonical": "010a61636d652e636f6d2f7801547bc262d2e745ba718bc32283cc1937d8eba73b88c560b037ca5cdcf22963af1200",
+          "identity": "481c13702f4a792817448b3f3d51712d",
+          "type_value": "3d0a61636d652e636f6d2f780154003002016c3a3e0001723a3e00"
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "record": [
+              [
+                "l",
+                {
+                  "option": {
+                    "named": "T"
+                  }
+                }
+              ],
+              [
+                "r",
+                {
+                  "option": {
+                    "named": "a"
+                  }
+                }
+              ]
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f7801543002016c3a400001723a4000",
+          "canonical": "010a61636d652e636f6d2f7801547bc262d2e745ba718bc32283cc1937d8eba73b88c560b037ca5cdcf22963af1200",
+          "identity": "481c13702f4a792817448b3f3d51712d",
+          "type_value": "3d0a61636d652e636f6d2f780154003002016c3a3e0001723a3e00"
+        }
+      },
+      "typedefs": "04000c282a0c0a61636d652e636f6d2f780d300154481c13702f4a792817448b3f3d51712d000000000000003309310002016c32017232"
+    },
+    {
+      "name": "long name",
+      "about": "Counts that take two bytes, and more than one BLAKE3 chunk",
+      "types": {
+        "T": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "enum_n": 300
+          },
+          "canonical": "000a61636d652e636f6d2f78015435ac020773796d626f6c300773796d626f6c310773796d626f6c320773796d626f6c330773796d626f6c340773796d626f6c350773796d626f6c360773796d626f6c370773796d626f6c380773796d626f6c390873796d626f6c31300873796d626f6c31310873796d626f6c31320873796d626f6c31330873796d626f6c31340873796d626f6c31350873796d626f6c31360873796d626f6c31370873796d626f6c31380873796d626f6c31390873796d626f6c32300873796d626f6c32310873796d626f6c32320873796d626f6c32330873796d626f6c32340873796d626f6c32350873796d626f6c32360873796d626f6c32370873796d626f6c32380873796d626f6c32390873796d626f6c33300873796d626f6c33310873796d626f6c33320873796d626f6c33330873796d626f6c33340873796d626f6c33350873796d626f6c33360873796d626f6c33370873796d626f6c33380873796d626f6c33390873796d626f6c34300873796d626f6c34310873796d626f6c34320873796d626f6c34330873796d626f6c34340873796d626f6c34350873796d626f6c34360873796d626f6c34370873796d626f6c34380873796d626f6c34390873796d626f6c35300873796d626f6c35310873796d626f6c35320873796d626f6c35330873796d626f6c35340873796d626f6c35350873796d626f6c35360873796d626f6c35370873796d626f6c35380873796d626f6c35390873796d626f6c36300873796d626f6c36310873796d626f6c36320873796d626f6c36330873796d626f6c36340873796d626f6c36350873796d626f6c36360873796d626f6c36370873796d626f6c36380873796d626f6c36390873796d626f6c37300873796d626f6c37310873796d626f6c37320873796d626f6c37330873796d626f6c37340873796d626f6c37350873796d626f6c37360873796d626f6c37370873796d626f6c37380873796d626f6c37390873796d626f6c38300873796d626f6c38310873796d626f6c38320873796d626f6c38330873796d626f6c38340873796d626f6c38350873796d626f6c38360873796d626f6c38370873796d626f6c38380873796d626f6c38390873796d626f6c39300873796d626f6c39310873796d626f6c39320873796d626f6c39330873796d626f6c39340873796d626f6c39350873796d626f6c39360873796d626f6c39370873796d626f6c39380873796d626f6c39390973796d626f6c3130300973796d626f6c3130310973796d626f6c3130320973796d626f6c3130330973796d626f6c3130340973796d626f6c3130350973796d626f6c3130360973796d626f6c3130370973796d626f6c3130380973796d626f6c3130390973796d626f6c3131300973796d626f6c3131310973796d626f6c3131320973796d626f6c3131330973796d626f6c3131340973796d626f6c3131350973796d626f6c3131360973796d626f6c3131370973796d626f6c3131380973796d626f6c3131390973796d626f6c3132300973796d626f6c3132310973796d626f6c3132320973796d626f6c3132330973796d626f6c3132340973796d626f6c3132350973796d626f6c3132360973796d626f6c3132370973796d626f6c3132380973796d626f6c3132390973796d626f6c3133300973796d626f6c3133310973796d626f6c3133320973796d626f6c3133330973796d626f6c3133340973796d626f6c3133350973796d626f6c3133360973796d626f6c3133370973796d626f6c3133380973796d626f6c3133390973796d626f6c3134300973796d626f6c3134310973796d626f6c3134320973796d626f6c3134330973796d626f6c3134340973796d626f6c3134350973796d626f6c3134360973796d626f6c3134370973796d626f6c3134380973796d626f6c3134390973796d626f6c3135300973796d626f6c3135310973796d626f6c3135320973796d626f6c3135330973796d626f6c3135340973796d626f6c3135350973796d626f6c3135360973796d626f6c3135370973796d626f6c3135380973796d626f6c3135390973796d626f6c3136300973796d626f6c3136310973796d626f6c3136320973796d626f6c3136330973796d626f6c3136340973796d626f6c3136350973796d626f6c3136360973796d626f6c3136370973796d626f6c3136380973796d626f6c3136390973796d626f6c3137300973796d626f6c3137310973796d626f6c3137320973796d626f6c3137330973796d626f6c3137340973796d626f6c3137350973796d626f6c3137360973796d626f6c3137370973796d626f6c3137380973796d626f6c3137390973796d626f6c3138300973796d626f6c3138310973796d626f6c3138320973796d626f6c3138330973796d626f6c3138340973796d626f6c3138350973796d626f6c3138360973796d626f6c3138370973796d626f6c3138380973796d626f6c3138390973796d626f6c3139300973796d626f6c3139310973796d626f6c3139320973796d626f6c3139330973796d626f6c3139340973796d626f6c3139350973796d626f6c3139360973796d626f6c3139370973796d626f6c3139380973796d626f6c3139390973796d626f6c3230300973796d626f6c3230310973796d626f6c3230320973796d626f6c3230330973796d626f6c3230340973796d626f6c3230350973796d626f6c3230360973796d626f6c3230370973796d626f6c3230380973796d626f6c3230390973796d626f6c3231300973796d626f6c3231310973796d626f6c3231320973796d626f6c3231330973796d626f6c3231340973796d626f6c3231350973796d626f6c3231360973796d626f6c3231370973796d626f6c3231380973796d626f6c3231390973796d626f6c3232300973796d626f6c3232310973796d626f6c3232320973796d626f6c3232330973796d626f6c3232340973796d626f6c3232350973796d626f6c3232360973796d626f6c3232370973796d626f6c3232380973796d626f6c3232390973796d626f6c3233300973796d626f6c3233310973796d626f6c3233320973796d626f6c3233330973796d626f6c3233340973796d626f6c3233350973796d626f6c3233360973796d626f6c3233370973796d626f6c3233380973796d626f6c3233390973796d626f6c3234300973796d626f6c3234310973796d626f6c3234320973796d626f6c3234330973796d626f6c3234340973796d626f6c3234350973796d626f6c3234360973796d626f6c3234370973796d626f6c3234380973796d626f6c3234390973796d626f6c3235300973796d626f6c3235310973796d626f6c3235320973796d626f6c3235330973796d626f6c3235340973796d626f6c3235350973796d626f6c3235360973796d626f6c3235370973796d626f6c3235380973796d626f6c3235390973796d626f6c3236300973796d626f6c3236310973796d626f6c3236320973796d626f6c3236330973796d626f6c3236340973796d626f6c3236350973796d626f6c3236360973796d626f6c3236370973796d626f6c3236380973796d626f6c3236390973796d626f6c3237300973796d626f6c3237310973796d626f6c3237320973796d626f6c3237330973796d626f6c3237340973796d626f6c3237350973796d626f6c3237360973796d626f6c3237370973796d626f6c3237380973796d626f6c3237390973796d626f6c3238300973796d626f6c3238310973796d626f6c3238320973796d626f6c3238330973796d626f6c3238340973796d626f6c3238350973796d626f6c3238360973796d626f6c3238370973796d626f6c3238380973796d626f6c3238390973796d626f6c3239300973796d626f6c3239310973796d626f6c3239320973796d626f6c3239330973796d626f6c3239340973796d626f6c3239350973796d626f6c3239360973796d626f6c3239370973796d626f6c3239380973796d626f6c323939",
+          "identity": "36ac4ad30eef8b1c9f1d0341d9f7ea7a",
+          "type_value": "3d0a61636d652e636f6d2f7801540035ac020773796d626f6c300773796d626f6c310773796d626f6c320773796d626f6c330773796d626f6c340773796d626f6c350773796d626f6c360773796d626f6c370773796d626f6c380773796d626f6c390873796d626f6c31300873796d626f6c31310873796d626f6c31320873796d626f6c31330873796d626f6c31340873796d626f6c31350873796d626f6c31360873796d626f6c31370873796d626f6c31380873796d626f6c31390873796d626f6c32300873796d626f6c32310873796d626f6c32320873796d626f6c32330873796d626f6c32340873796d626f6c32350873796d626f6c32360873796d626f6c32370873796d626f6c32380873796d626f6c32390873796d626f6c33300873796d626f6c33310873796d626f6c33320873796d626f6c33330873796d626f6c33340873796d626f6c33350873796d626f6c33360873796d626f6c33370873796d626f6c33380873796d626f6c33390873796d626f6c34300873796d626f6c34310873796d626f6c34320873796d626f6c34330873796d626f6c34340873796d626f6c34350873796d626f6c34360873796d626f6c34370873796d626f6c34380873796d626f6c34390873796d626f6c35300873796d626f6c35310873796d626f6c35320873796d626f6c35330873796d626f6c35340873796d626f6c35350873796d626f6c35360873796d626f6c35370873796d626f6c35380873796d626f6c35390873796d626f6c36300873796d626f6c36310873796d626f6c36320873796d626f6c36330873796d626f6c36340873796d626f6c36350873796d626f6c36360873796d626f6c36370873796d626f6c36380873796d626f6c36390873796d626f6c37300873796d626f6c37310873796d626f6c37320873796d626f6c37330873796d626f6c37340873796d626f6c37350873796d626f6c37360873796d626f6c37370873796d626f6c37380873796d626f6c37390873796d626f6c38300873796d626f6c38310873796d626f6c38320873796d626f6c38330873796d626f6c38340873796d626f6c38350873796d626f6c38360873796d626f6c38370873796d626f6c38380873796d626f6c38390873796d626f6c39300873796d626f6c39310873796d626f6c39320873796d626f6c39330873796d626f6c39340873796d626f6c39350873796d626f6c39360873796d626f6c39370873796d626f6c39380873796d626f6c39390973796d626f6c3130300973796d626f6c3130310973796d626f6c3130320973796d626f6c3130330973796d626f6c3130340973796d626f6c3130350973796d626f6c3130360973796d626f6c3130370973796d626f6c3130380973796d626f6c3130390973796d626f6c3131300973796d626f6c3131310973796d626f6c3131320973796d626f6c3131330973796d626f6c3131340973796d626f6c3131350973796d626f6c3131360973796d626f6c3131370973796d626f6c3131380973796d626f6c3131390973796d626f6c3132300973796d626f6c3132310973796d626f6c3132320973796d626f6c3132330973796d626f6c3132340973796d626f6c3132350973796d626f6c3132360973796d626f6c3132370973796d626f6c3132380973796d626f6c3132390973796d626f6c3133300973796d626f6c3133310973796d626f6c3133320973796d626f6c3133330973796d626f6c3133340973796d626f6c3133350973796d626f6c3133360973796d626f6c3133370973796d626f6c3133380973796d626f6c3133390973796d626f6c3134300973796d626f6c3134310973796d626f6c3134320973796d626f6c3134330973796d626f6c3134340973796d626f6c3134350973796d626f6c3134360973796d626f6c3134370973796d626f6c3134380973796d626f6c3134390973796d626f6c3135300973796d626f6c3135310973796d626f6c3135320973796d626f6c3135330973796d626f6c3135340973796d626f6c3135350973796d626f6c3135360973796d626f6c3135370973796d626f6c3135380973796d626f6c3135390973796d626f6c3136300973796d626f6c3136310973796d626f6c3136320973796d626f6c3136330973796d626f6c3136340973796d626f6c3136350973796d626f6c3136360973796d626f6c3136370973796d626f6c3136380973796d626f6c3136390973796d626f6c3137300973796d626f6c3137310973796d626f6c3137320973796d626f6c3137330973796d626f6c3137340973796d626f6c3137350973796d626f6c3137360973796d626f6c3137370973796d626f6c3137380973796d626f6c3137390973796d626f6c3138300973796d626f6c3138310973796d626f6c3138320973796d626f6c3138330973796d626f6c3138340973796d626f6c3138350973796d626f6c3138360973796d626f6c3138370973796d626f6c3138380973796d626f6c3138390973796d626f6c3139300973796d626f6c3139310973796d626f6c3139320973796d626f6c3139330973796d626f6c3139340973796d626f6c3139350973796d626f6c3139360973796d626f6c3139370973796d626f6c3139380973796d626f6c3139390973796d626f6c3230300973796d626f6c3230310973796d626f6c3230320973796d626f6c3230330973796d626f6c3230340973796d626f6c3230350973796d626f6c3230360973796d626f6c3230370973796d626f6c3230380973796d626f6c3230390973796d626f6c3231300973796d626f6c3231310973796d626f6c3231320973796d626f6c3231330973796d626f6c3231340973796d626f6c3231350973796d626f6c3231360973796d626f6c3231370973796d626f6c3231380973796d626f6c3231390973796d626f6c3232300973796d626f6c3232310973796d626f6c3232320973796d626f6c3232330973796d626f6c3232340973796d626f6c3232350973796d626f6c3232360973796d626f6c3232370973796d626f6c3232380973796d626f6c3232390973796d626f6c3233300973796d626f6c3233310973796d626f6c3233320973796d626f6c3233330973796d626f6c3233340973796d626f6c3233350973796d626f6c3233360973796d626f6c3233370973796d626f6c3233380973796d626f6c3233390973796d626f6c3234300973796d626f6c3234310973796d626f6c3234320973796d626f6c3234330973796d626f6c3234340973796d626f6c3234350973796d626f6c3234360973796d626f6c3234370973796d626f6c3234380973796d626f6c3234390973796d626f6c3235300973796d626f6c3235310973796d626f6c3235320973796d626f6c3235330973796d626f6c3235340973796d626f6c3235350973796d626f6c3235360973796d626f6c3235370973796d626f6c3235380973796d626f6c3235390973796d626f6c3236300973796d626f6c3236310973796d626f6c3236320973796d626f6c3236330973796d626f6c3236340973796d626f6c3236350973796d626f6c3236360973796d626f6c3236370973796d626f6c3236380973796d626f6c3236390973796d626f6c3237300973796d626f6c3237310973796d626f6c3237320973796d626f6c3237330973796d626f6c3237340973796d626f6c3237350973796d626f6c3237360973796d626f6c3237370973796d626f6c3237380973796d626f6c3237390973796d626f6c3238300973796d626f6c3238310973796d626f6c3238320973796d626f6c3238330973796d626f6c3238340973796d626f6c3238350973796d626f6c3238360973796d626f6c3238370973796d626f6c3238380973796d626f6c3238390973796d626f6c3239300973796d626f6c3239310973796d626f6c3239320973796d626f6c3239330973796d626f6c3239340973796d626f6c3239350973796d626f6c3239360973796d626f6c3239370973796d626f6c3239380973796d626f6c323939"
+        }
+      },
+      "typedefs": "03000c280c0a61636d652e636f6d2f780d30015436ac4ad30eef8b1c9f1d0341d9f7ea7a000000000000003205ac020773796d626f6c300773796d626f6c310773796d626f6c320773796d626f6c330773796d626f6c340773796d626f6c350773796d626f6c360773796d626f6c370773796d626f6c380773796d626f6c390873796d626f6c31300873796d626f6c31310873796d626f6c31320873796d626f6c31330873796d626f6c31340873796d626f6c31350873796d626f6c31360873796d626f6c31370873796d626f6c31380873796d626f6c31390873796d626f6c32300873796d626f6c32310873796d626f6c32320873796d626f6c32330873796d626f6c32340873796d626f6c32350873796d626f6c32360873796d626f6c32370873796d626f6c32380873796d626f6c32390873796d626f6c33300873796d626f6c33310873796d626f6c33320873796d626f6c33330873796d626f6c33340873796d626f6c33350873796d626f6c33360873796d626f6c33370873796d626f6c33380873796d626f6c33390873796d626f6c34300873796d626f6c34310873796d626f6c34320873796d626f6c34330873796d626f6c34340873796d626f6c34350873796d626f6c34360873796d626f6c34370873796d626f6c34380873796d626f6c34390873796d626f6c35300873796d626f6c35310873796d626f6c35320873796d626f6c35330873796d626f6c35340873796d626f6c35350873796d626f6c35360873796d626f6c35370873796d626f6c35380873796d626f6c35390873796d626f6c36300873796d626f6c36310873796d626f6c36320873796d626f6c36330873796d626f6c36340873796d626f6c36350873796d626f6c36360873796d626f6c36370873796d626f6c36380873796d626f6c36390873796d626f6c37300873796d626f6c37310873796d626f6c37320873796d626f6c37330873796d626f6c37340873796d626f6c37350873796d626f6c37360873796d626f6c37370873796d626f6c37380873796d626f6c37390873796d626f6c38300873796d626f6c38310873796d626f6c38320873796d626f6c38330873796d626f6c38340873796d626f6c38350873796d626f6c38360873796d626f6c38370873796d626f6c38380873796d626f6c38390873796d626f6c39300873796d626f6c39310873796d626f6c39320873796d626f6c39330873796d626f6c39340873796d626f6c39350873796d626f6c39360873796d626f6c39370873796d626f6c39380873796d626f6c39390973796d626f6c3130300973796d626f6c3130310973796d626f6c3130320973796d626f6c3130330973796d626f6c3130340973796d626f6c3130350973796d626f6c3130360973796d626f6c3130370973796d626f6c3130380973796d626f6c3130390973796d626f6c3131300973796d626f6c3131310973796d626f6c3131320973796d626f6c3131330973796d626f6c3131340973796d626f6c3131350973796d626f6c3131360973796d626f6c3131370973796d626f6c3131380973796d626f6c3131390973796d626f6c3132300973796d626f6c3132310973796d626f6c3132320973796d626f6c3132330973796d626f6c3132340973796d626f6c3132350973796d626f6c3132360973796d626f6c3132370973796d626f6c3132380973796d626f6c3132390973796d626f6c3133300973796d626f6c3133310973796d626f6c3133320973796d626f6c3133330973796d626f6c3133340973796d626f6c3133350973796d626f6c3133360973796d626f6c3133370973796d626f6c3133380973796d626f6c3133390973796d626f6c3134300973796d626f6c3134310973796d626f6c3134320973796d626f6c3134330973796d626f6c3134340973796d626f6c3134350973796d626f6c3134360973796d626f6c3134370973796d626f6c3134380973796d626f6c3134390973796d626f6c3135300973796d626f6c3135310973796d626f6c3135320973796d626f6c3135330973796d626f6c3135340973796d626f6c3135350973796d626f6c3135360973796d626f6c3135370973796d626f6c3135380973796d626f6c3135390973796d626f6c3136300973796d626f6c3136310973796d626f6c3136320973796d626f6c3136330973796d626f6c3136340973796d626f6c3136350973796d626f6c3136360973796d626f6c3136370973796d626f6c3136380973796d626f6c3136390973796d626f6c3137300973796d626f6c3137310973796d626f6c3137320973796d626f6c3137330973796d626f6c3137340973796d626f6c3137350973796d626f6c3137360973796d626f6c3137370973796d626f6c3137380973796d626f6c3137390973796d626f6c3138300973796d626f6c3138310973796d626f6c3138320973796d626f6c3138330973796d626f6c3138340973796d626f6c3138350973796d626f6c3138360973796d626f6c3138370973796d626f6c3138380973796d626f6c3138390973796d626f6c3139300973796d626f6c3139310973796d626f6c3139320973796d626f6c3139330973796d626f6c3139340973796d626f6c3139350973796d626f6c3139360973796d626f6c3139370973796d626f6c3139380973796d626f6c3139390973796d626f6c3230300973796d626f6c3230310973796d626f6c3230320973796d626f6c3230330973796d626f6c3230340973796d626f6c3230350973796d626f6c3230360973796d626f6c3230370973796d626f6c3230380973796d626f6c3230390973796d626f6c3231300973796d626f6c3231310973796d626f6c3231320973796d626f6c3231330973796d626f6c3231340973796d626f6c3231350973796d626f6c3231360973796d626f6c3231370973796d626f6c3231380973796d626f6c3231390973796d626f6c3232300973796d626f6c3232310973796d626f6c3232320973796d626f6c3232330973796d626f6c3232340973796d626f6c3232350973796d626f6c3232360973796d626f6c3232370973796d626f6c3232380973796d626f6c3232390973796d626f6c3233300973796d626f6c3233310973796d626f6c3233320973796d626f6c3233330973796d626f6c3233340973796d626f6c3233350973796d626f6c3233360973796d626f6c3233370973796d626f6c3233380973796d626f6c3233390973796d626f6c3234300973796d626f6c3234310973796d626f6c3234320973796d626f6c3234330973796d626f6c3234340973796d626f6c3234350973796d626f6c3234360973796d626f6c3234370973796d626f6c3234380973796d626f6c3234390973796d626f6c3235300973796d626f6c3235310973796d626f6c3235320973796d626f6c3235330973796d626f6c3235340973796d626f6c3235350973796d626f6c3235360973796d626f6c3235370973796d626f6c3235380973796d626f6c3235390973796d626f6c3236300973796d626f6c3236310973796d626f6c3236320973796d626f6c3236330973796d626f6c3236340973796d626f6c3236350973796d626f6c3236360973796d626f6c3236370973796d626f6c3236380973796d626f6c3236390973796d626f6c3237300973796d626f6c3237310973796d626f6c3237320973796d626f6c3237330973796d626f6c3237340973796d626f6c3237350973796d626f6c3237360973796d626f6c3237370973796d626f6c3237380973796d626f6c3237390973796d626f6c3238300973796d626f6c3238310973796d626f6c3238320973796d626f6c3238330973796d626f6c3238340973796d626f6c3238350973796d626f6c3238360973796d626f6c3238370973796d626f6c3238380973796d626f6c3238390973796d626f6c3239300973796d626f6c3239310973796d626f6c3239320973796d626f6c3239330973796d626f6c3239340973796d626f6c3239350973796d626f6c3239360973796d626f6c3239370973796d626f6c3239380973796d626f6c323939"
+    },
+    {
+      "name": "members are counted",
+      "about": "a and b differ since a has a member more, though they would be the same if repeated members didn't count",
+      "types": {
+        "a": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              {
+                "array": {
+                  "named": "a"
+                }
+              },
+              {
+                "array": {
+                  "named": "b"
+                }
+              },
+              "int64"
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f780154340308313f0a61636d652e636f6d2f780154c3683d57092c4b8b7083f78e7eaf27b4314000",
+          "canonical": "010a61636d652e636f6d2f78015411b8e03660a7dcbbdb2819c50b4c89e597d20e7c3c8dfca85634195d6d1c759d00",
+          "identity": "e8e61d5a10b0fa7d5b45e1c41d0dc1e6",
+          "type_value": "3d0a61636d652e636f6d2f78015400340308313d0a61636d652e636f6d2f78015400340208313e01313e00"
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              {
+                "array": {
+                  "named": "b"
+                }
+              },
+              "int64"
+            ]
+          },
+          "cycle": "010a61636d652e636f6d2f780154340208314000",
+          "canonical": "010a61636d652e636f6d2f780154e9c8b6bda4bbf67b80b20103e89c52dd83d494b81e04161ca91e889289eb67df00",
+          "identity": "c3683d57092c4b8b7083f78e7eaf27b4",
+          "type_value": "3d0a61636d652e636f6d2f78015400340208313e00"
+        }
+      },
+      "typedefs": "07000c2844464a4c0c0a61636d652e636f6d2f780d300154e8e61d5a10b0fa7d5b45e1c41d0dc1e600000000000000360d300154c3683d57092c4b8b7083f78e7eaf27b4000000000000003401320402083301310403083335"
+    },
+    {
+      "name": "any hides a repeated member",
+      "about": "A union with any is super(all), whatever else is in it",
+      "types": {
+        "T": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              "int64",
+              "int64",
+              "any"
+            ]
+          },
+          "canonical": "000a61636d652e636f6d2f7801543928",
+          "identity": "df60a6ca0db5578b90c77f0ac8419b1a",
+          "type_value": "3d0a61636d652e636f6d2f780154003928"
+        }
+      },
+      "typedefs": "03000c280c0a61636d652e636f6d2f780d300154df60a6ca0db5578b90c77f0ac8419b1a00000000000000320828"
+    },
+    {
+      "name": "bad: member twice",
+      "about": "Two members that are one type",
+      "types": {
+        "a": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": "int64"
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": "int64"
+        },
+        "U": {
+          "scope": "acme.com/x",
+          "name": "U",
+          "def": {
+            "union": [
+              {
+                "named": "a"
+              },
+              {
+                "named": "b"
+              }
+            ]
+          }
+        }
+      },
+      "error": "duplicate union member"
+    },
+    {
+      "name": "bad: recursive member twice",
+      "about": "a and b are one type only because of the cycle",
+      "types": {
+        "a": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              {
+                "array": {
+                  "named": "a"
+                }
+              },
+              {
+                "array": {
+                  "named": "b"
+                }
+              }
+            ]
+          }
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "T",
+          "def": {
+            "union": [
+              {
+                "array": {
+                  "named": "b"
+                }
+              },
+              {
+                "array": {
+                  "named": "a"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "error": "duplicate union member"
+    },
+    {
+      "name": "bad: names only",
+      "about": "A cycle with no type between its names",
+      "types": {
+        "a": {
+          "scope": "acme.com/x",
+          "name": "A",
+          "def": {
+            "named": "b"
+          }
+        },
+        "b": {
+          "scope": "acme.com/x",
+          "name": "B",
+          "def": {
+            "named": "a"
+          }
+        }
+      },
+      "error": "cycle of named types"
+    }
+  ]
+}

@@ -70,6 +70,22 @@ pub struct Environment {
     /// JavaScript caller reads.  It returns `None` for a path it doesn't
     /// have.
     pub opener: Option<Arc<dyn Opener>>,
+    /// How to evaluate correlated subqueries, for tests.
+    #[doc(hidden)]
+    pub subquery_mode: SubqueryMode,
+}
+
+/// How correlated subqueries are evaluated.  The results are the same.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubqueryMode {
+    /// A vector at a time where possible.
+    #[default]
+    Vector,
+    /// As [`SubqueryMode::Vector`] but with vectors of one value.
+    OneRow,
+    /// By running the body's operators for each value.
+    Serial,
 }
 
 /// The error for an HTTP input in a build without HTTP (the runtime's

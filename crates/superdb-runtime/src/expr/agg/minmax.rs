@@ -58,12 +58,12 @@ impl State {
         }
     }
 
-    fn consume_all(&mut self, vec: &Any) {
+    fn consume_all(&mut self, g: usize, vec: &Any) {
         match self {
-            State::I(s) => s.consume_all(vec),
-            State::U(s) => s.consume_all(vec),
-            State::F(s) => s.consume_all(vec),
-            State::S(s) => s.consume_all(vec),
+            State::I(s) => s.consume_all(g, vec),
+            State::U(s) => s.consume_all(g, vec),
+            State::F(s) => s.consume_all(g, vec),
+            State::S(s) => s.consume_all(g, vec),
         }
     }
 
@@ -88,15 +88,15 @@ impl MinMax {
         }
     }
 
-    fn consume_any(&mut self, groups: &[u32], vec: &Any, all: bool) {
+    fn consume_any(&mut self, groups: &[u32], vec: &Any, all: Option<u32>) {
         let vec = under(vec);
         if matches!(vec, Any::Dynamic(_)) || vec.kind() == Kind::Error {
             return;
         }
-        let zeros;
-        let groups = if all {
-            zeros = vec![0u32; vec.len() as usize];
-            &zeros[..]
+        let same;
+        let groups = if let Some(g) = all {
+            same = vec![g; vec.len() as usize];
+            &same[..]
         } else {
             groups
         };
@@ -124,8 +124,8 @@ impl MinMax {
             _ => {}
         }
         let state = self.state.as_mut().unwrap();
-        if all {
-            state.consume_all(vec);
+        if let Some(g) = all {
+            state.consume_all(g as usize, vec);
         } else {
             state.consume(groups, vec);
         }
@@ -174,11 +174,11 @@ impl AggFunc for MinMax {
     }
 
     fn consume(&mut self, groups: &[u32], vec: &Any) {
-        self.consume_any(groups, vec, false);
+        self.consume_any(groups, vec, None);
     }
 
-    fn consume_all(&mut self, vec: &Any) -> bool {
-        self.consume_any(&[], vec, true);
+    fn consume_all(&mut self, g: u32, vec: &Any) -> bool {
+        self.consume_any(&[], vec, Some(g));
         true
     }
 
@@ -255,7 +255,7 @@ impl<T: Num> NumericMinMax<T> {
         }
     }
 
-    fn consume_all(&mut self, vec: &Any) {
+    fn consume_all(&mut self, g: usize, vec: &Any) {
         let vec = under(vec);
         let first = match flatten_nums(vec) {
             Some((flat, index)) => match T::values(&flat) {
@@ -266,11 +266,11 @@ impl<T: Num> NumericMinMax<T> {
             },
             None => return,
         };
-        if !self.set[0] {
-            self.vals[0] = first;
-            self.set[0] = true;
+        if !self.set[g] {
+            self.vals[g] = first;
+            self.set[g] = true;
         }
-        let mut best = self.vals[0];
+        let mut best = self.vals[g];
         match vec {
             Any::Const(c) => {
                 if let Some(vals) = values_of::<T>(&c.any) {
@@ -301,7 +301,7 @@ impl<T: Num> NumericMinMax<T> {
                 }
             }
         }
-        self.vals[0] = best;
+        self.vals[g] = best;
     }
 
     /// Go's `better`: `v` if `compare_nan_last(v, best) == sign` and
@@ -374,23 +374,20 @@ struct StringMinMax {
 /// The string table of the flat string vector under `vec` and the index
 /// of each slot of `vec` in it.
 fn flatten_strings(vec: &Any) -> Option<(&BytesTable, Option<Vec<u32>>)> {
+    // The inner vector may be a view, dictionary or constant too.
+    let compose = |any, index: Vec<u32>| {
+        let (table, inner) = flatten_strings(any)?;
+        let index = match inner {
+            Some(inner) => index.iter().map(|&i| inner[i as usize]).collect(),
+            None => index,
+        };
+        Some((table, Some(index)))
+    };
     match under(vec) {
         Any::String(s) => Some((s.table(), None)),
-        Any::View(v) => match under(&v.any) {
-            Any::String(s) => Some((s.table(), Some(v.index.clone()))),
-            _ => None,
-        },
-        Any::Dict(d) => match under(&d.any) {
-            Any::String(s) => Some((
-                s.table(),
-                Some(d.index.iter().map(|&i| u32::from(i)).collect()),
-            )),
-            _ => None,
-        },
-        Any::Const(c) => match under(&c.any) {
-            Any::String(s) => Some((s.table(), Some(vec![0; vec.len() as usize]))),
-            _ => None,
-        },
+        Any::View(v) => compose(&v.any, v.index.clone()),
+        Any::Dict(d) => compose(&d.any, d.index.iter().map(|&i| u32::from(i)).collect()),
+        Any::Const(c) => compose(&c.any, vec![0; vec.len() as usize]),
         _ => None,
     }
 }
@@ -420,7 +417,7 @@ impl StringMinMax {
         }
     }
 
-    fn consume_all(&mut self, vec: &Any) {
+    fn consume_all(&mut self, g: usize, vec: &Any) {
         let Some((table, index)) = flatten_strings(vec) else {
             return;
         };
@@ -428,14 +425,14 @@ impl StringMinMax {
             return;
         }
         let at = |slot: u32| index.as_ref().map_or(slot, |index| index[slot as usize]);
-        if !self.set[0] {
-            self.vals[0] = table.bytes(at(0)).to_vec();
-            self.set[0] = true;
+        if !self.set[g] {
+            self.vals[g] = table.bytes(at(0)).to_vec();
+            self.set[g] = true;
         }
-        let cur = self.vals[0].clone();
+        let cur = self.vals[g].clone();
         let mut best: &[u8] = &cur;
         match under(vec) {
-            Any::Dict(d) => {
+            Any::Dict(d) if matches!(under(&d.any), Any::String(_)) => {
                 for (k, &count) in d.counts.iter().enumerate() {
                     let b = table.bytes(k as u32);
                     if count > 0 && sign_of(b.cmp(best)) == self.sign {
@@ -453,7 +450,7 @@ impl StringMinMax {
             }
         }
         if best != cur.as_slice() {
-            self.vals[0] = best.to_vec();
+            self.vals[g] = best.to_vec();
         }
     }
 
