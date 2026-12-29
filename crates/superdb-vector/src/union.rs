@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::scode::{self, Builder};
 use crate::types::{Context, Type, union_tag_of, union_types};
-use crate::{Any, Dynamic, Empty, Missing};
+use crate::{Any, Dynamic, Empty, Missing, pick};
 
 /// A vector of union values of type `typ`.
 ///
@@ -366,24 +366,56 @@ fn missing_length(runlens: &[u32]) -> u32 {
     runlens.iter().step_by(2).sum()
 }
 
-/// Go's `FlattenUnions`: `d` with any union vectors replaced by their
-/// vectors, with tags rewritten so each slot points directly to a leaf
-/// vector.
+/// The [`Dynamic`] of `vec` if it's a vector of a union type: a union, a
+/// view or constant of one, or an [`Empty`].  With no values, it has an
+/// [`Empty`] of each member type.
+fn union_dynamic(vec: &Any) -> Option<Arc<Dynamic>> {
+    let mut inner = vec;
+    let typ = loop {
+        inner = match inner {
+            Any::View(v) => &v.any,
+            Any::Const(c) => &c.any,
+            Any::Union(u) => break &u.typ,
+            Any::Empty(e) => break &e.typ,
+            _ => return None,
+        }
+    };
+    let Type::Union(types) = typ else {
+        return None;
+    };
+    match vec {
+        Any::Union(u) => Some(u.dynamic().clone()),
+        _ if vec.is_empty() => {
+            let vecs = types.iter().map(|t| Empty::new(t.clone()).into());
+            Some(Arc::new(Dynamic::new(Vec::new(), vecs.collect())))
+        }
+        Any::View(v) => union_dynamic(&pick(&v.any, &v.index)),
+        Any::Const(c) => union_dynamic(&pick(&c.any, &vec![0; c.len as usize])),
+        _ => None,
+    }
+}
+
+/// Go's `FlattenUnions`: `d` with any vectors of a union type replaced by
+/// their members' vectors, with tags rewritten so each slot points directly
+/// to a leaf vector.  (Go replaces only union vectors, not an empty vector
+/// or view of a union type, e.g., the elements of empty arrays, so
+/// [`Union::from_dynamic`] panics on the result; see port/DIVERGENCES.md.)
 pub fn flatten_unions(d: &Arc<Dynamic>) -> Arc<Dynamic> {
-    if !d.values.iter().any(|v| matches!(v, Any::Union(_))) {
+    let unions: Vec<Option<Arc<Dynamic>>> = d
+        .values
+        .iter()
+        .map(|v| union_dynamic(v).map(|u| flatten_unions(&u)))
+        .collect();
+    if unions.iter().all(Option::is_none) {
         return d.clone();
     }
-    let mut bases = vec![0u32; d.values.len()];
-    let mut unions: Vec<Option<Arc<Dynamic>>> = vec![None; d.values.len()];
+    let mut bases = Vec::with_capacity(d.values.len());
     let mut new_values = Vec::new();
-    for (i, val) in d.values.iter().enumerate() {
-        bases[i] = new_values.len() as u32;
-        if let Any::Union(u) = val {
-            let flat = flatten_unions(u.dynamic());
-            new_values.extend(flat.values.iter().cloned());
-            unions[i] = Some(flat);
-        } else {
-            new_values.push(val.clone());
+    for (val, union) in d.values.iter().zip(&unions) {
+        bases.push(new_values.len() as u32);
+        match union {
+            Some(u) => new_values.extend(u.values.iter().cloned()),
+            None => new_values.push(val.clone()),
         }
     }
     let forward = d.forward_tag_map();

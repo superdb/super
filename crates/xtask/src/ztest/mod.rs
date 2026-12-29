@@ -10,11 +10,9 @@
 //! `input`, `output`, `error`) or script-style (`script`, `inputs`,
 //! `outputs`, `env`).  Either style may set `skip` or `tag`.
 //!
-//! Go runs SPQ-style tests in-process.  Here they run through a
-//! [`SpqRunner`]: [`rust::RustRuntime`] runs them in process on the Rust
-//! runtime, with Go compiling each query, and [`ExternalSuper`] runs a
-//! `super` binary out of process in a way that matches Go's in-process
-//! setup (see its docs).
+//! Go runs SPQ-style tests in-process.  Here [`ExternalSuper`] runs them
+//! with a `super` binary in a way that matches Go's in-process setup (see
+//! its docs).
 //!
 //! Known differences from Go that no test in the pinned corpus hits, left
 //! as is:
@@ -29,13 +27,14 @@
 //!   run skips SPQ tests.
 
 pub mod flags;
-pub mod rust;
 pub mod shell;
+pub mod update;
 mod yaml;
 
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
@@ -127,6 +126,21 @@ pub struct ZTest {
     pub env: Option<Vec<String>>,
 }
 
+/// Why a test failed.
+#[derive(Debug)]
+pub struct Failure {
+    pub msg: String,
+    /// The test with what it put out in place of what it expects, if
+    /// nothing else is wrong (e.g., `super` didn't crash).
+    pub actual: Option<Box<ZTest>>,
+}
+
+impl From<String> for Failure {
+    fn from(msg: String) -> Failure {
+        Failure { msg, actual: None }
+    }
+}
+
 /// The test style, which decides how a test runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -187,11 +201,7 @@ impl ZTest {
         if self.output != out {
             msgs.push(diff_err("output", &self.output, out));
         }
-        let err_str = match err {
-            // Append newline if err doesn't end with one.
-            Some(e) => format!("{}\n", e.strip_suffix('\n').unwrap_or(e)),
-            None => String::new(),
-        };
+        let err_str = error_line(err);
         if self.error != err_str {
             msgs.push(diff_err("error", self.error.as_bytes(), err_str.as_bytes()));
         }
@@ -205,10 +215,20 @@ impl ZTest {
 
     /// Go's `ZTest.RunInternal`, with the SPQ execution behind
     /// [`SpqRunner`].
-    pub fn run_spq(&self, runner: &dyn SpqRunner, timeout: Duration) -> Result<(), String> {
+    pub fn run_spq(&self, runner: &dyn SpqRunner, timeout: Duration) -> Result<(), Failure> {
         self.check().map_err(|e| format!("bad yaml format: {e}"))?;
         let res = runner.run(self, timeout)?;
         self.diff_spq(&res.output, res.error.as_deref())
+            .map_err(|msg| Failure {
+                msg,
+                actual: (!res.crashed).then(|| {
+                    Box::new(ZTest {
+                        error: error_line(res.error.as_deref()),
+                        output: res.output,
+                        ..self.clone()
+                    })
+                }),
+            })
     }
 
     /// Go's `ZTest.RunScript`.  `path` is the directory list put in front
@@ -220,7 +240,7 @@ impl ZTest {
         test_dir: &Path,
         temp_dir: &Path,
         timeout: Duration,
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         self.run_script_replacing(path, test_dir, temp_dir, timeout, &[])
     }
 
@@ -233,7 +253,7 @@ impl ZTest {
         temp_dir: &Path,
         timeout: Duration,
         replace: &[(&str, &[u8])],
-    ) -> Result<(), String> {
+    ) -> Result<(), Failure> {
         self.check().map_err(|e| format!("bad yaml format: {e}"))?;
         let mut stdin = None;
         for f in self.inputs.iter().flatten() {
@@ -260,20 +280,35 @@ impl ZTest {
                 e,
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
-            ));
+            )
+            .into());
         }
-        for f in self.outputs.iter().flatten() {
+        let mut crashed = shows_crash(&out.stdout) || shows_crash(&out.stderr);
+        let mut diff = None;
+        let mut new = self.clone();
+        for f in new.outputs.iter_mut().flatten() {
             let actual = match f.name.as_str() {
                 "stdout" => out.stdout.clone(),
                 "stderr" => out.stderr.clone(),
-                name => fs::read(temp_dir.join(name)).map_err(|e| {
-                    format!("{}: open {}: {}", name, temp_dir.join(name).display(), e)
-                })?,
+                name => match fs::read(temp_dir.join(name)) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let msg =
+                            format!("{}: open {}: {}", name, temp_dir.join(name).display(), e);
+                        return Err(diff.unwrap_or(msg).into());
+                    }
+                },
             };
             match f.load(test_dir)? {
                 Expected::Data(expected) => {
                     if expected != actual {
-                        return Err(diff_err(&f.name, &expected, &actual));
+                        let msg = diff_err(&f.name, &expected, &actual);
+                        if f.data.is_none() {
+                            return Err(diff.unwrap_or(msg).into());
+                        }
+                        diff.get_or_insert(msg);
+                        crashed |= shows_crash(&actual);
+                        f.data = Some(actual);
                     }
                 }
                 Expected::Re(re) => {
@@ -281,18 +316,43 @@ impl ZTest {
                     // arbitrary bytes; match on the lossy UTF-8 form.
                     let actual = String::from_utf8_lossy(&actual);
                     if !re.is_match(&actual) {
-                        return Err(format!(
+                        let msg = format!(
                             "{}: regexp {:?} does not match {:?}",
                             f.name,
                             re.as_str(),
                             actual
-                        ));
+                        );
+                        return Err(diff.unwrap_or(msg).into());
                     }
                 }
             }
         }
-        Ok(())
+        match diff {
+            None => Ok(()),
+            Some(msg) => Err(Failure {
+                msg,
+                actual: (!crashed).then(|| Box::new(new)),
+            }),
+        }
     }
+}
+
+/// Whether `text`, which a test's commands put out, shows that one of them
+/// panicked or was killed by a signal.  Bash reports the latter, e.g.,
+/// "bash: line 1: 4242 Abort trap: 6  super ..." for a stack overflow.  A
+/// script can succeed regardless, as `! super ...` does.
+fn shows_crash(text: &[u8]) -> bool {
+    static CRASH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"panicked at |(?m)^bash: line \d+: +\d+ ").unwrap());
+    CRASH.is_match(&String::from_utf8_lossy(text))
+}
+
+/// An error as a test's `error` has it: ending in a newline, or empty if
+/// there's none.
+fn error_line(err: Option<&str>) -> String {
+    err.map_or(String::new(), |e| {
+        format!("{}\n", e.strip_suffix('\n').unwrap_or(e))
+    })
 }
 
 /// The result of running an SPQ-style test's query: its output and, if
@@ -301,15 +361,14 @@ impl ZTest {
 pub struct SpqResult {
     pub output: Vec<u8>,
     pub error: Option<String>,
+    /// Whether `super` died (e.g., a panic or a signal) or failed without
+    /// a message, so `error` isn't what the query should give.
+    pub crashed: bool,
 }
 
 /// Runs an SPQ-style test's query.
 ///
-/// This is the seam for the execution modes in PORT.md:
-/// [`rust::RustRuntime`] runs the query in process on the Rust runtime,
-/// with the DAG compiled by Go (`super compile -dag`), and
-/// [`ExternalSuper`] runs a `super` binary.  A later one will compile
-/// with the Rust compiler.
+/// [`ExternalSuper`] runs it with a `super` binary.
 pub trait SpqRunner: Sync {
     /// Runs `z`'s query on its input.  An `Err` is a failure to run the
     /// test at all (e.g., a timeout), not a query error.
@@ -335,7 +394,7 @@ pub trait SpqRunner: Sync {
 /// unchecked.
 ///
 /// Known divergences from Go's in-process run, none of which occur in
-/// the pinned corpus and all of which go away with in-process execution:
+/// the pinned corpus:
 ///
 /// * The `debug` operator's output: in process, Go's `vio.Copy` merges it
 ///   into the main output; the CLI writes it to standard error.
@@ -420,6 +479,10 @@ impl SpqRunner for ExternalSuper {
             return Err(format!("super timed out after {timeout:?}"));
         }
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let crashed = match out.error.as_deref() {
+            None => false,
+            Some(e) => e != "exit status 1" || stderr.trim().is_empty(),
+        } || shows_crash(&out.stderr);
         let error = if out.error.is_some() || !stderr.is_empty() {
             // main prints the error with "%s\n".
             let msg = stderr.strip_suffix('\n').unwrap_or(&stderr);
@@ -434,6 +497,7 @@ impl SpqRunner for ExternalSuper {
         Ok(SpqResult {
             output: out.stdout,
             error,
+            crashed,
         })
     }
 }
@@ -820,8 +884,9 @@ mod tests {
         let err = z
             .run_script("", Path::new(""), tmp.path(), Duration::from_secs(30))
             .unwrap_err();
+        assert!(err.actual.is_none());
         assert_eq!(
-            err,
+            err.msg,
             "script failed: exit status 3\n=== stdout ===\n1\n=== stderr ===\n2\n"
         );
     }
@@ -841,11 +906,14 @@ mod tests {
         let err = z
             .run_script("", Path::new(""), tmp.path(), Duration::from_secs(30))
             .unwrap_err();
+        let msg = err.msg;
         assert!(
-            err.starts_with("expected and actual stdout differ:\n"),
-            "{err}"
+            msg.starts_with("expected and actual stdout differ:\n"),
+            "{msg}"
         );
-        assert!(err.contains("-expected\n+actual\n"), "{err}");
+        assert!(msg.contains("-expected\n+actual\n"), "{msg}");
+        let outputs = err.actual.unwrap().outputs.unwrap();
+        assert_eq!(outputs[0].data.as_deref(), Some(&b"actual\n"[..]));
     }
 
     #[test]
@@ -860,7 +928,7 @@ mod tests {
         let err = z
             .run_script("", Path::new(""), tmp.path(), Duration::from_millis(300))
             .unwrap_err();
-        assert!(err.contains("timed out"), "{err}");
+        assert!(err.msg.contains("timed out"), "{}", err.msg);
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 }

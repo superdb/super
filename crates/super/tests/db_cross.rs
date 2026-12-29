@@ -1,13 +1,8 @@
-//! `super db` against Go's `super db`, on shared lakes.
-//!
-//! * Shared lakes: Go and Rust take turns running the steps of a script
-//!   on one lake (twice, so each runs every step once), and after each
-//!   step both read the lake and must see the same tables, branches,
-//!   values, objects and history.  So Rust's commands work on a lake Go
-//!   made and Go reads every lake Rust's commands write.
-//! * Twin lakes: Go runs the script on one lake and Rust on another; each
-//!   step's output and error must match Go's, with IDs, times and object
-//!   sizes masked (sizes may differ: P4-PLAN.md decision 5).
+//! `super db` against Go's `super db`: Go runs a script on one lake and Rust
+//! on another; each step's output and error must match Go's, with IDs, times
+//! and object sizes masked (sizes may differ: P4-PLAN.md decision 5), and
+//! after each step Go and Rust must see the same tables, branches, values,
+//! objects and history in their lakes.
 //!
 //! The Go binary is `$SUPER`.  Without it the tests pass without checking
 //! anything.  Every lake and HOME is in a temporary directory.
@@ -72,7 +67,12 @@ fn run_at(bin: &str, dir: &Path, at: &str, args: &[String], stdin: Option<&str>)
 fn query(bin: &str, dir: &Path, q: &str) -> Vec<String> {
     let out = run(bin, dir, &["-s".into(), "-c".into(), q.into()], None);
     assert!(out.ok, "{bin}: {q}: {}", out.stderr);
-    out.stdout.lines().map(String::from).collect()
+    // The types of the database's values are in scopes in Rust, but not in Go.
+    out.stdout
+        .lines()
+        .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
+        .map(String::from)
+        .collect()
 }
 
 fn args(s: &[&str]) -> Vec<String> {
@@ -406,30 +406,6 @@ fn masks() {
 }
 
 #[test]
-fn shared_lakes() {
-    let Some(go) = go() else { return };
-    for first in [0, 1] {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
-        let bins = [go.as_str(), RUST];
-        let init = run(bins[first], dir, &args(&["init", "-q", "lake"]), None);
-        assert!(init.ok, "{init:?}");
-        for (k, step) in script().iter().enumerate() {
-            let bin = bins[(k + first) % 2];
-            let a = (step.args)(bin, dir);
-            let out = run(bin, dir, &a, step.stdin);
-            let who = if bin == RUST { "Rust" } else { "Go" };
-            let go_view = view(&go, dir);
-            let rust_view = view(RUST, dir);
-            assert_eq!(
-                go_view, rust_view,
-                "Go's view (left) and Rust's of the lake after {who} ran {a:?}: {out:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn twin_lakes() {
     let Some(go) = go() else { return };
     let mut diffs = Diffs::default();
@@ -473,8 +449,8 @@ fn twin_lakes() {
         );
         diffs.check(
             view(&go, gdir),
-            view(&go, rdir),
-            format!("Go's view of Go's lake (left) and of Rust's after {ga:?}"),
+            view(RUST, rdir),
+            format!("Go's view of its lake (left) and Rust's of its own after {ga:?}"),
         );
     }
     diffs.finish();
@@ -588,17 +564,17 @@ impl Diffs {
     }
 }
 
-/// Go's `super db serve` on a new lake in `dir`, stopped when dropped.
+/// `super db serve` on a new lake in `dir`, stopped when dropped.
 struct Service {
     child: std::process::Child,
     url: String,
 }
 
 impl Service {
-    fn start(go: &str, dir: &Path) -> Service {
-        let init = run(go, dir, &args(&["init", "-q", "lake"]), None);
+    fn start(bin: &str, dir: &Path) -> Service {
+        let init = run(bin, dir, &args(&["init", "-q", "lake"]), None);
         assert!(init.ok, "{init:?}");
-        let child = Command::new(go)
+        let child = Command::new(bin)
             .args(["db", "serve", "-l", "localhost:0", "-portfile", "port"])
             .args(["-log.path", "service.log", "lake"])
             .current_dir(dir)
@@ -642,15 +618,15 @@ impl Drop for Service {
 
 #[test]
 fn remote_twins() {
-    // The script through Go's client and through Rust's, each against a
-    // Go service of its own: outputs and errors must match.
+    // The script through Go's client to Go's service and through Rust's client
+    // to Rust's service: outputs and errors must match.
     let Some(go) = go() else { return };
     let mut diffs = Diffs::default();
     let gdir = tempfile::tempdir().unwrap();
     let rdir = tempfile::tempdir().unwrap();
     let (gdir, rdir) = (gdir.path(), rdir.path());
     let gsvc = Service::start(&go, gdir);
-    let rsvc = Service::start(&go, rdir);
+    let rsvc = Service::start(RUST, rdir);
     for step in script() {
         let ga = (step.args)(&go, gdir);
         let ra = (step.args)(RUST, rdir);
@@ -659,9 +635,9 @@ fn remote_twins() {
         if ga[0] == "branch" && ga[1] == "-d" {
             // Go's client can't remove a remote branch (port/
             // DIVERGENCES.md, "client: removing a remote branch"), so
-            // remove Go's with Rust's client, keeping the lakes alike.
+            // remove Go's without the service, keeping the lakes alike.
             assert_eq!(g.stderr, "TBD remote.RemoveBranch\n");
-            g = run_at(RUST, gdir, &gsvc.url, &ga, step.stdin);
+            g = run(&go, gdir, &ga, step.stdin);
         }
         if ga[0] == "drop" && !g.ok {
             // Rust's drop doesn't quote the name of a missing table
@@ -695,8 +671,8 @@ fn remote_twins() {
         );
         diffs.check(
             view(&go, gdir),
-            view(&go, rdir),
-            format!("Go's view of the lakes after {ga:?}"),
+            view(RUST, rdir),
+            format!("The views of the lakes after {ga:?}"),
         );
     }
     diffs.finish();

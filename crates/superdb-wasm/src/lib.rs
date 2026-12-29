@@ -53,6 +53,7 @@ use std::sync::{Arc, Mutex};
 use js_sys::{Array, Promise, Reflect, Uint8Array};
 use superdb_compiler::compiler as comp;
 use superdb_compiler::parser::{self, AST};
+use superdb_compiler::semantic::UNUSED_INPUT;
 use superdb_runtime::exec::{Environment, Query};
 use superdb_runtime::vio::Puller;
 use superdb_sio::anyio::{self, ReaderOpts, WriterOpts};
@@ -423,10 +424,15 @@ impl Opts {
         let out = match run_query(&ast, files.clone(), &q) {
             Ok(out) => out,
             // The query names its own sources (e.g., in a SQL FROM
-            // clause), which can't be combined with the implied scan of
-            // the inputs, so run it without the scan.  Any other error
-            // is the query's or an input's.
-            Err((e, true)) if scan && e.contains("parent") => {
+            // clause or a fork), which can't be combined with the implied scan of
+            // the inputs, so run it without the scan, unless a path of
+            // the fork reads the scan.  Any other error is the query's or
+            // an input's.
+            Err((e, true))
+                if scan
+                    && (e.contains("parent") || e.contains(UNUSED_INPUT))
+                    && !starts_with_unsourced_path(parsed.parsed()) =>
+            {
                 run_query(&parsed, files, &q).map_err(|(e, _)| e)?
             }
             Err((e, _)) => return Err(e),
@@ -455,6 +461,39 @@ fn starts_with_from(seq: &[superdb_compiler::ast::Op]) -> bool {
         Some(Op::FromOp(_)) => true,
         Some(Op::ScopeOp(s)) => starts_with_from(&s.body),
         _ => false,
+    }
+}
+
+/// Whether a query begins with a fork or switch that has a path that
+/// doesn't begin with a source, so it reads the implied scan.
+fn starts_with_unsourced_path(seq: &[superdb_compiler::ast::Op]) -> bool {
+    use superdb_compiler::ast::Op;
+    match seq.first() {
+        Some(Op::ScopeOp(s)) => starts_with_unsourced_path(&s.body),
+        Some(Op::ForkOp(f)) => !f.paths.iter().all(|p| starts_with_source(p)),
+        Some(Op::SwitchOp(_)) => true,
+        _ => false,
+    }
+}
+
+fn starts_with_source(seq: &[superdb_compiler::ast::Op]) -> bool {
+    use superdb_compiler::ast::Op;
+    match seq.first() {
+        Some(Op::FromOp(_)) => true,
+        Some(Op::ScopeOp(s)) => starts_with_source(&s.body),
+        Some(Op::ForkOp(f)) => f.paths.iter().all(|p| starts_with_source(p)),
+        Some(Op::SQLOp(s)) => sql_has_from(&s.body),
+        _ => false,
+    }
+}
+
+fn sql_has_from(body: &superdb_compiler::ast::SQLQueryBody) -> bool {
+    use superdb_compiler::ast::SQLQueryBody::*;
+    match body {
+        SQLQuery(q) => sql_has_from(&q.body),
+        SQLSelect(s) => s.from.is_some(),
+        SQLUnion(u) => sql_has_from(&u.left) && sql_has_from(&u.right),
+        SQLValues(_) => false,
     }
 }
 

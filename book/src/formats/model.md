@@ -326,17 +326,61 @@ Any value can have a named type and the named type is a distinct type
 from its underlying type.  A named type can refer to another named type
 and, since a named type may refer to itself, recursive types may be defined.
 
-The binding between a named type and its underlying type is unique
-within a sequence of values: a type name may be bound to only one type.
-
-A type name may be any UTF-8 string other than the name of a primitive type.
+A type name may be any nonempty UTF-8 string that doesn't contain `.` and
+isn't the name of a primitive type.
 
 For example, if "port" is a named type for `uint16`, then two values of
 type "port" have the same type but a value of type "port" and a value of type `uint16`
 do not have the same type.
 
 Named types are ordered before all other types and are
-ordered lexicographically by name.
+ordered by scope, then by name, then by identity, all as strings of bytes.
+
+This is the order of type values, including those in arrays and sets.  A type
+value in any other complex value, such as a record, is instead ordered by the
+bytes of its [encoding](bsup.md).
+
+### 3.1 Scopes
+
+A named type belongs to a _scope_, a string that says whose type it is, so
+that types that different people give the same name are different types.  A
+scope is one of the following:
+
+* The empty string, called the _global scope_.
+* A _path_, at most 512 bytes long, that begins with a host, e.g.,
+  `acme.com/billing`.
+    * The host is a DNS name of at least two labels in lowercase, at most
+      253 bytes long.  Its last label may not be all digits.
+      An international name is written in its `xn--` form.
+    * Each segment after the host is one or more of the characters
+      `A-Z a-z 0-9 - _ . ~ +` other than `.` or `..`.
+* A UUID, written as `urn:uuid:` and its 36 characters in lowercase.
+
+Scopes are compared as strings of bytes and nothing is looked up at a
+scope's host.  A string that isn't exactly in one of these forms isn't a
+scope, e.g., one with a scheme, a trailing slash, or an uppercase host.
+
+A scope shouldn't include a version, as in `acme.com/billing/v2`, since
+the types of two scopes are unrelated.
+
+### 3.2 Versions
+
+In the global scope, a name is bound to only one type within a sequence of
+values.
+
+In any other scope, a name may have any number of _versions_, which are types
+with different definitions, so data written before and after a type's
+definition changed may be used together.  Each version is a distinct type.
+Versions are told apart by their [identity](identity.md), a hash of the type's
+scope, name, and definition, so two versions are the same type if and
+only if their definitions are the same.
+
+A version may also have one or more _labels_, which are integers from 1 to
+4294967295.  Labels are for people to refer to versions by and are never
+part of a type: they don't affect whether types are equal or how they are
+ordered.  Since nothing coordinates labels, two versions from different
+sources may have the same label, which is an error only when something
+refers to one of them by that label.
 
 ## 4. Ref Type
 

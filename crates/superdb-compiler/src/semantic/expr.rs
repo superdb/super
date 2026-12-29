@@ -601,6 +601,9 @@ impl Translator {
         nullish: bool,
         in_type: &Type,
     ) -> (sem::Expr, Type) {
+        if let Some(out) = self.resolve_named_table(loc, &lhs.id.name, &rhs.id.name, in_type) {
+            return out;
+        }
         if let Some((e, typ)) = self.id_expand(lhs, false, in_type) {
             return self.deref(loc, e, rhs, nullish, &typ);
         }
@@ -1273,7 +1276,12 @@ impl Translator {
                         );
                     }
                 }
-                let (args, arg_types) = self.exprs(&call.args, in_type);
+                let (args, arg_types) = match self.lookup_entry(&f.name) {
+                    // An operator's arguments aren't evaluated on the rows of the
+                    // SQL scope (see resolve_thunk).
+                    Some(Entry::OpDecl(_)) => self.off_sql_rows(|t| t.exprs(&call.args, in_type)),
+                    _ => self.exprs(&call.args, in_type),
+                };
                 self.sem_call_by_name(call, &f.name, args, arg_types, in_type)
             }
             ast::Expr::LambdaExpr(f) => {
@@ -1448,7 +1456,8 @@ impl Translator {
         if decl.borrow().bad {
             return None;
         }
-        let (user_op, typ) = self.user_op(call.loc, &decl, &call.args, in_type);
+        let (user_op, typ) =
+            self.with_in_body(false, |t| t.user_op(call.loc, &decl, &call.args, in_type));
         Some(self.new_subquery_expr(call.loc, false, false, user_op, &typ))
     }
 
@@ -1952,7 +1961,7 @@ impl Translator {
         };
         // We pass inType in whether or not it's correlated since an uncorrelated
         // subquery will just ignore it.
-        let (mut body, mut out_type) = self.seq(ast_body, in_type);
+        let (mut body, mut out_type) = self.with_in_body(false, |t| t.seq(ast_body, in_type));
         if materialized {
             body = self.subquery_materialized_scan(n, true, body, Some(out_type.clone()));
         }

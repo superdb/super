@@ -32,16 +32,16 @@ pub struct Sum {
 }
 
 impl Sum {
-    /// Go's `consume`: `Consume` or, if `all`, `ConsumeAll`.
-    fn consume_any(&mut self, groups: &[u32], vec: &Any, all: bool) {
+    /// Go's `consume`: `Consume` or, if `all` is a group, `ConsumeAll`.
+    fn consume_any(&mut self, groups: &[u32], vec: &Any, all: Option<u32>) {
         let vec = under(vec);
         if matches!(vec, Any::Dynamic(_)) || vec.kind() == Kind::Error {
             return;
         }
-        let zeros;
-        let groups = if all {
-            zeros = vec![0u32; vec.len() as usize];
-            &zeros[..]
+        let same;
+        let groups = if let Some(g) = all {
+            same = vec![g; vec.len() as usize];
+            &same[..]
         } else {
             groups
         };
@@ -80,14 +80,15 @@ impl Sum {
         let Some(sums) = &mut self.sums else {
             return;
         };
-        if all {
+        if let Some(g) = all {
+            let g = g as usize;
             let ok = match sums {
-                Sums::I(s) => sum_vec(s[0], vec).map(|v| s[0] = v),
-                Sums::U(s) => sum_vec(s[0], vec).map(|v| s[0] = v),
-                Sums::F(s) => sum_vec(s[0], vec).map(|v| s[0] = v),
+                Sums::I(s) => sum_vec(s[g], vec).map(|v| s[g] = v),
+                Sums::U(s) => sum_vec(s[g], vec).map(|v| s[g] = v),
+                Sums::F(s) => sum_vec(s[g], vec).map(|v| s[g] = v),
             };
             if ok.is_some() {
-                self.set[0] = true;
+                self.set[g] = true;
             }
             return;
         }
@@ -171,11 +172,11 @@ impl AggFunc for Sum {
     }
 
     fn consume(&mut self, groups: &[u32], vec: &Any) {
-        self.consume_any(groups, vec, false);
+        self.consume_any(groups, vec, None);
     }
 
-    fn consume_all(&mut self, vec: &Any) -> bool {
-        self.consume_any(&[], vec, true);
+    fn consume_all(&mut self, g: u32, vec: &Any) -> bool {
+        self.consume_any(&[], vec, Some(g));
         true
     }
 

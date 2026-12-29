@@ -86,14 +86,15 @@ the pin, but read nothing from Go's source tree.
 
 **Runner** (`cargo xtask ztest`):
 
-* SPQ-style tests run in-process.  Until the Rust compiler is ready, the
-  runner gets each test's DAG from Go `super compile -dag` (cached by
-  query hash) and runs it on the Rust runtime.  Once the compiler is
-  ready, a flag picks Go or Rust compilation, and CI runs both.
-* Script-style tests (573 of them) run with the Rust `super` binary
-  first on PATH.
-* `--diff-ast` / `--diff-dag` compare Rust compiler output with Go's for
-  every query in the corpus (the ztests plus the book examples).
+* The Rust `super` binary runs the tests: SPQ-style tests' queries with
+  `-c`, and script-style tests with `super` first on PATH.  (Until the
+  Rust compiler was done, and for a few days after the cutover, Go's
+  `super` compiled the SPQ-style tests' queries.)
+* Until a few days after the cutover, tests also compared the Rust
+  compiler's parse trees (`--diff-ast`) and query plans (`--diff-dag`)
+  with Go's for every query in the corpus (the ztests plus the book
+  examples).  Now `crates/superdb-compiler/tests/plans.rs` compares plans
+  with saved ones.
 
 **Book examples** (`cargo xtask mdtest`): a port of Go's `mdtest`
 runner, over the `mdtest-*` blocks in the Markdown files of `book/`,
@@ -132,18 +133,31 @@ corpus in `ztests/` and `book/`.  Without
 queries or inputs from fixed seeds.
 
 **Test scale** (`SUPER_TEST_SCALE`): the randomized differential tests
-run a small number of random cases by default, which CI and everyday
-`cargo test` use.  `SUPER_TEST_SCALE=full` runs all of them (more seeds,
-inputs and random queries), several times as many Go runs:
+run a small number of random cases by default, which `make test-ci` and
+everyday `cargo test` use.  `SUPER_TEST_SCALE=full` runs all of them
+(more seeds, inputs and random queries), several times as many Go runs:
 
-    SUPER=~/repo/super-pin/dist/super SUPER_TEST_SCALE=full \
-        cargo test --workspace
+    make test-full SUPER=~/repo/super-pin/dist/super
 
-Deep reviews run at full scale.  Hand-written cases and corpus cases
-(ztests, book examples) always run in full.  A new randomized test
-takes its counts from `superdb_testutil::scaled(small, full)`; keep
-its small count to a few seconds of CI time.  Prefer fewer Go runs to
-fewer cases: compile a query once for all its inputs.
+The nightly workflow and deep reviews run at full scale.
+`SUPER_TEST_SCALE=quick`, which `make test-quick` and a pull request's CI
+use, is the small scale with fewer cases yet in the slowest tests, whose
+module comments say what they leave out.  Hand-written queries, the ztests
+and the book's examples run at every scale, but at the quick scale some
+run on fewer or smaller inputs, and the tests that also use the ztests as
+a corpus take a sample (`superdb_testutil::sample`).
+
+A new randomized test takes its counts from
+`superdb_testutil::scaled(small, full)`; keep its small count to a few
+seconds of CI time.  If it can't be, `scaled3` gives the quick scale a
+count of its own, which should still cover every kind of case.  Prefer
+fewer Go runs to fewer cases: compile a query once for all its inputs.
+
+`make` runs the test programs side by side (`crates/testrun`), so a
+test can't assume that the machine is otherwise idle: give a hang's time
+limit plenty of room, and measure CPU time, not elapsed time.  A program
+that other load can fail goes on testrun's `ALONE` list.  testrun names the
+programs still running every minute, and kills one that takes 30 minutes.
 
 **Differential fuzzing** (later): generate queries and inputs, run both
 Go and Rust `super`, and compare outputs.  This catches what the ztests
@@ -277,10 +291,9 @@ one owner per row:
   (see After parity).
 * **Compiler, semantic and optimizer:** done when `--diff-dag` and the
   optimized `--diff-dag` are clean.  Done: the semantic pass (#22) and
-  the optimizer (#24).  Each remaining difference is pinned in
-  `dag_corpus.rs` and logged in DIVERGENCES.md, and queries whose
-  constants need the runtime are refused until the compiler feeds the
-  Rust runtime.
+  the optimizer (#24).  Each remaining difference is logged in
+  DIVERGENCES.md, and queries whose constants need the runtime are
+  refused until the compiler feeds the Rust runtime.
 * **I/O formats:** csv, parquet, arrow, zeek, line, BSUP/SUP I/O
   wrappers, `anyio` detection.  Done when each `sio/*/ztests` passes.
 
@@ -371,22 +384,15 @@ off until then, so the port can match Go exactly:
   whether the merge drops a done on its way upstream; fix the merge,
   or the test if its reasoning is wrong, and turn the test back on.
   Look at it together with the router's done handling.
-* **Cast to a union: values that fit several members.**  A cast to a
-  union picks the one member a value fits (port/DIVERGENCES.md, "cast:
-  best fit in a union"), but a value that fits several members is an
-  error today, as in Go: `"5"::(int64|float64)`, `1::(int8|uint8)` and
-  `true::(int64|string)`.  The book leaves the rule open.  Union
-  members are stored in canonical type-ID order (unsigned ints, signed
-  ints, duration, time, floats, bool, bytes, string, ip, net), not as
-  written, so "first fit in type order" gives surprises such as
-  `true::(int64|string)` giving `1` and `5::(timestamp|float64)` giving
-  a 1970 time.  The leading candidate is "members of the value's own
-  kind first, then type order".  The rule also matters for a future
-  JSON reader that decodes straight into a sum type.  Questions to
-  settle with it:
-  - Should a lossy cast count as a fit?  Today any cast that succeeds
-    does: `1.5::(int64|ip)` gives `1`, `1e300::(float32|ip)` gives
-    `+Inf` and `"5.5"::(duration|ip|net)` gives `5ns`.
+* **Cast to a union: what counts as a fit.**  A cast to a union picks
+  the one member a value fits or, of several, one of the value's own
+  kind (port/DIVERGENCES.md, "cast: best fit in a union").  Two
+  questions are open, which also matter for a JSON reader that decodes
+  straight into a sum type:
+  - Should a lossy cast count as a fit when it's the only one?  Today
+    any cast that succeeds does: `1.5::(int64|ip)` gives `1`,
+    `1e300::(float32|ip)` gives `+Inf` and `"5.5"::(duration|ip|net)`
+    gives `5ns`.
   - Should the structural match for records and arrays give way to a
     member that fits?  It runs first, as in Go, so
     `{a:"1.2.3.4"}::({a:int64}|{a:ip})` picks `{a:int64}` and gives a

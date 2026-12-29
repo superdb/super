@@ -33,9 +33,9 @@ use superdb_dag::{
     BinaryExpr, CallExpr, Chain, ChainElem, DotExpr, Expr, FilterOp, ListerScan, Op, OutputOp,
     PassOp, PrimitiveExpr, RecordElem, Seq, ThisExpr, TopOp, Uuid,
 };
+use superdb_runtime::expr::function::is_volatile;
 
 use crate::compiler::Environment;
-use crate::semantic::functions::is_volatile;
 use crate::semantic::grow;
 
 mod deadfields;
@@ -251,6 +251,13 @@ impl<'a> Optimizer<'a> {
         if seq.len() == 1 {
             // Nothing to push down.
             return Ok(());
+        }
+        if matches!(seq[..2], [Op::NullScan(_), Op::FileScan(_)]) {
+            // The null scan only makes the file scan run once.
+            let mut scan = seq.split_off(1);
+            let res = self.optimize_source_path(&mut scan);
+            seq.append(&mut scan);
+            return res;
         }
         // Go ignores the result (and the error).
         let _ = self.propagate_sort_key(seq, &[Vec::new()]);

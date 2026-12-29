@@ -44,9 +44,20 @@ fn push(mut seq: Seq, op: sem::Op) -> Seq {
     seq
 }
 
+/// The error for a `from` that has input but would ignore it.
+pub const UNUSED_INPUT: &str = "from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...)";
+
 impl Translator {
     pub fn seq(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {
-        let mut seq = Seq::new();
+        self.seq_after(input, Seq::new(), typ)
+    }
+
+    /// [`Translator::seq`] with the ops of `input` after those of `seq`.
+    fn seq_after(&mut self, input: &[ast::Op], seq: Seq, typ: Type) -> (Seq, Type) {
+        self.off_sql_rows(|t| t.seq_ops(input, seq, typ))
+    }
+
+    fn seq_ops(&mut self, input: &[ast::Op], mut seq: Seq, typ: Type) -> (Seq, Type) {
         let mut typ = typ;
         let mut input = input;
         // The input types of the run of wheres that ends seq.
@@ -72,6 +83,26 @@ impl Translator {
             }
         }
         (seq, typ)
+    }
+
+    /// Translates the body of an operator that follows `parent`.
+    fn body_seq(&mut self, parent: &Seq, input: &[ast::Op], typ: Type) -> (Seq, Type) {
+        let in_body = self.has_input(parent);
+        self.with_in_body(in_body, |t| t.seq(input, typ))
+    }
+
+    /// Calls `f` with [`Translator::in_body`] set to `in_body`.
+    pub fn with_in_body<R>(&mut self, in_body: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let save = std::mem::replace(&mut self.in_body, in_body);
+        let out = f(self);
+        self.in_body = save;
+        out
+    }
+
+    /// Whether an op added to `seq` gets input other than the null that
+    /// starts a query.
+    fn has_input(&self, seq: &Seq) -> bool {
+        self.in_body || !seq.is_empty()
     }
 
     fn parent_join(&mut self, input: &[ast::Op], seq: &Seq, in_type: &Type) -> Option<(Seq, Type)> {
@@ -113,6 +144,9 @@ impl Translator {
     ) -> (Seq, Option<Type>, String) {
         match entity {
             ast::FromSource::GlobExpr(entity) => {
+                if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
+                    return (bad, Some(bad_type()), String::new());
+                }
                 if self.env.is_attached() {
                     let re = super::functions::reglob(&entity.pattern);
                     let s = self.from_table_regexp(entity.loc, &re, &entity.pattern, "glob", args);
@@ -146,18 +180,22 @@ impl Translator {
             }
             ast::FromSource::Text(entity) => {
                 if let Some((s, typ)) = self.lookup_query(&entity.text) {
+                    if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
+                        return (bad, Some(bad_type()), String::new());
+                    }
                     return (s, Some(typ), entity.text.clone());
                 }
-                if !seq.is_empty() && is_url(&entity.text) {
-                    // A URL with a parent is fetched for each input value so
-                    // its HTTP options may refer to the value.
+                if self.has_input(&seq) && is_url(&entity.text) {
                     if let Err(err) = parse_request_uri(&entity.text) {
                         self.error(entity.loc, err);
                         return (push(seq, sem::Op::bad()), Some(bad_type()), String::new());
                     }
                     let e = self.literal_string(entity.loc, &entity.text);
-                    let s = self.robot_scan(entity.loc, e, args, seq);
+                    let s = self.robot_scan(entity.loc, e, true, args, seq);
                     return (s, Some(self.unknown()), String::new());
+                }
+                if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
+                    return (bad, Some(bad_type()), String::new());
                 }
                 let (op, def) = self.from_name(entity.loc, &entity.text, args);
                 if let sem::Op::FileScan(f) = &op {
@@ -200,6 +238,7 @@ impl Translator {
                 match &e.input {
                     ast::SQLTableInput::FromItem(input) => {
                         let mut seq = seq;
+                        let mut named = alias.is_some();
                         let table;
                         if let Some(c) = self.maybe_cte(&input.source) {
                             if let Some(bad) = self.has_from_parent(input.loc, &seq) {
@@ -212,6 +251,7 @@ impl Translator {
                             if alias.is_none() {
                                 alias = Some(c.borrow().node.name.clone());
                             }
+                            named = true;
                             let (s, tbl) = self.from_cte(input.loc, &c);
                             seq = s;
                             table = RelScope::Static(tbl);
@@ -224,7 +264,8 @@ impl Translator {
                             let (s, typ, name) = self.from_source(&input.source, &input.args, seq);
                             seq = s;
                             table = self.new_table_from_type(typ.as_ref());
-                            if !table.is_dynamic() && alias.is_none() {
+                            named |= self.is_declared_table(&input.source, &name);
+                            if (!table.is_dynamic() || named) && alias.is_none() {
                                 alias = Some(ast::TableAlias {
                                     name,
                                     columns: Vec::new(),
@@ -240,6 +281,9 @@ impl Translator {
                             let loc = alias.as_ref().map(|a| a.loc).unwrap_or(sem::NONE);
                             self.error(loc, err);
                         }
+                        if named {
+                            return (seq, table.with_named());
+                        }
                         (seq, table)
                     }
                     ast::SQLTableInput::SQLPipe(input) => {
@@ -248,6 +292,9 @@ impl Translator {
                         if let Some(err) = err {
                             let loc = alias.as_ref().map(|a| a.loc).unwrap_or(sem::NONE);
                             self.error(loc, err);
+                        }
+                        if alias.is_some() {
+                            return (seq, sch.with_named());
                         }
                         (seq, sch)
                     }
@@ -270,6 +317,16 @@ impl Translator {
         None
     }
 
+    /// Reports whether source, which gives its table the given name, is a named
+    /// query, or a database table with the name of a declaration.
+    fn is_declared_table(&self, source: &ast::FromSource, name: &str) -> bool {
+        let ast::FromSource::Text(text) = source else {
+            return false;
+        };
+        matches!(self.lookup_entry(&text.text), Some(Entry::QueryDecl(_)))
+            || self.env.is_attached() && self.hides_table(name)
+    }
+
     fn from_cte(&mut self, node: Loc, c: &Rc<RefCell<SqlCte>>) -> (Seq, Rc<StaticTable>) {
         {
             let cb = c.borrow();
@@ -282,8 +339,15 @@ impl Translator {
             return (bad_seq(), super::schema::bad_table());
         }
         self.cte_stack.push(c.clone());
-        let cnode = c.borrow().node.clone();
-        let (body, scope) = self.sql_query_body(&cnode.body, &[], Seq::new(), None);
+        let (cnode, sql) = {
+            let cb = c.borrow();
+            (cb.node.clone(), cb.sql.clone())
+        };
+        let (body, scope) = self.swap_sql_scope(sql, false, |t| {
+            t.with_in_body(false, |t| {
+                t.sql_query_body(&cnode.body, &[], Seq::new(), None)
+            })
+        });
         let (mut body, table) = scope.end_scope(cnode.loc, body);
         if cnode.materialized {
             body = self.new_materialized_scan(cnode.loc, &cnode.name.name, body, table.typ.clone());
@@ -353,26 +417,39 @@ impl Translator {
     ) -> (Seq, String) {
         let unknown = self.unknown();
         let (expr, _) = self.fstring_expr(&entity.expr, &unknown);
-        if let Some(val) = self.maybe_eval(&expr, !seq.is_empty())
+        let has_input = self.has_input(&seq);
+        if let Some(val) = self.maybe_eval(&expr, has_input)
             && !self.has_error(&val)
         {
-            if !seq.is_empty() && val.is_string() && is_url(&val.as_string()) {
-                // A URL with a parent is fetched for each input value so
-                // its HTTP options may refer to the value.
-                return (self.robot_scan(entity.loc, expr, args, seq), String::new());
+            if has_input && val.is_string() && is_url(&val.as_string()) {
+                return (
+                    self.robot_scan(entity.loc, expr, true, args, seq),
+                    String::new(),
+                );
             }
             if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
                 return (bad, String::new());
             }
             return self.from_const(&val, entity, args);
         }
-        (self.robot_scan(entity.loc, expr, args, seq), String::new())
+        (
+            self.robot_scan(entity.loc, expr, false, args, seq),
+            String::new(),
+        )
     }
 
     /// robotScan appends to seq a robot scan that computes a path or URL from each
-    /// value from seq with expr and reads it.
-    fn robot_scan(&mut self, node: Node, expr: sem::Expr, args: &[ast::OpArg], seq: Seq) -> Seq {
-        let per_value = !seq.is_empty();
+    /// value from seq with expr and reads it.  If expr is constant, it's an
+    /// error unless one of the HTTP options depends on the value.
+    fn robot_scan(
+        &mut self,
+        node: Node,
+        expr: sem::Expr,
+        is_const: bool,
+        args: &[ast::OpArg],
+        seq: Seq,
+    ) -> Seq {
+        let per_value = self.has_input(&seq);
         let unknown = self.unknown();
         let op_args = self.op_args_in(
             args,
@@ -408,6 +485,14 @@ impl Translator {
         {
             self.error(loc, err);
         }
+        if is_const {
+            let mut options = [&method, &headers, &body].into_iter().flatten();
+            if options.all(|e| self.is_const(e))
+                && let Some(bad) = self.has_from_parent(node, &seq)
+            {
+                return bad;
+            }
+        }
         push(
             seq,
             sem::Op::RobotScan(sem::RobotScan {
@@ -426,12 +511,9 @@ impl Translator {
         super::evaluator::has_error(val)
     }
 
-    fn has_from_parent(&mut self, loc: Loc, seq: &Seq) -> Option<Seq> {
-        if !seq.is_empty() {
-            self.error(
-                loc,
-                "from operator cannot have parent unless its argument is a non-constant f-string",
-            );
+    pub fn has_from_parent(&mut self, loc: Loc, seq: &Seq) -> Option<Seq> {
+        if self.has_input(seq) {
+            self.error(loc, UNUSED_INPUT);
             return Some(push(seq.clone(), sem::Op::bad()));
         }
         None
@@ -942,10 +1024,10 @@ impl Translator {
         })
     }
 
-    fn scope_op(&mut self, op: &ast::ScopeOp, in_type: &Type) -> (Seq, Type) {
+    fn scope_op(&mut self, op: &ast::ScopeOp, parent: Seq, in_type: &Type) -> (Seq, Type) {
         self.scope = Scope::new(Some(self.scope.clone()));
         self.decls(&op.decls);
-        let out = self.seq(&op.body, in_type.clone());
+        let out = self.seq_after(&op.body, parent, in_type.clone());
         self.exit_scope();
         out
     }
@@ -1296,12 +1378,7 @@ impl Translator {
                 let typ = self.ck_fuse(&types);
                 (seq, typ)
             }
-            ast::Op::ScopeOp(o) => {
-                let (ops, typ) = self.scope_op(o, in_type);
-                let mut seq = seq;
-                seq.extend(ops);
-                (seq, typ)
-            }
+            ast::Op::ScopeOp(o) => self.scope_op(o, seq, in_type),
             ast::Op::SwitchOp(o) => {
                 let (seq, types) = self.switch_op(o, seq, in_type);
                 let typ = self.ck_fuse(&types);
@@ -1613,7 +1690,7 @@ impl Translator {
                 // an empty body nil).
                 let mut body = None;
                 if !o.body.is_empty() {
-                    let (b, t) = self.seq(&o.body, typ);
+                    let (b, t) = self.with_in_body(true, |t| t.seq(&o.body, typ));
                     body = Some(b);
                     typ = t;
                 }
@@ -1845,7 +1922,11 @@ impl Translator {
                 }
             }
         }
-        fields.push(Field::new(alias.clone(), Type::INT64));
+        // The count replaces a field of the same name, as at run time.
+        match fields.iter_mut().find(|f| f.name == alias) {
+            Some(f) => f.ty = Type::INT64,
+            None => fields.push(Field::new(alias.clone(), Type::INT64)),
+        }
         let typ = self.sctx.must_lookup_type_record(fields);
         (
             push(
@@ -1914,7 +1995,7 @@ impl Translator {
         let mut paths = Vec::new();
         let mut types = Vec::new();
         for p in &op.paths {
-            let (s, typ) = self.seq(p, in_type.clone());
+            let (s, typ) = self.body_seq(&seq, p, in_type.clone());
             paths.push(s);
             types.push(typ);
         }
@@ -1941,7 +2022,12 @@ impl Translator {
                 self.error(op.loc, "join with subquery requires a single pipe parent");
                 return (push(parent, sem::Op::bad()), bad_type());
             }
-            let (s, t) = self.seq(&op.right_input, Type::NULL);
+            let (mut s, t) = self.with_in_body(false, |t| t.seq(&op.right_input, Type::NULL));
+            if self.in_body && super::reads_input(&s) {
+                // The fork below gives the subquery the body's input, but
+                // the subquery runs once, not once per value of it.
+                s.insert(0, sem::Op::NullScan(sem::NullScan { node: sem::NONE }));
+            }
             subquery = Some(s);
             right_type = t;
         } else {
@@ -2054,7 +2140,7 @@ impl Translator {
                 ));
             }
             let narrowed = self.ck_narrow_case(in_type, expr.as_ref(), e.as_ref());
-            let (path, typ) = self.seq(&c.path, narrowed);
+            let (path, typ) = self.body_seq(&seq, &c.path, narrowed);
             types.push(typ);
             cases.push(sem::Case { expr: e, path });
         }
@@ -2231,7 +2317,7 @@ impl Translator {
             let qscope = q.borrow().scope.clone();
             let save = std::mem::replace(&mut self.scope, Scope::new(Some(qscope)));
             let decl = q.borrow().decl.clone();
-            let (mut body, typ) = self.seq(&decl.body, Type::NULL);
+            let (mut body, typ) = self.with_in_body(false, |t| t.seq(&decl.body, Type::NULL));
             if decl.materialized {
                 body =
                     self.new_materialized_scan(decl.loc, &decl.name.name, body, Some(typ.clone()));
@@ -2733,7 +2819,10 @@ impl Translator {
         if let ast::Expr::IDExpr(id) = e {
             if let Ok(decl) = self.lookup_op(&id.id.name) {
                 let (op, typ) = match decl {
-                    Some(decl) => self.user_op(id.id.loc, &decl, &[], in_type),
+                    Some(decl) => {
+                        let in_body = self.has_input(&seq);
+                        self.with_in_body(in_body, |t| t.user_op(id.id.loc, &decl, &[], in_type))
+                    }
                     // Go dereferences a nil decl here and panics; report it as
                     // a missing operator instead (see DIVERGENCES.md).
                     None => {
@@ -2945,7 +3034,9 @@ impl Translator {
         if decl.borrow().bad {
             return (bad_seq(), bad_type());
         }
-        let (ops, typ) = self.user_op(call.loc, &decl, &call.args, in_type);
+        let in_body = self.has_input(&seq);
+        let (ops, typ) =
+            self.with_in_body(in_body, |t| t.user_op(call.loc, &decl, &call.args, in_type));
         let mut seq = seq;
         seq.extend(ops);
         (seq, typ)
@@ -2953,7 +3044,7 @@ impl Translator {
 
     pub fn resolve_thunk(&mut self, th: &Thunk, in_type: &Type) -> (sem::Expr, Type) {
         let save = std::mem::replace(&mut self.scope, th.scope.clone());
-        let out = self.expr(&th.expr, in_type);
+        let out = self.off_sql_rows(|t| t.expr(&th.expr, in_type));
         self.scope = save;
         out
     }

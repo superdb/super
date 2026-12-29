@@ -1,0 +1,9 @@
+# null is a value of any, so null cast to any is null::any, as with upcast.
+spq: values cast(null, <any>), cast({p:null}, <{p:any}>), cast([null], <[any]>)
+
+flags: -superfused
+
+output: |
+  null::any
+  {p:null::any}
+  [null::any]

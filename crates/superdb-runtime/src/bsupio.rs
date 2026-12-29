@@ -682,7 +682,7 @@ fn eval_meta_filter(
         [] => None,
         // A fused type too deep to read (only in a browser, where the
         // limit is lower) covers no bounds, so no frame is skipped.
-        b => match sctx.lookup_by_value(b) {
+        b => match sctx.lookup_fused_type(b) {
             Ok(t) => Some(t),
             Err(e) if e.to_string() == superdb::TYPE_TOO_DEEP => None,
             Err(e) => return Err(Error::new(format!("super footer fused type: {e}"))),

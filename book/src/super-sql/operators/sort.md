@@ -47,9 +47,6 @@ output is desired.
 If not all data fits in memory, values are spilled to temporary storage
 and sorted with an external merge sort.
 
->[!NOTE]
-> Spilling is not yet implemented for the vectorized runtime.
-
 SuperSQL's `sort` is [stable](https://en.wikipedia.org/wiki/Sorting_algorithm#Stability)
 such that values with identical sort keys always have the same relative order
 in the output as they had in the input, such as provided by the `-s` option in

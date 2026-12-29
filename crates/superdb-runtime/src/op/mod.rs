@@ -34,6 +34,7 @@
 //! | [`uniq`]     | `uniq.go`                       |
 //! | [`unnest`]   | `unnest.go`                     |
 //! | [`values`]   | `values.go`                     |
+//! | [`vsubquery`] | `vsubquery.go`                 |
 
 pub mod aggregate;
 #[cfg(not(feature = "single-thread"))]
@@ -61,6 +62,7 @@ pub mod merge;
 pub mod mux;
 pub mod nestedloopjoin;
 pub mod nones;
+pub mod null_scan;
 pub mod output;
 pub mod robot;
 // Fork's and switch's router: on a thread of its own, or with the
@@ -82,6 +84,7 @@ pub mod top;
 pub mod uniq;
 pub mod unnest;
 pub mod values;
+pub(crate) mod vsubquery;
 
 pub use combine::Combine;
 pub use count::Count;
@@ -98,6 +101,7 @@ pub use infer::Infer;
 pub use merge::Merge;
 pub use mux::{Mux, Outputs};
 pub use nestedloopjoin::NestedLoopJoin;
+pub use null_scan::NullScan;
 pub use output::Output;
 pub use router::Route;
 pub use skip::Skip;

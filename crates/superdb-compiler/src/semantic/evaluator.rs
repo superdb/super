@@ -442,6 +442,11 @@ impl Translator {
         val
     }
 
+    /// Whether `e` is the same for every input value.
+    pub fn is_const(&mut self, e: &Expr) -> bool {
+        self.eval(e, false, true).3
+    }
+
     /// Returns the value, the errors, whether the runtime refused the
     /// expression as needing a part of it that isn't ported, and whether
     /// it's constant.  With `stop_if_dynamic`, an expression that isn't
@@ -481,6 +486,9 @@ impl Translator {
             &self.resolver.funcs,
             &self.materialized_defs,
         );
+        let Some(main) = main else {
+            return (None, Vec::new(), false, is_const);
+        };
         // Go passes its environment only to an expression that may read
         // data; any other is constant, which reads none.
         let env = match (read_data, &self.env.runtime) {

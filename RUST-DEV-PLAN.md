@@ -21,6 +21,10 @@ input and comparing the results.  Keep that working after cutover.
   the interop tests, and the fuzzers keep using it.
   Without SUPER set, these tests pass without checking anything, so CI
   must always set it.
+* **Results, not plans.**  The tests no longer compare parse trees or
+  query plans with Go's, so the optimizer can change without listing each
+  difference from Go.  `crates/superdb-compiler/tests/plans.rs` compares
+  plans with saved copies of Rust's own instead.
 * **Triage DIVERGENCES.md (now).**  It has about 240 entries.  Once
   Rust deliberately differs, it is the record of where Go stops being
   the answer, and without it people will "fix" Rust back to a Go bug.
@@ -158,7 +162,7 @@ port matches Go.  In more detail:
 
 Already listed in PORT.md, "After parity": the parser on rust-peg,
 morsel-driven parallelism, done handling in the router and the merge,
-and casts to unions that fit several members.  Also deferred during the
+and what counts as a fit in a cast to a union.  Also deferred during the
 port:
 
 * **Commit contention.**  Optimistic locking can starve a writer.  The

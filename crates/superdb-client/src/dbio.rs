@@ -4,9 +4,8 @@
 //! values.
 //!
 //! A value is shown in this format if its named type is one of the
-//! database's (as Go's unmarshaler binds them: `Config`, `tables.Config`
-//! or `github.com/superdb/super/db/tables.Config`, and so on) and decodes
-//! as one; any other value is written as SUP.
+//! database's (`Config` in the scope `superdb.ai/db/tables`, or the global
+//! `Commit` of a log, and so on) and decodes as one; any other value is written as SUP.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -20,10 +19,10 @@ use crate::api::{
 };
 use crate::client::parse_id;
 
-const TABLES: &str = "github.com/superdb/super/db/tables";
-const DB: &str = "github.com/superdb/super/db";
-const COMMITS: &str = "github.com/superdb/super/db/commits";
-const DATA: &str = "github.com/superdb/super/db/data";
+const TABLES: &str = "superdb.ai/db/tables";
+const DB: &str = "superdb.ai/db";
+const COMMITS: &str = "superdb.ai/db/commits";
+const DATA: &str = "superdb.ai/db/data";
 
 /// The options of a [`Writer`] (Go's `dbio.WriterOpts`, with the color
 /// setting Go takes from the global `color.Enabled`).
@@ -452,7 +451,19 @@ mod tests {
 
     use super::*;
 
+    /// The scopes of the database's types.
+    const SCOPES: &str = r#"
+scope order="superdb.ai/order"
+scope field="superdb.ai/pkg/field"
+scope tables="superdb.ai/db/tables"
+scope branches="superdb.ai/db/branches"
+scope db="superdb.ai/db"
+scope data="superdb.ai/db/data"
+scope commits="superdb.ai/db/commits"
+"#;
+
     fn write(head: &str, sup: &str) -> String {
+        let sup = format!("{SCOPES}{sup}");
         let sctx = superdb::Context::new();
         let mut w = Writer::new(
             Vec::new(),
@@ -473,11 +484,11 @@ mod tests {
     #[test]
     fn formats_like_go() {
         let tables = r#"
-type "order.Which" = string
-type "field.Path" = [string]
-type "order.SortKey" = {order: "order.Which", path: "field.Path"}
-type "order.SortKeys" = ["order.SortKey"]
-type "tables.Config" = {ts: timestamp, name: string, id: uuid, sortkeys: "order.SortKeys", objectcap: uint64, framecap: uint64, type: bytes, sql: bool}
+type order.Which = string
+type field.Path = [string]
+type order.SortKey = {order: order.Which, path: field.Path}
+type order.SortKeys = [order.SortKey]
+type tables.Config = {ts: timestamp, name: string, id: uuid, sortkeys: order.SortKeys, objectcap: uint64, framecap: uint64, type: bytes, sql: bool}
 {ts: 2026-12-16T17:22:32.664648Z, name: "p1", id: 01a27fe0-8e58-7a6a-bb3a-c5942b48a228, sortkeys: [{order: "desc", path: ["a"]}], objectcap: 1048576, framecap: 20000, type: 0x, sql: false}::tables.Config
 {ts: 2026-12-16T17:22:32.762754Z, name: "p2", id: 01a27fe0-8eba-7c18-be8d-8c64f1871ab1, sortkeys: [], objectcap: 1048576, framecap: 20000, type: 0x, sql: false}::tables.Config
 "#;
@@ -488,9 +499,9 @@ type "tables.Config" = {ts: timestamp, name: string, id: uuid, sortkeys: "order.
         );
 
         let branches = r#"
-type "branches.Config" = {ts: timestamp, name: string, commit: uuid}
-type "tables.Config" = {ts: timestamp, name: string, id: uuid, sortkeys: [{order:string,path:[string]}], objectcap: uint64, framecap: uint64, type: bytes, sql: bool}
-type "db.BranchMeta" = {table: "tables.Config", branch: "branches.Config"}
+type branches.Config = {ts: timestamp, name: string, commit: uuid}
+type tables.Config = {ts: timestamp, name: string, id: uuid, sortkeys: [{order:string,path:[string]}], objectcap: uint64, framecap: uint64, type: bytes, sql: bool}
+type db.BranchMeta = {table: tables.Config, branch: branches.Config}
 {table: {ts: 2026-12-16T17:22:32.664648Z, name: "p1", id: 01a27fe0-8e58-7a6a-bb3a-c5942b48a228, sortkeys: [], objectcap: 1, framecap: 2, type: 0x, sql: false}, branch: {ts: 2026-12-16T17:22:32.665622Z, name: "main", commit: 01a27fe0-8e96-7b12-acb2-d12abdb9fd36}}::db.BranchMeta
 {table: {ts: 2026-12-16T17:22:32.664648Z, name: "p1", id: 01a27fe0-8e58-7a6a-bb3a-c5942b48a228, sortkeys: [], objectcap: 1, framecap: 2, type: 0x, sql: false}, branch: {ts: 2026-12-16T17:22:32.787796Z, name: "dev", commit: 01a27fe0-8e96-7b12-acb2-d12abdb9fd36}}::db.BranchMeta
 "#;
@@ -501,7 +512,7 @@ type "db.BranchMeta" = {table: "tables.Config", branch: "branches.Config"}
         );
 
         let log = r#"
-type "db.BranchTip" = {Name: string, Commit: uuid}
+type db.BranchTip = {Name: string, Commit: uuid}
 {Name: "main", Commit: 01a27fe0-8e96-7b12-acb2-d12abdb9fd36}::db.BranchTip
 {Name: "dev", Commit: 01a27fe0-8e96-7b12-acb2-d12abdb9fd36}::db.BranchTip
 type Commit = {id: uuid, parent: uuid, retries: uint8, author: string, date: timestamp, message: string, meta: super(all)}
@@ -525,9 +536,9 @@ type Commit = {id: uuid, parent: uuid, retries: uint8, author: string, date: tim
         );
 
         let objects = r#"
-type "data.Object"={id:uuid,type:type,min:super(all),max:super(all),count:uint64,size:int64}
+type data.Object={id:uuid,type:type,min:super(all),max:super(all),count:uint64,size:int64}
 {id:01a27fe0-8e96-7441-b3d7-9894d171a4a4,type:<{a:int64}>,min:1::any,max:2::any,count:2,size:95}::data.Object
-type "data.Partition"={min:super(all),max:super(all),objects:["data.Object"]}
+type data.Partition={min:super(all),max:super(all),objects:[data.Object]}
 {min:1::any,max:2::any,objects:[{id:01a27fe0-8e96-7441-b3d7-9894d171a4a4,type:<{a:int64}>,min:1::any,max:2::any,count:2,size:12340}]}::data.Partition
 "#;
         assert_eq!(
@@ -538,16 +549,16 @@ type "data.Partition"={min:super(all),max:super(all),objects:["data.Object"]}
 
         // Actions show nothing; other values are SUP.
         let other = r#"
-type "commits.Add"={commit:uuid,object:{id:uuid}}
+type commits.Add={commit:uuid,object:{id:uuid}}
 {commit:01a27fe0-8e96-7b12-acb2-d12abdb9fd36,object:{id:01a27fe0-8e96-7441-b3d7-9894d171a4a4}}::commits.Add
 1
 {x:1}
-type "tables.Config"={name:int64}
+type tables.Config={name:int64}
 {name:1}::tables.Config
 "#;
         assert_eq!(
             write("", other),
-            "1\n{x:1}\ntype \"tables.Config\"={name:int64}\n{name:1}::tables.Config\n"
+            "1\n{x:1}\nscope tables=\"superdb.ai/db/tables\"\ntype tables.Config={name:int64}\n{name:1}::tables.Config\n"
         );
     }
 
@@ -613,10 +624,11 @@ type "tables.Config"={name:int64}
 
     #[test]
     fn colors() {
-        let log = r#"type "db.BranchTip"={Name:string,Commit:uuid}
+        let log = r#"type db.BranchTip={Name:string,Commit:uuid}
 {Name:"main",Commit:01a27fe0-8e96-7b12-acb2-d12abdb9fd36}::db.BranchTip
-type "commits.Commit"={id:uuid,author:string,date:timestamp,message:string}
+type commits.Commit={id:uuid,author:string,date:timestamp,message:string}
 {id:01a27fe0-8e96-7b12-acb2-d12abdb9fd36,author:"a",date:1970-01-01T00:00:00Z,message:""}::commits.Commit"#;
+        let log = format!("{SCOPES}{log}");
         let sctx = superdb::Context::new();
         let mut w = Writer::new(
             Vec::new(),

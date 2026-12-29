@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use superdb::{Primitive, Type, TypeRef, Value};
 use superdb_dag::{Chain, ChainElem, Uuid};
+use superdb_runtime::expr::function::is_volatile;
 use superdb_runtime::expr::predicatewalk::hashable;
 
 use super::Translator;
 use super::compare::eq_expr;
-use super::functions::is_volatile;
 use super::projection::expr_walk;
 use super::sem::{self, Expr};
 

@@ -5,7 +5,7 @@ inputs:
     data: |
       fork
         ( pass )
-        ( head 1 | from right.sup )
+        ( head 1 | unnest [from right.sup] )
       | inner join on left.x=right.y 
       | values {...left,matched:true}
   - name: left.sup

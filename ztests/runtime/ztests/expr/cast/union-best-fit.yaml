@@ -1,0 +1,142 @@
+# A value that several members of a union fit goes in a member of its own
+# kind: an integer in the first integer type it's in range of, or else in a
+# float type, and a float in a float type, or else in an integer type if it's
+# equal to an integer.  It's an error if no member that fits is of the value's
+# kind.
+spq: cast(this, <int8|int32|float32|string>)
+
+input: |
+  1
+  300
+  5000000000
+  1.5
+  1e300
+  "1"
+  true
+  1s
+
+output: |
+  1::int8::(int8|int32|float32|string)
+  300::int32::(int8|int32|float32|string)
+  5000000000.::float32::(int8|int32|float32|string)
+  1.5::float32::(int8|int32|float32|string)
+  error({message:"cannot cast to int8|int32|float32|string",on:1e+300})
+  "1"::(int8|int32|float32|string)
+  error({message:"cannot cast to int8|int32|float32|string",on:true})
+  error({message:"cannot cast to int8|int32|float32|string",on:1s})
+
+---
+
+# Unsigned types come before signed ones in type order.
+spq: |
+  values 1::(int8|uint8), -1::(int8|uint8), 2.0::(int64|string),
+    1.5::(int64|string), 1.5::(int64|ip),
+    16777216::(float32|float64), 16777217::(float32|float64),
+    5::(duration|float64), true::(int64|string), "5"::(int64|float64),
+    1s::(int64|string)
+
+output: |
+  1::uint8::(uint8|int8)
+  -1::int8::(uint8|int8)
+  2::(int64|string)
+  error({message:"cannot cast to int64|string",on:1.5})
+  1::(int64|ip)
+  16777216.::float32::(float32|float64)
+  16777217.::(float32|float64)
+  5.::(duration|float64)
+  error({message:"cannot cast to int64|string",on:true})
+  error({message:"cannot cast to int64|float64",on:"5"})
+  error({message:"cannot cast to int64|string",on:1s})
+
+---
+
+# Inside other types, and through named types.
+spq: |
+  type port=uint16
+  type small=int8|string
+  values cast(this, <{a:port|string,b:[int32|string],c:small|int32}>)
+
+input: |
+  {a:80,b:[1,"x"],c:5}
+  {a:-1,b:[2],c:300}
+
+output: |
+  type port=uint16
+  type small=int8|string
+  {a:80::port::(port|string),b:[1::int32,"x"],c:5::int8::small::(small|int32)}
+  {a:"-1"::(port|string),b:[2::int32]::[int32|string],c:300::int32::(small|int32)}
+
+---
+
+# A float goes in an integer type only if they're equal, or if it fits
+# nothing else, value by value.
+spq: cast(this, <int64|string>)
+
+input: |
+  2.
+  1.5
+  -0.
+  9007199254740994.
+  1e19
+  NaN
+  3
+
+output: |
+  2::(int64|string)
+  error({message:"cannot cast to int64|string",on:1.5})
+  0::(int64|string)
+  9007199254740994::(int64|string)
+  "1e+19"::(int64|string)
+  "NaN"::(int64|string)
+  3::(int64|string)
+
+---
+
+# A member that holds a value with its own type comes first.
+spq: |
+  values 1::(option(int8)|option(int64)), 1::(int8|option(int64)),
+    some(7)::(option(int8|bool)|option(int64|null)),
+    300::(option(int8|int16)|option(int32))
+
+output: |
+  some(1)::(option(int8)|option(int64))
+  some(1)::(int8|option(int64))
+  some(7::(int64|null))::(option(int8|bool)|option(int64|null))
+  some(300::int32)::(option(int32)|option(int8|int16))
+
+---
+
+# The result of casting a constant to a union can be cast and used like any
+# other value.
+spq: |
+  put p:=8080::(uint16|string)
+  | where p::int64 > 80
+  | values {
+      int:(7::(int32|string))::int64,
+      float:(1.5::(float32|string))::float64,
+      string:(7::(int8|bool))::string,
+      ip:(7::(int32|ip))::int64,
+      field:p::int64+1,
+      under:under(p),
+      array:[p,p]::[int64],
+      equal:p::int64==8080,
+      abs:abs(p::int64)
+    }
+
+input: |
+  {x:1}
+
+output: |
+  {int:7,float:1.5,string:"7",ip:7,field:8081,under:8080::uint16,array:[8080,8080],equal:true,abs:8080}
+
+---
+
+spq: |
+  aggregate sum:=sum((7::(int32|string))::int64), max:=max((1.5::(float32|string))::float64), collect:=collect((7::(int8|bool))::string)
+
+input: |
+  1
+  2
+
+output: |
+  {sum:14,max:1.5,collect:["7","7"]}

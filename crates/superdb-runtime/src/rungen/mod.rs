@@ -10,6 +10,7 @@ mod aggregate;
 mod db;
 mod recordops;
 mod search;
+mod subquery;
 mod udf;
 
 pub use db::{Database, DbBuilder, no_database};
@@ -19,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use superdb_dag as dag;
-use superdb_vector::{Any, Error as ErrorVec, Null, to_value};
+use superdb_vector::{Any, Error as ErrorVec, Null, to_values};
 
 use crate::context::{Context, unsupported_error};
 use crate::error::{Error, Result};
@@ -40,8 +41,8 @@ use crate::expr::slice::Slice;
 use crate::expr::sortcmp::{Comparator, SortExpr};
 use crate::expr::typeassert::TypeAssert;
 use crate::expr::{Arith, BoxEval, Conditional, Grow, Noneish, UnaryMinus};
+use crate::op::Unnest;
 use crate::op::hashjoin::Style;
-use crate::op::{CachedSubquery, Subquery, Unnest};
 use crate::op::{
     Combine, Count, ExprSwitch, FileScan, Filter, Fork, HashJoin, Head, Merge, NestedLoopJoin,
     Output, Outputs, Switch, Tail, Values,
@@ -466,7 +467,10 @@ impl Builder {
             Op::HeadOp(o) => Box::new(Head::new(need(parent)?, o.count)),
             Op::InferOp(o) => Box::new(crate::op::Infer::new(&self.rctx, need(parent)?, o.limit)),
             Op::MaterializedScan(o) => self.compile_materialized_scan(o.tag)?,
-            Op::NullScan(_) => null_puller(),
+            Op::NullScan(_) => match parent {
+                Some(parent) => Box::new(crate::op::NullScan::new(parent)),
+                None => null_puller(),
+            },
             Op::OutputOp(o) => match parent {
                 None => return Ok(None),
                 Some(parent) => Box::new(Output::new(
@@ -477,9 +481,18 @@ impl Builder {
                 )),
             },
             Op::PassOp(_) => return Ok(parent),
-            Op::PutOp(o) => self.compile_put(o, need(parent)?)?,
-            Op::DropOp(o) => self.compile_drop(o, need(parent)?)?,
-            Op::RenameOp(o) => self.compile_rename(o, need(parent)?)?,
+            Op::PutOp(o) => {
+                let putter = self.compile_put(o)?;
+                Box::new(Values::new(need(parent)?, vec![putter]))
+            }
+            Op::DropOp(o) => {
+                let dropper = self.compile_drop(o)?;
+                Box::new(Values::new(need(parent)?, vec![dropper]))
+            }
+            Op::RenameOp(o) => {
+                let renamer = self.compile_rename(o)?;
+                Box::new(Values::new(need(parent)?, vec![renamer]))
+            }
             Op::SortOp(o) => {
                 let exprs = self.compile_sort_exprs(&o.exprs)?;
                 Box::new(crate::op::Sort::new(
@@ -531,11 +544,7 @@ impl Builder {
                 ))
             }
             Op::ValuesOp(o) => {
-                let exprs = o
-                    .exprs
-                    .iter()
-                    .map(|e| self.compile_expr(e))
-                    .collect::<Result<Vec<_>>>()?;
+                let exprs = self.compile_exprs(&o.exprs)?;
                 Box::new(Values::new(need(parent)?, exprs))
             }
             o => return Err(unsupported_error(&format!("DAG operator {}", o.kind()))),
@@ -582,6 +591,10 @@ impl Builder {
             opts,
             pushdown,
         )))
+    }
+
+    fn compile_exprs(&mut self, exprs: &[dag::Expr]) -> Result<Vec<BoxEval>> {
+        exprs.iter().map(|e| self.compile_expr(e)).collect()
     }
 
     /// Compiles `e`, which may be absent (Go's "null expression not
@@ -737,7 +750,7 @@ impl Builder {
                 vec.len()
             )));
         }
-        Ok(to_value(&vec, 0)?)
+        Ok(to_values(&vec)?.remove(0))
     }
 
     /// Go's `evalAtCompileTime`: the value of `e`, a constant expression
@@ -991,21 +1004,6 @@ impl Builder {
         }
     }
 
-    /// Go's `compileVamSubquery`.  A materialized (uncorrelated) subquery
-    /// runs its body once, with no parent.  Any other subquery's body is
-    /// compiled with the subquery's input as its parent.
-    fn compile_subquery(&mut self, query: &dag::SubqueryExpr) -> Result<BoxEval> {
-        if query.materialized {
-            let exits = self.compile_seq(&query.body, Vec::new())?;
-            let body = need(self.combine(exits))?;
-            return Ok(Box::new(CachedSubquery::new(&self.rctx, body, query.sql)));
-        }
-        let (mut subquery, input) = Subquery::new(&self.rctx, query.sql);
-        let exits = self.compile_seq(&query.body, vec![Box::new(input)])?;
-        subquery.set_body(self.combine(exits));
-        Ok(Box::new(subquery))
-    }
-
     /// Go's `compileVamDotExpr`.
     fn compile_dot_expr(&mut self, dot: &dag::DotExpr) -> Result<BoxEval> {
         let record = self.compile_expr_opt(&dot.lhs)?;
@@ -1086,7 +1084,7 @@ fn need(parent: Option<BoxPuller>) -> Result<BoxPuller> {
 
 /// Go's `isEntry`.  It recurses through forks, which nest as deeply as
 /// the parser allows.
-fn is_entry(seq: &dag::Seq, file_scan_is_entry: bool) -> bool {
+fn is_entry(seq: &dag::Seq, scan_is_entry: bool) -> bool {
     use dag::Op;
     superdb_vector::stack::grow(|| match seq.first() {
         None => false,
@@ -1097,12 +1095,13 @@ fn is_entry(seq: &dag::Seq, file_scan_is_entry: bool) -> bool {
             | Op::DBMetaScan(_)
             | Op::TableMetaScan(_)
             | Op::CommitMetaScan(_)
-            | Op::NullScan(_)
             | Op::MaterializedScan(_),
         ) => true,
-        Some(Op::FileScan(_)) => file_scan_is_entry,
+        // In a fork, a file scan runs once per value of its input, and a
+        // null scan once per stream.
+        Some(Op::FileScan(_) | Op::NullScan(_)) => scan_is_entry,
         Some(Op::ForkOp(f)) => {
-            !f.paths.is_empty() && f.paths.iter().all(|s| is_entry(s, file_scan_is_entry))
+            !f.paths.is_empty() && f.paths.iter().all(|s| is_entry(s, scan_is_entry))
         }
         _ => false,
     })

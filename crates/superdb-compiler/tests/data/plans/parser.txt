@@ -1,0 +1,755 @@
+## values x[:1]
+values x[:1]
+
+## values x[:1 ]
+parse error at line 1, column 13:
+values x[:1 ]
+        === ^ ===
+
+## values x[: 1]
+values x[:1]
+
+## values x[ :1]
+values x[:1]
+
+## values x[1:]
+values x[1:]
+
+## values x[1: ]
+values x[1:]
+
+## values x[1 :]
+values x[1:]
+
+## values x[1:2]
+values x[1:2]
+
+## values x[1 : 2 ]
+values x[1:2]
+
+## values x[ 1 : 2]
+values x[1:2]
+
+## values x[1]
+values x[1]
+
+## values x[ 1 ]
+parse error at line 1, column 13:
+values x[ 1 ]
+        === ^ ===
+
+## values x [1]
+parse error at line 1, column 10:
+values x [1]
+     === ^ ===
+
+## values a.b
+values a.b
+
+## values a. b
+parse error at line 1, column 10:
+values a. b
+     === ^ ===
+
+## values a .b
+parse error at line 1, column 10:
+values a .b
+     === ^ ===
+
+## values a.(int64)
+values a.(int64)
+
+## values a. (int64)
+parse error at line 1, column 10:
+values a. (int64)
+     === ^ ===
+
+## values a.f(1)
+values f(a, 1)
+
+## values a. f(1)
+parse error at line 1, column 10:
+values a. f(1)
+     === ^ ===
+
+## values a <= b
+values a<=b
+
+## values a < = b
+parse error at line 1, column 12:
+values a < = b
+       === ^ ===
+
+## values a >= b
+values a>=b
+
+## values a > = b
+parse error at line 1, column 12:
+values a > = b
+       === ^ ===
+
+## values a == b
+values a==b
+
+## values a = = b
+parse error at line 1, column 12:
+values a = = b
+       === ^ ===
+
+## values a != b
+values a!=b
+
+## values a ! = b
+parse error at line 1, column 10:
+values a ! = b
+     === ^ ===
+
+## values a <> b
+values a<>b
+
+## values a < > b
+parse error at line 1, column 12:
+values a < > b
+       === ^ ===
+
+## values a || b
+values a||b
+
+## values a | | b
+parse error at line 1, column 12:
+values a | | b
+       === ^ ===
+
+## values a ?? b
+values a??b
+
+## values a ? ? b
+parse error at line 1, column 12:
+values a ? ? b
+       === ^ ===
+
+## values a ? b : c
+values (a) ? b : c
+
+## values a::int64
+values a::<int64>
+
+## values a: :int64
+parse error at line 1, column 10:
+values a: :int64
+     === ^ ===
+
+## values a :: int64
+values a::<int64>
+
+## values a ~ b
+values a~b
+
+## values a not like b
+values a not like b
+
+## values a not  in [1]
+values a not in [1]
+
+## values a is not null
+values a IS NOT NULL
+
+## values a is  not  null
+values a IS NOT NULL
+
+## values a isnot null
+parse error at line 1, column 12:
+values a isnot null
+       === ^ ===
+
+## values - 1
+values -1
+
+## values -1
+values -1
+
+## values - -1
+values - -1
+
+## values !a
+values !a
+
+## values ! a
+values !a
+
+## values not a
+values !a
+
+## values f(x)
+values f(x)
+
+## values f (x)
+values f(x)
+
+## values f( x )
+values f(x)
+
+## values <int64>
+values <int64>
+
+## values < int64 >
+parse error at line 1, column 16:
+values < int64 >
+           === ^ ===
+
+## values <[int64]>
+values <[int64]>
+
+## values <[ int64 ]>
+values <[int64]>
+
+## values < [int64] >
+parse error at line 1, column 18:
+values < [int64] >
+             === ^ ===
+
+## values |[1]|
+parse error at line 1, column 13:
+values |[1]|
+        === ^ ===
+
+## values | [1] |
+parse error at line 1, column 15:
+values | [1] |
+          === ^ ===
+
+## values |[ 1 ]|
+parse error at line 1, column 15:
+values |[ 1 ]|
+          === ^ ===
+
+## values |{"a":1}|
+parse error at line 1, column 17:
+values |{"a":1}|
+            === ^ ===
+
+## values | {"a":1} |
+parse error at line 1, column 19:
+values | {"a":1} |
+              === ^ ===
+
+## values {a:1}
+values {a:1}
+
+## values { a : 1 }
+values {a:1}
+
+## values {a :1}
+values {a:1}
+
+## values [1,2]
+values [1,2]
+
+## values [ 1 , 2 ]
+values [1,2]
+
+## values [1,]
+parse error at line 1, column 11:
+values [1,]
+      === ^ ===
+
+## values 1e5
+values 1e5
+
+## values 1e 5
+parse error at line 1, column 10:
+values 1e 5
+     === ^ ===
+
+## values 1 e5
+parse error at line 1, column 10:
+values 1 e5
+     === ^ ===
+
+## values 0x1f
+values 0x1f
+
+## values 0x 1f
+parse error at line 1, column 11:
+values 0x 1f
+      === ^ ===
+
+## values 1h
+values 1h
+
+## values 1 h
+parse error at line 1, column 10:
+values 1 h
+     === ^ ===
+
+## values 1h30m
+values 1h30m
+
+## values 1h 30m
+parse error at line 1, column 11:
+values 1h 30m
+      === ^ ===
+
+## values 10.0.0.1
+values 10.0.0.1
+
+## values 10.0.0. 1
+parse error at line 1, column 15:
+values 10.0.0. 1
+          === ^ ===
+
+## values 10.0.0.0/8
+values 10.0.0.0/8
+
+## values 10.0.0.0 /8
+values 10.0.0.0/8
+
+## values ::1
+values ::1
+
+## values : :1
+parse error at line 1, column 8:
+values : :1
+   === ^ ===
+
+## values f"{1}"
+values f"{1}"
+
+## values f"{ 1 }"
+values f"{1}"
+
+## values f "{1}"
+parse error at line 1, column 10:
+values f "{1}"
+     === ^ ===
+
+## values r"a"
+values "a"
+
+## values r "a"
+parse error at line 1, column 10:
+values r "a"
+     === ^ ===
+
+## values 'a' 'b'
+parse error at line 1, column 12:
+values 'a' 'b'
+       === ^ ===
+
+## values x[1:2][3]
+values x[1:2][3]
+
+## values x[1:2] [3]
+parse error at line 1, column 15:
+values x[1:2] [3]
+          === ^ ===
+
+## sort -r x
+sort -r x
+
+## sort - r x
+parse error at line 1, column 10:
+sort - r x
+     === ^ ===
+
+## sort -rx
+sort -r x
+
+## head -1
+head -1
+
+## head - 1
+head -1
+
+## values a|>count()
+values a
+| aggregate
+    count()
+
+## values a | > count()
+parse error at line 1, column 12:
+values a | > count()
+       === ^ ===
+
+## from t |> values x
+from t
+| values x
+
+## aggregate count(dİstinct x)
+aggregate
+    count(distinct x)
+
+## aggregate count(distinct x)
+aggregate
+    count(distinct x)
+
+## aggregate count(DISTINCT x)
+aggregate
+    count(distinct x)
+
+## select x from t where x between 1 and 2
+select x
+from t
+where (x between 1 and 2)
+
+## select x from t where x between 1and 2
+parse error at line 1, column 35:
+select x from t where x between 1and 2
+                              === ^ ===
+
+## select x from t order by x desc nulls last
+select x
+from t
+order by x desc nulls last
+
+## select x from t order by x descnulls last
+parse error at line 1, column 32:
+select x from t order by x descnulls last
+                           === ^ ===
+
+## values 1 | ( values 2 )
+values 1
+| values (
+    values 2
+  )
+
+## values 1 |( values 2 )
+values 1
+| values (
+    values 2
+  )
+
+## values (1, 2)
+values (1, 2)
+
+## values (1 ,2)
+values (1, 2)
+
+## values ( 1 , )
+parse error at line 1, column 14:
+values ( 1 , )
+         === ^ ===
+
+## from http://x/ (method post headers {a:"b"} body "x")
+from "http://x/" ( method post headers {a:"b"} body "x" )
+
+## from foo@main:objects (format json)
+from foo ( commit main meta objects format json )
+
+## from :pools
+from :pools
+
+## values cast(1, <ref(3f1a3e3c-0d39-4c47-8c19-3f4c0d0e0a6b, int64)>)
+values cast(1, <ref(3f1a3e3c-0d39-4c47-8c19-3f4c0d0e0a6b,int64)>)
+
+## select * from t with ordinality as u(a)
+select *
+from t as u (a)
+
+## select * from (values (1)) with ordinality
+select *
+from (
+  values (1)
+)
+
+## select 1; values 2
+select 1;
+values 2
+
+## create table t (a int)
+create table "t" (a int32)
+
+## create table if not exists t (a int not null, b varchar(10) null, c {x:int64}) order by a desc
+create table if not exists "t" (a int32 not null, b string, c {x:int64}) order by a desc
+
+## insert into t values (1)
+insert into "t"
+values (1)
+
+## insert into t (a, b) values (1, 2)
+insert into "t" (a, b)
+values (1, 2)
+
+## drop table t
+drop table "t"
+
+## drop table if exists t
+drop table if exists "t"
+
+## type foo={a:int64} create super table t foo|string; insert into t (a) values (1); drop table if exists t
+type foo = {a:int64}
+create super table "t" (foo|string);
+insert into "t" (a)
+values (1);
+drop table if exists "t"
+
+## ?foo
+search foo
+
+## ?foo | count()
+search foo
+| aggregate
+    count()
+
+## count() with -limit 10
+aggregate
+    count() -with limit 10
+
+## count() by _path with -limit 10
+aggregate
+    count() by _path -with limit 10
+
+## count() by _path,every(1h) with -limit 10
+aggregate
+    count() by _path,every(1h) -with limit 10
+
+## where x==1
+where x==1
+
+## _path=='conn'
+where _path=="conn"
+
+## _path=='conn' and id.resp_p==80
+where _path=="conn" and id.resp_p==80
+
+## count(), sum(foo)
+aggregate
+    count(),sum(foo)
+
+## aggregate p:=quantile(x, 0.9) filter (x>0) by k
+aggregate
+    p:=quantile(x, 0.9) filter x>0 by k
+
+## quantile(x, 0.5) by k
+aggregate
+    quantile(x, 0.5) by k
+
+## aggregate s:=sum(x)*2, r:=sum(x)/count() by k
+aggregate
+    s:=sum(x)*2,r:=sum(x)/count() by k
+
+## aggregate sum(x)/count()
+aggregate
+    sum(x)/count()
+
+## fork ( count() by _path ) ( count() by addr )
+fork
+  (
+    aggregate
+        count() by _path
+  )
+  (
+    aggregate
+        count() by addr
+  )
+
+## switch case grep("foo") ( count() by _path ) case field==1 ( count() by addr )
+switch
+case grep("foo") (
+  aggregate
+      count() by _path
+)
+case field==1 (
+  aggregate
+      count() by addr
+)
+
+## count() by _path | count() by addr
+aggregate
+    count() by _path
+| aggregate
+    count() by addr
+
+## fork ( count() by _path ) ( sort ) | fork ( count() by addr )
+fork
+  (
+    aggregate
+        count() by _path
+  )
+  (
+    sort
+  )
+| fork
+  (
+    aggregate
+        count() by addr
+  )
+
+## switch case grep("foo") ( count() by _path ) case field==1 ( sort ) | switch default ( count() by addr )
+switch
+case grep("foo") (
+  aggregate
+      count() by _path
+)
+case field==1 (
+  sort
+)
+| switch
+default (
+aggregate
+    count() by addr
+)
+
+## sort -r
+sort -r
+
+## sort -r a, b, c
+sort -r a, b, c
+
+## sort -r a, b, c
+sort -r a, b, c
+
+## count() | sort
+aggregate
+    count()
+| sort
+
+## top 1
+top 1
+
+## top 1 -flush
+top 1-flush
+
+## ? foo\tbar
+search foo\tbar
+
+## ? foo\\x11bar
+search foo\\x11bar
+
+## ? foo\\x11\bar
+search foo\\x11\bar
+
+## ? *abc*
+search *abc*
+
+## field==null
+where field==null
+
+## count() by _path,ts:=every(3600s)
+aggregate
+    count() by _path,ts:=every(3600s)
+
+## s=="harefoot-raucous"
+where s=="harefoot-raucous"
+
+## s=='/a/b'
+where s=="/a/b"
+
+## search _path=='http' and windows
+search _path=="http" and windows
+
+## f(1) and g(2) or h(3)
+where f(1) and g(2) or h(3)
+
+## ? NaN
+search NaN
+
+## ? +Inf
+search +Inf
+
+## ? -Inf
+search -Inf
+
+## ? Inf
+search Inf
+
+## nullkeys()
+nullkeys()
+
+## truevals()
+truevals()
+
+## falsevals()
+falsevals()
+
+## values 2600:1901:101::/126, ::1/1, 2001:0db8:85a3:0000:0000:8a2e:0370:7334/55
+values 2600:1901:101::/126, ::1/1, 2001:0db8:85a3:0000:0000:8a2e:0370:7334/55
+
+## fn head(): (1) fn tail(): (1) fn uniq(): (1) fn pass(): (1) head() | tail() | uniq() | pass()
+fn head(): (
+  1
+)
+fn tail(): (
+  1
+)
+fn uniq(): (
+  1
+)
+fn pass(): (
+  1
+)
+head()
+| tail()
+| uniq()
+| pass()
+
+## from http://x/
+from "http://x/"
+
+## from s3://x/
+from "s3://x/"
+
+## SELECT CASE (1) WHEN 1 THEN 'match' ELSE 'no match' END AS result;
+select case 1 when 1 then "match" else "no match" end as result
+
+## select 'a' as x; values 1 | head
+select "a" as x;
+values 1
+| head
+
+## create table if not exists t (a int not null, b varchar(10) null, c {x:int64}) order by a desc
+create table if not exists "t" (a int32 not null, b string, c {x:int64}) order by a desc
+
+## type foo={a:int64} create super table t foo|string; insert into t (a) values (1), (2); drop table if exists t
+type foo = {a:int64}
+create super table "t" (foo|string);
+insert into "t" (a)
+values (1), (2);
+drop table if exists "t"
+
+## insert into "t" from 'x.json' | where a > 1;
+insert into "t"
+from "x.json"
+| where a>1
+
+## const x = 1; values x
+const x = 1
+values x
+
+## insert into baz (values 1,2|{x:this,y:this*2}); insert into baz (select 5, 6)
+insert into "baz"
+values 1, 2
+| values {x:this,y:this*2};
+insert into "baz"
+select 5, 6
+
+## values a.(string) ?? "x", b.(int64|string), this.({x:int64}).x, c.d.(foo)?.e
+values a.(string)??"x", b.(int64|string), this.({x:int64}).x, c.d.(foo)?.e
+
+## values match x when int64 this+1 when string then upper(this) else 0 end, match this when {a:int64} a when Push ref, match s:=upper(s) with that:=this, n when string that.n else 0
+values match x when int64 then this+1 when string then upper(this) else 0 end, match this when {a:int64} then a when Push then ref end, match s:=upper(s) with that:=this,n when string then that.n else 0 end
+
+## count() by _path;; count() by addr
+parse error at line 1, column 18:
+count() by _path;; count() by addr
+             === ^ ===
+
+## sort -r -r,-r,-r
+parse error at line 1, column 5:
+sort -r -r,-r,-r
+=== ^ ===
+
+## sort -r a a, b, c
+parse error at line 1, column 11:
+sort -r a a, b, c
+      === ^ ===
+
+## every 1h count() by _path with -limit 10
+parse error at line 1, column 10:
+every 1h count() by _path with -limit 10
+     === ^ ===
+
+## values cast(1, <(<int64>,string)>)
+parse error at line 1, column 18:
+values cast(1, <(<int64>,string)>)
+             === ^ ===
