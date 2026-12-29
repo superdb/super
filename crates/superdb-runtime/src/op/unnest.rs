@@ -15,7 +15,8 @@ use superdb_vector::{
     pick, push_view_or_const, stitch_vec, under,
 };
 
-use super::nones::{drop_plain_nones, is_none_vec};
+use super::nones::{drop_plain_nones, drop_plain_nones_from, is_none_vec};
+use super::vsubquery::{Mapped, compose};
 use crate::context::Context;
 use crate::error::Result;
 use crate::expr::{BoxEval, Evaluator, SuperDefuse};
@@ -26,9 +27,14 @@ use crate::vio::{BoxPuller, Puller};
 /// whose other fields are copied to each unnested value.  Otherwise, the
 /// unnested value must be an array or set.
 pub struct Unnest {
+    parent: BoxPuller,
+    unnester: Unnester,
+}
+
+/// What an [`Unnest`] does to each vector, apart from pulling it.
+pub(crate) struct Unnester {
     rctx: Arc<Context>,
     defuse: SuperDefuse,
-    parent: BoxPuller,
     expr: BoxEval,
     field: String,
 }
@@ -43,7 +49,7 @@ pub struct Unnest {
 ///
 /// `errs` isn't in Go.  It marks the values that are errors for whole
 /// slots (values that aren't arrays) among the elements of slots that are
-/// arrays, so [`Unnest::flatten_record`] can tell an error element of an
+/// arrays, so [`Unnester::flatten_record`] can tell an error element of an
 /// array, which it puts in a record, from an error for a non-array value,
 /// which it outputs as it is.  Go can't tell them apart, so whether it
 /// puts the error for a non-array value in a record depends on the other
@@ -94,12 +100,62 @@ impl Unnest {
     /// Go's `NewUnnest`.
     pub fn new(rctx: &Arc<Context>, parent: BoxPuller, expr: BoxEval, field: &str) -> Unnest {
         Unnest {
+            parent,
+            unnester: Unnester::new(rctx, expr, field),
+        }
+    }
+}
+
+impl Unnester {
+    pub(crate) fn new(rctx: &Arc<Context>, expr: BoxEval, field: &str) -> Unnester {
+        Unnester {
             rctx: rctx.clone(),
             defuse: SuperDefuse::new(rctx),
-            parent,
             expr,
             field: field.to_string(),
         }
+    }
+
+    /// The value to unnest for each value of `this`.
+    pub(super) fn eval(&mut self, this: &Any) -> Any {
+        // Deeply deunion but don't defuse: a super value is defused
+        // only as needed by flatten so the elements of a fused array
+        // stay fused.
+        rip_unions(&self.expr.eval(this))
+    }
+
+    /// The number of values each value of `vec`, from [`Unnester::eval`],
+    /// unnests to, without unnesting it.  It's an estimate only for values
+    /// that `flatten` must defuse first.
+    pub(super) fn lengths(&self, vec: &Any) -> Vec<usize> {
+        let field = (!self.field.is_empty()).then_some(self.field.as_str());
+        (0..vec.len())
+            .map(|slot| unnested_len(vec, slot, field) as usize)
+            .collect()
+    }
+
+    /// The unnested values of `vec`, from [`Unnester::eval`], and the slots
+    /// of `vec` they came from (Go's `Unnest.Map`), or `None` if there are
+    /// none.  The slots are left out unless `slots`.
+    pub(super) fn map(&mut self, vec: &Any, slots: bool) -> Option<Mapped> {
+        let flat = self.flatten(vec, !self.field.is_empty());
+        if !slots {
+            let vec = drop_plain_nones(flat.vals?)?;
+            return Some(Mapped { vec, from: None });
+        }
+        let from = flat.offsets.map(|offsets| {
+            let mut from = Vec::with_capacity(offsets.last().map_or(0, |&n| n as usize));
+            for (slot, w) in offsets.windows(2).enumerate() {
+                from.extend(std::iter::repeat_n(slot as u32, (w[1] - w[0]) as usize));
+            }
+            debug_assert_eq!(flat.vals.as_ref().map_or(0, Any::len), from.len() as u32);
+            from
+        });
+        let out = drop_plain_nones_from(flat.vals?)?;
+        Some(Mapped {
+            vec: out.vec,
+            from: compose(from, out.from),
+        })
     }
 
     /// Go's `flatten`: unnests `vec`, which is a record whose field named
@@ -380,18 +436,50 @@ impl Puller for Unnest {
             let Some(vec) = self.parent.pull(done)? else {
                 return Ok(None);
             };
-            // Deeply deunion but don't defuse: a super value is defused
-            // only as needed by flatten so the elements of a fused array
-            // stay fused.
-            let vec = rip_unions(&self.expr.eval(&vec));
+            let vec = self.unnester.eval(&vec);
             // An unnested value may be a plain none (e.g., an element of
             // an array of type [int64|none]), which is dropped as for the
             // values operator.
-            let flat = self.flatten(&vec, !self.field.is_empty());
+            let record = !self.unnester.field.is_empty();
+            let flat = self.unnester.flatten(&vec, record);
             if let Some(vec) = flat.vals.and_then(drop_plain_nones) {
                 return Ok(Some(vec));
             }
         }
+    }
+}
+
+/// The number of values that the value of `vec` at `slot` unnests to or, if
+/// `field` is given, that the field of that name of the record there does.
+fn unnested_len(mut vec: &Any, slot: u32, mut field: Option<&str>) -> u32 {
+    let mut slot = slot as usize;
+    loop {
+        (vec, slot) = match vec {
+            Any::Dynamic(d) => (
+                &d.values[d.tags[slot] as usize],
+                d.forward_tag_map()[slot] as usize,
+            ),
+            Any::Union(u) => (
+                &u.values()[u.tags()[slot] as usize],
+                u.forward_tag_map()[slot] as usize,
+            ),
+            Any::View(v) => (&v.any, v.index[slot] as usize),
+            Any::Const(c) => (&c.any, 0),
+            Any::Named(n) => (&n.any, slot),
+            Any::Super(s) => (&s.values, slot),
+            Any::Record(r) => {
+                let Some(name) = field.take() else {
+                    return 1;
+                };
+                match record_fields(&r.typ).iter().position(|f| f.name == name) {
+                    Some(k) => (&r.fields[k], slot),
+                    None => return 0,
+                }
+            }
+            Any::Array(a) if field.is_none() => return a.offsets[slot + 1] - a.offsets[slot],
+            Any::Set(s) if field.is_none() => return s.offsets[slot + 1] - s.offsets[slot],
+            _ => return 1,
+        };
     }
 }
 

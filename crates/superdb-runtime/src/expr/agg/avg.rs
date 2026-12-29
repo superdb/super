@@ -108,13 +108,13 @@ impl AggFunc for Avg {
         Record::new(typ, vec![sum, count], self.sums.len() as u32).into()
     }
 
-    fn consume_all(&mut self, vec: &Any) -> bool {
+    fn consume_all(&mut self, g: u32, vec: &Any) -> bool {
         let vec = under(vec);
         if is_number_vec(vec)
-            && let Some(sum) = sum_vec(self.sums[0], vec)
+            && let Some(sum) = sum_vec(self.sums[g as usize], vec)
         {
-            self.sums[0] = sum;
-            self.counts[0] += u64::from(vec.len());
+            self.sums[g as usize] = sum;
+            self.counts[g as usize] += u64::from(vec.len());
         }
         true
     }
