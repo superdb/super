@@ -50,7 +50,11 @@ impl Translator {
     }
 
     /// [`Translator::seq`] with the ops of `input` after those of `seq`.
-    fn seq_after(&mut self, input: &[ast::Op], mut seq: Seq, typ: Type) -> (Seq, Type) {
+    fn seq_after(&mut self, input: &[ast::Op], seq: Seq, typ: Type) -> (Seq, Type) {
+        self.off_sql_rows(|t| t.seq_ops(input, seq, typ))
+    }
+
+    fn seq_ops(&mut self, input: &[ast::Op], mut seq: Seq, typ: Type) -> (Seq, Type) {
         let mut typ = typ;
         let mut input = input;
         while !input.is_empty() {
@@ -210,6 +214,7 @@ impl Translator {
                 match &e.input {
                     ast::SQLTableInput::FromItem(input) => {
                         let mut seq = seq;
+                        let mut named = alias.is_some();
                         let table;
                         if let Some(c) = self.maybe_cte(&input.source) {
                             if let Some(bad) = self.has_from_parent(input.loc, &seq) {
@@ -222,6 +227,7 @@ impl Translator {
                             if alias.is_none() {
                                 alias = Some(c.borrow().node.name.clone());
                             }
+                            named = true;
                             let (s, tbl) = self.from_cte(input.loc, &c);
                             seq = s;
                             table = RelScope::Static(tbl);
@@ -234,7 +240,8 @@ impl Translator {
                             let (s, typ, name) = self.from_source(&input.source, &input.args, seq);
                             seq = s;
                             table = self.new_table_from_type(typ.as_ref());
-                            if !table.is_dynamic() && alias.is_none() {
+                            named |= self.is_declared_table(&input.source, &name);
+                            if (!table.is_dynamic() || named) && alias.is_none() {
                                 alias = Some(ast::TableAlias {
                                     name,
                                     columns: Vec::new(),
@@ -250,6 +257,9 @@ impl Translator {
                             let loc = alias.as_ref().map(|a| a.loc).unwrap_or(sem::NONE);
                             self.error(loc, err);
                         }
+                        if named {
+                            return (seq, table.with_named());
+                        }
                         (seq, table)
                     }
                     ast::SQLTableInput::SQLPipe(input) => {
@@ -258,6 +268,9 @@ impl Translator {
                         if let Some(err) = err {
                             let loc = alias.as_ref().map(|a| a.loc).unwrap_or(sem::NONE);
                             self.error(loc, err);
+                        }
+                        if alias.is_some() {
+                            return (seq, sch.with_named());
                         }
                         (seq, sch)
                     }
@@ -280,6 +293,16 @@ impl Translator {
         None
     }
 
+    /// Reports whether source, which gives its table the given name, is a named
+    /// query, or a database table with the name of a declaration.
+    fn is_declared_table(&self, source: &ast::FromSource, name: &str) -> bool {
+        let ast::FromSource::Text(text) = source else {
+            return false;
+        };
+        matches!(self.lookup_entry(&text.text), Some(Entry::QueryDecl(_)))
+            || self.env.is_attached() && self.hides_table(name)
+    }
+
     fn from_cte(&mut self, node: Loc, c: &Rc<RefCell<SqlCte>>) -> (Seq, Rc<StaticTable>) {
         {
             let cb = c.borrow();
@@ -292,8 +315,13 @@ impl Translator {
             return (bad_seq(), super::schema::bad_table());
         }
         self.cte_stack.push(c.clone());
-        let cnode = c.borrow().node.clone();
-        let (body, scope) = self.sql_query_body(&cnode.body, &[], Seq::new(), None);
+        let (cnode, sql) = {
+            let cb = c.borrow();
+            (cb.node.clone(), cb.sql.clone())
+        };
+        let (body, scope) = self.swap_sql_scope(sql, false, |t| {
+            t.sql_query_body(&cnode.body, &[], Seq::new(), None)
+        });
         let (mut body, table) = scope.end_scope(cnode.loc, body);
         if cnode.materialized {
             body = self.new_materialized_scan(cnode.loc, &cnode.name.name, body, table.typ.clone());
@@ -2967,7 +2995,7 @@ impl Translator {
 
     pub fn resolve_thunk(&mut self, th: &Thunk, in_type: &Type) -> (sem::Expr, Type) {
         let save = std::mem::replace(&mut self.scope, th.scope.clone());
-        let out = self.expr(&th.expr, in_type);
+        let out = self.off_sql_rows(|t| t.expr(&th.expr, in_type));
         self.scope = save;
         out
     }

@@ -94,7 +94,9 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
         if is_number(aid) && is_number(bid) {
             return compare_numbers(a, b);
         }
-        if aid != bid {
+        // Compare the types, not their IDs, which mean different types in
+        // different contexts.
+        if a.0 != b.0 {
             return ord(superdb::compare_types(a.0, b.0));
         }
         if aid == Type::BOOL.id() {
@@ -113,14 +115,7 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
             return ord(crate::expr::order::compare_nets(&na, &nb));
         }
         if aid == Type::TYPE.id() {
-            // Go decodes the type values into a new context.
-            let tctx = superdb::Context::new();
-            let ta = superdb::decode_type_value(&tctx, a.1);
-            let tb = superdb::decode_type_value(&tctx, b.1);
-            if let (Ok(ta), Ok(tb)) = (ta, tb) {
-                return ord(superdb::compare_types(&ta, &tb));
-            }
-            return ord(a.1.cmp(b.1));
+            return ord(compare_type_values(a.1, b.1));
         }
         if let TypeView::Array(inner) | TypeView::Set(inner) = view(a.0) {
             let (mut ait, mut bit) = (Iter::new(a.1), Iter::new(b.1));
@@ -140,6 +135,33 @@ pub fn compare_values(a: Val, b: Val, nulls_max: bool) -> i32 {
         }
         ord(a.1.cmp(b.1))
     })
+}
+
+fn compare_type_values(a: &[u8], b: &[u8]) -> Ordering {
+    thread_local! {
+        /// The types of the type values compared, kept since decoding them
+        /// is slow, above all if they're in scopes.
+        static TYPES: superdb::Context = superdb::Context::new();
+    }
+    if a == b {
+        return Ordering::Equal;
+    }
+    let compare = |tctx: &superdb::Context| {
+        let a = superdb::decode_type_value(tctx, a).ok()?;
+        let b = superdb::decode_type_value(tctx, b).ok()?;
+        Some(superdb::compare_types(&a, &b))
+    };
+    // Global types of earlier comparisons may conflict with these, so if it
+    // fails the types are decoded into a new context, as Go does for all.
+    TYPES
+        .with(|tctx| {
+            if tctx.n_types() > 10_000 {
+                tctx.reset();
+            }
+            compare(tctx)
+        })
+        .or_else(|| compare(&superdb::Context::new()))
+        .unwrap_or_else(|| a.cmp(b))
 }
 
 fn ord(o: Ordering) -> i32 {
@@ -211,6 +233,54 @@ fn compare_floats(a: f64, b: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
+    use superdb::{Context, Type};
+
+    /// Sorting type values isn't affected by others compared before, on the
+    /// same thread, that define a name differently.
+    #[test]
+    fn conflicting_type_values() {
+        let p = |def: &Type| {
+            let sctx = Context::new();
+            let p = sctx.lookup_type_named("p", def).unwrap();
+            // Named types come first, though not in the order of the bytes.
+            let types = [p.clone(), Type::STRING, sctx.lookup_type_array(&p)];
+            let tvs = types.map(|t| sctx.lookup_type_value(&t).unwrap());
+            assert!(tvs[0] > tvs[1]);
+            tvs
+        };
+        for def in [Type::INT64, Type::STRING, Type::BOOL, Type::INT64] {
+            let want = p(&def);
+            for i in 0..want.len() {
+                let mut got = want.clone();
+                got.rotate_left(i);
+                got.sort_by(|a, b| super::compare_type_values(a, b));
+                assert_eq!(got, want, "{def}");
+            }
+        }
+    }
+
+    /// Types of different contexts may have the same ID, and the same type
+    /// may have different IDs.
+    #[test]
+    fn compare_types_of_different_contexts() {
+        let (a, b) = (rctx(), rctx());
+        let arrays = vec_of(&a, &["[2]", "[1]"]);
+        let err = vec_of(&b, &["error(\"x\")", "error(\"x\")"]);
+        assert_eq!(arrays.typ().id(), err.typ().id());
+        assert_eq!(
+            call(&a, "compare", vec![arrays.clone(), err]),
+            ["error(\"x\")", "error(\"x\")"]
+        );
+        let sets = vec_of(&b, &["set[1]", "set[1]"]);
+        assert_ne!(arrays.typ().id(), sets.typ().id());
+        assert_eq!(
+            call(&a, "compare", vec![arrays.clone(), sets]),
+            ["-1", "-1"]
+        );
+        let same = vec_of(&b, &["[1]", "[2]"]);
+        assert_ne!(arrays.typ().id(), same.typ().id());
+        assert_eq!(call(&a, "compare", vec![arrays, same]), ["1", "-1"]);
+    }
 
     #[test]
     fn compare() {

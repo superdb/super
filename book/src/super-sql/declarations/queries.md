@@ -29,6 +29,10 @@ As with any expression subquery, multiple values result in an error, so when
 this is expected, the query reference may be enclosed in brackets to form
 an array subquery.
 
+When a SQL [FROM](../sql/from.md) clause reads a named query under its own name,
+a [qualified reference](../sql/intro.md#qualified-references) like `<name>.<column>`
+refers to a column of that table and does not invoke the query as a subquery.
+
 To create a query that can operate on its input, declare an [operator](operators.md).
 
 A common use case for a named query is to compute a complex query that returns a scalar,

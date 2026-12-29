@@ -20,6 +20,9 @@ use crate::ast;
 
 pub struct SqlCte {
     pub node: ast::SQLCTE,
+    /// The SQL scope around the WITH clause, not that of the SELECT that reads the
+    /// CTE.
+    pub sql: Option<RelScope>,
     pub body: Option<std::rc::Rc<Seq>>,
     pub table: Option<Rc<StaticTable>>,
 }
@@ -71,9 +74,9 @@ impl Translator {
             }));
         }
         let scope = Rc::new(RefCell::new(SelectScope::new(from_scope.clone())));
-        let save = self.set_sql_scope(Some(RelScope::Select(scope.clone())));
-        self.sql_select_body(sel, demand, &mut seq, &scope, &from_scope);
-        self.set_sql_scope(save);
+        self.with_sql_scope(RelScope::Select(scope.clone()), |t| {
+            t.sql_select_body(sel, demand, &mut seq, &scope, &from_scope)
+        });
         (seq, RelScope::Select(scope))
     }
 
@@ -358,9 +361,8 @@ impl Translator {
         (
             seq,
             Some(Rc::new(StaticTable {
-                table: String::new(),
                 typ: Some(out_type),
-                bad: false,
+                ..StaticTable::default()
             })),
         )
     }
@@ -477,9 +479,8 @@ impl Translator {
             return bad_table();
         }
         Rc::new(StaticTable {
-            table: String::new(),
             typ: Some(under),
-            bad: false,
+            ..StaticTable::default()
         })
     }
 
@@ -554,7 +555,7 @@ impl Translator {
         seq: Seq,
         pipe_type: Option<&Type>,
     ) -> (Seq, RelScope) {
-        super::grow(|| self.sql_query_body_inner(query, demand, seq, pipe_type))
+        super::grow(|| self.off_sql_rows(|t| t.sql_query_body_inner(query, demand, seq, pipe_type)))
     }
 
     fn sql_query_body_inner(
@@ -700,12 +701,13 @@ impl Translator {
         mut seq: Seq,
         in_type: &Type,
     ) -> Seq {
-        let save = self.set_sql_scope(Some(scope.clone()));
-        let mut exprs = Vec::new();
-        for e in &op.exprs {
-            exprs.push(self.sort_expr(Some(scope), e, false, in_type));
-        }
-        self.set_sql_scope(save);
+        let exprs = self.with_sql_scope(scope.clone(), |t| {
+            let mut exprs = Vec::new();
+            for e in &op.exprs {
+                exprs.push(t.sort_expr(Some(scope), e, false, in_type));
+            }
+            exprs
+        });
         seq.push(sem::Op::Sort(sem::SortOp {
             node: op.loc,
             exprs,
@@ -719,6 +721,7 @@ impl Translator {
             self.error(with.loc, "recursive WITH queries not currently supported");
         }
         let old = self.scope.borrow().ctes.clone();
+        let sql = self.sql_scope();
         for c in &with.ctes {
             let name = c.name.name.to_lowercase();
             if self.scope.borrow().ctes.contains_key(&name) {
@@ -728,6 +731,7 @@ impl Translator {
                 name,
                 Rc::new(RefCell::new(SqlCte {
                     node: c.clone(),
+                    sql: sql.clone(),
                     body: None,
                     table: None,
                 })),
@@ -794,11 +798,9 @@ impl Translator {
         } else {
             RelScope::Join(js)
         };
-        let saved = self.set_sql_scope(Some(scope.clone()));
         let unknown = self.unknown();
         let typ = scope.super_type(&self.sctx, &unknown);
-        let cond = self.sql_join_cond(&join.cond, &typ);
-        self.set_sql_scope(saved);
+        let cond = self.with_sql_scope(scope.clone(), |t| t.sql_join_cond(&join.cond, &typ));
         let style = if join.style.is_empty() {
             "inner".to_string()
         } else {
@@ -1069,7 +1071,7 @@ fn map_columns(
         Rc::new(StaticTable {
             table: alias.name.clone(),
             typ: Some(typ),
-            bad: false,
+            ..StaticTable::default()
         }),
     ))
 }

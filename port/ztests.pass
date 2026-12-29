@@ -31,7 +31,7 @@ bsup/ztests/array.yaml  2ec10be4
 bsup/ztests/cat-files.yaml  daa06133
 bsup/ztests/cat.yaml/1  2e6b4cc9
 bsup/ztests/cat.yaml/2  8ef25441
-bsup/ztests/const.yaml  7ba51c71
+bsup/ztests/const.yaml  9ad4413c
 bsup/ztests/create.yaml  1f3e5905
 bsup/ztests/dict.yaml  adf07a09
 bsup/ztests/dynamic-same-type.yaml  3a2bd70e
@@ -49,6 +49,8 @@ bsup/ztests/ref.yaml  0fcb0669
 bsup/ztests/search-pushdown.yaml  dd1d04f2
 bsup/ztests/super-recursive-named.yaml  72585e06
 bsup/ztests/type-change.yaml  06df22e0
+bsup/ztests/type-redefined-stream.yaml  228188e6
+bsup/ztests/type-redefined.yaml  2e036037
 bsup/ztests/typedef.yaml  e5938304
 bsup/ztests/union.yaml  e20c5138
 bsup/ztests/vals.yaml  e5fd49e8
@@ -288,6 +290,7 @@ compiler/semantic/ztests/const-to-func.yaml/1  aadec6e2
 compiler/semantic/ztests/const-to-func.yaml/2  53293692
 compiler/semantic/ztests/csv-delim.yaml  77e5e200
 compiler/semantic/ztests/deep-cross-join.yaml  8b11994b
+compiler/semantic/ztests/drop-this.yaml  2ca7fd3a
 compiler/semantic/ztests/field-expr.yaml  04bc0ad3
 compiler/semantic/ztests/fn-lambda-arg.yaml  be8f7194
 compiler/semantic/ztests/from-fstring-http-options.yaml  8cf3ef85
@@ -306,7 +309,11 @@ compiler/semantic/ztests/func-arg-missing.yaml/6  dee0130f
 compiler/semantic/ztests/func-arg-missing.yaml/7  63b1f727
 compiler/semantic/ztests/func-arg-missing.yaml/8  b1f81132
 compiler/semantic/ztests/func-arg-to-op.yaml  45c916de
+compiler/semantic/ztests/func-dup-param.yaml/1  ef0757eb
+compiler/semantic/ztests/func-dup-param.yaml/2  39e80f4c
+compiler/semantic/ztests/func-dup-param.yaml/3  104db035
 compiler/semantic/ztests/func-param-scope.yaml  1309abb9
+compiler/semantic/ztests/func-ref-value.yaml  e141d548
 compiler/semantic/ztests/imdb.yaml  fd0412a3
 compiler/semantic/ztests/issue-7261.yaml  640a3311
 compiler/semantic/ztests/issue-7479.yaml  a5830f4d
@@ -466,6 +473,11 @@ compiler/ztests/is-field.yaml  da664080
 compiler/ztests/is.yaml  b26f0206
 compiler/ztests/join-convert-cross.yaml  8d927ffd
 compiler/ztests/join-desc.yaml  976549bc
+compiler/ztests/join-filter-after-outer.yaml/1  fedbaece
+compiler/ztests/join-filter-after-outer.yaml/2  2838edba
+compiler/ztests/join-filter-after-outer.yaml/3  8d33098e
+compiler/ztests/join-filter-after-outer.yaml/4  0b4eab06
+compiler/ztests/join-filter-after-outer.yaml/5  213eeb33
 compiler/ztests/join-filter-no-pushdown.yaml  140270a1
 compiler/ztests/join-hash-conjunction.yaml  7292e55e
 compiler/ztests/join-using-this-field.yaml  97b3b2c7
@@ -560,6 +572,11 @@ compiler/ztests/sql/cte.yaml/1  19d7c013
 compiler/ztests/sql/cte.yaml/2  a5385db8
 compiler/ztests/sql/cte.yaml/3  bd94ae96
 compiler/ztests/sql/cte.yaml/4  b66de81e
+compiler/ztests/sql/declared-table-names.yaml/1  44458875
+compiler/ztests/sql/declared-table-names.yaml/2  30eaba24
+compiler/ztests/sql/declared-table-names.yaml/3  2df566f5
+compiler/ztests/sql/declared-table-names.yaml/4  88268574
+compiler/ztests/sql/declared-table-names.yaml/5  f3831fbb
 compiler/ztests/sql/deep-star-cross-join.yaml/1  271bb33f
 compiler/ztests/sql/deep-star-cross-join.yaml/2  228bf573
 compiler/ztests/sql/distinct.yaml  e2cfa7cb
@@ -580,6 +597,7 @@ compiler/ztests/sql/group-by-option.yaml/4  61fb1b2b
 compiler/ztests/sql/group-by-option.yaml/5  81e0406a
 compiler/ztests/sql/group-by-option.yaml/6  40239592
 compiler/ztests/sql/group-by-option.yaml/7  607d0b97
+compiler/ztests/sql/group-by-ordinal-too-large.yaml  66ff9190
 compiler/ztests/sql/group-by-ordinal.yaml  8c0d3df5
 compiler/ztests/sql/groupby.yaml  9e5fd121
 compiler/ztests/sql/having-agg.yaml  acfc148e
@@ -653,6 +671,7 @@ compiler/ztests/sql/subqueries.yaml/4  a719cea6
 compiler/ztests/sql/subqueries.yaml/5  86913efc
 compiler/ztests/sql/subqueries.yaml/6  1756c773
 compiler/ztests/sql/subqueries.yaml/7  dabc6131
+compiler/ztests/sql/subquery-assignment.yaml  7f707a4a
 compiler/ztests/sql/substring.yaml/1  cc3c79c8
 compiler/ztests/sql/substring.yaml/2  257bafed
 compiler/ztests/sql/super.yaml  63f546da
@@ -705,7 +724,7 @@ db/ztests/commit.yaml  9f088042
 db/ztests/compact.yaml  8bad652e
 db/ztests/create-uuid-name.yaml  d3eee9ed
 db/ztests/cross-pool-join.yaml  b7a954f2
-db/ztests/db-version.yaml  cfa3cb90
+db/ztests/db-version.yaml  9bd7758d
 db/ztests/debug.yaml  b76726ba
 db/ztests/delete-where-empty.yaml  eb87fa85
 db/ztests/delete-where-invalid.yaml  60696fe3
@@ -730,12 +749,12 @@ db/ztests/load-map-strict.yaml  404b28b6
 db/ztests/load-parquet.yaml  d22755ba
 db/ztests/log.yaml  220ae594
 db/ztests/ls-segments.yaml  cff947da
-db/ztests/ls.yaml  b3e48bde
+db/ztests/ls.yaml  276f34d3
 db/ztests/match-missing-pool-key.yaml  71f6b3e9
 db/ztests/merge-branch.yaml  d7e95a13
 db/ztests/merge-by-addr.yaml  c33cbe83
 db/ztests/meta-empty-pool.yaml  93845c30
-db/ztests/meta.yaml  cda9b281
+db/ztests/meta.yaml  97f12412
 db/ztests/nan-max.yaml  088b7b27
 db/ztests/net-key.yaml  bf278710
 db/ztests/null-pool-key.yaml  15554397
@@ -755,6 +774,7 @@ db/ztests/revert.yaml  842ba45e
 db/ztests/robot.yaml  070d3627
 db/ztests/s3/stat.yaml  4986a0a5
 db/ztests/s3/zq.yaml  167c9546
+db/ztests/scoped-types.yaml  4cf493f1
 db/ztests/secondary-sortkey.yaml  2a6ecc2a
 db/ztests/seek-index-overlap.yaml  531767d8
 db/ztests/sorted-named-record.yaml  66144199
@@ -764,7 +784,7 @@ db/ztests/sql-create-insert.yaml  5d92b229
 db/ztests/sql-create-super.yaml  67e8d58f
 db/ztests/sql-insert-errors.yaml  42596978
 db/ztests/sql-insert-paren.yaml  cf19ba67
-db/ztests/sql-table-types.yaml  95b028b9
+db/ztests/sql-table-types.yaml  58361d4d
 db/ztests/table-pushdown.yaml  e2b59443
 db/ztests/table-type.yaml  134dca30
 db/ztests/time-travel.yaml  2bc8c6a6
@@ -1189,6 +1209,7 @@ runtime/ztests/expr/index.yaml/4  646f485d
 runtime/ztests/expr/index.yaml/5  2cc48a1f
 runtime/ztests/expr/is-null.yaml  c3011b1c
 runtime/ztests/expr/issue-5759.yaml  b28e9694
+runtime/ztests/expr/list-spread-empty-union.yaml  7e0f1972
 runtime/ztests/expr/logical-and.yaml  82bb004a
 runtime/ztests/expr/logical-not.yaml/1  17c71b30
 runtime/ztests/expr/logical-not.yaml/2  0a3b384d
@@ -1327,6 +1348,13 @@ runtime/ztests/expr/spread-map.yaml/3  ad04d097
 runtime/ztests/expr/spread-union.yaml  bca05cbd
 runtime/ztests/expr/subquery-empty.yaml/1  c0bdf234
 runtime/ztests/expr/subquery-empty.yaml/2  58a231f2
+runtime/ztests/expr/subquery-vector.yaml/1  8df11200
+runtime/ztests/expr/subquery-vector.yaml/2  f9d187d9
+runtime/ztests/expr/subquery-vector.yaml/3  106e4ccd
+runtime/ztests/expr/subquery-vector.yaml/4  848fe7e9
+runtime/ztests/expr/subquery-vector.yaml/5  018bf508
+runtime/ztests/expr/subquery-vector.yaml/6  3a65daaa
+runtime/ztests/expr/subquery-vector.yaml/7  cd9c9433
 runtime/ztests/expr/super-all.yaml/1  af76b174
 runtime/ztests/expr/super-all.yaml/2  a497fd01
 runtime/ztests/expr/type-any.yaml  678f3a09
@@ -1655,6 +1683,7 @@ runtime/ztests/op/sort/sort-3.yaml  04d6e235
 runtime/ztests/op/sort/sort-first-field-always-null.yaml  cd405a46
 runtime/ztests/op/sort/sort-named.yaml  58a8f6d8
 runtime/ztests/op/sort/sort-types.yaml  12d9cf33
+runtime/ztests/op/sort/subquery.yaml  fb1423a5
 runtime/ztests/op/sort/union.yaml  97a93eff
 runtime/ztests/op/sort/unnest.yaml  33284d83
 runtime/ztests/op/superfuse.yaml/1  3840db18
@@ -1790,6 +1819,8 @@ runtime/ztests/op/values/record.yaml  311570cc
 runtime/ztests/op/values/values.yaml  bd6ec223
 runtime/ztests/op/where.yaml/1  b5598039
 runtime/ztests/op/where.yaml/2  af3f7503
+runtime/ztests/scoped-names.yaml  ad371966
+runtime/ztests/scoped-versions.yaml  3f2b9767
 runtime/ztests/search-regexp-escapes.yaml  ba55b8de
 runtime/ztests/types/reserved.yaml/1  2ea9d908
 runtime/ztests/types/reserved.yaml/2  6c99ac86
@@ -1812,7 +1843,7 @@ service/ztests/csv.yaml  e1bedad7
 service/ztests/curl-add-gzip.yaml  b8f5e3c3
 service/ztests/curl-cors.yaml  815f48c1
 service/ztests/curl-create.yaml  d5a19438
-service/ztests/curl-delete-where.yaml  72605404
+service/ztests/curl-delete-where.yaml  595f22ec
 service/ztests/curl-load-arrows.yaml  c5dcf3ef
 service/ztests/curl-load-csup.yaml  ffc69713
 service/ztests/curl-load-csv.yaml  43797701
@@ -1824,7 +1855,7 @@ service/ztests/curl-pool-rename.yaml  29accd3c
 service/ztests/curl-query-error.yaml  cad1a232
 service/ztests/curl-query-json-array.yaml  f0cb15bf
 service/ztests/curl-query.yaml  b680cef9
-service/ztests/curl-stats.yaml  1496205a
+service/ztests/curl-stats.yaml  aa8cd274
 service/ztests/curl-tsv.yaml  86b53cfe
 service/ztests/debug.yaml  a9135819
 service/ztests/default-format.yaml  74527423
@@ -2046,6 +2077,7 @@ sup/ztests/decorate-none.yaml/5  50b764a1
 sup/ztests/decorate-none.yaml/6  9965eae7
 sup/ztests/decorate-none.yaml/7  98038857
 sup/ztests/decorate-none.yaml/8  bad96910
+sup/ztests/dotted-type-names.yaml  05903398
 sup/ztests/dup-fields.yaml  8e2fa5e0
 sup/ztests/dynamic-typedef.yaml  91fc30a4
 sup/ztests/empty-array.yaml  fc35f6af
@@ -2080,13 +2112,17 @@ sup/ztests/outer-schema.yaml  b169f158
 sup/ztests/pretty-type-value.yaml  18a86db9
 sup/ztests/quoted-tv-field.yaml  0a307f31
 sup/ztests/ref.yaml  9e752bb1
+sup/ztests/scoped-errors.yaml  09ea2e0b
+sup/ztests/scoped-labels.yaml  365d40d8
+sup/ztests/scoped-types.yaml  0882458c
 sup/ztests/set.yaml  dfb94663
 sup/ztests/spec-example.yaml  f22e0a6f
 sup/ztests/sup-to-zeek.yaml  627e4407
 sup/ztests/super.yaml  ac0e4963
 sup/ztests/time-overflow.yaml  e00a1204
 sup/ztests/trailing-bare-identifier.yaml  0c89298a
-sup/ztests/type-name.yaml  d4129005
+sup/ztests/type-name.yaml  3a3e057c
+sup/ztests/type-value-decls.yaml  e9006756
 sup/ztests/type-value-empty-record.yaml  0d91564e
 sup/ztests/type-value.yaml  13d6d343
 sup/ztests/typedef-binding.yaml  bcfd2e14

@@ -304,7 +304,7 @@ impl Writer {
     pub fn respond<T: Marshal + ?Sized>(&self, status: StatusCode, v: &T) -> Response {
         let sctx = Context::new();
         let mut m = Marshaler::new(&sctx);
-        m.decorate(TypeStyle::Package);
+        m.decorate(TypeStyle::Scoped);
         match m.marshal(v) {
             Ok(val) => self.respond_value(status, &sctx, &val),
             Err(e) => self.error(Error::other(e.to_string())),

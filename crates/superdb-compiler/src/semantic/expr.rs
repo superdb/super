@@ -601,6 +601,9 @@ impl Translator {
         nullish: bool,
         in_type: &Type,
     ) -> (sem::Expr, Type) {
+        if let Some(out) = self.resolve_named_table(loc, &lhs.id.name, &rhs.id.name, in_type) {
+            return out;
+        }
         if let Some((e, typ)) = self.id_expand(lhs, false, in_type) {
             return self.deref(loc, e, rhs, nullish, &typ);
         }
@@ -1272,7 +1275,12 @@ impl Translator {
                         );
                     }
                 }
-                let (args, arg_types) = self.exprs(&call.args, in_type);
+                let (args, arg_types) = match self.lookup_entry(&f.name) {
+                    // An operator's arguments aren't evaluated on the rows of the
+                    // SQL scope (see resolve_thunk).
+                    Some(Entry::OpDecl(_)) => self.off_sql_rows(|t| t.exprs(&call.args, in_type)),
+                    _ => self.exprs(&call.args, in_type),
+                };
                 self.sem_call_by_name(call, &f.name, args, arg_types, in_type)
             }
             ast::Expr::LambdaExpr(f) => {

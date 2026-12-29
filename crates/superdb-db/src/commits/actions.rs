@@ -9,9 +9,10 @@ use superdb_dag::Uuid;
 use crate::data::{self, Fields};
 use crate::database::Ts;
 use crate::error::{Error, Result};
+use crate::journal::type_name;
 
-/// The Go package path of `db/commits`.
-const PKG: &str = "github.com/superdb/super/db/commits";
+/// The scope of the types of commits.
+const PKG: &str = "superdb.ai/db/commits";
 
 /// An action in a commit object or snapshot (Go's `Action` interface,
 /// whose types are `ActionTypes`).
@@ -24,13 +25,9 @@ pub enum Action {
 
 impl Commit {
     /// Unmarshals a commit record by its fields, whatever its type's name
-    /// (`commits.Commit` in commit objects, `Commit` in the commit log).
+    /// (one in a scope in commit objects, `Commit` in the commit log).
     pub fn from_value(v: &Value) -> Result<Commit> {
-        let name = match v {
-            Value::Named(n, _) => n.name(),
-            _ => "commits.Commit",
-        };
-        let f = Fields::of(v, name)?;
+        let f = Fields::of(v, type_name(v).unwrap_or((PKG, "Commit")))?;
         Ok(Commit {
             id: f.uuid("id")?,
             parent: f.uuid("parent")?,
@@ -62,15 +59,12 @@ impl Action {
     }
 
     /// Unmarshals an action as Go's `bsupbytes.Reader` does with
-    /// `ActionTypes` bound: by the name of its type, `commits.Add`,
-    /// `commits.Delete` or `commits.Commit`.
+    /// `ActionTypes` bound: by the name of its type, `Add`,
+    /// `Delete` or `Commit` in the scope of commits.
     pub fn from_value(v: &Value) -> Result<Action> {
-        let name = match v {
-            Value::Named(n, _) => n.name(),
-            _ => "",
-        };
+        let name = type_name(v).unwrap_or_default();
         Ok(match name {
-            "commits.Add" => {
+            (PKG, "Add") => {
                 let f = Fields::of(v, name)?;
                 let object = match f.record("object") {
                     Some(o) => data::Object::from_value(o)?,
@@ -81,14 +75,14 @@ impl Action {
                     object,
                 })
             }
-            "commits.Delete" => {
+            (PKG, "Delete") => {
                 let f = Fields::of(v, name)?;
                 Action::Delete(Delete {
                     commit: f.uuid("commit")?,
                     id: f.uuid("id")?,
                 })
             }
-            "commits.Commit" => Action::Commit(Commit::from_value(v)?),
+            (PKG, "Commit") => Action::Commit(Commit::from_value(v)?),
             _ => {
                 let typ = superdb::sup::format_value(v);
                 return Err(Error::other(format!(
@@ -164,7 +158,7 @@ impl Marshal for Add {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Add",
-            path: PKG,
+            scope: PKG,
         })
     }
 }
@@ -211,7 +205,7 @@ impl Marshal for Commit {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Commit",
-            path: PKG,
+            scope: PKG,
         })
     }
 }
@@ -241,7 +235,7 @@ impl Marshal for Delete {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Delete",
-            path: PKG,
+            scope: PKG,
         })
     }
 }

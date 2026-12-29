@@ -434,8 +434,20 @@ where `<type>` is the type of the underlying values wrapped as an error.
 
 #### 2.5.8 Named Type
 
-A named type is referenced by its name, which is a [SUP name](#21-names),
-and is defined by a [type declaration](#27-type-declarations).
+A named type is defined by a [type declaration](#27-type-declarations).
+A type in the global scope is referenced by its name, which is a
+[SUP name](#21-names).  A type in any other scope has the form
+```
+<prefix>.<name>[@<version>]
+```
+where `<prefix>` is an identifier defined by a
+[scope declaration](#28-scope-declarations), `<name>` is a SUP name, and
+`<version>` is one of
+* a [label](model.md#32-versions), written in decimal without leading zeros, or
+* the letter `h` followed by the first 6 or more digits of the version's
+  [identity](identity.md) in lowercase hexadecimal.
+
+There may be no space around the `.` or `@`.
 
 #### 2.5.9 Super Type
 
@@ -497,8 +509,10 @@ A _type declaration_ binds a name to a type and has the form
 type <name> = <type>
 ```
 where `<name>` is a [SUP name](#21-names) and `<type>` is any type.
-A type name may be any name other than the name of a
+A type name may be any name that doesn't contain `.` other than the name of a
 [primitive type](#23-primitive-values) (including `all` and `any`).
+The name may instead have the prefix of a scope and a version, as described
+in [Scope Declarations](#28-scope-declarations).
 
 Type declarations appear in the sequence of values before or between values
 but never inside a value, e.g., `{a:type x=int64 1}` is invalid.
@@ -530,6 +544,51 @@ by a value have no effect.
 When an implementation formats values as SUP, it emits the declaration of
 each named type in a value's type (including the types of its type values)
 before the first value in which the named type appears.
+
+### 2.8 Scope Declarations
+
+A _scope declaration_ defines a prefix for the names of the types of a
+[scope](model.md#31-scopes) and has the form
+```
+scope <prefix> = <string>
+```
+where `<prefix>` is an identifier and `<string>` is a quoted string that is the
+scope, which may not be the global scope.  A scope declaration may appear
+wherever a type declaration may.  The prefix is defined for the values and
+declarations that follow and for the other declarations that precede the same
+value.  It may not be defined again as another scope.  Two prefixes
+may be defined as the same scope, and prefixes aren't part of the data.
+
+Types in a scope are declared like other types but with the prefix and an
+optional version, e.g.,
+```
+scope billing="acme.com/billing"
+type billing.User@1={id:int64}
+{id:1}::billing.User
+type billing.User@2={id:int64,email:string}
+{id:2,email:"b@example.com"}::billing.User@2
+{id:3}::billing.User@1
+```
+A declaration's version is a label of the type, or a prefix of its identity,
+which must match.  A version may be declared more than once with different
+labels.
+
+Any number of versions of a type may be declared, and a reference is resolved
+by the declarations that precede it in the text or that precede the same
+value:
+* A reference without a version refers to the only version that has been
+  declared, and it's an error if there are several.
+* A reference with a label refers to the version declared with that label.  Two
+  versions may be declared with the same label, but then it's an error to refer
+  to either by the label.
+* A reference with `h` refers to the version whose identity begins
+  with the digits, and it's an error if there isn't exactly one.
+* However, a reference from one of the declarations that precede a value to
+  another of them that is written the same way refers to that one, whatever
+  was declared before.
+
+When a type is declared without a version, it's an error for a different
+version to have been declared before.
 
 ## 3. Examples
 

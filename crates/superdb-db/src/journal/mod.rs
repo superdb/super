@@ -9,7 +9,7 @@ mod codec;
 mod queue;
 mod store;
 
-pub(crate) use codec::{Fields, go_type, marshal, marshaler, now, unnamed};
+pub(crate) use codec::{Fields, go_type, marshal, marshaler, now, type_name, unnamed};
 pub use queue::{Id, LAG, MAX_READ_RETRY, NIL, Queue, Reader};
 pub use store::{Action, Constraint, Entry, MAX_RETRIES, Store};
 

@@ -1,0 +1,14 @@
+# A type that's only in type values is declared wherever they are.
+spq: pass
+
+input: &input |
+  type t=int64
+  {a?:<t>}
+  type u=string
+  map{<int64>:"x"::u}
+  type g={t:type}
+  {t:<int8>}::g
+  type v=ip
+  {t:<v>}::g
+
+output: *input

@@ -29,20 +29,10 @@ const FIRST: &[&str] = &[
 
 /// Programs that run one at a time after the rest, because other programs'
 /// load can fail them, and why.
-const ALONE: &[(&str, &str)] = &[
-    (
-        "superdb-db::go_write",
-        "Go's super gives up on a journal after losing 10 races for it",
-    ),
-    (
-        "superdb-client::go_service",
-        "Go's service can send events out of order on a loaded machine",
-    ),
-    (
-        "superdb-runtime::udf",
-        "it takes gigabytes, and keeps every CPU busy itself",
-    ),
-];
+const ALONE: &[(&str, &str)] = &[(
+    "superdb-runtime::udf",
+    "it takes gigabytes, and keeps every CPU busy itself",
+)];
 
 /// The longest that a program may run: over twice what the slowest takes at
 /// full scale, and short enough that the CI jobs' timeout-minutes, which
