@@ -28,6 +28,8 @@ pub fn check_new(name: &str, narg: usize) -> Result<(), String> {
         "compare" | "grok" => (2, 3),
         "join" | "network_of" => (1, 2),
         "uuid" | "now" | "pi" => (0, 0),
+        // Not in Go.
+        "erf" | "erfc" | "random" => (1, 1),
         "regexp_replace" | "replace" => (3, 3),
         "array_type" | "set_type" | "error_type" | "super_type" | "option_type" | "record_type"
         | "map_type" | "union_type" | "enum_type" => (1, 1),

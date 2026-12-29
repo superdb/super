@@ -1,0 +1,88 @@
+# erf and erfc, with Go's math.Erf and math.Erfc results to the last bit,
+# for each of the ranges of their implementation, the signs and the
+# special values.  Neither is in Go's super, so this is a script test.
+script: |
+  super -s -c 'values {x:this, erf:erf(this), erfc:erfc(this)}' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      0.
+      -0.
+      1e-300
+      0.5
+      -0.5
+      1
+      -1
+      1.5
+      3
+      -3
+      6
+      -6
+      27.
+      30.
+      1::int8
+      1::uint64
+      NaN
+      +Inf
+      -Inf
+
+outputs:
+  - name: stdout
+    data: |
+      {x:0.,erf:0.,erfc:1.}
+      {x:-0.,erf:-0.,erfc:1.}
+      {x:1e-300,erf:1.1283791670955126e-300,erfc:1.}
+      {x:0.5,erf:0.5204998778130465,erfc:0.4795001221869535}
+      {x:-0.5,erf:-0.5204998778130465,erfc:1.5204998778130465}
+      {x:1,erf:0.8427007929497149,erfc:0.15729920705028513}
+      {x:-1,erf:-0.8427007929497149,erfc:1.8427007929497148}
+      {x:1.5,erf:0.9661051464753108,erfc:0.033894853524689274}
+      {x:3,erf:0.9999779095030014,erfc:2.2090496998585438e-05}
+      {x:-3,erf:-0.9999779095030014,erfc:1.9999779095030015}
+      {x:6,erf:1.,erfc:2.151973671249891e-17}
+      {x:-6,erf:-1.,erfc:2.}
+      {x:27.,erf:1.,erfc:5.23705e-319}
+      {x:30.,erf:1.,erfc:0.}
+      {x:1::int8,erf:0.8427007929497149,erfc:0.15729920705028513}
+      {x:1::uint64,erf:0.8427007929497149,erfc:0.15729920705028513}
+      {x:NaN,erf:NaN,erfc:NaN}
+      {x:+Inf,erf:1.,erfc:0.}
+      {x:-Inf,erf:-1.,erfc:2.}
+
+---
+
+# Nulls pass through, and other values are errors.
+script: |
+  super -s -c 'values erf(this), erfc(this)' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      null
+      "1"
+      error(1)
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      null
+      error({message:"erf: not a number",on:"1"})
+      error({message:"erfc: not a number",on:"1"})
+      error({message:"erf: error value encountered",on:error(1)})
+      error({message:"erfc: error value encountered",on:error(1)})
+
+---
+
+script: |
+  ! super -s -c 'values erf(1, 2)'
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      too many arguments at line 1, column 8:
+      values erf(1, 2)
+             ~~~~~~~~~
