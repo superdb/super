@@ -11,6 +11,8 @@ publish = false
 # The hash function.
 blake3 = "1"
 crossbeam-channel = "0.5"
+# A stable sort that, unlike std's, never panics on an inconsistent order.
+glidesort = "0.1.2"
 # Substring search for the string matchers of search, ~ and like.
 memchr = "2"
 # Recursive walks of types grow the stack as superdb's do.

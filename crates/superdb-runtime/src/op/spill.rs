@@ -226,7 +226,7 @@ impl MergeSort {
     }
 
     // The heap operations are Go's container/heap, step for step, since
-    // with comparisons that aren't transitive (see stable_sort in
+    // with comparisons that aren't transitive (see sort_stably in
     // sort.rs) the order of the merge depends on them.
 
     /// Go's `heap.Push`.

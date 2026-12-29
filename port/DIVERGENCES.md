@@ -6750,3 +6750,17 @@ merging duplicate members.
   already exists", as superdb/super#7826 does.
 - Where: `crates/superdb-db/src/tables.rs` (`Store::add`); Go's
   `db/tables/store.go`.  Checked by `store` in `tables.rs`.
+
+## sort: the order of inconsistently compared values is unspecified
+
+- What: an integer and a float compare as float64s, so comparisons of
+  integers past 2^53 with floats aren't transitive (2^53+1 equals 2^53 as
+  a float, which equals 2^53), and the order a sort gives such values
+  depends on its algorithm.  Go's `sort` and `top` use the stable sorts of
+  its `sort` and `slices` packages; Rust uses the glidesort crate, which
+  can order them differently.  Keys in a total order sort the same in
+  both.
+- Why: neither order is more correct, and glidesort is faster.  Rust's
+  standard sort can panic on such comparisons.
+- Where: `crates/superdb-runtime/src/op/sort.rs` (`sort_stably`); Go's
+  `runtime/sam/expr/sort.go` and `runtime/op/top.go`.

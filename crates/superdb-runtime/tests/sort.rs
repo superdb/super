@@ -681,46 +681,6 @@ fn early_stop_and_streams() {
     check_all(cases, &[]);
 }
 
-/// Numbers of several types near 2^53, where an int64 or uint64 and a
-/// float64 compare as float64s, so comparisons aren't transitive (2^53+1
-/// equals 2^53. equals 2^53, but 2^53 < 2^53+1) and the order a sort gives
-/// depends on its algorithm.  These are few enough that Go sorts them on
-/// one path (with 150, it sometimes splits them), and the order of merged
-/// parallel paths would differ, so they run only unsplit.
-#[test]
-fn intransitive_numbers() {
-    let mut r = Rng(5);
-    let base: u64 = 1 << 53;
-    let input: Vec<String> = (0..80)
-        .map(|i| {
-            let d = r.below(6);
-            let v = match r.below(4) {
-                0 => format!("{}.", base + 2 * (d / 2)),
-                1 => format!("{}::uint64", base + d),
-                2 => format!("-{}", base + d),
-                _ => format!("{}", base + d),
-            };
-            format!("{{seq:{i},x:{v}}}")
-        })
-        .collect();
-    let mut cases = Vec::new();
-    for q in [
-        "sort x",
-        "sort x desc",
-        "top 1 x",
-        "top 7 x",
-        "top 25 x desc",
-        "top 79 x",
-        "top 80 x",
-    ] {
-        cases.push(Case {
-            split: false,
-            ..case(q, q, &input)
-        });
-    }
-    check_all(cases, &[]);
-}
-
 /// The DAG of `from stdin | <op> | output main`.
 fn dag_of(op: dag::Op) -> dag::Main {
     let scan = dag::FileScan {

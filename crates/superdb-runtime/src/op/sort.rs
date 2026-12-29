@@ -351,10 +351,10 @@ pub(crate) fn unwrap_dynamic(vec: Any) -> Any {
     b.build()
 }
 
-/// Sorts `rows` stably by `cmp`.  If their sort keys are in a `total`
-/// order (see [`SortKeys::total_order`]), any stable sort gives the same
-/// order, so Rust's is used; otherwise Go's algorithm ([`stable_sort`])
-/// gives Go's order.
+/// Sorts `rows` stably by `cmp`, with Rust's sort if their sort keys are
+/// in a `total` order (see [`SortKeys::total_order`]).  Otherwise Rust's
+/// may panic, so this uses glidesort, which doesn't, but which leaves the
+/// order of rows whose comparisons are inconsistent unspecified.
 pub(crate) fn sort_stably<T>(
     rows: &mut [T],
     total: bool,
@@ -363,118 +363,7 @@ pub(crate) fn sort_stably<T>(
     if total {
         rows.sort_by(cmp);
     } else {
-        stable_sort(rows, |a, b| cmp(a, b).is_lt());
-    }
-}
-
-/// Sorts `data` stably by `less` as Go's `sort.SliceStable` and
-/// `slices.SortStableFunc` do: insertion sorts of blocks of 20, then
-/// merges with SymMerge.  Comparisons of numbers of different types
-/// aren't transitive (an int64 and a float64 compare as float64s), so the
-/// order of such values depends on the algorithm, and this one gives
-/// Go's.  It makes O(n log n) comparisons and O(n log² n) swaps.
-pub(crate) fn stable_sort<T>(data: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
-    const BLOCK: usize = 20;
-    let n = data.len();
-    let (mut a, mut b) = (0, BLOCK);
-    while b <= n {
-        insertion_sort(data, a, b, &mut less);
-        a = b;
-        b += BLOCK;
-    }
-    insertion_sort(data, a, n, &mut less);
-    let mut block = BLOCK;
-    while block < n {
-        (a, b) = (0, 2 * block);
-        while b <= n {
-            sym_merge(data, a, a + block, b, &mut less);
-            a = b;
-            b += 2 * block;
-        }
-        if a + block < n {
-            sym_merge(data, a, a + block, n, &mut less);
-        }
-        block *= 2;
-    }
-}
-
-/// Go's `insertionSort`.
-fn insertion_sort<T>(data: &mut [T], a: usize, b: usize, less: &mut impl FnMut(&T, &T) -> bool) {
-    for i in a + 1..b {
-        let mut j = i;
-        while j > a && less(&data[j], &data[j - 1]) {
-            data.swap(j, j - 1);
-            j -= 1;
-        }
-    }
-}
-
-/// Go's `symMerge`: merges the sorted `data[a..m]` and `data[m..b]`
-/// (Kim and Kutzner's SymMerge).  It recurses O(log n) deep.
-fn sym_merge<T>(
-    data: &mut [T],
-    a: usize,
-    m: usize,
-    b: usize,
-    less: &mut impl FnMut(&T, &T) -> bool,
-) {
-    if m - a == 1 {
-        // The lowest i in m..b such that data[i] >= data[a].
-        let (mut i, mut j) = (m, b);
-        while i < j {
-            let h = (i + j) / 2;
-            if less(&data[h], &data[a]) {
-                i = h + 1;
-            } else {
-                j = h;
-            }
-        }
-        for k in a..i - 1 {
-            data.swap(k, k + 1);
-        }
-        return;
-    }
-    if b - m == 1 {
-        // The lowest i in a..m such that data[i] > data[m].
-        let (mut i, mut j) = (a, m);
-        while i < j {
-            let h = (i + j) / 2;
-            if !less(&data[m], &data[h]) {
-                i = h + 1;
-            } else {
-                j = h;
-            }
-        }
-        let mut k = m;
-        while k > i {
-            data.swap(k, k - 1);
-            k -= 1;
-        }
-        return;
-    }
-    let mid = (a + b) / 2;
-    let n = mid + m;
-    let (mut start, mut r) = if m > mid { (n - b, mid) } else { (a, m) };
-    let p = n - 1;
-    while start < r {
-        let c = (start + r) / 2;
-        if !less(&data[p - c], &data[c]) {
-            start = c + 1;
-        } else {
-            r = c;
-        }
-    }
-    let end = n - start;
-    if start < m && m < end {
-        // Go's rotate, which is a rotation of data[start..end] left by
-        // m-start.
-        data[start..end].rotate_left(m - start);
-    }
-    if a < start && start < mid {
-        sym_merge(data, a, start, mid, less);
-    }
-    if mid < end && end < b {
-        sym_merge(data, mid, end, b, less);
+        glidesort::sort_by(rows, cmp);
     }
 }
 
@@ -772,18 +661,48 @@ mod tests {
         assert_eq!(int_values(&pick(&out, &index)), want[90..]);
     }
 
-    /// Go's stable sort agrees with Rust's for a consistent order.
+    /// The sort for keys that aren't in a total order is stable.
     #[test]
-    fn stable_sort_is_stable() {
+    fn sorts_stably_without_total_order() {
         for n in [0, 1, 2, 19, 20, 21, 40, 41, 99, 1000, 4321] {
             for m in [1, 3, 1000] {
                 let keys = random(n, m, n as u64 + m);
                 let mut got: Vec<(i64, usize)> = keys.iter().copied().zip(0..).collect();
                 let mut want = got.clone();
-                stable_sort(&mut got, |a, b| a.0 < b.0);
+                sort_stably(&mut got, false, |a, b| a.0.cmp(&b.0));
                 want.sort_by_key(|a| a.0);
                 assert_eq!(got, want, "n={n} m={m}");
             }
+        }
+    }
+
+    /// Sorting int64s and float64s near 2^53, whose comparisons aren't
+    /// transitive, keeps every value and doesn't panic, as Rust's sort does
+    /// on some of these.
+    #[test]
+    fn sorts_inconsistent_keys() {
+        let sctx = superdb::Context::new();
+        for seed in 1..50 {
+            let mut b = DynamicValueBuilder::new();
+            for r in random(100, 12, seed) {
+                let n = (1 << 53) + r / 2;
+                let v = if r % 2 == 0 {
+                    superdb::Value::Int64(n)
+                } else {
+                    superdb::Value::Float64(n as f64)
+                };
+                b.write_value(&sctx, &v);
+            }
+            let vec = b.build(&sctx);
+            let mut s = sort(Streams::boxed(vec![vec![vec.clone()]]), Which::Asc);
+            let mut got = Vec::new();
+            while let Some(vec) = s.pull(false).unwrap() {
+                got.extend(sup(&vec));
+            }
+            let mut want = sup(&vec);
+            got.sort();
+            want.sort();
+            assert_eq!(got, want, "seed {seed}");
         }
     }
 
@@ -998,9 +917,9 @@ mod tests {
                         let keys = s.batches.iter().map(|b| &b.keys);
                         assert!(cmp.prefixer(keys).is_some(), "class {c}");
                         let mut want = s.rows.clone();
-                        stable_sort(&mut want, |x, y| {
+                        sort_stably(&mut want, false, |x, y| {
                             let (bx, by) = (&s.batches[x.0 as usize], &s.batches[y.0 as usize]);
-                            cmp.compare(&bx.keys, x.1, &by.keys, y.1).is_lt()
+                            cmp.compare(&bx.keys, x.1, &by.keys, y.1)
                         });
                         s.sort_rows();
                         assert!(
