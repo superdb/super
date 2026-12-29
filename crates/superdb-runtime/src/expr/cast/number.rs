@@ -7,7 +7,7 @@ use superdb_vector::{Any, Float, Int, Uint, scode};
 use super::dateparse::{Parsed, parse_any};
 use super::{Res, length_of, slot, strconv};
 use crate::context::Context;
-use crate::expr::coerce::{is_float, is_number, is_signed, is_unsigned};
+use crate::expr::coerce::{is_float, is_integer, is_number, is_signed, is_unsigned};
 
 /// Go's `castToNumber`.
 pub fn cast_to_number(rctx: &Context, vec: &Any, typ: &Type, index: Option<&[u32]>) -> Res {
@@ -37,13 +37,34 @@ pub fn cast_to_number(rctx: &Context, vec: &Any, typ: &Type, index: Option<&[u32
 
 /// A number of one of the vector types (Go's `numeric` type parameter).
 #[derive(Clone, Copy)]
-enum Num {
+pub(super) enum Num {
     I(i64),
     U(u64),
     F(f64),
 }
 
 impl Num {
+    /// The integer or float at `slot` of `vec`, or `None` if `vec` is of
+    /// another type (a duration or time, say).
+    pub(super) fn at(vec: &Any, slot: u32) -> Option<Num> {
+        let slot = slot as usize;
+        match vec {
+            Any::Int(v) if is_integer(v.typ.id()) => Some(Num::I(v.values[slot])),
+            Any::Uint(v) if is_integer(v.typ.id()) => Some(Num::U(v.values[slot])),
+            Any::Float(v) => Some(Num::F(v.values[slot])),
+            _ => None,
+        }
+    }
+
+    /// The number, truncated if it's a float.
+    pub(super) fn to_i128(self) -> i128 {
+        match self {
+            Num::I(v) => v.into(),
+            Num::U(v) => v.into(),
+            Num::F(v) => v as i128,
+        }
+    }
+
     /// Go's conversion `int64(v)`.  (A float out of the range of an
     /// int64 has been checked for, as has NaN.)
     fn to_i64(self) -> i64 {

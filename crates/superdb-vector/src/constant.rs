@@ -19,7 +19,8 @@ pub struct Const {
 }
 
 impl Const {
-    /// Go's `NewConst`.
+    /// Go's `NewConst`.  A primitive value must be in a flat `vec`, not in a
+    /// view, dictionary or constant, since casts and functions read it there.
     pub fn new(vec: Any, length: u32) -> Const {
         Const {
             any: vec,

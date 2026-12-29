@@ -144,11 +144,77 @@ A record is cast to a map member of the union only if no other member fits,
 e.g., so that any JSON value may be cast to a recursive JSON type like
 `type JSON = null|bool|int64|float64|string|[JSON]|map{string:JSON}`.
 
-Otherwise, the best fit is determined from the input type as follows:
+Otherwise, a value fits a member type if casting the value to that type succeeds.
+If the value fits just one member, then the best fit is that member.  If it fits
+several, then the best fit is an option or union member that holds the value with
+its own type.  If there is none, it's a member of the value's own kind:
+* for an integer, the first integer type whose range includes it or, if there is
+  none, a floating-point type, and
+* for a floating-point number, a floating-point type or, if there is none, the
+  first integer type that represents the number exactly.
 
->[!NOTE]
-> A future version of this documentation will provide detailed documentation for
-> the best-fit selection algorithm.
+Here, "first" is in the order of the types' IDs in the
+[BSUP format](../../formats/bsup.md), where unsigned integers come before signed
+integers and smaller types before larger ones, no matter how the union is written.
+Of several floating-point types, the best fit is the first that represents the
+number exactly or, if none does, the first.  A type too small for the number,
+where it would become infinite, isn't considered.
+
+If a value fits several members but none is of its own kind, the cast is an error.
+Durations and times aren't numbers here: each is its own kind.
+
+For example, numbers become the number types here, not strings, but a boolean could
+be either a number or a string, so it's an error:
+```mdtest-spq
+# spq
+values this::(int32|float32|string)
+# input
+1
+1.5
+5000000000
+true
+# expected output
+1::int32::(int32|float32|string)
+1.5::float32::(int32|float32|string)
+5000000000.::float32::(int32|float32|string)
+error({message:"cannot cast to int32|float32|string",on:true})
+```
+
+An option that holds the value with its own type comes before a smaller integer:
+```mdtest-spq
+# spq
+values 1::(int8|option(int64))
+# input
+
+# expected output
+some(1)::(int8|option(int64))
+```
+
+Without a floating-point type, only a whole number becomes an integer:
+```mdtest-spq
+# spq
+values this::(int64|string)
+# input
+2.0
+1.5
+# expected output
+2::(int64|string)
+error({message:"cannot cast to int64|string",on:1.5})
+```
+
+A string that looks like a number or an address becomes one if just one member fits:
+```mdtest-spq
+# spq
+values this::(int64|ip)
+# input
+"5"
+"192.168.1.1"
+"hello"
+# expected output
+5::(int64|ip)
+192.168.1.1::(int64|ip)
+error({message:"cannot cast to int64|ip",on:"hello"})
+```
 
 ## Named Types
 
