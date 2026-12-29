@@ -139,7 +139,7 @@ const QUERIES: &[&str] = &[
     "values REFS | fork (where deref(this)?.on | values deref(this)) \
      (where resolve(this).on | values deref(this)) \
      (where deref(this)?.on | values get(t,this))",
-    "values REFS | where deref(this)?.on | values 1 | fork (from t | where on) (from t | where on)",
+    "values REFS | where deref(this)?.on | values 1 | fork (unnest [from t | where on]) (unnest [from t | where on])",
 ];
 
 fn check(lake: &Lake, catalog: Arc<dyn Catalog>) {
