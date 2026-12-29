@@ -1093,7 +1093,7 @@ runtime/ztests/expr/function/optionize.yaml/1  a2f0d6dd
 runtime/ztests/expr/function/optionize.yaml/2  33b6ab49
 runtime/ztests/expr/function/parse-sup.yaml/1  4dbeff0b
 runtime/ztests/expr/function/parse-sup.yaml/2  453e3fee
-runtime/ztests/expr/function/parse-uri.yaml  94e5bba7
+runtime/ztests/expr/function/parse-uri.yaml  265f7d51
 runtime/ztests/expr/function/paths.yaml/1  c6e809b9
 runtime/ztests/expr/function/paths.yaml/2  38184777
 runtime/ztests/expr/function/paths.yaml/3  80fc24eb

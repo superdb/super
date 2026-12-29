@@ -10,7 +10,7 @@
 //! "-" is a bare path too: Go maps "-" to "stdio:stdin" only when it
 //! looks an input up (see [`input_path`]).
 //!
-//! A URI is parsed as Go's `url.Parse` parses it.  So `file:///a/b`,
+//! A URI is parsed as RFC 3986 has it (see [`Url`]).  So `file:///a/b`,
 //! `file://host/a/b` and `file:/a/b` have the path `/a/b` (not cleaned,
 //! and percent-decoded, possibly into bytes that aren't UTF-8), while
 //! `file:rel` and `stdio:stderr` are opaque URIs whose path is empty:
@@ -19,7 +19,8 @@
 //!
 //! A remote URI (`http`, `https` or `s3`) keeps what the storage engines
 //! need: its authority (an S3 bucket) and its path (an S3 key), and it
-//! prints and joins as Go's `url.URL` does (see [`Remote`]).
+//! prints as written, with characters a URL can't hold escaped (see
+//! [`Remote`]).
 //!
 //! Go's Windows forms of `ParseURI` and `URI.Filepath` (drive letters and
 //! UNC paths) are in [`windows`], as functions of plain strings, so their
@@ -47,8 +48,7 @@ pub enum Uri {
     Remote(Remote),
 }
 
-/// A remote URI: a URL parsed as Go's `url.Parse` parses it (see
-/// [`Url`]), which prints and joins as Go's does.
+/// A remote URI: a parsed [`Url`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remote {
     /// "http", "https" or "s3".
@@ -61,23 +61,22 @@ impl Remote {
     /// The host and port (Go's `URL.Host`), decoded, e.g., the bucket of
     /// `s3://bucket/key`.  Bytes that don't decode to UTF-8 are replaced.
     pub fn host(&self) -> String {
-        String::from_utf8_lossy(self.url.host()).into_owned()
+        String::from_utf8_lossy(&self.url.host()).into_owned()
     }
 
     /// The decoded path (Go's `URL.Path`), e.g., `/key` for
     /// `s3://bucket/key`.  Bytes that don't decode to UTF-8 are replaced.
     pub fn path(&self) -> String {
-        String::from_utf8_lossy(self.url.path()).into_owned()
+        String::from_utf8_lossy(&self.url.path()).into_owned()
     }
 
-    /// The path, escaped as Go's `URL.EscapedPath` escapes it.
+    /// The path, escaped.
     pub fn escaped_path(&self) -> String {
-        self.url.escaped_path()
+        self.url.escaped_path().to_string()
     }
 }
 
 impl fmt::Display for Remote {
-    /// Go's `URL.String`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.url.fmt(f)
     }
@@ -100,7 +99,7 @@ fn scheme(path: &str) -> Option<&'static str> {
 
 impl Uri {
     /// Resolves `path` as Go's `storage.ParseURI` does, failing with
-    /// Go's `url.Parse` error (e.g., `parse "file:/x%zz": invalid URL
+    /// [`Url::parse`]'s error (e.g., `parse "file:/x%zz": invalid URL
     /// escape "%zz"`).
     pub fn parse(path: &str) -> Result<Uri, String> {
         if path.is_empty() {
@@ -111,7 +110,7 @@ impl Uri {
         };
         let url = Url::parse(path)?;
         Ok(match scheme {
-            "file" => Uri::File(file_path(url.path().to_vec())),
+            "file" => Uri::File(file_path(url.path().into_owned())),
             "stdio" => Uri::stdio(&url),
             _ => Uri::Remote(Remote {
                 scheme,
@@ -123,7 +122,7 @@ impl Uri {
     /// The `Uri::Stdio` of a `stdio:` URL.
     fn stdio(url: &Url) -> Uri {
         Uri::Stdio {
-            path: String::from_utf8_lossy(url.path()).into_owned(),
+            path: String::from_utf8_lossy(&url.path()).into_owned(),
             uri: url.to_string(),
         }
     }
@@ -140,10 +139,11 @@ impl Uri {
                 }
                 Uri::File(clean(&join2(&p, name)).into())
             }
-            // `uri` is Go's string of a parsed URL, which parses back.
             Uri::Stdio { path, uri } => match Url::parse(uri) {
-                Ok(url) => Uri::stdio(&url.join(name)),
-                Err(_) => Uri::Stdio {
+                Ok(url) if url.opaque().is_empty() => Uri::stdio(&url.join(name)),
+                // Joining changes the path of an opaque URI but not how the
+                // URI prints.
+                _ => Uri::Stdio {
                     path: clean(&join2(path, name)),
                     uri: uri.clone(),
                 },
@@ -211,7 +211,7 @@ pub fn go_string(path: &str) -> String {
         return go_abs(path);
     }
     match Url::parse(path) {
-        Ok(u) if u.is_local_file() => file_path(u.path().to_vec()).display().to_string(),
+        Ok(u) if u.is_local_file() => file_path(u.path().into_owned()).display().to_string(),
         Ok(u) => u.to_string(),
         Err(_) => path.to_string(),
     }
@@ -356,7 +356,6 @@ mod tests {
         assert_eq!(p("stdio:stderr"), stdio("", "stdio:stderr"));
         assert_eq!(p("stdio:/x"), stdio("/x", "stdio:/x"));
         assert_eq!(p("file:rel.sup"), file(""));
-        assert_eq!(p("file:rel%zz"), file(""));
         assert_eq!(p("file:///a/../b"), file("/a/../b"));
         assert_eq!(p("file://localhost/a%20b"), file("/a b"));
         assert_eq!(p("file:/a?q#f"), file("/a"));
@@ -483,10 +482,10 @@ mod tests {
         );
     }
 
-    /// Go's `url.Parse` errors and `URL.String` escaping, from Go 1.27 run
-    /// on these inputs: (input, String or error, JoinPath("x.bsup")).
+    /// How characters that a URL can't hold are escaped, and errors:
+    /// (input, string or error, string joined with "x.bsup").
     #[test]
-    fn url_parse_as_go() {
+    fn url_escapes_and_errors() {
         for (uri, want, joined) in [
             ("s3://b/x#a b", "s3://b/x#a%20b", "s3://b/x/x.bsup#a%20b"),
             (
@@ -494,12 +493,19 @@ mod tests {
                 "http://h/x?q#f%23g",
                 "http://h/x/x.bsup?q#f%23g",
             ),
+            ("s3:/%2f ", "s3:/%2f%20", "s3:/%2f%20/x.bsup"),
+            ("s3://b", "s3://b", "s3://b/x.bsup"),
+            ("s3://b/a/../k", "s3://b/a/../k", "s3://b/k/x.bsup"),
             (
-                "http://u@h@i/x",
-                "http://u%40h@i/x",
-                "http://u%40h@i/x/x.bsup",
+                "s3://b/k[1]{é}",
+                "s3://b/k%5B1%5D%7B%C3%A9%7D",
+                "s3://b/k%5B1%5D%7B%C3%A9%7D/x.bsup",
             ),
-            ("s3:/%2f ", "s3:%2F/%20", "s3:/%20/x.bsup"),
+            (
+                "http://H/x?a b=100%&c=%41",
+                "http://H/x?a%20b=100%25&c=%41",
+                "http://H/x/x.bsup?a%20b=100%25&c=%41",
+            ),
             ("s3://b/x%00", "s3://b/x%00", "s3://b/x%00/x.bsup"),
             ("stdio:/x", "stdio:/x", "stdio:/x/x.bsup"),
         ] {
@@ -509,27 +515,19 @@ mod tests {
         }
         for (uri, err) in [
             ("s3://b/x#%zz", r#"invalid URL escape "%zz""#),
-            ("s3://b c/x", r#"invalid character " " in host name"#),
+            ("s3://b c/x", r#"unexpected character " ""#),
             ("s3://b%zz/x", r#"invalid URL escape "%zz""#),
-            ("http://h:abc/x", r#"invalid port ":abc" after host"#),
-            ("http://[::1/x", "missing ']' in host"),
-            ("http://user:pa ss@h/x", "net/url: invalid userinfo"),
-            (
-                "http://h/x\ttab",
-                "net/url: invalid control character in URL",
-            ),
-            ("file:/x\x01", "net/url: invalid control character in URL"),
-            ("stdio:x\x7f", "net/url: invalid control character in URL"),
+            ("http://h:abc/x", r#"unexpected character "a""#),
+            ("http://[::1/x", r#"unexpected character "/""#),
+            ("http://user:pa ss@h/x", r#"unexpected character "p""#),
+            ("http://u@h@i/x", r#"unexpected character "@""#),
+            ("http://h/x\ttab", r#"unexpected character "\t""#),
+            ("file:/x\x01", r#"unexpected character "\x01""#),
+            ("stdio:x\x7f", r#"unexpected character "\x7f""#),
         ] {
             let want = format!("parse {}: {err}", go_quote(uri.as_bytes()));
             assert_eq!(Uri::parse(uri), Err(want), "{uri:?}");
         }
-        // Go's strconv.Quote escapes unprintable characters beyond the
-        // control characters, here a no-break space.
-        assert_eq!(
-            Uri::parse("s3://b:x\u{a0}/k"),
-            Err("parse \"s3://b:x\\u00a0/k\": invalid port \":x\\u00a0\" after host".into())
-        );
     }
 
     /// Go's TestURIStdio, TestURIFileString, TestURIParseEmpty and

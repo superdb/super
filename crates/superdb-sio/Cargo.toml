@@ -19,6 +19,10 @@ bytes = "1.12.2"
 # Gzipped inputs (Go's compress/gzip), decompressed with the pure-Rust
 # miniz_oxide backend.
 flate2 = "1"
+# RFC 3986 URLs, which keep an S3 key as written (the url crate, which
+# follows the WHATWG standard, resolves its dot segments).
+fluent-uri = "0.4.1"
+form_urlencoded = "1"
 half = "2"
 # Go's errno names (goerr).
 libc = "0.2"
@@ -27,6 +31,7 @@ memchr = "2"
 # Go's Parquet codecs (snappy, gzip, brotli, lz4, zstd) and nothing more;
 # the canonical extension types mark JSON (read as bytes) and UUID columns.
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "arrow_canonical_extension_types", "brotli", "flate2-rust_backend", "lz4", "snap", "zstd"] }
+percent-encoding = "2"
 stacker = "0.1"
 superdb = { path = "../superdb" }
 # Go's unicode tables (IsPrint, IsSpace) for Zeek and CSV.

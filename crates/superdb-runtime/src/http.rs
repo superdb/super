@@ -205,7 +205,7 @@ pub fn send(rctx: Option<&Arc<Context>>, req: &Request) -> Result<Response, Stri
             "{}://{}{}",
             url.scheme(),
             host_port(&url),
-            encode_rejected(&url.request_uri())
+            url.request_uri()
         );
         let mut b = http::Request::builder()
             .method(method.clone())
@@ -217,7 +217,7 @@ pub fn send(rctx: Option<&Arc<Context>>, req: &Request) -> Result<Response, Stri
         {
             let mut cred = user.to_vec();
             cred.push(b':');
-            cred.extend_from_slice(password.unwrap_or_default());
+            cred.extend_from_slice(&password.unwrap_or_default());
             b = b.header("Authorization", format!("Basic {}", base64(&cred)));
         }
         for (name, values) in headers {
@@ -367,57 +367,6 @@ impl<R: Read> Read for GoBody<R> {
     }
 }
 
-/// `uri` (a request's path and query) with the bytes the http crate
-/// doesn't take in a request target percent-encoded.  Go sends a query's
-/// bytes as they are (e.g., a space or `"`), which ureq can't: they are
-/// sent encoded, as a server decoding the query reads them the same.
-fn encode_rejected(uri: &str) -> String {
-    /// Whether the http crate takes each ASCII byte in a path and in a
-    /// query, and any non-ASCII bytes.
-    struct Taken {
-        path: [bool; 128],
-        query: [bool; 128],
-        non_ascii: (bool, bool),
-    }
-    static TAKEN: OnceLock<Taken> = OnceLock::new();
-    let taken = TAKEN.get_or_init(|| {
-        let ok = |s: String| http::uri::PathAndQuery::try_from(s).is_ok();
-        let mut t = Taken {
-            path: [false; 128],
-            query: [false; 128],
-            non_ascii: (ok("/\u{e9}".into()), ok("/?\u{e9}".into())),
-        };
-        for c in 0..128u8 {
-            let c = char::from(c);
-            t.path[c as usize] = c != '?' && c != '#' && ok(format!("/a{c}"));
-            t.query[c as usize] = c != '#' && ok(format!("/?a{c}"));
-        }
-        t
-    });
-    let mut out = String::with_capacity(uri.len());
-    let mut in_query = false;
-    for c in uri.chars() {
-        let ok = match (c.is_ascii(), in_query) {
-            (true, false) => taken.path[c as usize],
-            (true, true) => taken.query[c as usize],
-            (false, false) => taken.non_ascii.0,
-            (false, true) => taken.non_ascii.1,
-        };
-        if c == '?' {
-            in_query = true;
-        }
-        if ok || c == '?' {
-            out.push(c);
-        } else {
-            let mut buf = [0; 4];
-            for b in c.encode_utf8(&mut buf).bytes() {
-                out.push_str(&format!("%{b:02X}"));
-            }
-        }
-    }
-    out
-}
-
 /// Go's transport's checks of a request's URL.
 fn check_url(url: &Url) -> Result<(), String> {
     match url.scheme() {
@@ -554,7 +503,7 @@ fn resolve(base: &Url, loc: &str) -> Result<Url, String> {
     let loc_no_frag = loc.split('#').next().unwrap_or("");
     if has_scheme(loc) {
         let u = Url::parse(loc).map_err(unwrap)?;
-        let path = remove_dot_segments(&u.escaped_path());
+        let path = remove_dot_segments(u.escaped_path());
         if !loc_no_frag.contains("://") {
             return Ok(u);
         }
@@ -568,7 +517,7 @@ fn resolve(base: &Url, loc: &str) -> Result<Url, String> {
         Some(i) => (&loc_no_frag[..i], loc_no_frag[i..].to_string()),
         None => (loc_no_frag, String::new()),
     };
-    let base_path = base.escaped_path();
+    let base_path = base.escaped_path().to_string();
     let (path, query) = if path.is_empty() {
         let q = if query.is_empty() {
             query_part(base)
@@ -688,7 +637,7 @@ fn split_host(hp: &str) -> (&str, &str) {
 /// Go's `URL.Hostname`, lowercased: the host without its port or an IPv6
 /// address's brackets.
 fn hostname(u: &Url) -> String {
-    let h = String::from_utf8_lossy(u.host()).into_owned();
+    let h = String::from_utf8_lossy(&u.host()).into_owned();
     let h = if let Some(rest) = h.strip_prefix('[') {
         rest.split(']').next().unwrap_or("").to_string()
     } else {
@@ -715,7 +664,7 @@ fn referer_for(last: &Url, next: &Url) -> Option<String> {
     if last.scheme() == "https" && next.scheme() == "http" {
         return None;
     }
-    Some(last.without_user_and_fragment().to_string())
+    Some(last.without_user_and_fragment())
 }
 
 #[cfg(test)]
@@ -794,9 +743,9 @@ mod tests {
         assert_eq!(base64(b"ab"), "YWI=");
         let url = u("http://us%40er:p@h/x#f");
         assert_eq!(url.strip_password(), "http://us%40er:***@h/x#f");
-        assert_eq!(url.without_user_and_fragment().to_string(), "http://h/x");
+        assert_eq!(url.without_user_and_fragment(), "http://h/x");
         assert_eq!(url.request_uri(), "/x");
         assert_eq!(u("http://h").request_uri(), "/");
-        assert_eq!(u("http://h/a b?c d").request_uri(), "/a%20b?c d");
+        assert_eq!(u("http://h/a b?c d").request_uri(), "/a%20b?c%20d");
     }
 }

@@ -136,7 +136,7 @@ output: |
   {
     s: ":no-scheme",
     uri: error({
-      message: "parse_uri: parse \":no-scheme\": missing protocol scheme",
+      message: "parse_uri: parse \":no-scheme\": unexpected character \":\"",
       on: ":no-scheme"
     })
   }

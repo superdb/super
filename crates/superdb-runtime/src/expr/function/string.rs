@@ -611,8 +611,8 @@ impl Function for ParseSup {
     }
 }
 
-/// Go's `ParseURI`: the parts of a URI, parsed by Go's `net/url.Parse`
-/// (ported in [`superdb_sio::uri::Url`]), as a record whose optional
+/// Go's `ParseURI`: the parts of a URI, parsed by
+/// [`superdb_sio::uri::Url`], as a record whose optional
 /// fields are none when a part is absent or empty.
 ///
 /// Decoded parts can hold bytes that aren't UTF-8 (e.g., `%ff`), which
@@ -665,10 +665,9 @@ fn parse_uri(s: &str, query_type: &Type, map_type: &Type) -> Result<superdb::Val
         None
     } else {
         // Go's strconv.ParseUint(port, 10, 16); the port is digits.
-        let digits = std::str::from_utf8(port).unwrap_or_default();
-        let n = digits
+        let n = port
             .parse::<u16>()
-            .map_err(|_| format!("invalid port \"{digits}\""))?;
+            .map_err(|_| format!("invalid port \"{port}\""))?;
         Some(Box::new(Value::Uint16(n)))
     };
     let opt_string = |b: &[u8]| {
@@ -680,11 +679,8 @@ fn parse_uri(s: &str, query_type: &Type, map_type: &Type) -> Result<superdb::Val
         let entries = query
             .into_iter()
             .map(|(k, vals)| {
-                let vals = vals.iter().map(|v| Value::String(go_lossy(v))).collect();
-                (
-                    Value::String(go_lossy(&k)),
-                    Value::Array(Type::STRING, vals),
-                )
+                let vals = vals.into_iter().map(Value::String).collect();
+                (Value::String(k), Value::Array(Type::STRING, vals))
             })
             .collect();
         Box::new(Value::Map(Type::STRING, query_type.clone(), entries))
@@ -692,13 +688,13 @@ fn parse_uri(s: &str, query_type: &Type, map_type: &Type) -> Result<superdb::Val
     Ok(Value::Record(vec![
         ("scheme".into(), Value::String(u.scheme().to_string())),
         ("opaque".into(), opt_string(u.opaque().as_bytes())),
-        ("user".into(), opt_string(u.username())),
-        ("password".into(), opt_string(u.password())),
-        ("host".into(), opt_string(u.hostname())),
+        ("user".into(), opt_string(&u.username())),
+        ("password".into(), opt_string(&u.password())),
+        ("host".into(), opt_string(&u.hostname())),
         ("port".into(), Value::Option(Type::UINT16, port)),
-        ("path".into(), Value::String(go_lossy(u.path()))),
+        ("path".into(), Value::String(go_lossy(&u.path()))),
         ("query".into(), Value::Option(map_type.clone(), query)),
-        ("fragment".into(), opt_string(u.fragment())),
+        ("fragment".into(), opt_string(&u.fragment())),
     ]))
 }
 
@@ -859,16 +855,16 @@ mod tests {
         assert_eq!(
             call(
                 "parse_uri",
-                &[strings(&["HTTP://u:p@[::1]:0080/a%2Fb?x=1+2&x=%zz&y#f"])]
+                &[strings(&["HTTP://u:p@[::1]:0080/a%2Fb?x=1+2&x=%zz;&y#f"])]
             ),
             "{scheme:\"http\",opaque?:none::string,user?:\"u\",password?:\"p\",\
              host?:\"::1\",port?:80::uint16,path:\"/a/b\",\
-             query?:map{\"x\":[\"1 2\"],\"y\":[\"\"]},fragment?:\"f\"}"
+             query?:map{\"x\":[\"1 2\",\"%zz;\"],\"y\":[\"\"]},fragment?:\"f\"}"
         );
         assert_eq!(
             call(
                 "parse_uri",
-                &[strings(&["a:b", "/p?;", ":x", "h://h:70000"])]
+                &[strings(&["a:b", "/p?", ":x", "h://h:70000"])]
             ),
             "{scheme:\"a\",opaque?:\"b\",user?:none::string,password?:none::string,\
              host?:none::string,port?:none::uint16,path:\"\",\
@@ -876,7 +872,7 @@ mod tests {
              {scheme:\"\",opaque?:none::string,user?:none::string,password?:none::string,\
              host?:none::string,port?:none::uint16,path:\"/p\",\
              query?:none::map{string:[string]},fragment?:none::string}, \
-             error({message:\"parse_uri: parse \\\":x\\\": missing protocol scheme\",on:\":x\"}), \
+             error({message:\"parse_uri: parse \\\":x\\\": unexpected character \\\":\\\"\",on:\":x\"}), \
              error({message:\"parse_uri: invalid port \\\"70000\\\"\",on:\"h://h:70000\"})"
         );
         assert_eq!(

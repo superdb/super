@@ -2943,6 +2943,29 @@ lists them as expected differences.
   compares with Go over random and malformed URIs, reading `\ufffd` and
   U+FFFD as the same and keeping such escapes out of query keys.
 
+## URLs: parsed by RFC 3986 rather than net/url
+
+- What: `parse_uri` and the URLs of inputs, outputs and databases are
+  parsed by the fluent-uri crate, after percent-encoding the characters
+  RFC 3986 doesn't allow in a path, query or fragment.  From Go:
+  - Error messages differ, except for a malformed escape.
+  - Rejected here: an unescaped `@` in the user information, `<`, `>` or
+    `"` in a host, several ports (`mongodb://a:1,b:2/db`), an IPv6 zone
+    (`[fe80::1%25en0]`), a malformed escape in an opaque URI
+    (`file:rel%zz`) and a control character in a fragment.
+  - Accepted here: an escaped ASCII character in a host (`http://h%41`)
+    and an unescaped non-ASCII one in user information.
+  - `///p` has an empty host and the path `/p`, not the path `///p`.
+  - A query setting with a `;` or a malformed escape is kept as written
+    rather than dropped, and there's no limit of 10,000 settings.
+  - A URL prints with the escapes it was written with, with `[` and `]`
+    escaped in a path, and with an empty fragment's `#`.  An opaque part
+    has disallowed characters escaped.
+- Why: a maintained crate replaces a port of `net/url`.  (The url crate
+  follows the WHATWG standard, which resolves the dot segments of an S3
+  key and has no relative references.)
+- Where: `crates/superdb-sio/src/uri/url.rs`.
+
 ## csvio, tsv and zeekio: values formatted with Go's SUP formatter bugs
 
 - What: the CSV, TSV and Zeek writers format values with SUP's
@@ -6499,14 +6522,13 @@ merging duplicate members.
 - What: Go sends the bytes of a URL's query as they are, even those not
   allowed in a URL (a space, `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`,
   `}`): `from 'http://h/x?q=a b'` sends `GET /x?q=a b HTTP/1.1`.  Rust
-  percent-encodes exactly the bytes the http crate rejects in a request
-  target (`GET /x?q=a%20b HTTP/1.1`) and sends the rest as Go does (the
-  path escaped as Go escapes it, non-ASCII query bytes raw).
-- Why: ureq takes requests as the http crate's `Request`, whose URI
-  can't hold those bytes, so they can't be sent raw.  A server that
+  percent-encodes the bytes RFC 3986 doesn't allow, including `[`, `]`
+  and non-ASCII ones and a `%` that doesn't begin an escape, in the path
+  and query (`GET /x?q=a%20b HTTP/1.1`).
+- Why: see "URLs: parsed by RFC 3986 rather than net/url".  A server that
   decodes the query reads the same values; Go's raw space makes a
   malformed request line that many servers reject.
-- Where: `crates/superdb-runtime/src/http.rs` (`encode_rejected`).
+- Where: `crates/superdb-sio/src/uri/url.rs` (`encode`).
   `request_bytes_match_go` in `crates/super/tests/robot_http.rs` checks
   the bytes against Go's.
 
