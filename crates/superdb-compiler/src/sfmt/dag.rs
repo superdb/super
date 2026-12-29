@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use superdb_dag as dag;
 
-use crate::semantic::sfmt::{go_quote, needs_parens, quoted_name};
+use crate::semantic::sfmt::{
+    Level, binary_level, go_quote, operand_levels, quoted_name, separate_minus, unary_level,
+};
 
 /// Go's `sfmt.DAG`.
 pub fn dag(main: &dag::Main) -> String {
@@ -40,7 +42,7 @@ pub fn dag_seq(seq: &dag::Seq) -> String {
 /// Go's `sfmt.DAGExpr`.
 pub fn dag_expr(e: &dag::Expr) -> String {
     let mut d = CanonDag::new();
-    d.expr(Some(e), "");
+    d.expr(Some(e));
     d.flush();
     d.s
 }
@@ -133,10 +135,10 @@ impl CanonDag {
                 self.write(",");
             }
             if let Some(lhs) = &a.lhs {
-                self.expr(Some(lhs), "");
+                self.expr(Some(lhs));
                 self.write(":=");
             }
-            self.expr(a.rhs.as_ref(), "");
+            self.expr(a.rhs.as_ref());
         }
     }
 
@@ -145,11 +147,19 @@ impl CanonDag {
             if k > 0 {
                 self.write(", ");
             }
-            self.expr(Some(e), "");
+            self.expr(Some(e));
         }
     }
 
-    fn expr(&mut self, e: Option<&dag::Expr>, parent: &str) {
+    /// Writes `e`, in parentheses if it binds more loosely than `max`.
+    fn operand(&mut self, e: Option<&dag::Expr>, max: Level) {
+        let parens = e.is_some_and(|e| expr_level(e) > max);
+        self.maybe_write("(", parens);
+        self.expr(e);
+        self.maybe_write(")", parens);
+    }
+
+    fn expr(&mut self, e: Option<&dag::Expr>) {
         use dag::Expr as E;
         let Some(e) = e else {
             self.write("null");
@@ -160,16 +170,16 @@ impl CanonDag {
                 let distinct = if e.distinct { "distinct " } else { "" };
                 self.write(&format!("{}({distinct}", e.name));
                 if let Some(x) = &e.expr {
-                    self.expr(Some(x), "");
+                    self.expr(Some(x));
                 }
                 for p in &e.params {
                     self.write(", ");
-                    self.expr(Some(p), "");
+                    self.expr(Some(p));
                 }
                 self.write(")");
                 if let Some(f) = &e.filter {
                     self.write(" filter ");
-                    self.expr(Some(f), "");
+                    self.expr(Some(f));
                 }
             }
             E::ArrayExpr(e) => {
@@ -178,17 +188,17 @@ impl CanonDag {
                 self.write("]");
             }
             E::DotExpr(e) => {
-                self.expr(e.lhs.as_ref(), "");
+                self.operand(e.lhs.as_ref(), Level::Postfix);
                 self.write(&format!("[{}]", go_quote(&e.rhs)));
             }
-            E::BinaryExpr(e) => self.binary(e, parent),
+            E::BinaryExpr(e) => self.binary(e),
             E::CondExpr(e) => {
                 self.write("(");
-                self.expr(e.cond.as_ref(), "");
+                self.expr(e.cond.as_ref());
                 self.write(") ? ");
-                self.expr(e.then.as_ref(), "");
+                self.expr(e.then.as_ref());
                 self.write(" : ");
-                self.expr(e.r#else.as_ref(), "");
+                self.expr(e.r#else.as_ref());
             }
             E::CallExpr(e) => {
                 self.write(&e.tag);
@@ -197,13 +207,13 @@ impl CanonDag {
                 self.write(")");
             }
             E::IndexExpr(e) => {
-                self.expr(e.expr.as_ref(), "");
+                self.operand(e.expr.as_ref(), Level::Postfix);
                 self.write("[");
-                self.expr(e.index.as_ref(), "");
+                self.expr(e.index.as_ref());
                 self.write("]");
             }
             E::IsNullExpr(e) => {
-                self.expr(e.expr.as_ref(), "");
+                self.operand(e.expr.as_ref(), Level::Add);
                 self.write(" IS NULL");
             }
             E::MatchExpr(e) => {
@@ -211,36 +221,36 @@ impl CanonDag {
                 // named match or one with a with clause) and isn't the
                 // matched value asserted to the case's type.
                 self.write("match ");
-                self.expr(e.expr.as_ref(), "");
+                self.expr(e.expr.as_ref());
                 for mc in &e.cases {
                     self.write(" when ");
-                    self.expr(mc.r#type.as_ref(), "");
+                    self.expr(mc.r#type.as_ref());
                     if let Some(input @ E::RecordExpr(_)) = &mc.input {
                         self.write(" input ");
-                        self.expr(Some(input), "");
+                        self.expr(Some(input));
                     }
                     self.write(" then ");
-                    self.expr(mc.expr.as_ref(), "");
+                    self.expr(mc.expr.as_ref());
                 }
                 if let Some(els) = &e.r#else {
                     self.write(" else ");
                     if let Some(input @ E::RecordExpr(_)) = &e.else_input {
                         self.write("input ");
-                        self.expr(Some(input), "");
+                        self.expr(Some(input));
                         self.write(" ");
                     }
-                    self.expr(Some(els), "");
+                    self.expr(Some(els));
                 }
                 self.write(" end");
             }
             E::TypeAssertExpr(e) => {
-                self.expr(e.expr.as_ref(), "");
+                self.operand(e.expr.as_ref(), Level::Postfix);
                 if let Some(E::TypeExpr(t)) = &e.r#type {
                     let name = self.type_name(t.id);
                     self.write(&format!(".({name})"));
                 } else {
                     self.write(".(");
-                    self.expr(e.r#type.as_ref(), "");
+                    self.expr(e.r#type.as_ref());
                     self.write(")");
                 }
             }
@@ -250,9 +260,9 @@ impl CanonDag {
                     if k > 0 {
                         self.write(",");
                     }
-                    self.expr(entry.key.as_ref(), "");
+                    self.expr(entry.key.as_ref());
                     self.write(":");
-                    self.expr(entry.value.as_ref(), "");
+                    self.expr(entry.value.as_ref());
                 }
                 self.write("}");
             }
@@ -266,20 +276,20 @@ impl CanonDag {
                 self.write("regexp_search(r\"");
                 self.write(&e.pattern);
                 self.write("\", ");
-                self.expr(e.expr.as_ref(), "");
+                self.expr(e.expr.as_ref());
                 self.write(")");
             }
             E::RegexpMatchExpr(e) => {
                 self.write("regexp_match(/");
                 self.write(&e.pattern);
                 self.write("/, ");
-                self.expr(e.expr.as_ref(), "");
+                self.expr(e.expr.as_ref());
                 self.write(")");
             }
             E::SearchExpr(e) => self.write(&format!("search({})", e.value)),
             E::StringMatchExpr(e) => {
                 self.write(&format!("{}(", e.op));
-                self.expr(e.expr.as_ref(), "");
+                self.expr(e.expr.as_ref());
                 self.write(&format!(", {})", superdb::sup::quoted_string(&e.literal)));
             }
             E::SetExpr(e) => {
@@ -288,14 +298,14 @@ impl CanonDag {
                 self.write("]");
             }
             E::SliceExpr(e) => {
-                self.expr(e.expr.as_ref(), "");
+                self.operand(e.expr.as_ref(), Level::Postfix);
                 self.write("[");
                 if let Some(from) = &e.from {
-                    self.expr(Some(from), "");
+                    self.operand(Some(from), Level::Add);
                 }
                 self.write(":");
                 if let Some(to) = &e.to {
-                    self.expr(Some(to), "");
+                    self.operand(Some(to), Level::Add);
                 }
                 self.write("]");
             }
@@ -316,12 +326,17 @@ impl CanonDag {
             }
             E::UnaryExpr(e) => match &e.operand {
                 Some(E::IsNullExpr(isnull)) if e.op == "!" => {
-                    self.expr(isnull.expr.as_ref(), "");
+                    self.operand(isnull.expr.as_ref(), Level::Add);
                     self.write(" IS NOT NULL");
                 }
                 operand => {
                     self.write(&e.op);
-                    self.expr(operand.as_ref(), "not");
+                    let start = self.s.len();
+                    self.operand(operand.as_ref(), Level::Unary);
+                    if e.op == "-" {
+                        let literal = matches!(operand, Some(E::PrimitiveExpr(_)));
+                        separate_minus(&mut self.s, start, !literal);
+                    }
                 }
             },
             // Go's default case, which names the expression's Go type.
@@ -353,31 +368,21 @@ impl CanonDag {
         format!("id:{id}")
     }
 
-    fn binary(&mut self, e: &dag::BinaryExpr, parent: &str) {
+    fn binary(&mut self, e: &dag::BinaryExpr) {
+        if e.op == "." && is_this(e.lhs.as_ref()) {
+            self.expr(e.rhs.as_ref());
+            return;
+        }
+        let (lhs, rhs) = operand_levels(&e.op);
+        self.operand(e.lhs.as_ref(), lhs);
         match e.op.as_str() {
-            "." => {
-                if !is_this(e.lhs.as_ref()) {
-                    self.expr(e.lhs.as_ref(), "");
-                    self.write(".");
-                }
-                self.expr(e.rhs.as_ref(), "");
-            }
-            "in" | "and" | "or" => {
-                let parens = needs_parens(parent, &e.op);
-                self.maybe_write("(", parens);
-                self.expr(e.lhs.as_ref(), &e.op);
-                self.write(&format!(" {} ", e.op));
-                self.expr(e.rhs.as_ref(), &e.op);
-                self.maybe_write(")", parens);
-            }
-            _ => {
-                let parens = needs_parens(parent, &e.op);
-                self.maybe_write("(", parens);
-                self.expr(e.lhs.as_ref(), &e.op);
-                self.write(&e.op);
-                self.expr(e.rhs.as_ref(), &e.op);
-                self.maybe_write(")", parens);
-            }
+            "in" | "and" | "or" => self.write(&format!(" {} ", e.op)),
+            _ => self.write(&e.op),
+        }
+        let start = self.s.len();
+        self.operand(e.rhs.as_ref(), rhs);
+        if e.op == "-" {
+            separate_minus(&mut self.s, start, false);
         }
     }
 
@@ -390,11 +395,11 @@ impl CanonDag {
                 dag::RecordElem::Field(f) => {
                     self.write(&quoted_name(&f.name));
                     self.write(":");
-                    self.expr(f.value.as_ref(), "");
+                    self.expr(f.value.as_ref());
                 }
                 dag::RecordElem::Spread(s) => {
                     self.write("...");
-                    self.expr(s.expr.as_ref(), "");
+                    self.expr(s.expr.as_ref());
                 }
             }
         }
@@ -408,9 +413,9 @@ impl CanonDag {
             match elem {
                 dag::VectorElem::Spread(s) => {
                     self.write("...");
-                    self.expr(s.expr.as_ref(), "");
+                    self.expr(s.expr.as_ref());
                 }
-                dag::VectorElem::VectorValue(v) => self.expr(v.expr.as_ref(), ""),
+                dag::VectorElem::VectorValue(v) => self.expr(v.expr.as_ref()),
             }
         }
     }
@@ -546,7 +551,7 @@ impl CanonDag {
                 self.write(&format!(" table {} commit {}", o.table, o.commit));
                 if let Some(p) = &o.key_pruner {
                     self.write(" pruner (");
-                    self.expr(Some(p), "");
+                    self.expr(Some(p));
                     self.write(")");
                 }
                 self.close();
@@ -562,7 +567,7 @@ impl CanonDag {
             O::RobotScan(o) => {
                 self.next();
                 self.write("robot ");
-                self.expr(o.expr.as_ref(), "");
+                self.expr(o.expr.as_ref());
                 if !o.format.is_empty() {
                     self.write(&format!(" format {}", o.format));
                 }
@@ -576,12 +581,12 @@ impl CanonDag {
                 ] {
                     if let Some(e) = e {
                         self.write(label);
-                        self.expr(Some(e), "");
+                        self.expr(Some(e));
                     }
                 }
                 if let Some(f) = &o.filter {
                     self.write(" filter (");
-                    self.expr(Some(f), "");
+                    self.expr(Some(f));
                     self.write(")");
                 }
             }
@@ -591,7 +596,7 @@ impl CanonDag {
                 self.write(&format!(" table {}", o.table));
                 if let Some(p) = &o.key_pruner {
                     self.write(" pruner (");
-                    self.expr(Some(p), "");
+                    self.expr(Some(p));
                     self.write(")");
                 }
                 self.pushdown(&o.pushdown);
@@ -651,17 +656,17 @@ impl CanonDag {
             O::DebugOp(o) => {
                 self.next();
                 self.write("debug ");
-                self.expr(o.expr.as_ref(), "");
+                self.expr(o.expr.as_ref());
                 if let Some(f) = &o.filter {
                     self.write(" filter (");
-                    self.expr(Some(f), "filter");
+                    self.expr(Some(f));
                     self.write(")");
                 }
             }
             O::DistinctOp(o) => {
                 self.next();
                 self.write("distinct ");
-                self.expr(o.expr.as_ref(), "");
+                self.expr(o.expr.as_ref());
             }
             O::DropOp(o) => {
                 self.next();
@@ -671,7 +676,7 @@ impl CanonDag {
             O::FilterOp(o) => {
                 self.next();
                 self.open("where ");
-                self.expr(o.expr.as_ref(), "");
+                self.expr(o.expr.as_ref());
                 self.close();
             }
             O::ForkOp(o) => self.paths("fork", &o.paths),
@@ -685,9 +690,9 @@ impl CanonDag {
                     "{} hashjoin as {{{},{}}} on ",
                     o.style, o.left_alias, o.right_alias
                 ));
-                self.expr(o.left_key.as_ref(), "");
+                self.expr(o.left_key.as_ref());
                 self.write("==");
-                self.expr(o.right_key.as_ref(), "");
+                self.expr(o.right_key.as_ref());
             }
             O::HeadOp(o) => {
                 self.next();
@@ -702,7 +707,7 @@ impl CanonDag {
                 ));
                 if let Some(cond) = &o.cond {
                     self.write(" on ");
-                    self.expr(Some(cond), "");
+                    self.expr(Some(cond));
                 }
                 self.close();
             }
@@ -768,13 +773,13 @@ impl CanonDag {
                 self.open("switch");
                 if let Some(e) = &o.expr {
                     self.write(" ");
-                    self.expr(Some(e), "");
+                    self.expr(Some(e));
                 }
                 for k in &o.cases {
                     self.ret();
                     if let Some(e) = &k.expr {
                         self.write("case ");
-                        self.expr(Some(e), "");
+                        self.expr(Some(e));
                     } else {
                         self.write("default");
                     }
@@ -815,7 +820,7 @@ impl CanonDag {
                 if !o.field.is_empty() {
                     self.write(&format!("field {} of ", quoted_name(&o.field)));
                 }
-                self.expr(o.expr.as_ref(), "");
+                self.expr(o.expr.as_ref());
             }
             O::ValuesOp(o) => {
                 self.next();
@@ -845,7 +850,7 @@ impl CanonDag {
         self.project(&sf.projection, &sf.type_projection, &sf.type_paths, &[]);
         self.write(" (");
         self.ret();
-        self.expr(Some(e), "");
+        self.expr(Some(e));
         self.ret();
         self.close();
         self.ret();
@@ -934,7 +939,7 @@ impl CanonDag {
             self.write(&f.params.join(", "));
             self.open("): (");
             self.ret();
-            self.expr(f.expr.as_ref(), "");
+            self.expr(f.expr.as_ref());
             self.close();
             self.ret();
             self.flush();
@@ -967,9 +972,23 @@ impl CanonDag {
                 self.write(",");
             }
             self.space();
-            self.expr(s.key.as_ref(), "");
+            self.expr(s.key.as_ref());
             self.write(&format!(" {} nulls {}", s.order.as_str(), s.nulls.as_str()));
         }
+    }
+}
+
+fn expr_level(e: &dag::Expr) -> Level {
+    use dag::Expr as E;
+    match e {
+        E::UnaryExpr(u) if matches!(u.operand, Some(E::IsNullExpr(_))) && u.op == "!" => {
+            Level::Compare
+        }
+        E::UnaryExpr(e) => unary_level(&e.op),
+        E::BinaryExpr(e) => binary_level(&e.op),
+        E::CondExpr(_) => Level::Cond,
+        E::IsNullExpr(_) => Level::Compare,
+        _ => Level::Postfix,
     }
 }
 

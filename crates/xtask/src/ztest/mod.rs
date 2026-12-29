@@ -10,11 +10,9 @@
 //! `input`, `output`, `error`) or script-style (`script`, `inputs`,
 //! `outputs`, `env`).  Either style may set `skip` or `tag`.
 //!
-//! Go runs SPQ-style tests in-process.  Here they run through a
-//! [`SpqRunner`]: [`rust::RustRuntime`] runs them in process on the Rust
-//! runtime, with Go compiling each query, and [`ExternalSuper`] runs a
-//! `super` binary out of process in a way that matches Go's in-process
-//! setup (see its docs).
+//! Go runs SPQ-style tests in-process.  Here [`ExternalSuper`] runs them
+//! with a `super` binary in a way that matches Go's in-process setup (see
+//! its docs).
 //!
 //! Known differences from Go that no test in the pinned corpus hits, left
 //! as is:
@@ -29,7 +27,6 @@
 //!   run skips SPQ tests.
 
 pub mod flags;
-pub mod rust;
 pub mod shell;
 mod yaml;
 
@@ -305,11 +302,7 @@ pub struct SpqResult {
 
 /// Runs an SPQ-style test's query.
 ///
-/// This is the seam for the execution modes in PORT.md:
-/// [`rust::RustRuntime`] runs the query in process on the Rust runtime,
-/// with the DAG compiled by Go (`super compile -dag`), and
-/// [`ExternalSuper`] runs a `super` binary.  A later one will compile
-/// with the Rust compiler.
+/// [`ExternalSuper`] runs it with a `super` binary.
 pub trait SpqRunner: Sync {
     /// Runs `z`'s query on its input.  An `Err` is a failure to run the
     /// test at all (e.g., a timeout), not a query error.
@@ -335,7 +328,7 @@ pub trait SpqRunner: Sync {
 /// unchecked.
 ///
 /// Known divergences from Go's in-process run, none of which occur in
-/// the pinned corpus and all of which go away with in-process execution:
+/// the pinned corpus:
 ///
 /// * The `debug` operator's output: in process, Go's `vio.Copy` merges it
 ///   into the main output; the CLI writes it to standard error.

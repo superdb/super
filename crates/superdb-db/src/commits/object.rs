@@ -151,7 +151,7 @@ pub(crate) fn now() -> Ts {
 pub(crate) fn serialize_actions<'a>(actions: impl Iterator<Item = &'a Action>) -> Result<Vec<u8>> {
     let sctx = Context::new();
     let mut m = Marshaler::new(&sctx);
-    m.decorate(TypeStyle::Package);
+    m.decorate(TypeStyle::Scoped);
     let mut w = superdb::bsup::Writer::new(Vec::new());
     for action in actions {
         let v = m.marshal(action).map_err(sup_error)?;

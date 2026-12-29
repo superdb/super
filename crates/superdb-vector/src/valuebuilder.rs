@@ -61,6 +61,13 @@ impl DynamicValueBuilder {
 
     /// Appends a `superdb` value, whose type is translated into `sctx`.
     pub fn write_value(&mut self, sctx: &Context, v: &superdb::Value) {
+        if superdb::labels_exist() {
+            for t in v.types_in_type_values() {
+                // The encoded type values don't have the labels.  Any error
+                // comes up again when they're decoded.
+                let _ = sctx.translate_type(t);
+            }
+        }
         self.write(&v.typ(sctx), &crate::types::encode_value(v));
     }
 

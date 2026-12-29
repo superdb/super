@@ -19,7 +19,7 @@ permissions: {}
 
 jobs:
   slackNotify:
-    if: ${{ github.repository == 'superdb/super' && github.event.workflow_run.conclusion == 'failure' }}
+    if: ${{ github.repository == 'superdb/super' && contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Notify Brim HQ of failure on main

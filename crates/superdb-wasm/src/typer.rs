@@ -193,7 +193,7 @@ fn bsup_fused_type(sctx: &Context, data: &Data) -> Result<Option<Option<Type>>, 
         if fused_size != 0 {
             let mut tv = vec![0u8; fused_size as usize];
             read_at(footer_off + SUPER_FOOTER_SIZE as u64, &mut tv)?;
-            let typ = match sctx.lookup_by_value(&tv) {
+            let typ = match sctx.lookup_fused_type(&tv) {
                 Ok(t) => t,
                 // A fused type deeper than the browser allows (one with a
                 // union for each level of nesting is twice as deep as the
@@ -202,7 +202,8 @@ fn bsup_fused_type(sctx: &Context, data: &Data) -> Result<Option<Option<Type>>, 
                 Err(e) if e.to_string().contains(superdb::TYPE_TOO_DEEP) => {
                     return Ok(None);
                 }
-                Err(_) => return Err("super footer fused type: bad type value encoding".into()),
+                Err(e @ superdb::Error::Redefined(_)) => return Err(e.to_string()),
+                Err(e) => return Err(format!("super footer fused type: {e}")),
             };
             fuser.fuse(&typ).map_err(|e| e.to_string())?;
         }

@@ -3,6 +3,8 @@
 use superdb_vector::types::{Type, TypeView, super_inner, view};
 use superdb_vector::{Any, pick};
 
+use super::vsubquery::Mapped;
+
 /// Go's `dropPlainNones`: `vec` without its plain none values, or `None`
 /// if all of its values are plain nones.  A plain none comes from an
 /// expression like `ok()` or `?.` that handles a none.  It disappears from
@@ -10,13 +12,18 @@ use superdb_vector::{Any, pick};
 /// or the query, is dropped.  A none of a named type and an option's none
 /// are values and are kept.
 pub fn drop_plain_nones(vec: Any) -> Option<Any> {
+    drop_plain_nones_from(vec).map(|m| m.vec)
+}
+
+/// [`drop_plain_nones`], also returning the slots of `vec` it kept.
+pub(crate) fn drop_plain_nones_from(vec: Any) -> Option<Mapped> {
     let (nones, all) = plain_none_slots(&vec);
     let n = vec.len();
     if all || nones.len() == n as usize {
         return None;
     }
     if nones.is_empty() {
-        return Some(vec);
+        return Some(Mapped { vec, from: None });
     }
     let mut rest = Vec::with_capacity(n as usize - nones.len());
     let mut k = 0;
@@ -27,7 +34,10 @@ pub fn drop_plain_nones(vec: Any) -> Option<Any> {
         }
         rest.push(slot);
     }
-    Some(pick(&vec, &rest))
+    Some(Mapped {
+        vec: pick(&vec, &rest),
+        from: Some(rest),
+    })
 }
 
 /// Go's `plainNoneSlots`: the slots of `vec`, in order, whose values are

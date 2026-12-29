@@ -39,9 +39,13 @@ impl Drop for RelScope {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct DynamicTable {
     pub table: String,
+    /// Whether the query names the table, i.e., the name isn't taken from a file's.
+    /// For a database table without an alias, it's set only if the name is also that
+    /// of a declaration.
+    pub named: bool,
 }
 
 pub struct JoinScope {
@@ -73,9 +77,13 @@ pub struct SelectScope {
     pub out: Option<Rc<StaticTable>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct StaticTable {
     pub table: String,
+    /// Whether the query names the table, i.e., the name isn't taken from a file's.
+    /// For a database table without an alias, it's set only if the name is also that
+    /// of a declaration.
+    pub named: bool,
     /// A record type (Go's `*super.TypeRecord`), nil only for the bad table.
     pub typ: Option<Type>,
     pub bad: bool,
@@ -88,9 +96,8 @@ pub struct SubqueryScope {
 
 pub fn bad_table() -> Rc<StaticTable> {
     Rc::new(StaticTable {
-        table: String::new(),
-        typ: None,
         bad: true,
+        ..StaticTable::default()
     })
 }
 
@@ -162,6 +169,37 @@ impl RelScope {
 
     pub fn is_dynamic(&self) -> bool {
         matches!(self, RelScope::Dynamic(_))
+    }
+
+    /// Records that the query names a table.
+    pub fn with_named(&self) -> RelScope {
+        match self {
+            RelScope::Dynamic(d) => RelScope::Dynamic(Rc::new(DynamicTable {
+                named: true,
+                ..(**d).clone()
+            })),
+            RelScope::Static(s) => RelScope::Static(Rc::new(StaticTable {
+                named: true,
+                ..(**s).clone()
+            })),
+            _ => panic!("with_named on a non-table"),
+        }
+    }
+
+    /// Reports whether the query names a table with the given name.
+    pub fn has_named_table(&self, table: &str) -> bool {
+        super::grow(|| match self {
+            RelScope::Dynamic(d) => d.named && d.table == table,
+            RelScope::Join(j) => j.left.has_named_table(table) || j.right.has_named_table(table),
+            RelScope::JoinUsing(j) => {
+                j.join.left.has_named_table(table) || j.join.right.has_named_table(table)
+            }
+            RelScope::Select(s) => s.borrow().in_.has_named_table(table),
+            RelScope::Static(s) => s.named && s.table == table,
+            RelScope::Subquery(s) => {
+                s.inner.has_named_table(table) || s.outer.has_named_table(table)
+            }
+        })
     }
 
     pub fn resolve_qualified(&self, table: &str, col: &str) -> (Option<Path>, Option<String>) {
@@ -616,9 +654,8 @@ impl Translator {
             }
             if let Some(rec) = self.record_of(typ) {
                 return RelScope::Static(Rc::new(StaticTable {
-                    table: String::new(),
                     typ: Some(rec),
-                    bad: false,
+                    ..StaticTable::default()
                 }));
             }
         }
@@ -663,13 +700,13 @@ impl Translator {
 /// Go's `addTableAlias`.
 pub fn add_table_alias(t: &RelScope, table: &str) -> RelScope {
     match t {
-        RelScope::Dynamic(_) => RelScope::Dynamic(Rc::new(DynamicTable {
+        RelScope::Dynamic(d) => RelScope::Dynamic(Rc::new(DynamicTable {
             table: table.to_string(),
+            ..(**d).clone()
         })),
         RelScope::Static(s) => RelScope::Static(Rc::new(StaticTable {
             table: table.to_string(),
-            typ: s.typ.clone(),
-            bad: s.bad,
+            ..(**s).clone()
         })),
         // There shouldn't be any other table types.
         _ => panic!("add_table_alias on a non-table"),

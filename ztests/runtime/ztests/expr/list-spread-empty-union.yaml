@@ -1,0 +1,31 @@
+# The elements of an empty list whose element type is a union are an empty
+# vector of the union type, whose members join the other elements' types.
+script: |
+  super -s -c 'fuse | values [...a,0.1] | values {v:this,t:typeof(this)}' in.sup
+  echo ===
+  super -s -c 'fuse | values set[...a,0.1] | values {v:this,t:typeof(this)}' in.sup
+  echo ===
+  super -s -c 'fuse | values [b,...a]' in.sup
+  echo ===
+  super -s -c 'fuse | values [0.1,...a[:0]]' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:[1,"s"],b:1.5}
+      {a:[],b:true}
+
+outputs:
+  - name: stdout
+    data: |
+      {v:[1,"s",0.1],t:<[int64|float64|string]>}
+      {v:[0.1]::[int64|float64|string],t:<[int64|float64|string]>}
+      ===
+      {v:set[1,"s",0.1],t:<set[int64|float64|string]>}
+      {v:set[0.1]::set[int64|float64|string],t:<set[int64|float64|string]>}
+      ===
+      [1.5,1,"s"]::[int64|float64|bool|string]
+      [true]::[int64|float64|bool|string]
+      ===
+      [0.1]::[int64|float64|string]
+      [0.1]::[int64|float64|string]

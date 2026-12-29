@@ -722,6 +722,13 @@ fn known(m: &Mismatch) -> Option<&'static str> {
     if goerr.contains("panic:") {
         return Some("Go panics");
     }
+    let rusterr = String::from_utf8_lossy(&m.rust.stderr);
+    if goerr.contains("syntax error at \"scope\"")
+        || rusterr.contains("declare a scope")
+        || rusterr.contains("no such scope prefix")
+    {
+        return Some("Named types in scopes (new in Rust)");
+    }
     if goerr.contains("type &{") {
         return Some("Go's zeek type error shows a Go struct");
     }

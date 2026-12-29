@@ -206,6 +206,7 @@ lists them as expected differences.
   `empty_ip_is_an_error`.  superdb-vector's `scode::decode_ip` fails
   the same way (Go's `DecodeIP` panics on a body of another bad length);
   test `bad_ip_bodies_are_errors`.  Not yet fixed in Go.
+- Issue: [#4857](https://github.com/superdb/super/issues/4857)
 
 ## tags_from_rle fails on a run past its tags (Go bug)
 
@@ -270,6 +271,7 @@ lists them as expected differences.
     value encoding").  Repro: 4 threads decoding the type value of `foo`
     (a record of 200 fields) into a shared fresh context, 2000 times:
     Go fails some decodes; Rust fails none.
+    Issue: [#7756](https://github.com/superdb/super/issues/7756)
   - Two threads mapping the same mutually recursive types from
     different roots (`A={b:B|null}` and `B={a:A|null}` from typedefs
     tables that list `A` first and `B` first) each declare their root,
@@ -385,6 +387,7 @@ lists them as expected differences.
   Go's `sup/formatter.go`.  The SUP harness
   (`crates/xtask/tests/sup.rs`) lists the case as a known difference.
   Not yet fixed in Go.
+- Issue: [#7860](https://github.com/superdb/super/issues/7860)
 
 ## SUP: an empty container at the top level loses its type (Go bug)
 
@@ -401,6 +404,7 @@ lists them as expected differences.
 - Where: `crates/superdb/src/sup/formatter.rs`
   (`Fmt::value_and_decorate`); Go's `sup/formatter.go`.  The SUP harness
   computes Go's output from Rust's for these.  Not yet fixed in Go.
+- Issue: [#6146](https://github.com/superdb/super/issues/6146)
 
 ## SUP lexer fails on primitives longer than 64KB (Go bug)
 
@@ -434,6 +438,29 @@ lists them as expected differences.
   `type "a" redefined` when they differ.
 - Where: `crates/superdb/src/sup/analyzer.rs` (`bind_type_decls`); Go's
   `sup/analyzer.go`.  Not yet fixed in Go.
+
+## Named types in scopes (new in Rust)
+
+- What: Rust has scopes, versions and labels of named types, which the
+  pinned Go doesn't: `scope` declarations and references like `p.User@1` in
+  SUP, typedefs 12 and 13 and type value codes 61 and 62 in BSUP, and the
+  scopes of the database's and API's own types (`superdb.ai/db/tables`
+  instead of the name `tables.Config`).  A global type's name can't have a
+  dot in it in Rust, and can in Go.  So Go's and Rust's `super` can't read
+  each other's databases or call each other's services, and tests compare
+  what each does with a database or service of its own.
+- Where: `crates/superdb/src/{scope,identity}.rs`, `sup/text.rs`,
+  `sup/decls.rs`.  The specification is `book/src/formats`.
+
+## SUP: types only in type values aren't always declared (Go bug, fixed in Rust)
+
+- What: Go writes SUP that can't be read back when the only references to
+  a named type are type values in an option (`{a?:some(<t>)}`), in values
+  of a named type that was declared earlier, or, for a type of a map's
+  values, when the map's keys are type values.  It leaves out the type's
+  declaration.  Rust writes it.
+- Where: `crates/superdb/src/sup/decls.rs`; Go's `sup/formatter.go`
+  (`formatTypeDecls`, `formatTypeValueDecls`).  Not yet fixed in Go.
 
 ## SUP analyzer panics on incomplete input (Go bug)
 
@@ -509,6 +536,10 @@ lists them as expected differences.
   `sup/parser-values.go` (`matchDecorator`, which wraps the type in
   `noEOF`).  The SUP harness lists the cases as known differences.  Not
   yet fixed in Go.
+- Issues: [#3330](https://github.com/superdb/super/issues/3330), whose
+  type value case was fixed in Go by
+  [#7134](https://github.com/superdb/super/pull/7134), and
+  [#2057](https://github.com/superdb/super/issues/2057)
 
 ## SUP super values whose subtypes don't fit them (Go bug)
 
@@ -526,6 +557,7 @@ lists them as expected differences.
 - Where: `crates/superdb/src/value.rs` (`fits_subtype`) and
   `sup/analyzer.rs` (`build`); Go's `sup/analyzer.go`.  The SUP harness
   lists the cases as known differences.  Not yet fixed in Go.
+- Issue: [#7454](https://github.com/superdb/super/issues/7454)
 
 ## SUP float formatting at the int64 limits
 
@@ -884,6 +916,7 @@ lists them as expected differences.
   in Go.  A DAG's literal shows it too: `values -0.0` compiles to the
   primitive `-0.` (Go: `0.`), an expected difference in
   `crates/superdb-compiler/tests/dag_corpus.rs`.
+- Issue: [#6536](https://github.com/superdb/super/issues/6536)
 
 ## parser: queries that panic Go's parser are parse errors (Go bug)
 
@@ -986,6 +1019,10 @@ lists them as expected differences.
   as Go shares a pointer (see `Parser::memo`).
 - Where: `crates/superdb-compiler/src/parser/grammar.rs`,
   `Parser::memo` in `peg.rs`; tests in `tests/parser_limits.rs`.
+- Issue: [#3798](https://github.com/superdb/super/issues/3798), most of
+  which was fixed in Go by
+  [#3823](https://github.com/superdb/super/pull/3823) and
+  [#3851](https://github.com/superdb/super/pull/3851).
 
 ## parser: input must be UTF-8
 
@@ -1241,6 +1278,7 @@ lists them as expected differences.
   form joins the formatter's lines; a newline decoded in an f-string's
   text stays in the name, as in Go (`values {(values f"x\ny")}`), so
   such a name isn't strictly one line.
+- Issue: [#6085](https://github.com/superdb/super/issues/6085)
 
 ## semantic: a subquery whose from fails panics (Go bug)
 
@@ -1254,6 +1292,36 @@ lists them as expected differences.
 - Where: `is_correlated` in
   `crates/superdb-compiler/src/semantic/expr.rs`;
   `tests/data/dag_edges.spq`.
+
+## semantic: a table's name wins over a declaration in table.column (changed in Rust)
+
+- What: in `let t = (...) select t.id from t`, `t.id` is the table's
+  column.  In Go it's the field `id` of the named query `t` run as a
+  scalar subquery, which is an error if `t` has more than one value and
+  that one value for every row of a join if it doesn't.  The same goes
+  for any table that a FROM clause names with an alias or by reading a
+  CTE, a named query, or a database table, and for a constant, a type,
+  or an operator's parameter, e.g.,
+  `const t = 5 select t.id from (values (1)) t(id)`, which is an error
+  in Go.  So a SQL subquery's reference to a table of
+  an outer query fails to compile ("correlated subqueries not currently
+  supported"), as without the declaration, where Go gives the
+  declaration's value.  Likewise, `t.id` must be in the GROUP BY clause
+  to be selected next to an aggregate.  As in Go, `t.id` is still the
+  declaration if the table is only named after a file, and where the SQL
+  scope doesn't reach: in a lambda, in an operator's argument, in a
+  subquery's pipe operators, and, if `t` is a table of an outer query,
+  in a subquery's VALUES or JOIN ON or if the subquery has declarations.
+- Why: the errors are quiet (a join on such a column has no rows), and an
+  alias is also what PostgreSQL and DuckDB pick over a CTE's or an
+  argument's name.  Issues #6971 and #6622.  If the table also has a
+  record column `t` with a field `id`, `t.id` is the table's column
+  `id`, as in those databases, though it's the record's field if `t`
+  isn't declared.
+- Where: `Translator::resolve_named_table` in
+  `crates/superdb-compiler/src/semantic/scope.rs`; Go's `dottedBaseCase`
+  in `compiler/semantic/expr.go`.  The test is
+  `compiler/ztests/sql/declared-table-names.yaml`.
 
 ## semantic: formatting some operators in a subquery's column name panics (Go bug)
 
@@ -1292,15 +1360,33 @@ lists them as expected differences.
   1977, 1677, 977 or others from run to run (`super compile -C -dag -O
   -P 4 'from s.txt | skip 1023 | count()'` shows the scatter).  Rust
   ends the section at `skip`, so it runs once on the whole input.
-  (The Rust runtime runs a single path for now, which hid the bug.)
 - Why: the query returns the wrong values.
 - Where: `concurrent_path` in
   `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
   `compiler/optimizer/parallelize.go`.  Checked by
   `order_sensitive_ops_end_the_parallel_section` in
   `crates/superdb-compiler/tests/optimizer_units.rs`; `dag_corpus.rs`
-  pins the difference from Go's parallelized DAG
+  checks the difference from Go's parallelized DAG
   (`tests/data/dag_edges.spq`).  Not yet fixed in Go.
+
+## optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)
+
+- What: Go parallelizes a file scan followed by a sort, top or
+  aggregate.  Each path takes whichever vectors come next, so values
+  with equal sort keys come out of `sort` in an order that varies from
+  run to run, though the book says that `sort` is stable; `top` keeps
+  different ties, and `any` returns different values.  Rust
+  parallelizes a file scan only if it's unordered, i.e., the order of
+  its values can't change the query's results (see "optimizer: an
+  unordered scan changes the results of head, tail, uniq, distinct and
+  sort").
+- Why: sort is documented as stable.
+- Where: `parallelize_seq` in
+  `crates/superdb-compiler/src/optimizer/parallelize.rs`; Go's
+  `compiler/optimizer/parallelize.go`.  Checked by
+  `ordered_file_scans_are_not_parallelized` in
+  `crates/superdb-compiler/tests/optimizer_units.rs`, and by
+  `dag_corpus.rs`.  Not fixed in Go.
 
 ## resolve: a union of refs keeps unresolved members in its type (Go bug, fixed in Rust)
 
@@ -1678,6 +1764,10 @@ lists them as expected differences.
   stops pulling, and the router blocks sending it the next batch before
   it reaches the other branch, which is waiting for it.  Rust returns
   the 200,000 values in order.
+  Branches that carry the same values can hang too: with
+  `{ts:1}`, `{ts:2}`, ... up to `{ts:100000}` as input,
+  `fork (pass) (pass) | merge this` stops in Go after about 131,000 of
+  the 200,000 values.  Rust returns them all.
 - Why: a hang is a bug.  Joins don't hang this way: `pullRace` reads
   both parents concurrently into unbounded buffers until one ends
   (`fork (pass) (pass) | join on left.x=right.x` completes on 200000
@@ -1706,6 +1796,7 @@ lists them as expected differences.
 - Where: `crates/superdb-runtime/src/op/merge.rs` (`Merge::next_msg`);
   tests `diamond` and `error_on_done` there and `diamond` in
   `tests/fanout.rs`.  Not yet fixed in Go.
+- Issue: [#5285](https://github.com/superdb/super/issues/5285)
 
 ## runtime: a combine pulled after done hangs or leaks the old stream (Go bug, fixed in Rust)
 
@@ -1864,6 +1955,7 @@ lists them as expected differences.
   - parse_sup reuses one reader, keeping text buffered from earlier
     strings: inputs `"1 2"`, `"3"`, `""` give `1`, an "unexpected EOF"
     error on `"3"`, and `23`.  Rust gives `1`, `3`, `null`.
+    Issue: [#6234](https://github.com/superdb/super/issues/6234)
   - defuse and superdefuse drop every map entry when the keys have one
     type and the values several (`SubsetOfList` leaves the offsets
     zero): on `map{"a":1::(int64|string),"b":"x"::(int64|string)}`,
@@ -2165,6 +2257,16 @@ lists them as expected differences.
   cast") encodes Go's refusal, as `shape-cast-from-union.yaml` did
   before it was changed here.  Not yet fixed in Go.
 
+## cast: 12 AM with fractional seconds is noon (Go bug)
+
+- What: Go casts `"5/8/2009 12:30:07.5 AM"` to
+  `2009-05-08T12:30:07.5Z`, though without the fraction it gives
+  `2009-05-08T00:30:07Z`.  Rust gives 00:30 for both.  With a lowercase
+  `am`, both read hour 12 as noon, with or without a fraction.
+- Where: `crates/superdb-runtime/src/expr/cast/dateparse.rs`; Go's
+  `github.com/araddon/dateparse`.  Checked by `go_bugs_fixed` in
+  `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
+
 ## math: results match Go on arm64
 
 - What: Go's math results depend on the platform (amd64 uses assembly
@@ -2282,6 +2384,12 @@ lists them as expected differences.
   panics on these values:
   `echo '{a:-1,b:18446744073709551615}' | super -s -c 'values a+b' -`
   fails with "vector kind mismatch after coerce".)
+- Issues: [#878](https://github.com/superdb/super/issues/878), whose
+  own examples were fixed in Go by
+  [#3826](https://github.com/superdb/super/pull/3826) and
+  [#6633](https://github.com/superdb/super/pull/6633); and
+  [#1506](https://github.com/superdb/super/issues/1506) (partly: the
+  comment about results that depend on the order of the input)
 
 ## aggregate: quantile and float sums on arm64 (Go machine dependence)
 
@@ -2339,6 +2447,10 @@ lists them as expected differences.
   that exceeds it is the error, which makes the combined result one).
 - Where: `crates/superdb-runtime/src/expr/agg/union.rs`; Go's
   `runtime/sam/expr/agg/union.go`.  Not yet fixed in Go.
+- Issue: [#4102](https://github.com/superdb/super/issues/4102), whose
+  `collect` case was fixed in Go by
+  [#7035](https://github.com/superdb/super/pull/7035) and
+  [#7072](https://github.com/superdb/super/pull/7072).
 
 ## aggregate: any with a filter takes a dropped value's none (Go bug)
 
@@ -2583,9 +2695,14 @@ lists them as expected differences.
   prefix of the first key held with each row, when the keys allow,
   before the keys themselves), and returns picks of them a chunk at a
   time (at most 8192 values and about `MEM_MAX_BYTES`/8 bytes, between
-  4 and 16 MiB) where Go returns them all at once.  Go writes the runs
-  it spills as BSUP row frames in a temporary directory that its
-  `Cleanup` removes, so a killed `super` leaves it behind; Rust's runs
+  4 and 16 MiB) where Go returns them all at once.  Rust computes each
+  sort key once per value, but Go computes a key after the first again
+  each time it compares two values whose earlier keys are equal.  That's
+  slow for wide records: with 50,000 records of 121 fields where `f1` is
+  always the same, `sort f1,key` takes 22s of CPU time in Go and 0.01s
+  in Rust.  Go writes the runs it spills as BSUP row frames in a
+  temporary directory that its `Cleanup` removes, so a killed `super`
+  leaves it behind; Rust's runs
   are temporary files whose names it removes as it creates them, so the
   system frees them however the process ends.  Rust writes a run as
   BSUP column frames, each a chunk the merge reads back as a vector, or
@@ -2600,6 +2717,10 @@ lists them as expected differences.
   holds (`Any::heap_size`), its sort keys and its index of rows, which
   for short string keys can take more memory than the values, so it may
   spill sooner than Go.  Like Go's, a merge keeps a file open per run.
+  Go's memory grows with the input even when the sort spills: it passed
+  24 GB sorting 34 GB of NDJSON on an 18-core Mac with `-sortmem 5MiB`,
+  which limits each of its 18 parallel sorts.  Rust peaks at 2.2 GB on
+  that input with the default limit of 1 GiB.
 - Why: no per-value copying, with no thread per sort, and memory
   bounded by the limit, including the memory of the operators after the
   sort, which take its values a chunk at a time.  Frames of a few values
@@ -2608,6 +2729,10 @@ lists them as expected differences.
 - Where: `crates/superdb-runtime/src/op/sort.rs`, `op/spill.rs`,
   `SortKeys::mem_size` and `Prefixer` in `expr/sortcmp.rs`.  Tests:
   `crates/super/tests/sort_vectors.rs`.
+- Issues: [#4660](https://github.com/superdb/super/issues/4660), and
+  [#7081](https://github.com/superdb/super/issues/7081), whose main
+  slowdown was fixed in Go by
+  [#7784](https://github.com/superdb/super/pull/7784).
 
 ## sort: spilled sorts order values of different types differently (Go bug)
 
@@ -2677,6 +2802,7 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/join.rs` (`DIVERGENT`).  Go's
   `runtime/op/hashjoin.go` and `nestedloopjoin.go`.  Not yet fixed in
   Go.
+- Issue: [#6310](https://github.com/superdb/super/issues/6310)
 
 ## joins: hangs on a fork into a join (shared with Go, not yet fixed)
 
@@ -2932,6 +3058,8 @@ lists them as expected differences.
 - Where: `crates/superdb/src/sup/lexer.rs` (`peek`); Go's
   `sup/lexer.go`.  The format harness checks every format read a byte
   at a time (`reads_dont_depend_on_read_sizes`).  Not yet fixed in Go.
+- Issue: [#2057](https://github.com/superdb/super/issues/2057), which
+  asked for more tests of the lexer
 
 ## rename: computed field names crash Go (Go bug, fixed in Rust)
 
@@ -3026,6 +3154,7 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/recordops.rs` (`DIVERGENT`).  Go's
   `runtime/expr/putter.go`, `dropper.go` and `renamer.go`.  Not yet
   fixed in Go.
+- Issue: [#7695](https://github.com/superdb/super/issues/7695)
 
 ## rename: renaming nothing in a map keeps its type (Rust behavior we keep)
 
@@ -3120,6 +3249,53 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/unnest.rs`.  Go's
   `runtime/op/unnest.go`.  Not yet fixed in Go.
 
+## subquery: evaluating many values at once gives the per-value results
+
+- What: Go's `vector-subquery` branch evaluates a correlated subquery whose
+  body has only filter, values, put, drop, rename, unnest, pass and keyless
+  aggregates on a whole vector at once (`op.VectorSubquery`).  Its results
+  can differ from those of evaluating the body once per value: the last
+  digits of float sums, the types that `map` returns, the value `any`
+  picks, and the values of volatile functions, whose calls change order.
+  It also holds everything the body makes of a vector at once, however
+  many times larger than the vector that is.
+- How: Rust's `VectorSubquery` is meant to give the results of the
+  per-value path, types and digits included, and its tests have found no
+  others:
+  - A body that calls a function whose calls can't be moved, such as `now`,
+    `put` or `uuid`, one that may declare a named type, or `map` is still
+    run once per value (`Batching` in `rungen/subquery.rs`).
+  - Where the values of a vector may make a difference, it evaluates one
+    value at a time from then on, with the same steps (`OneRow` in
+    `op/aggregate.rs`).  That includes sums of floats from most function
+    calls, which might be in constants, whose sums multiply; aggregations
+    of values of mixed types; bodies that output values of mixed types
+    without aggregating them; and `put`, `drop` or `rename` on maps whose
+    values would get a type from the other maps.  Such queries gain
+    nothing.
+  - It evaluates a vector in runs.  Before each step, a run whose values
+    would take more than 256 KiB if copied (less in recursive calls) is
+    split between input values, and later runs are sized by how much larger
+    the steps made the ones before.  A run of several values can still take
+    a few times that when a step makes values larger than those before
+    suggested.  One value's evaluation isn't split, so it takes what it did.
+- Where: `crates/superdb-runtime/src/op/vsubquery.rs`.  Checked by
+  `crates/superdb-runtime/tests/subquery.rs`, which compares it with the
+  per-value path on hand-written and random queries.
+
+## min and max of strings in nested constants (Go bug, fixed in Rust)
+
+- What: Go panics ("vector.Any is *vector.Const, not *vector.String") on
+  the min or max of strings in a constant of a constant, such as the errors
+  of a constant column: with a BSUP file whose vectors hold `{c:[1.5,1.5]}`
+  and values without a field `n` of c's elements,
+  `unnest c | values under(n) | min(this)`.  Rust returned null; it now
+  returns the string.
+- Where: `flatten_strings` in
+  `crates/superdb-runtime/src/expr/agg/minmax.rs`; Go's `stringMinMax` in
+  `runtime/expr/agg/minmax.go`.  Checked by `min_max_of_nested_constants`
+  in `expr/agg/tests.rs`.  Not yet fixed in Go.
+
 ## subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)
 
 - What: a subquery body that passes done after its fork or switch
@@ -3201,6 +3377,22 @@ lists them as expected differences.
   (`unwrap_spread`); Go's `runtime/expr/arrayexpr.go`.  Checked by
   `go_bugs_fixed` in `crates/superdb-runtime/tests/compare.rs`.
 
+## array and set expressions: spreading an empty list of a union type panics (Go bug, fixed in Rust)
+
+- What: Go panics on a spread of empty arrays or sets whose element type
+  is a union next to an element of another type:
+
+      echo '{a:[1,"s"]} {a:[]}' | super -s -c 'fuse | values [...a,0.1]' -
+
+  The elements are an empty vector (or, for `...a[:0]`, a view) of type
+  `int64|string`, not a union vector, so `FlattenUnions` leaves it and
+  `NewUnionFromDynamic` asks for a union with a union member.  Rust
+  flattens it to an empty vector of each member type, giving `[0.1]::[int64|float64|string]` for the empty
+  array, the type both give without the `fuse`.
+- Where: `crates/superdb-vector/src/union.rs` (`flatten_unions`); Go's
+  `vector/union.go`.  Checked by the ztest
+  `list-spread-empty-union.yaml`.
+
 ## index and dot: a lookup in a map with error keys panics (Go bug, fixed in Rust)
 
 - What: Go panics on an index or field access of a map whose keys are
@@ -3258,6 +3450,7 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/search.rs` runs Go's regexp search for
   such terms (`go_term`) and pins Rust's results (`kelvin_sign`).  Not
   yet fixed in Go.
+- Issue: [#1207](https://github.com/superdb/super/issues/1207)
 
 ## grep: a pattern of a named string type panics (Go bug, fixed in Rust)
 
@@ -3453,6 +3646,7 @@ lists them as expected differences.
 - Where: `crates/super/build.rs`.  The differential test lists the
   version as an expected difference, since the two builds' versions
   differ.
+- Issue: [#4921](https://github.com/superdb/super/issues/4921)
 
 ## super: the profiling flags do nothing
 
@@ -3474,17 +3668,16 @@ lists them as expected differences.
   limit should be passed to it.
 - Where: `crates/super/src/cli/runtimeflags.rs`.
 
-## super: queries run with parallelism 1
+## super: queries run with a path per physical core
 
-- What: `super` optimizes a query with parallelism 1, so its DAG has no
-  scatter.  Go uses the number of CPUs (`runtime.GOMAXPROCS`).
-  `super compile -P n` still parallelizes as Go does.  Queries against
-  a database (the default parallelism of `Compiler::new_query`) and
-  delete-where use the number of CPUs, as in Go.
-- Why: not yet switched over; the runtime runs scatter since P4-4a.
-  Query results are the same, except for the order of values where
-  Go's own order varies from run to run.
-- Where: `crates/super/src/query.rs` (`PARALLELISM`).
+- What: `super` optimizes a query with the number of physical cores as
+  its parallelism, as for the BSUP reader's threads (see "BSUP reader:
+  frames decoded on several threads for every query, in order").  Go
+  uses the number of logical CPUs (`runtime.GOMAXPROCS`).  Queries
+  against a database (the default parallelism of `Compiler::new_query`)
+  and delete-where use the number of logical CPUs, as in Go.
+- Why: two threads on a core take more CPU time for little gain.
+- Where: `crates/super/src/query.rs` (`parallelism`).
 
 ## BSUP reader: frames decoded on several threads for every query, in order
 
@@ -3523,9 +3716,9 @@ lists them as expected differences.
   - Table scans read each data object on one thread, as Go's table
     scanner does (`tablescanner.go` passes 1): a query's parallelism
     comes from scanning partitions on parallel paths.
-- Why: Rust queries run with parallelism 1 (see "super: queries run
-  with parallelism 1"), so without this the reader would decode on one
-  thread, at about 3x Go's wall time on row frames.
+- Why: the paths of a scatter share one scan, and other queries have no
+  scatter, so without this the reader would decode on one thread, at
+  about 3x Go's wall time on row frames.
 - Where: `crates/superdb-runtime/src/bsupio.rs` (`Concurrent`,
   `decode_in_order`), `superdb::with_declare_check`,
   `superdb_sio::anyio::default_concurrent_readers`; Go's
@@ -3558,6 +3751,7 @@ lists them as expected differences.
 - Where: Go's `cmd/super/root/command.go` and `cmd/super/db/command.go`;
   `crates/super/src/query.rs` (`copy_mux`) and
   `crates/super/src/db/mod.rs` (`copy_query`).
+- Issue: [#5237](https://github.com/superdb/super/issues/5237)
 
 ## BSUP of constant vectors differs in bytes
 
@@ -3615,6 +3809,38 @@ lists them as expected differences.
   its default case.
 - Where: `crates/superdb-compiler/src/semantic/sfmt.rs` (`op`); Go's
   `compiler/sfmt/ast.go`.  Not yet fixed in Go.
+
+## sfmt: LIKE, NOT LIKE, IN, and NOT IN print with spaces (Go bug, fixed in Rust)
+
+- What: Go's AST formatter spaces only lowercase `and`, `or` and `in`, so
+  `super compile -C "values x LIKE 'a%', x IN [1], x not in [1]"` prints
+  `values xLIKE"a%", xIN[1], xnot in[1]`.  Rust prints
+  `values x like "a%", x in [1], x not in [1]`, and prints `x LIKE 'a%'`
+  as an operator, which is a filter, with `where`, not `values`.  The
+  names of columns derived from these expressions change too: `select x
+  LIKE 'a%'` names its column `x like "a%"`, not `xLIKE"a%"`.
+- Why: Go's output doesn't parse.
+- Where: `binary`, `is_bool` and `binary_level` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`; Go's
+  `compiler/sfmt/ast.go`.  Tested by `compiler/sfmt/ztests/like-in.yaml`.
+  Go has a fix in superdb/super#7842, which wasn't merged.
+
+## sfmt: operands print in the parentheses they need (Go bug, fixed in Rust)
+
+- What: Go's AST and DAG formatters drop parentheses that an expression
+  needs, so `super compile -C "values 10-(3-2)"` prints `values 10-3-2`,
+  which is 5, not 9.  `(a==b)==c`, `(a+b)[0]`, `(a ? b : c)+d`, and
+  `(a+b)::string` lose theirs too, and `a-(-b)` prints as `a--b`, where
+  `--` begins a comment.  Rust prints the parentheses, and `a- -b`.  It
+  also prints `!(a IS NULL)` for Go's `!a IS NULL`, and `a||b==c` for
+  Go's `(a||b)==c`.  The names of columns derived from these expressions
+  change too.
+- Why: the formatted query means something else or doesn't parse.
+- Where: `Level` and `operand_levels` in
+  `crates/superdb-compiler/src/semantic/sfmt.rs`, also used by
+  `src/sfmt/dag.rs`; Go's `needsParens` in `compiler/sfmt`.  Tested by
+  `compiler/sfmt/ztests/precedence.yaml` and `precedence-dag.yaml`.  Not
+  fixed in Go.
 
 ## super: standard input named twice is read once
 
@@ -3679,6 +3905,10 @@ lists them as expected differences.
     "malformed BSUP: bad frame size"), and Go's "malformed BSUP locators:
     BSUP loader: extra bytes in locator section" for Rust's "malformed
     BSUP: bad type ID 48".
+
+  Rust also rejects a value whose body is the wrong size for its type.
+  Go reads a `float64` of 2 bytes as some other number, and panics on
+  one of 3 bytes or on an empty `net`.
 - Why: Rust's readers check each section they decode (sizes, type IDs,
   UTF-8, trailing bytes) and report `malformed BSUP: ...`.  Go skips
   some checks, which is behind its panics and hangs.  Matching Go would
@@ -3687,6 +3917,8 @@ lists them as expected differences.
   `crates/super/src/typer.rs` (`bsup_fused_type`, which decodes the
   super footers' fused types of a file, rejecting a name that isn't
   UTF-8); Go's `bsup` package.
+- Issues: [#4857](https://github.com/superdb/super/issues/4857) and
+  [#4859](https://github.com/superdb/super/issues/4859)
 
 ## BSUP reader: a type name bound two ways in one stream
 
@@ -3704,8 +3936,9 @@ lists them as expected differences.
   f1.bsup | super -s - f2.bsup`.  Rust prints the first two lines and
   then fails with `stdio:stdin: type "foo" redefined` for the first and
   `f2.bsup: type "foo" redefined` for the second.  Typing the files
-  (`super -s f1.bsup f2.bsup`) fails alike in both, with Go's "f2.bsup:
-  super footer fused type: bad type value encoding".
+  (`super -s f1.bsup f2.bsup`) fails in both: in Rust with `f2.bsup: type
+  "foo" redefined` and in Go with "f2.bsup: super footer fused type: bad
+  type value encoding", which doesn't say what's wrong.
 - Why: Go's output loses the second value's type name without saying
   so.  Rust's context refuses to rebind a name, as Go's does when it
   decodes the fused type.
@@ -3725,6 +3958,8 @@ lists them as expected differences.
 - Where: `crates/super/src/main.rs` (the error print) and
   `crates/super/src/signals.rs`.  Checked by `sigint_cancels_the_query`
   in `crates/super/tests/cli.rs`.
+- Issue: [#1684](https://github.com/superdb/super/issues/1684) (partly:
+  the "context canceled" message)
 
 ## storage: writes are all or nothing (crash-unsafe journal HEAD, Go bug fixed in Rust)
 
@@ -3803,6 +4038,7 @@ lists them as expected differences.
   for Go's partial entries).
 - Where: `crates/superdb-db/src/storage/{mod,file,replace}.rs`; Go's
   `pkg/storage/file.go` and `db/journal/queue.go` (`writeID`).
+- Issue: [#4277](https://github.com/superdb/super/issues/4277)
 
 ## storage: smaller differences in the engines
 
@@ -3843,8 +4079,8 @@ lists them as expected differences.
   need it.
 - Where: Go's `db/journal/store.go` (`All`), `cmd/super/db/ls` and
   `db/log` formatting; `crates/superdb-db/src/journal/store.rs`.
-  `crates/superdb-db/tests/go_storage.rs` and `go_journal.rs` sort Go's
-  output before comparing.
+  `crates/superdb-db/tests/go_storage.rs` sorts Go's output before
+  comparing.
 
 ## UDFs: recursion through a subquery has no depth limit (Go bug, fixed in Rust)
 
@@ -3870,6 +4106,7 @@ lists them as expected differences.
   `compiler/rungen/vexpr.go` and `runtime/expr/udf.go`.  Checked by
   `through_subquery` in `crates/superdb-runtime/tests/udf_depth.rs`.
   Not yet fixed in Go.
+- Issue: [#7263](https://github.com/superdb/super/issues/7263)
 
 ## subquery: an error constant from a subquery panics (Go bug, fixed in Rust)
 
@@ -4075,8 +4312,8 @@ lists them as expected differences.
   fails although the service has a `DELETE /table/{t}/branch/{b}`
   route.  The Rust client sends the DELETE.
 - Where: `crates/superdb-client/src/client.rs` (`remove_branch`); Go's
-  `db/remote.go`.  Checked by `database_calls_against_go_service` in
-  `crates/superdb-client/tests/go_service.rs`.  Not yet fixed in Go.
+  `db/remote.go`.  Checked by `database_calls` in
+  `crates/super/tests/serve_clients.rs`.  Not yet fixed in Go.
 
 ## client: remote query stats count the response stream (Go bug, fixed in Rust)
 
@@ -4086,7 +4323,7 @@ lists them as expected differences.
   for a query over 2 values).  Rust reports only the service's stats.
 - Where: `crates/superdb-client/src/queryio.rs` (`Scanner`); Go's
   `api/queryio/client.go`.  Checked by
-  `database_calls_against_go_service`.  Not yet fixed in Go.
+  `database_calls`.  Not yet fixed in Go.
 
 ## client: event stream parsing (Go bug, fixed in Rust)
 
@@ -4097,7 +4334,8 @@ lists them as expected differences.
   event and parses them as SUP.
 - Where: `crates/superdb-client/src/client.rs` (`EventsClient::recv`);
   Go's `api/client/events.go`.  Checked by `events` in `client.rs` and
-  `events_from_go_service`.  Not yet fixed in Go.
+  `events` in
+  `crates/super/tests/serve_clients.rs`.  Not yet fixed in Go.
 
 ## client: service version (Go bug, fixed in Rust)
 
@@ -4106,7 +4344,7 @@ lists them as expected differences.
   decodes by the response's content type.
 - Where: `crates/superdb-client/src/client.rs` (`version`); Go's
   `api/client/connection.go`.  Checked by
-  `database_calls_against_go_service`.  Not yet fixed in Go.
+  `database_calls`.  Not yet fixed in Go.
 
 ## client: table names with quotes (Go bug, fixed in Rust)
 
@@ -4117,7 +4355,7 @@ lists them as expected differences.
 - Where: `crates/superdb-client/src/client.rs` (`table_id`),
   `crates/superdb-db/src/api.rs` (`lookup_table_by_name`),
   `crates/super/src/db/cmds.rs` (`Ls`); Go's `api/client/connection.go`.
-  Checked by `database_calls_against_go_service` and
+  Checked by `database_calls` and
   `ztests/service/ztests/folders.yaml`.
 
 ## client: table names with + in vacate and vacuum (Go bug, fixed in Rust)
@@ -4164,7 +4402,7 @@ lists them as expected differences.
   Rust reports the input's error.
 - Where: `crates/superdb-client/src/client.rs` (`LoadBody`, `load`);
   Go's `api/client/connection.go`.  Checked by
-  `database_calls_against_go_service`.  Not yet fixed in Go.
+  `database_calls`.  Not yet fixed in Go.
 
 ## dbio: values that are not database types (Go bug, fixed in Rust)
 
@@ -4202,7 +4440,7 @@ lists them as expected differences.
   patches `patch_of_path` gives) fails with `delete conflict: <id>`, so
   the merge fails with Go's wrapping, `error merging "child" into
   "main": delete conflict: <id>`, and leaves `main` as it was
-  (`merge_delete_conflict` in crates/superdb-db/tests/go_write.rs).
+  (`merge_delete_conflict` in crates/super/tests/go_write.rs).
 - Why: Go's `commits.Diff` checks that the parent patch's view has each
   object the child deletes, but a patch's view (`Patch.Lookup`) still
   has the objects the patch deletes from its base, so the check never
@@ -4252,6 +4490,21 @@ lists them as expected differences.
 - Where: `crates/superdb-db/src/data.rs` (`sort_objects`); Go's
   `runtime/op/lister.go`.
 
+## db: a scan of overlapping objects opens them as needed
+
+- What: to read a table in the order of its sort key, objects whose key
+  ranges overlap are merged.  Go opens all the objects of a partition at
+  once, so a table with many of them fails with "too many open files"
+  (e.g., 150 objects that each overlap the next, with `ulimit -n 80`).
+  Rust opens an object only when its values may come next and closes it
+  at its end.  The partitions (`from t:partitions`) are the same.
+- Why: a partition can hold thousands of objects, more than a process
+  may have open files or threads.
+- Where: `crates/superdb-db/src/ops/merge.rs`; test
+  `scan_of_many_overlapping_objects` in `crates/superdb-db/src/ops/tests.rs`;
+  Go's `runtime/op/tablescanner.go` (`newObjectsScanner`).
+- Issue: [#2538](https://github.com/superdb/super/issues/2538)
+
 ## db data: dead code left out
 
 - What: Go's `data.FileKind` and `data.FileMatch` and `Object.Remove`
@@ -4279,7 +4532,7 @@ lists them as expected differences.
   adds the object back.
 - Where: `crates/superdb-db/src/commits/store.rs` (`patch_of_commit`);
   Go's `db/commits/store.go`.  Tested in
-  `crates/superdb-db/tests/go_write.rs` (`branch_merge_revert`).
+  `crates/super/tests/go_write.rs` (`branch_merge_revert`).
 
 ## db patches: an object deleted and added back (Go bug, fixed in Rust)
 
@@ -4360,8 +4613,7 @@ lists them as expected differences.
 - Why: the first four are Go bugs or crash-safety gaps; the rest follow
   from the Rust store having no logger and a fixed order.
 - Where: `crates/superdb-db/src/journal/store.rs`; Go's
-  `db/journal/store.go`.  `crates/superdb-db/tests/go_journal.rs` checks
-  that Go and Rust read each other's entries, snapshots and bases.
+  `db/journal/store.go`.
 
 ## journal store: a commit from a shared store can land below the tail (Go bug, fixed in Rust)
 
@@ -4482,10 +4734,14 @@ lists them as expected differences.
   operator": rungen returns that error for the table scan, but
   `compileVamSubquery` runs the subquery's compile in a function that
   panics on an error.  Rust returns the error from the query.
+  Any other error from that compile panics in Go too, e.g., from a URL
+  that refuses the connection:
+  `unnest [1] into (from "http://127.0.0.1:18099/x" (format json))`.
 - Where: `crates/superdb-db/src/ops/mod.rs` (the TableScan case of
   `compile_op`); tested by `unnest_into_table_scan_errors` in
-  `crates/superdb-db/tests/go_ops.rs`.  Go's
+  `crates/super/tests/go_ops.rs`.  Go's
   `compiler/rungen/vexpr.go` (`compileVamSubquery`).
+- Issue: [#7396](https://github.com/superdb/super/issues/7396)
 
 ## dev vector copy: only the first frame is copied (Go bug, fixed in Rust)
 
@@ -4545,7 +4801,7 @@ lists them as expected differences.
 - Where: `crates/superdb-compiler/src/semantic/op.rs` (`match_tables`)
   over `superdb_db::Root::list_tables`; Go's
   `compiler/semantic/op.go` (`matchTables`) and `db/journal/store.go`
-  (`Store.All`).  `crates/superdb-compiler/tests/dag_db.rs` sorts the
+  (`Store.All`).  `crates/super/tests/dag_db.rs` sorts the
   paths before comparing with Go and checks Rust's order.
 
 ## describe: an aggregation key that isn't a field (Go bug, fixed in Rust)
@@ -4560,7 +4816,7 @@ lists them as expected differences.
 - Why: a valid query must not crash the describe endpoint.
 - Where: `crates/superdb-compiler/src/describe.rs` (`describe_op_aggs`);
   Go's `compiler/describe/analyze.go`.  Pinned in
-  `crates/superdb-compiler/tests/dag_db.rs` (`GO_PANICS`).
+  `crates/super/tests/dag_db.rs` (`GO_PANICS`).
 
 ## describe: a query that ends in a switch (Go bug, fixed in Rust)
 
@@ -4579,7 +4835,7 @@ lists them as expected differences.
 - Where: `crates/superdb-compiler/src/describe.rs`
   (`switches_to_forks`); Go's `compiler/describe/analyze.go`.  Tested
   by `describe::tests::switch_outputs` and pinned in
-  `crates/superdb-compiler/tests/dag_db.rs` (`GO_PANICS`).
+  `crates/super/tests/dag_db.rs` (`GO_PANICS`).
 
 ## describe: repeated output names clear the wrong channel (Go bug, fixed in Rust)
 
@@ -4597,7 +4853,7 @@ lists them as expected differences.
 - Where: `crates/superdb-compiler/src/describe.rs` (`analyze_dag`); Go's
   `compiler/describe/analyze.go`.  Tested by
   `describe::tests::repeated_outputs` and pinned in
-  `crates/superdb-compiler/tests/dag_db.rs` (`GO_PANICS`).
+  `crates/super/tests/dag_db.rs` (`GO_PANICS`).
 
 ## db delete-where: fails whenever another writer moves the tip during the delete (Go bug, fixed in Rust)
 
@@ -4655,7 +4911,7 @@ lists them as expected differences.
   then swapped in as the start.
 - Where: `crates/superdb-db/src/exec/stats.rs` (`table_stats`); Go's
   `runtime/exec/stats.go`.  Pinned by `table_stats` in
-  `crates/superdb-db/tests/go_exec.rs`.
+  `crates/super/tests/go_exec.rs`.
 
 ## db writes: objects of a failed or retried write stay in storage (Go bug, fixed in Rust)
 
@@ -4786,14 +5042,33 @@ lists them as expected differences.
   `vector/vbuild/generic.go` and the dict encoding of `csup`.  The SUP
   harness reads Go's values from `-f bsup -rows`.  Not yet fixed in Go.
 
+## super db attach: errors from opening a browser aren't shown
+
+- What: a login to a service opens a browser, if it can, for the user to
+  confirm it.  Go shows what the command that opens the browser prints,
+  so in an ssh session on Linux, errors such as "xdg-open: no method
+  available for opening ..." appear between the verification code and
+  "Login successful".  Rust shows none of it.  Without an `xdg-open`, Go
+  also tries `x-www-browser` and `www-browser`, and Rust doesn't.
+- Why: the login shows a URL and a code that work in a browser on any
+  machine, so failing to open one isn't a problem.
+- Where: `crates/super/src/db/cmds.rs` (`open_browser`); Go's
+  `cmd/super/db/attach/command.go`, which uses `github.com/pkg/browser`.
+- Issue: [#3355](https://github.com/superdb/super/issues/3355)
+
 ## super db load: no progress display
 
 - What: on a terminal, Go's `super db load` shows a line of bytes read
   and values loaded while it loads.  Rust's shows nothing (it never did
   when stderr isn't a terminal, which is the case the tests see).
+  To count the bytes, Go wraps each input, terminal or not, in a reader
+  that can't seek, so loading a Parquet file with `-i parquet` fails
+  ("Parquet format requires seekable input"), as does loading a big one
+  without it.  Rust loads both.
 - Why: not ported; the display is cosmetic.
 - Where: `crates/super/src/db/load.rs`; Go's `cmd/super/db/load` and
   `cli/inputflags`' display.
+- Issue: [#4199](https://github.com/superdb/super/issues/4199)
 
 ## super db load: inputs that fail to open are skipped, a signal ends a load at once
 
@@ -4888,6 +5163,8 @@ lists them as expected differences.
   request counters, which nothing in the port reads).
 - Where: `crates/superdb-service/src/router.rs` (`aux`); Go's
   `service/core.go`.
+- Issue: [#5551](https://github.com/superdb/super/issues/5551), which
+  asked for the metrics in plain `super`, too
 
 ## service: -log.filemode=rotate appends
 
@@ -5053,6 +5330,8 @@ lists them as expected differences.
 - Where: `crates/superdb-db/src/storage/s3.rs` (`put_if_not_exists`);
   test `s3_tests::concurrent_commits_to_one_branch_all_land` (fails with
   a plain put); Go's `pkg/storage/s3.go`, `db/journal/queue.go`.
+- Issues: [#2686](https://github.com/superdb/super/issues/2686) and
+  [#2546](https://github.com/superdb/super/issues/2546)
 
 ## S3 reads: a request per read (Go bug, fixed in Rust)
 
@@ -5110,6 +5389,9 @@ lists them as expected differences.
   `s3_tests::reads_that_skip_fetch_only_their_blocks` and
   `super/tests/s3.rs::reads_fetch_what_they_need`; Go's
   `pkg/s3io/reader.go`.
+- Issue: [#2687](https://github.com/superdb/super/issues/2687) (partly:
+  a table's metadata files are read without a HEAD request first, but
+  its data objects still take one each)
 
 ## storage: the S3 engine
 
@@ -5138,8 +5420,10 @@ lists them as expected differences.
     a missing bucket on a write ("NoSuchBucket: The specified bucket
     does not exist", as Go), an empty key (Go's SDK's "InvalidParameter:
     1 validation error(s) found..."), and missing credentials are
-    object_store's, not the AWS SDK's, e.g., "Generic S3 error: ..." for
-    a request S3 refuses.
+    object_store's, not the AWS SDK's.  E.g., for a request S3 refuses
+    with a 403, Go often prints just "Forbidden: Forbidden", and Rust
+    "The operation lacked the necessary privileges to complete for path
+    ...", with the object's URL and, if S3 sends one, its reason.
   - object_store can't address every key, and Go passes any key
     through: a key with an empty, `.` or `..` segment (`s3://b/x//y`,
     `s3://b/x/./y`), a trailing `/` (`s3://b/dir/` as an object), or a
@@ -5208,6 +5492,12 @@ lists them as expected differences.
 - Where: `crates/superdb-db/src/storage/s3.rs`,
   `crates/superdb-db/src/storage/s3_http.rs`; Go's
   `pkg/storage/s3.go` and `pkg/s3io`.
+- Issues: [#2373](https://github.com/superdb/super/issues/2373), about the
+  error for a request S3 refuses;
+  [#904](https://github.com/superdb/super/issues/904) (partly: a missing
+  region is no longer an error); and
+  [#2204](https://github.com/superdb/super/issues/2204) (partly: more
+  errors name the object, but not "NoSuchBucket")
 
 ## db: a branch commit is tried 100 times, where Go tries 10
 
@@ -5435,11 +5725,6 @@ lists them as expected differences.
   same name and a branch reset to the same commit: two writers racing
   to make one of those make the same change from the same table, so
   both succeed, where Go's loser retries and fails ("no such key").
-  Adding a nonce to make them unique isn't possible: Go reads a
-  journal's entries as one BSUP stream, in which a `journal.Add` with
-  an extra field is a second definition of the type, and Go fails on
-  the lake ("type ID 48 not in typedefs table"; the db_cross test
-  `shared_lakes` caught this).
   - A read back that fails, or finds the entry gone while the tail
     hasn't passed it, leaves the outcome unknown: the error says
     "write outcome unknown", and nothing is undone.  (Gone with the
@@ -5514,6 +5799,10 @@ lists them as expected differences.
   `s3_tests::{lost_journal_responses, stale_journal_head,
   journal_head_behind_tail, put_if_not_exists_errors}`; Go's
   `db/journal/queue.go`, `db/root.go`, `db/branch.go`.
+- Issue: [#5281](https://github.com/superdb/super/issues/5281).  Go's
+  `TestJournalConcurrent`, in which 50 writers commit at once, hung
+  about once in 400 runs: a `HEAD` that had gone back left every later
+  writer trying to write an entry that was already there.
 
 ## Arrow day-time intervals: Go writes and reads the milliseconds wrong (Go bug, fixed in Rust)
 
@@ -6010,7 +6299,7 @@ lists them as expected differences.
 - Where: `crates/superdb/src/bsup/zonemap.rs` (`bounds_cover`),
   `crates/superdb-runtime/src/rungen/mod.rs` (`in_container_paths`), and
   the lookup's `read_frame_stats` too.  Tests: `bounds_cover_paths`,
-  `writes_match_go` in `crates/superdb-db/tests/go_ops.rs`, and
+  `writes_match_go` in `crates/super/tests/go_ops.rs`, and
   `pruning_cases` and
   `pruning_matches_full_scan` in `crates/super/tests/bsup_pruning.rs`.
   Not yet fixed in Go.
@@ -6421,6 +6710,8 @@ merging duplicate members.
   `crates/superdb-service/src/handlers.rs` (`table_delete`).  Checked by
   their tests, `crates/super/tests/db_folders.rs` and
   `ztests/*/ztests/folders*.yaml`.
+- Issue: [#4584](https://github.com/superdb/super/issues/4584), about the
+  empty name, fixed by [#7889](https://github.com/superdb/super/pull/7889)
 
 ## db: a rename can replace another table (Go bug, fixed in Rust)
 

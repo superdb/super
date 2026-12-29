@@ -17,6 +17,9 @@
 //! rejects is excluded only if its source expects it to fail or skips it
 //! (see `corpus::Query::may_fail`); any other compile failure fails the
 //! test.  Without `SUPER` it reports that it skipped and passes.
+//!
+//! With SUPER_TEST_SCALE=quick, it checks about a fifth of the ztest
+//! queries, at least one from each directory, and all of the others.
 
 mod corpus;
 
@@ -47,7 +50,8 @@ fn corpus_round_trip() {
         "{} doesn't hold the ztests",
         src.display()
     );
-    let ztests = corpus::ztest_queries(&src);
+    let mut ztests = corpus::ztest_queries(&src);
+    superdb_testutil::sample(&mut ztests, 5, |q| q.source.clone());
     let book = corpus::book_queries(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")));
     let valid = corpus::line_queries(
         &src.join("compiler/parser/valid.spq"),

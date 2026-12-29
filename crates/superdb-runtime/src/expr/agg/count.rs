@@ -67,11 +67,11 @@ impl AggFunc for Count {
         self.result(rctx)
     }
 
-    fn consume_all(&mut self, vec: &Any) -> bool {
+    fn consume_all(&mut self, g: u32, vec: &Any) -> bool {
         match vec.kind() {
             Kind::Null | Kind::None => {}
-            Kind::Option => self.counts[0] += i64::from(under_option(vec).some_len()),
-            _ => self.counts[0] += i64::from(vec.len()),
+            Kind::Option => self.counts[g as usize] += i64::from(under_option(vec).some_len()),
+            _ => self.counts[g as usize] += i64::from(vec.len()),
         }
         true
     }

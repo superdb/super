@@ -1,0 +1,29 @@
+# IN and LIKE are printed in lowercase with spaces, and one that stands alone is
+# the filter that it runs as.
+script: |
+  super compile -C "values x LIKE 'a%', x NOT LIKE 'b', x IN [1], x Not  In [1]"
+  super compile -C "x LIKE 'a%'"
+  super compile -C "x IN [1]"
+
+outputs:
+  - name: stdout
+    data: |
+      values x like "a%", x not like "b", x in [1], x not in [1]
+      where x like "a%"
+      where x in [1]
+
+---
+
+# So are the names of columns derived from them.
+script: |
+  super -s -c "select x LIKE 'a%', x NOT LIKE 'b', y IN (1,2), y NOT IN (1,2) from in.sup"
+
+inputs:
+  - name: in.sup
+    data: |
+      {x:"abc",y:1}
+
+outputs:
+  - name: stdout
+    data: |
+      {"x like \"a%\"":true,"x not like \"b\"":true,"y in (1, 2)":true,"y not in (1, 2)":false}

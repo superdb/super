@@ -4,7 +4,7 @@
 //! with [`Reader`], and the values (compared with their types, as the Debug
 //! text of `superdb::Value`s) and the error message must match.  The inputs
 //! are every ztest input in `ztests/` (whatever its format, so errors
-//! get exercised too), two `.json` files from Go's tree (in `ztests/` and
+//! get exercised too; a sample of them with SUPER_TEST_SCALE=quick), two `.json` files from Go's tree (in `ztests/` and
 //! `book/`), the cases in
 //! `tests/data/reader-cases.txt`, and generated cases (batch and buffer
 //! boundaries, deep nesting, `-json.maps`).
@@ -12,7 +12,7 @@
 //! Writer: each input that Go reads is written by Go as BSUP and the values
 //! are written with [`Writer`] and compared byte for byte with Go's `-j`,
 //! `-J`, `-f json -pretty 4` and `-f json -pretty 1` output.  The inputs are
-//! every ztest input, the files in `crates/superdb/tests/data`, and
+//! every ztest input (or the sample), the files in `crates/superdb/tests/data`, and
 //! `tests/data/writer-*.sup`.
 //!
 //! It runs `$SUPER` (the pinned Go `super`) on the workspace's copy of
@@ -885,6 +885,12 @@ fn known_reader_mismatch(input: &Input) -> Option<&'static str> {
             "a byte order mark, which Go's anyio removes",
         ),
         (
+            // The same input, read under this name if the ztest isn't in
+            // the sample.
+            "reader-cases.txt: bom",
+            "a byte order mark, which Go's anyio removes",
+        ),
+        (
             "sio/anyio/ztests/ndjson-gz.yaml",
             "gzip, which Go's anyio decompresses",
         ),
@@ -910,7 +916,8 @@ fn reader_matches_go() {
         return;
     };
     let data_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let ztests = ztest_inputs(&env.src);
+    let mut ztests = ztest_inputs(&env.src);
+    superdb_testutil::sample(&mut ztests, 10, |i| i.name.clone());
     let mut files = Vec::new();
     for rel in [
         "book/src/tutorials/prs.json",
@@ -1085,6 +1092,7 @@ fn writer_matches_go() {
     let data_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let superdb_data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../superdb/tests/data");
     let mut inputs = ztest_inputs(&env.src);
+    superdb_testutil::sample(&mut inputs, 10, |i| i.name.clone());
     let nztests = inputs.len();
     let mut nfiles = 0;
     for dir in [&superdb_data, &data_dir] {

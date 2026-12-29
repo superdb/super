@@ -1,0 +1,51 @@
+# Versions of a type in a scope, from SUP and from row and column frames.
+script: |
+  super -s users.sup
+  super -f bsup -rows -o rows.bsup users.sup
+  super -f bsup -o cols.bsup users.sup
+  for f in rows.bsup cols.bsup; do
+    echo "// $f"
+    super -s $f
+  done
+  echo "// all"
+  super -s -c "count() by typeof(this) | sort count" rows.bsup users.sup cols.bsup
+
+inputs:
+  - name: users.sup
+    data: |
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      {id:1}::billing.User
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User@2
+      {id:3}::billing.User@1
+
+outputs:
+  - name: stdout
+    data: |
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      {id:1}::billing.User
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User@2
+      {id:3}::billing.User@1
+      // rows.bsup
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      {id:1}::billing.User
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User@2
+      {id:3}::billing.User@1
+      // cols.bsup
+      scope billing="acme.com/billing"
+      type billing.User@1={id:int64}
+      {id:1}::billing.User
+      type billing.User@2={id:int64,email:string}
+      {id:2,email:"b@example.com"}::billing.User@2
+      {id:3}::billing.User@1
+      // all
+      scope billing="acme.com/billing"
+      type billing.User@2={id:int64,email:string}
+      {typeof:<billing.User>,count:3}
+      type billing.User@1={id:int64}
+      {typeof:<billing.User@1>,count:6}

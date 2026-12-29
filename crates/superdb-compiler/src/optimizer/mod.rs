@@ -32,9 +32,9 @@ use superdb_dag::{
     BinaryExpr, CallExpr, Chain, ChainElem, DotExpr, Expr, FilterOp, ListerScan, Op, OutputOp,
     PassOp, PrimitiveExpr, RecordElem, Seq, ThisExpr, TopOp, Uuid,
 };
+use superdb_runtime::expr::function::is_volatile;
 
 use crate::compiler::Environment;
-use crate::semantic::functions::is_volatile;
 use crate::semantic::grow;
 
 mod deadfields;

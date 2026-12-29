@@ -448,7 +448,8 @@ pub mod typedef {
     pub use crate::typedefs::{
         TYPEDEF_ARRAY as ARRAY, TYPEDEF_DECIMAL as DECIMAL, TYPEDEF_ENUM as ENUM,
         TYPEDEF_ERROR as ERROR, TYPEDEF_MAP as MAP, TYPEDEF_NAMED as NAMED,
-        TYPEDEF_OPTION as OPTION, TYPEDEF_RECORD as RECORD, TYPEDEF_REF as REF, TYPEDEF_SET as SET,
+        TYPEDEF_OPTION as OPTION, TYPEDEF_RECORD as RECORD, TYPEDEF_REF as REF,
+        TYPEDEF_SCOPE as SCOPE, TYPEDEF_SCOPED_NAMED as SCOPED_NAMED, TYPEDEF_SET as SET,
         TYPEDEF_SUPER as SUPER, TYPEDEF_UNION as UNION,
     };
 }
@@ -526,9 +527,11 @@ impl<'a> TypeDefReader<'a> {
         Ok(t)
     }
 
-    /// Reads the ID of the inner type of a named type.
+    /// Reads the rest of the typedef of a named type, in a scope or not,
+    /// and returns the ID of its inner type, which is the end of it.
     pub fn named_inner(&mut self) -> Result<u32> {
-        let (id, rest) = decode_fixed_id(self.c.buf).ok_or_else(|| self.bad())?;
+        let at = self.c.buf.len().checked_sub(4).ok_or_else(|| self.bad())?;
+        let (id, rest) = decode_fixed_id(&self.c.buf[at..]).ok_or_else(|| self.bad())?;
         self.c.buf = rest;
         Ok(id)
     }
@@ -1030,6 +1033,7 @@ impl RowFrame {
             TypeDefs::from_bytes(typedefs).ok_or_else(|| Error::malformed("bad typedefs table"))?;
         let mut defs = TypeDefsMapper::new(sctx, Arc::new(defs));
         super::column::lookup(&mut defs, self.header.fused_type)?;
+        defs.add_labels();
         let mut c = Cursor::new(values);
         // Runs of values of one type are common, so the last type is kept
         // to skip the mapper's lookup.
@@ -1242,7 +1246,7 @@ impl FrameIter for Seekable {
                 let mut b = vec![0; footer.fused_type_size as usize];
                 read_header_bytes(&*self.r, off + SUPER_FOOTER_SIZE as u64, &mut b)?;
                 let typ = sctx
-                    .lookup_by_value(&b)
+                    .lookup_fused_type(&b)
                     .map_err(|e| Error::msg(format!("super footer fused type: {e}")))?;
                 fuser.fuse(&typ)?;
             }

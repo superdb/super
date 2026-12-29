@@ -178,7 +178,7 @@ sample data.
 
 ## Get Involved
 
-SuperDB is open source and we'd love your feedback, questions, and
+SuperDB is source available and we'd love your feedback, questions, and
 contributions.  Join us on
 * [Slack](https://superdb.org/join-slack) to ask questions and chat
   with the team,
