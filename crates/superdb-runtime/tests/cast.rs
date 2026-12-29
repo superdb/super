@@ -464,7 +464,7 @@ const TYPES: &[&str] = &[
 /// of primitive types (which can't be names) and names that aren't
 /// valid.
 const NAMES: &[&str] = &[
-    "myint", "mystr", "newname", "port", "int64", "string", "a.b", "", "x y", "1abc",
+    "myint", "mystr", "newname", "port", "int64", "string", "a-b", "", "x y", "1abc",
 ];
 
 /// A deterministic pseudo-random sequence.

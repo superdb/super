@@ -20,7 +20,7 @@ use arrow_buffer::{
     IntervalDayTime, IntervalMonthDayNano, NullBuffer, OffsetBuffer, ScalarBuffer, i256,
 };
 use arrow_schema::{DataType, Field, FieldRef, Fields, IntervalUnit, TimeUnit, UnionFields};
-use superdb::Type;
+use superdb::{NamedType, Type};
 use superdb_vector::types::{OPTION_SOME_TAG, TypeView, view};
 use superdb_vector::{self as vector, Any};
 
@@ -141,7 +141,9 @@ pub(crate) fn arrow_data_type(typ: &Type) -> Result<DataType, Unsupported> {
     let mut name = "";
     let mut typ = typ;
     if let Type::Named(n) = typ {
-        name = n.name();
+        if n.scope().is_empty() {
+            name = n.name();
+        }
         typ = typ.under();
     }
     if let Type::Ref(_) = typ {
@@ -312,13 +314,13 @@ fn union_fields(fields: Vec<Field>) -> Result<UnionFields, Unsupported> {
 }
 
 /// Go's `isRecursive`: whether a named type refers to itself.
-pub(crate) fn is_recursive(typ: &Type, seen: &mut Vec<String>) -> bool {
+pub(crate) fn is_recursive<'a>(typ: &'a Type, seen: &mut Vec<&'a NamedType>) -> bool {
     match view(typ) {
-        TypeView::Named(name, inner) => {
-            if seen.iter().any(|s| s == name) {
+        TypeView::Named(named, inner) => {
+            if seen.contains(&named) {
                 return true;
             }
-            seen.push(name.to_string());
+            seen.push(named);
             let r = is_recursive(inner, seen);
             seen.pop();
             r

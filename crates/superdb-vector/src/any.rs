@@ -477,13 +477,65 @@ pub fn to_value(vec: &Any, slot: u32) -> superdb::Result<superdb::Value> {
     crate::types::decode_value(&typ, body)
 }
 
+/// Returns a context to decode the serialized values of `vec` with, which
+/// holds the types of their type values.  It has the labels of the types,
+/// which serialized type values don't have.
+pub fn value_context(vec: &Any) -> superdb::Result<crate::types::Context> {
+    let sctx = crate::types::Context::new();
+    if superdb::labels_exist() {
+        for t in types_in_type_values(vec)? {
+            sctx.translate_type(&t)?;
+        }
+    }
+    Ok(sctx)
+}
+
+/// Returns the types of the type values in `vec`, which may repeat.
+pub(crate) fn types_in_type_values(vec: &Any) -> superdb::Result<Vec<Type>> {
+    fn add(out: &mut Vec<Type>, tv: &crate::TypeValue) -> superdb::Result<()> {
+        let ids: std::collections::BTreeSet<u32> = tv.ids().iter().copied().collect();
+        for id in ids {
+            out.push(tv.sctx().lookup_type(id)?);
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    let mut todo = vec![vec];
+    while let Some(vec) = todo.pop() {
+        match vec {
+            Any::TypeValue(tv) => add(&mut out, tv)?,
+            Any::Super(s) => {
+                add(&mut out, &s.subtypes)?;
+                todo.push(&s.values);
+            }
+            Any::Record(r) => todo.extend(&r.fields),
+            Any::Array(a) => todo.push(&a.values),
+            Any::Set(s) => todo.push(&s.values),
+            Any::Map(m) => todo.extend([&m.keys, &m.values]),
+            Any::Union(u) => todo.extend(&u.dynamic().values),
+            Any::Dynamic(d) => todo.extend(&d.values),
+            Any::Error(e) => todo.push(&e.vals),
+            Any::Named(n) => todo.push(&n.any),
+            Any::Option(o) => todo.push(&o.any),
+            Any::Const(c) => todo.push(&c.any),
+            Any::Dict(d) => todo.push(&d.any),
+            Any::View(v) => todo.push(&v.any),
+            Any::NoRip(n) => todo.push(&n.any),
+            Any::Labeled(l) => todo.extend(&l.any),
+            Any::Control(c) => todo.push(&c.any),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 /// Returns the values of `vec` as `superdb` values, or the error of
 /// [`decode_value`](crate::types::decode_value).
 pub fn to_values(vec: &Any) -> superdb::Result<Vec<superdb::Value>> {
     let mut b = Builder::new();
     // The context only holds the types of type values decoded, so one
     // serves the whole vector.
-    let sctx = crate::types::Context::new();
+    let sctx = value_context(vec)?;
     (0..vec.len())
         .map(|slot| {
             let (typ, body) = value_at(&mut b, vec, slot);

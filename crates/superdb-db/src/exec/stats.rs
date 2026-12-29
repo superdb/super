@@ -35,7 +35,7 @@ impl Marshal for NanoDuration {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Duration",
-            path: "github.com/superdb/super/pkg/nano",
+            scope: "superdb.ai/pkg/nano",
         })
     }
 }
@@ -58,7 +58,7 @@ impl Marshal for NanoSpan {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "Span",
-            path: "github.com/superdb/super/pkg/nano",
+            scope: "superdb.ai/pkg/nano",
         })
     }
 }
@@ -93,7 +93,7 @@ impl Marshal for TableStats {
     fn go_type() -> Option<GoType> {
         Some(GoType {
             name: "TableStats",
-            path: "github.com/superdb/super/runtime/exec",
+            scope: "superdb.ai/runtime/exec",
         })
     }
 }

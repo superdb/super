@@ -41,9 +41,6 @@ fn to_expr(n: Node, val: &Value, defs: Option<&Context>) -> Expr {
     superdb_grow(|| match val {
         Value::Named(nt, inner) => {
             let t = Type::Named(nt.clone());
-            if let Some(defs) = defs {
-                let _ = defs.lookup_type_named(nt.name(), nt.inner());
-            }
             cast(n, to_expr(n, inner, defs), &t, defs)
         }
         Value::Ref(r, inner) => cast(n, to_expr(n, inner, defs), &Type::Ref(r.clone()), defs),

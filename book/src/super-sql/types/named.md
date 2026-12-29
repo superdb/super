@@ -38,6 +38,9 @@ can tell apart values that have the same structure but different meanings.
 A named type may refer to itself, so recursive types may be defined
 (see [type declarations](../declarations/types.md)).
 
+A type name can't contain `.`, which separates a type's
+[scope](#scopes-and-versions) from its name.
+
 ## Immutable Names
 
 The binding of a name to a type is _immutable_: within a query and the data
@@ -60,7 +63,38 @@ Because names are immutable, a type name has the same meaning wherever it
 appears, so the meaning of data that refers to a name never depends on which
 of several definitions happened to be in effect.  Data that uses the same
 name for different types must be given different names, e.g., by casting it
-to new named types.
+to new named types, or be written with its types in scopes.
+
+## Scopes and Versions
+
+Data may have types that belong to a [scope](../../formats/model.md#31-scopes),
+e.g., `acme.com/billing`, where a name isn't immutable but may have any number
+of [versions](../../formats/model.md#32-versions).
+Types in a scope are declared in [SUP](../../formats/sup.md#28-scope-declarations)
+or [BSUP](../../formats/bsup.md) data and can't yet be declared or referred
+to by name in a query.
+
+Each version is a type of its own, so data with different versions of a type
+can be read and processed together, e.g.,
+```mdtest-spq
+# spq
+count() by typeof(this) | sort count
+# input
+scope billing="acme.com/billing"
+type billing.User@1={id:int64}
+{id:1}::billing.User
+type billing.User@2={id:int64,email:string}
+{id:2,email:"b@example.com"}::billing.User@2
+{id:3}::billing.User@1
+# expected output
+scope billing="acme.com/billing"
+type billing.User@2={id:int64,email:string}
+{typeof:<billing.User>,count:1}
+type billing.User@1={id:int64}
+{typeof:<billing.User@1>,count:2}
+```
+The function [nameof](../functions/types/nameof.md) returns the name of such a
+type without its scope or version.
 
 ## Examples
 

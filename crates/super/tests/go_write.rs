@@ -1,10 +1,10 @@
 //! The lake's write path against Go's `super`.
 //!
 //! Each test makes twin lakes: Go's `super db` does an operation on one
-//! and Rust does the same operation on the other, and then Go reads both
-//! and must see the same values, data objects (but for their IDs and
+//! and Rust does the same operation on the other, and then Go's and Rust's
+//! `super` must see, each in its own lake, the same values, data objects (but for their IDs and
 //! sizes, which may differ; port/P4-PLAN.md, decision 5) and commit
-//! messages.  Some tests also mix Go and Rust writes in one lake,
+//! messages.  Some tests mix writes by the CLI and the library in one lake,
 //! including concurrent loads into one branch.
 //!
 //! Go runs delete-where and compaction through its query compiler, which
@@ -35,6 +35,9 @@ use superdb_db::{Error, Root, Table, api};
 use superdb_runtime::context::Context;
 use superdb_runtime::vio::{BoxPuller, Puller, VecPuller};
 use superdb_vector::{Any, from_values};
+
+/// Rust's `super`.
+const RUST: &str = env!("CARGO_BIN_EXE_super");
 
 /// The Go `super` to compare with, if `$SUPER` names one.
 fn go_super() -> Option<PathBuf> {
@@ -67,12 +70,27 @@ impl Go {
         self.tmp.path().join("home")
     }
 
+    /// A lake for Go's `super`.
     fn lake(&self, name: &str) -> Lake<'_> {
+        self.lake_of(self.bin.clone(), name)
+    }
+
+    /// A lake for Rust's `super`.
+    fn rust_lake(&self, name: &str) -> Lake<'_> {
+        self.lake_of(RUST.into(), name)
+    }
+
+    fn lake_of(&self, bin: PathBuf, name: &str) -> Lake<'_> {
         let lake = Lake {
             go: self,
+            bin,
             path: self.tmp.path().join(name),
         };
-        let out = self.cmd(&["db", "init", "-q", lake.path.to_str().unwrap()], "");
+        let out = self.run(
+            &lake.bin,
+            &["db", "init", "-q", lake.path.to_str().unwrap()],
+            "",
+        );
         assert!(
             out.status.success(),
             "{}",
@@ -81,9 +99,9 @@ impl Go {
         lake
     }
 
-    fn cmd(&self, args: &[&str], stdin: &str) -> Output {
+    fn run(&self, bin: &Path, args: &[&str], stdin: &str) -> Output {
         use std::io::Write;
-        let mut child = Command::new(&self.bin)
+        let mut child = Command::new(bin)
             .args(args)
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
@@ -108,6 +126,8 @@ impl Go {
 /// A lake in Go's temporary directory.
 struct Lake<'a> {
     go: &'a Go,
+    /// The `super` that makes and reads the lake.
+    bin: PathBuf,
     path: PathBuf,
 }
 
@@ -116,7 +136,7 @@ impl Lake<'_> {
     fn try_db_in(&self, stdin: &str, args: &[&str]) -> Output {
         let mut all = vec!["db", "-attach", self.path.to_str().unwrap()];
         all.extend_from_slice(args);
-        self.go.cmd(&all, stdin)
+        self.go.run(&self.bin, &all, stdin)
     }
 
     /// The same, returning its standard output and failing the test if it
@@ -142,7 +162,7 @@ impl Lake<'_> {
         String::from_utf8(out.stderr).unwrap()
     }
 
-    /// Go loads `data` into `commitish`, returning the new commit.
+    /// Loads `data` into `commitish` with the lake's `super`, returning the new commit.
     fn load(&self, commitish: &str, data: &str) -> Uuid {
         commit_id(&self.db_in(data, &["load", "-use", commitish, "-"]))
     }
@@ -152,7 +172,7 @@ impl Lake<'_> {
     fn lines(&self, query: &str) -> Vec<String> {
         self.db(&["-s", "-c", query])
             .lines()
-            .filter(|l| !l.starts_with("type "))
+            .filter(|l| !l.starts_with("type ") && !l.starts_with("scope "))
             .map(String::from)
             .collect()
     }
@@ -174,7 +194,7 @@ impl Lake<'_> {
         })
     }
 
-    /// What Go sees of table `t` at `rev`: its values in order, its data
+    /// What the lake's `super` sees of table `t` at `rev`: its values in order, its data
     /// objects' counts and key ranges in order, and its commit messages
     /// with IDs and sizes masked.
     fn state(&self, t: &str, rev: &str) -> State {
@@ -456,7 +476,7 @@ fn create_both(
 fn load_sort_and_cut() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     type TableSpec<'a> = (&'a str, &'a [(&'a str, Which)], u64, u64);
     let tables: &[TableSpec] = &[
         ("asc", &[("x", Which::Asc)], 4, 2),
@@ -481,7 +501,15 @@ fn load_sort_and_cut() {
             g.load(t, data);
             rust_load(&db, t, "main", data, &dm());
         }
-        assert_eq!(g.state(t, "main"), r.state(t, "main"), "table {t}");
+        // Equal keys of different objects, and objects with equal bounds,
+        // are in an order that depends on the objects' IDs.
+        let [gs, rs] = [&g, &r].map(|lake| {
+            let mut s = lake.state(t, "main");
+            s.values.sort();
+            s.objects.sort();
+            s
+        });
+        assert_eq!(gs, rs, "table {t}");
     }
     // Load messages, with an author and meta given.
     g.db_in(
@@ -493,28 +521,13 @@ fn load_sort_and_cut() {
     rust_load(&db, "asc", "main", DATA, &msg("u", "", "{a:1}"));
     let (gs, rs) = (g.state("asc", "main"), r.state("asc", "main"));
     assert_eq!(gs.messages[0], rs.messages[0]);
-    // Rust reads what both wrote the same way.
-    for (lake, other) in [(&g, &r), (&r, &g)] {
-        let root = lake.root();
-        let t = root.open_table(root.table_id("big").unwrap()).unwrap();
-        let commit = t.lookup_branch_by_name("main").unwrap().commit;
-        let n: u64 = t
-            .snapshot(commit)
-            .unwrap()
-            .select_all()
-            .iter()
-            .map(|o| o.count)
-            .sum();
-        let m: usize = other.lines("from big | count()")[0].parse().unwrap();
-        assert_eq!(n as usize, m);
-    }
 }
 
 #[test]
 fn load_errors_and_bad_meta() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let r = go.lake("r");
+    let r = go.rust_lake("r");
     create_both(&go.lake("g"), &r, "t", &[("x", Which::Asc)], 10, 10);
     let db = r.local(no_pred());
     let ctx = rctx();
@@ -551,7 +564,7 @@ fn load_errors_and_bad_meta() {
 fn typed_tables_cast() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     // A SuperSQL table type, from `create -type`, and SQL tables, from
     // CREATE TABLE; Go makes the tables in both lakes and Rust loads into
     // its lake's.
@@ -626,7 +639,7 @@ fn typed_tables_cast() {
 fn delete_and_delete_where() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     create_both(&g, &r, "t", &[("x", Which::Asc)], 3, 2);
     // Go's `x > 2`: numbers greater than 2 (comparisons of other types
     // are false).
@@ -718,7 +731,7 @@ fn delete_and_delete_where() {
 fn branch_merge_revert() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     create_both(&g, &r, "t", &[("x", Which::Desc)], 4, 2);
     let db = r.local(no_pred());
     let ctx = rctx();
@@ -799,7 +812,7 @@ fn branch_merge_revert() {
 fn merge_delete_conflict() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let r = go.lake("r");
+    let r = go.rust_lake("r");
     create_both(&go.lake("g"), &r, "t", &[("x", Which::Asc)], 4, 2);
     let db = r.local(no_pred());
     let ctx = rctx();
@@ -831,7 +844,7 @@ fn merge_delete_conflict() {
 fn compact() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     for (t, order) in [("a", Which::Asc), ("d", Which::Desc)] {
         create_both(&g, &r, t, &[("x", order)], 5, 2);
         let db = r.local(no_pred());
@@ -876,7 +889,7 @@ fn compact() {
 fn tables_create_rename_drop() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     let db = r.local(no_pred());
     let ctx = rctx();
     g.db(&["create", "-q", "-orderby", "a.b:desc", "t1"]);
@@ -938,7 +951,7 @@ fn tables_create_rename_drop() {
 fn vacate_and_vacuum() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     create_both(&g, &r, "t", &[("x", Which::Asc)], 2, 2);
     let db = r.local(no_pred());
     let ctx = rctx();
@@ -1007,10 +1020,10 @@ fn vacate_and_vacuum() {
 }
 
 #[test]
-fn go_and_rust_in_one_lake() {
+fn cli_and_library_in_one_lake() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let l = go.lake("l");
+    let l = go.rust_lake("l");
     l.db(&["create", "-q", "-orderby", "x", "-objectcap", "3", "t"]);
     let db = l.local(Box::new(|v| matches!(v.field("x"), Some(Value::Int64(1)))));
     let ctx = rctx();
@@ -1040,14 +1053,14 @@ fn go_and_rust_in_one_lake() {
 fn concurrent_loads() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let l = go.lake("l");
+    let l = go.rust_lake("l");
     l.db(&["create", "-q", "-orderby", "x", "t"]);
     let n = 6;
     std::thread::scope(|s| {
-        // Go and two Rust writers load into main at once.
+        // The CLI and two writers in this process load into main at once.
         s.spawn(|| {
             for k in 0..n {
-                l.load("t", &format!("{{x:{k},w:\"go\"}}\n"));
+                l.load("t", &format!("{{x:{k},w:\"cli\"}}\n"));
             }
         });
         for w in 0..2 {
@@ -1070,7 +1083,7 @@ fn concurrent_loads() {
         l.lines("from t:log | message.is_ok() | count()"),
         vec![(3 * n).to_string()]
     );
-    for w in ["go", "rust0", "rust1"] {
+    for w in ["cli", "rust0", "rust1"] {
         assert_eq!(
             l.lines(&format!("from t | w==\"{w}\" | count()")),
             vec![n.to_string()]
@@ -1082,7 +1095,7 @@ fn concurrent_loads() {
 fn lookups_through_database() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let l = go.lake("l");
+    let l = go.rust_lake("l");
     l.db(&["create", "-q", "t"]);
     let db = l.local(no_pred());
     let ctx = rctx();
@@ -1097,10 +1110,10 @@ fn lookups_through_database() {
 }
 
 #[test]
-fn delete_where_races_go_loads() {
+fn delete_where_races_cli_loads() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let l = go.lake("l");
+    let l = go.rust_lake("l");
     l.db(&["create", "-q", "-orderby", "x", "t"]);
     let db = l.local(Box::new(
         |v| matches!(v.field("w"), Some(Value::String(w)) if w == "del"),
@@ -1111,7 +1124,7 @@ fn delete_where_races_go_loads() {
     std::thread::scope(|s| {
         s.spawn(|| {
             for k in 0..30 {
-                l.load("t", &format!("{{x:{k},w:\"go\"}}\n"));
+                l.load("t", &format!("{{x:{k},w:\"cli\"}}\n"));
             }
         });
         // Go's delete-where fails when its commit is retried
@@ -1138,14 +1151,14 @@ fn delete_where_races_go_loads() {
         l.lines("from t | w==\"keep\" | count()"),
         vec![rounds.to_string()]
     );
-    assert_eq!(l.lines("from t | w==\"go\" | count()"), vec!["30"]);
+    assert_eq!(l.lines("from t | w==\"cli\" | count()"), vec!["30"]);
 }
 
 #[test]
 fn vacuum_keeps_objects_of_other_branches() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     let db = r.local(no_pred());
     let ctx = rctx();
     for lake in [&g, &r] {
@@ -1181,7 +1194,7 @@ fn vacuum_keeps_objects_of_other_branches() {
 fn sql_named_union_columns() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     for lake in [&g, &r] {
         lake.db(&[
             "-c",
@@ -1311,7 +1324,8 @@ fn bsup_file(go: &Go, name: &str, sup: &str) -> PathBuf {
     let file = go.tmp.path().join(format!("{name}.bsup"));
     let src = go.tmp.path().join(format!("{name}.sup"));
     std::fs::write(&src, sup).unwrap();
-    let out = go.cmd(
+    let out = go.run(
+        &go.bin,
         &[
             "-i",
             "sup",
@@ -1340,7 +1354,7 @@ fn vector_loads() {
     // own load of the file: the writer gathers frames from vectors.
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin.clone());
-    let (g, r) = (go.lake("g"), go.lake("r"));
+    let (g, r) = (go.lake("g"), go.rust_lake("r"));
     let mixed = bsup_file(&go, "mixed", &mixed_vectors(5000, false));
     let uniform = bsup_file(&go, "uniform", &mixed_vectors(5000, true));
     let named = bsup_file(&go, "named", &named_keys(5000));

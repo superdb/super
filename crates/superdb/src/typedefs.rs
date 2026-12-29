@@ -5,13 +5,15 @@
 //! `TypeDefsMapper`, and `TypeIDMap` parts of `context.go` in the root
 //! package.  (Go's `TypeDefsMerger` isn't ported yet; nothing here uses it.)
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::context::Context;
 use crate::error::{Error, Result};
+use crate::identity::{Claim, Def, Graph};
 use crate::types::{Field, NamedType, Primitive, Type, FIRST_COMPLEX_ID};
+use crate::typevalue::{TV_ARRAY, TV_ERROR, TV_OPTION, TV_SET, TV_SUPER};
 use crate::varint::{put_name, put_uvarint, Cursor};
 
 /// The code of a typedef (Go's `super.TypeDef...`).
@@ -38,6 +40,11 @@ pub const TYPEDEF_OPTION: u8 = 9;
 pub const TYPEDEF_DECIMAL: u8 = 10;
 /// The code of a typedef (Go's `super.TypeDef...`).
 pub const TYPEDEF_REF: u8 = 11;
+
+/// The code of the typedef of a scope, which isn't a type.
+pub const TYPEDEF_SCOPE: u8 = 12;
+/// The code of the typedef of a named type in a scope.
+pub const TYPEDEF_SCOPED_NAMED: u8 = 13;
 
 /// Go's `MaxEnumSymbols`.
 pub const MAX_ENUM_SYMBOLS: usize = 100_000;
@@ -418,11 +425,14 @@ impl TypeDefsBuilder {
     /// table's bytes, which is entered if it's new and otherwise removed.
     pub(crate) fn lookup(&mut self, at: usize) -> u32 {
         let mut key = &self.defs.bytes[at..];
-        if key[0] == TYPEDEF_NAMED {
-            // A named typedef is keyed on its name alone, not its inner type
-            // ID, so it's found whether or not it's bound yet (to support
-            // recursive types).
-            key = &key[..key.len() - 4];
+        // A named typedef is keyed on its name alone, not its inner type
+        // ID, so it's found whether or not it's bound yet (to support
+        // recursive types).  One in a scope is keyed on its scope, name and
+        // identity, not its label or inner type ID.
+        match key[0] {
+            TYPEDEF_NAMED => key = &key[..key.len() - 4],
+            TYPEDEF_SCOPED_NAMED => key = &key[..key.len() - 8],
+            _ => {}
         }
         if let Some(&id) = self.lut.get(key) {
             self.defs.bytes.truncate(at);
@@ -553,6 +563,60 @@ impl TypeDefsBuilder {
         Some((self.lookup(at), patch))
     }
 
+    /// Returns the ID of the entry for `scope`.
+    pub(crate) fn bind_scope(&mut self, scope: &str) -> u32 {
+        let at = self.begin(TYPEDEF_SCOPE);
+        self.append_name(scope);
+        self.lookup(at)
+    }
+
+    /// Like [`TypeDefsBuilder::declare_type_named`], for a type in the scope
+    /// whose entry has ID `scope`.  If the type is already declared, it
+    /// returns its ID and no position.
+    pub(crate) fn declare_type_scoped(
+        &mut self,
+        scope: u32,
+        name: &str,
+        identity: &[u8; 16],
+    ) -> (u32, Option<usize>) {
+        let at = self.begin(TYPEDEF_SCOPED_NAMED);
+        self.append_uvarint(u64::from(scope));
+        self.append_name(name);
+        self.append_bytes(identity);
+        self.append_bytes(&[0; 4]);
+        let patch = self.defs.bytes.len();
+        self.append_bytes(&UNBOUND_ID.to_be_bytes());
+        let n = self.n_types();
+        let id = self.lookup(at);
+        (id, (self.n_types() > n).then_some(patch))
+    }
+
+    /// Gives `label` to the type in a scope with ID `id`: its entry gets the
+    /// label if it has none, and otherwise an entry with the label is added
+    /// for the same type, whose ID this returns.
+    pub(crate) fn add_label(&mut self, id: u32, label: u32) -> Option<u32> {
+        let slot = (id - FIRST_COMPLEX_ID) as usize;
+        let end = self.defs.offsets[slot + 1] as usize;
+        let at = end - 8..end - 4;
+        if self.defs.bytes[at.clone()] == [0; 4] {
+            self.defs.bytes[at].copy_from_slice(&label.to_be_bytes());
+            return None;
+        }
+        let begin = self.defs.offsets[slot] as usize;
+        self.defs.bytes.extend_from_within(begin..end);
+        let end = self.defs.bytes.len();
+        self.defs.bytes[end - 8..end - 4].copy_from_slice(&label.to_be_bytes());
+        Some(self.append_in_place())
+    }
+
+    /// Forgets that the type in a scope with ID `id` is declared, as
+    /// [`TypeDefsBuilder::forget_name`] does for a global type.
+    pub(crate) fn forget_scoped(&mut self, id: u32) {
+        if let Some(b) = self.defs.serialization(id) {
+            self.lut.remove(&b[..b.len() - 8]);
+        }
+    }
+
     /// Forgets that `name` is declared, so declaring it again enters a new
     /// named typedef.  (Its typedef stays in the table.)
     pub(crate) fn forget_name(&mut self, name: &str) {
@@ -586,6 +650,9 @@ pub struct TypeDefsEncoder {
     log: Vec<(u64, u32)>,
     /// How deep the current lookup is in the type it looks up.
     level: usize,
+    /// The types in scopes in the table, with their IDs, from each context
+    /// they came from.
+    scoped: Vec<(u32, Arc<NamedType>)>,
 }
 
 /// The error for a type nested more than [`MAX_FUSED_TYPE_DEPTH`] deep.
@@ -610,16 +677,29 @@ impl TypeDefsEncoder {
         self.to_id.clear();
         self.depths.clear();
         self.log.clear();
+        self.scoped.clear();
     }
 
-    /// Returns the table built so far.
+    /// Returns the table built so far, without the labels of types.
     pub fn builder(&self) -> &TypeDefsBuilder {
         &self.builder
     }
 
-    /// Returns the serialization of the table built so far.
+    /// Returns the serialization of the table built so far, with the labels
+    /// its types have by now.
     pub fn bytes(&self) -> Vec<u8> {
-        self.builder.bytes()
+        let mut labels = BTreeSet::new();
+        for (id, named) in &self.scoped {
+            labels.extend(named.labels().into_iter().map(|label| (*id, label)));
+        }
+        if labels.is_empty() {
+            return self.builder.bytes();
+        }
+        let mut b = self.builder.clone();
+        for (id, label) in labels {
+            b.add_label(id, label);
+        }
+        b.bytes()
     }
 
     /// Go's `TypeDefsEncoder.LookupType`: the ID of `ty` in the table,
@@ -638,6 +718,7 @@ impl TypeDefsEncoder {
             self.builder.truncate(n);
             let end = FIRST_COMPLEX_ID + n as u32;
             self.depths.retain(|id, _| *id < end);
+            self.scoped.retain(|(id, _)| *id < end);
         }
         self.log.clear();
         res
@@ -654,6 +735,21 @@ impl TypeDefsEncoder {
     fn remember(&mut self, key: (u64, u32), id: u32) {
         self.to_id.insert(key, id);
         self.log.push(key);
+    }
+
+    /// Enters the types in scopes that have labels among those `ty`, a type
+    /// value, refers to, since the type value doesn't have the labels.
+    pub fn enter_labels(&mut self, ty: &Type) -> Result<()> {
+        let mut seen = HashSet::new();
+        let mut todo = Vec::new();
+        crate::identity::named_refs(ty, &mut seen, &mut todo);
+        while let Some(named) = todo.pop() {
+            crate::identity::named_refs(named.inner(), &mut seen, &mut todo);
+            if !named.labels().is_empty() {
+                self.lookup_type(&Type::Named(named))?;
+            }
+        }
+        Ok(())
     }
 
     /// Like [`TypeDefsEncoder::lookup_type`], but for a type that's too deep
@@ -766,7 +862,10 @@ impl TypeDefsEncoder {
         Ok(depth)
     }
 
-    fn lookup_type_named(&mut self, key: (u64, u32), named: &NamedType) -> Result<u32> {
+    fn lookup_type_named(&mut self, key: (u64, u32), named: &Arc<NamedType>) -> Result<u32> {
+        if !named.scope().is_empty() {
+            return self.lookup_type_scoped(key, named);
+        }
         // Remember the ID before encoding the inner type, which may refer to
         // the named type.
         if let Some(id) = self.builder.lookup_name(named.name()) {
@@ -788,6 +887,23 @@ impl TypeDefsEncoder {
         self.depths.insert(id, depth);
         Ok(id)
     }
+
+    fn lookup_type_scoped(&mut self, key: (u64, u32), named: &Arc<NamedType>) -> Result<u32> {
+        let scope = self.builder.bind_scope(named.scope());
+        let identity = named.identity().expect("identity");
+        let (id, patch) = self
+            .builder
+            .declare_type_scoped(scope, named.name(), identity);
+        self.remember(key, id);
+        self.scoped.push((id, named.clone()));
+        if let Some(patch) = patch {
+            let inner = self.lookup(named.inner())?;
+            let depth = self.check_depth(&[inner])?;
+            self.builder.bind_type_named(patch, inner);
+            self.depths.insert(id, depth);
+        }
+        Ok(id)
+    }
 }
 
 /// A named type a [`TypeDefsMapper`] has declared in its context and will
@@ -797,6 +913,9 @@ struct Patch {
     named: Arc<NamedType>,
     inner: u32,
 }
+
+/// The labels of types in scopes, by [`ScopedDef::key`].
+type Labels = HashMap<Vec<u8>, Vec<u32>>;
 
 /// Creates the types of a [`TypeDefs`] table in a [`Context`] as their IDs
 /// are looked up, caching each (Go's `TypeDefsMapper`).
@@ -815,11 +934,93 @@ pub struct TypeDefsMapper {
     /// [`TypeDefs::conncomps`]), so that a chain of named types is walked
     /// once rather than once for each name.
     acyclic: HashSet<u32>,
+    /// The labels of the types in scopes, by the part of their typedefs
+    /// before the label, if the table has scopes.
+    labels: Option<Labels>,
+    /// Why a lookup in a table with scopes failed.
+    failed: Option<String>,
+}
+
+/// The typedef of a named type in a scope.
+struct ScopedDef<'a> {
+    scope: u32,
+    name: String,
+    identity: [u8; 16],
+    label: u32,
+    inner: u32,
+    /// The typedef without its label and inner type ID.
+    key: &'a [u8],
+}
+
+impl TypeDefs {
+    fn scoped(&self, id: u32) -> Option<ScopedDef<'_>> {
+        let b = self.serialization(id)?;
+        let mut c = Cursor::new(b.strip_prefix(&[TYPEDEF_SCOPED_NAMED])?);
+        let scope = c.uvarint_u32().ok().filter(|&s| s < id)?;
+        let name = c.name().ok()?;
+        let identity = c.bytes(16).ok()?.try_into().ok()?;
+        let (label, rest) = decode_fixed_id(c.buf)?;
+        let (inner, rest) = decode_fixed_id(rest)?;
+        rest.is_empty().then_some(ScopedDef {
+            scope,
+            name,
+            identity,
+            label,
+            inner,
+            key: &b[..b.len() - 8],
+        })
+    }
+
+    fn scope(&self, id: u32) -> Option<String> {
+        let b = self.serialization(id)?;
+        let mut c = Cursor::new(b.strip_prefix(&[TYPEDEF_SCOPE])?);
+        c.name().ok().filter(|s| !s.is_empty() && c.is_empty())
+    }
+
+    /// The labels of the types in scopes, by [`ScopedDef::key`], or `None`
+    /// if the table has no scopes.
+    fn labels(&self) -> Option<std::result::Result<Labels, String>> {
+        let ids = FIRST_COMPLEX_ID..FIRST_COMPLEX_ID + self.n_types() as u32;
+        let code = |id: u32| self.bytes[self.offsets[(id - FIRST_COMPLEX_ID) as usize] as usize];
+        if !ids.clone().any(|id| code(id) == TYPEDEF_SCOPE) {
+            return None;
+        }
+        let mut scopes = HashSet::new();
+        let mut labels: Labels = HashMap::new();
+        for id in ids {
+            match code(id) {
+                TYPEDEF_SCOPE => {
+                    if !self.scope(id).is_some_and(|s| scopes.insert(s)) {
+                        return Some(Err(format!("bad scope at type ID {id}")));
+                    }
+                }
+                TYPEDEF_SCOPED_NAMED => {
+                    let Some(def) = self.scoped(id) else {
+                        return Some(Err(format!("bad typedef for ID {id}")));
+                    };
+                    labels.entry(def.key.to_vec()).or_default().push(def.label);
+                }
+                _ => {}
+            }
+        }
+        for l in labels.values_mut() {
+            l.sort_unstable();
+            if l.windows(2).any(|w| w[0] == w[1]) || l.len() > 1 && l[0] == 0 {
+                return Some(Err("typedefs table repeats a type".to_string()));
+            }
+        }
+        Some(Ok(labels))
+    }
 }
 
 impl TypeDefsMapper {
     /// Go's `NewTypeDefsMapper`.
     pub fn new(sctx: &Context, defs: Arc<TypeDefs>) -> TypeDefsMapper {
+        let (labels, failed) = match defs.labels() {
+            None => (None, None),
+            Some(Ok(labels)) => (Some(labels), None),
+            Some(Err(e)) => (Some(HashMap::new()), Some(e)),
+        };
         TypeDefsMapper {
             defs,
             sctx: sctx.clone(),
@@ -829,6 +1030,22 @@ impl TypeDefsMapper {
             redefined: None,
             too_deep: false,
             acyclic: HashSet::new(),
+            labels,
+            failed,
+        }
+    }
+
+    /// Returns why a lookup of type `id` failed.
+    pub fn error(&self, id: u32) -> Error {
+        if let Some(name) = &self.redefined {
+            return Error::Redefined(name.clone());
+        }
+        if self.too_deep {
+            return Error::malformed(format!("type nested more than {MAX_FUSED_TYPE_DEPTH} deep"));
+        }
+        match &self.failed {
+            Some(msg) => Error::malformed(msg),
+            None => Error::malformed(format!("bad type ID {id}")),
         }
     }
 
@@ -842,6 +1059,26 @@ impl TypeDefsMapper {
     /// if a lookup failed for that reason.
     pub fn redefined(&self) -> Option<&str> {
         self.redefined.as_deref()
+    }
+
+    /// Adds to the context the labels of all of the table's types, for types
+    /// that occur only in type values, which have no labels.  An error is
+    /// left to a lookup of a type that's used.
+    pub fn add_labels(&mut self) {
+        let Some(labels) = &self.labels else {
+            return;
+        };
+        if self.failed.is_some() || labels.values().flatten().all(|&label| label == 0) {
+            return;
+        }
+        let defs = self.defs.clone();
+        for id in FIRST_COMPLEX_ID..FIRST_COMPLEX_ID + defs.n_types() as u32 {
+            if defs.scoped(id).is_some_and(|def| def.label != 0) && self.lookup_type(id).is_none() {
+                self.cache.clear();
+                (self.failed, self.redefined, self.too_deep) = (None, None, false);
+                return;
+            }
+        }
     }
 
     /// Returns the table the mapper maps.
@@ -870,12 +1107,62 @@ impl TypeDefsMapper {
                 self.too_deep = true;
                 return None;
             }
+            if self.labels.is_some() && id >= FIRST_COMPLEX_ID {
+                let t = self.lookup_graph(id);
+                self.cache.insert(id, t.clone());
+                return t;
+            }
             self.depth += 1;
             let t = self.lookup_type_uncached(id);
             self.depth -= 1;
             self.cache.insert(id, t.clone());
             t
         })
+    }
+
+    /// Looks up a type of a table with scopes, in which a named type can't
+    /// be looked up by its name before its definition is known.
+    fn lookup_graph(&mut self, id: u32) -> Option<Type> {
+        if self.failed.is_some() {
+            // Either the table is malformed, or a type it uses is.
+            return None;
+        }
+        let mut b = GraphBuilder {
+            graph: Graph::new(&self.sctx, false),
+            nodes: HashMap::new(),
+            named: HashMap::new(),
+            m: self,
+        };
+        let types = b.node(id, 0).and_then(|_| {
+            b.graph.finish()?;
+            // The other types are complete too, so they needn't be built
+            // again.
+            let mut types = Vec::with_capacity(b.nodes.len());
+            for (&id, &node) in &b.nodes {
+                if let Some(t) = b.graph.finished(node) {
+                    types.push((id, t.clone()));
+                }
+            }
+            types.push((id, b.graph.resolve(b.nodes[&id])?));
+            Ok(types)
+        });
+        match types {
+            Ok(types) => {
+                for (id, t) in types {
+                    self.cache.insert(id, Some(t));
+                }
+                self.cache[&id].clone()
+            }
+            Err(Error::Redefined(name)) => {
+                self.redefined.get_or_insert(name);
+                None
+            }
+            Err(Error::Malformed(msg) | Error::Message(msg)) if !self.too_deep => {
+                self.failed = Some(msg);
+                None
+            }
+            Err(_) => None,
+        }
     }
 
     fn child(&mut self, id: u32, cid: u32) -> Option<Type> {
@@ -999,6 +1286,10 @@ impl TypeDefsMapper {
             return Some(Type::Named(p.named.clone()));
         }
         let (inner_id, _) = decode_fixed_id(c.buf)?;
+        if let Err(err) = crate::scope::check_type_name(&name) {
+            self.failed = Some(err.to_string());
+            return None;
+        }
         if let Some(typ) = self.sctx.lookup_by_name(&name) {
             // The name is bound in the context, so it must be bound to the
             // inner type here.  Cache the named type first since the inner
@@ -1095,6 +1386,132 @@ impl TypeDefsMapper {
     }
 }
 
+/// Builds the types of a table with scopes.
+struct GraphBuilder<'a> {
+    m: &'a mut TypeDefsMapper,
+    graph: Graph,
+    /// The node of each type ID.
+    nodes: HashMap<u32, usize>,
+    /// The named type of the graph of each type ID of a named type.
+    named: HashMap<u32, usize>,
+}
+
+impl GraphBuilder<'_> {
+    fn node(&mut self, id: u32, depth: usize) -> Result<usize> {
+        if let Some(&n) = self.nodes.get(&id) {
+            return Ok(n);
+        }
+        if let Some(&d) = self.named.get(&id) {
+            return Ok(self.graph.named(d));
+        }
+        let node = if let Some(p) = Primitive::from_id(id) {
+            self.graph.typ(Type::Primitive(p))
+        } else if let Some(Some(t)) = self.m.cache.get(&id) {
+            self.graph.typ(t.clone())
+        } else {
+            if depth > MAX_FUSED_TYPE_DEPTH {
+                self.m.too_deep = true;
+                return Err(too_deep());
+            }
+            crate::stack::grow(|| self.new_node(id, depth + 1))?
+        };
+        self.nodes.insert(id, node);
+        Ok(node)
+    }
+
+    fn new_node(&mut self, id: u32, depth: usize) -> Result<usize> {
+        let bad = || Error::Malformed(format!("bad typedef for type ID {id}"));
+        let defs = self.m.defs.clone();
+        let b = defs.serialization(id).ok_or_else(bad)?;
+        let mut c = Cursor::new(&b[1..]);
+        // A type but a named type must refer only to types that precede it.
+        let child = |c: &mut Cursor| c.uvarint_u32().ok().filter(|&c| c < id).ok_or_else(bad);
+        match b[0] {
+            TYPEDEF_NAMED => {
+                let name = c.name()?;
+                let (inner, _) = decode_fixed_id(c.buf).ok_or_else(bad)?;
+                let def = Def {
+                    scope: "".into(),
+                    name,
+                    labels: Vec::new(),
+                    claim: None,
+                };
+                self.define(id, def, inner, depth)
+            }
+            TYPEDEF_SCOPED_NAMED => {
+                let def = defs.scoped(id).ok_or_else(bad)?;
+                let scope = defs.scope(def.scope).ok_or_else(bad)?;
+                let labels = self.m.labels.as_ref().and_then(|l| l.get(def.key));
+                let d = Def {
+                    scope: scope.into(),
+                    name: def.name,
+                    labels: labels.cloned().unwrap_or_default(),
+                    claim: Some(Claim::Identity(def.identity)),
+                };
+                self.define(id, d, def.inner, depth)
+            }
+            TYPEDEF_RECORD => {
+                let n = c.len()?;
+                if n > MAX_RECORD_FIELDS {
+                    return Err(bad());
+                }
+                let mut fields = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let name = c.name()?;
+                    fields.push((name, self.node(child(&mut c)?, depth)?));
+                }
+                self.graph.record(fields)
+            }
+            TYPEDEF_ARRAY => self.wrapped(TV_ARRAY, child(&mut c)?, depth),
+            TYPEDEF_SET => self.wrapped(TV_SET, child(&mut c)?, depth),
+            TYPEDEF_ERROR => self.wrapped(TV_ERROR, child(&mut c)?, depth),
+            TYPEDEF_SUPER => self.wrapped(TV_SUPER, child(&mut c)?, depth),
+            TYPEDEF_OPTION => self.wrapped(TV_OPTION, child(&mut c)?, depth),
+            TYPEDEF_MAP => {
+                let (key, val) = (child(&mut c)?, child(&mut c)?);
+                let key = self.node(key, depth)?;
+                let val = self.node(val, depth)?;
+                Ok(self.graph.map(key, val))
+            }
+            TYPEDEF_UNION => {
+                let n = c.len()?;
+                if n > MAX_UNION_TYPES {
+                    return Err(bad());
+                }
+                let mut members = Vec::with_capacity(n);
+                for _ in 0..n {
+                    members.push(self.node(child(&mut c)?, depth)?);
+                }
+                self.graph.union(members)
+            }
+            TYPEDEF_REF => {
+                let table: [u8; 16] = c.bytes(16)?.try_into().map_err(|_| bad())?;
+                let key = self.node(child(&mut c)?, depth)?;
+                Ok(self.graph.ref_type(table, key))
+            }
+            // These refer to no other type.
+            TYPEDEF_ENUM | TYPEDEF_DECIMAL => {
+                let t = self.m.lookup_type_uncached(id).ok_or_else(bad)?;
+                Ok(self.graph.typ(t))
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    fn wrapped(&mut self, code: u8, inner: u32, depth: usize) -> Result<usize> {
+        let inner = self.node(inner, depth)?;
+        self.graph.wrapped(code, inner)
+    }
+
+    fn define(&mut self, id: u32, def: Def, inner: u32, depth: usize) -> Result<usize> {
+        let d = self.graph.declare(def);
+        self.named.insert(id, d);
+        let inner = self.node(inner, depth)?;
+        self.graph.define(d, inner)?;
+        Ok(self.graph.named(d))
+    }
+}
+
 /// Maps the type IDs of a [`TypeDefs`] table to type IDs in a [`Context`]
 /// on demand, caching each mapping (Go's `TypeIDMap`).  Unlike a
 /// [`TypeDefsMapper`], it's safe for concurrent use so the users of a
@@ -1121,6 +1538,14 @@ impl TypeIdMap {
     /// Returns the table whose type IDs the map maps.
     pub fn type_defs(&self) -> &Arc<TypeDefs> {
         &self.defs
+    }
+
+    /// Returns why looking up the type with ID `id` failed.
+    pub fn error(&self, id: u32) -> Error {
+        self.mapper
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .error(id)
     }
 
     /// Go's `TypeIDMap.LookupID`: the type ID in the context of the type

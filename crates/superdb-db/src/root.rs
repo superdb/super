@@ -19,7 +19,7 @@ use crate::{branches, tables};
 use superdb_runtime::context::Context as RuntimeContext;
 
 /// The Go package of `db.BranchMeta` and `db.BranchTip`.
-pub(crate) const DB_PKG: &str = "github.com/superdb/super/db";
+pub(crate) const DB_PKG: &str = "superdb.ai/db";
 
 /// A lake: the path to its root and the store of its table configs (Go's
 /// `Root`), with a cache of opened tables.

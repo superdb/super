@@ -1,0 +1,24 @@
+# Binding a name to two types is an error wherever the second is read.
+script: |
+  super -f bsup -o a.bsup a.sup
+  super -f bsup -o b.bsup b.sup
+  ! cat a.bsup | super -s - b.bsup
+
+inputs:
+  - name: a.sup
+    data: |
+      type foo={a:int64}
+      {a:1}::foo
+  - name: b.sup
+    data: |
+      type foo=string
+      "x"::foo
+
+outputs:
+  - name: stderr
+    data: |
+      b.bsup: type "foo" redefined
+  - name: stdout
+    data: |
+      type foo={a:int64}
+      {a:1}::foo

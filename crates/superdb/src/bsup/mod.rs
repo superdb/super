@@ -68,9 +68,14 @@ pub const SUPER_FOOTER_SIZE: usize = 38;
 pub const SUPER_FOOTER_TRAILER: usize = 8;
 
 /// The major version of BSUP implemented by this crate.
-pub const VERSION_MAJOR: u8 = 3;
+pub const VERSION_MAJOR: u8 = 0;
 /// The minor version of BSUP implemented by this crate.
-pub const VERSION_MINOR: u16 = 0;
+//
+// The last major version was 3, in v0.6.0.  A change to the format on main
+// makes the major version 0 and takes the next minor version, which isn't
+// used again, and a release takes the next major version, with minor
+// version 0.
+pub const VERSION_MINOR: u16 = 34;
 
 pub(crate) const MAX_FRAME_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_META_SIZE: u64 = 100 * 1024 * 1024;
@@ -79,6 +84,20 @@ pub(crate) const MAX_SUPER_FRAME_SIZE: u64 = 256 * MAX_FRAME_SIZE;
 
 pub(crate) fn version_bytes() -> [u8; 2] {
     ((u16::from(VERSION_MAJOR) << 10) | VERSION_MINOR).to_le_bytes()
+}
+
+/// Returns the major and minor version of the BSUP `b` if it's one this
+/// crate can't read, by its first frame.
+pub fn incompatible_version(b: &[u8]) -> Option<(u8, u16)> {
+    let magic: [u8; 4] = b.get(..4)?.try_into().ok()?;
+    let version = [*b.get(4)?, *b.get(5)?];
+    if ![*ROW_MAGIC, *CONTROL_MAGIC, *COLUMN_MAGIC].contains(&magic)
+        || check_version(version).is_ok()
+    {
+        return None;
+    }
+    let v = u16::from_le_bytes(version);
+    Some(((v >> 10) as u8, v & 0x3ff))
 }
 
 pub(crate) fn check_version(b: [u8; 2]) -> crate::Result<()> {
@@ -112,13 +131,13 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(version_bytes(), bytes(3, 0));
-        assert!(check_version(bytes(3, 0)).is_ok());
-        // Like super, accept any minor version of the same major version.
-        assert!(check_version(bytes(3, 1)).is_ok());
-        // BSUP 0.33 (super's main before v0.6.0), 2.0 (super v0.5.0) and
-        // 1.0 (super v0.4.0).
+        assert_eq!(version_bytes(), bytes(0, 34));
+        assert!(check_version(bytes(0, 34)).is_ok());
+        // A development version is compatible with no other.
         assert!(check_version(bytes(0, 33)).is_err());
+        assert!(check_version(bytes(0, 35)).is_err());
+        // The versions of super v0.6.0, v0.5.0 and v0.4.0.
+        assert!(check_version(bytes(3, 0)).is_err());
         assert!(check_version(bytes(2, 0)).is_err());
         assert!(check_version(bytes(1, 0)).is_err());
     }
