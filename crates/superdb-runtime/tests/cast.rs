@@ -208,7 +208,7 @@ const ATOMS: &[&str] = &[
     "\"1E3\"",
     "\"0x10\"",
     "\"0b1\"",
-    "\"1_000\"",
+    "\"1,000\"",
     "\"127\"",
     "\"128\"",
     "\"255\"",
@@ -1971,6 +1971,26 @@ fn go_bugs_fixed() {
                 err("int64|float64", "\"5\""),
                 "5.5::(int64|float64)".to_string(),
             ],
+        ),
+        // "cast: strings with underscores, hexadecimal floats and signed
+        // NaNs".
+        (
+            "values a::int64, a::float64",
+            "{a:\"1_000\"}\n{a:\"0x1p3\"}\n{a:\"-nan\"}",
+            vec![
+                err("int64", "\"1_000\""),
+                err("float64", "\"1_000\""),
+                err("int64", "\"0x1p3\""),
+                err("float64", "\"0x1p3\""),
+                err("int64", "\"-nan\""),
+                "NaN".to_string(),
+            ],
+        ),
+        // "cast: a urn:uuid: prefix in any case".
+        (
+            "values a::uuid",
+            "{a:\"URN:UUID:00000000-0000-0000-0000-000000000001\"}",
+            vec!["00000000-0000-0000-0000-000000000001".to_string()],
         ),
         // "upcast: a union in an array to an array of a super type panics".
         (

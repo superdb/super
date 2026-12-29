@@ -11,7 +11,7 @@
 //! | [`string`]    | `string.go`                                        |
 //! | [`type`]      | `type.go`                                          |
 //! | [`uuid`]      | `uuid.go`                                          |
-//! | [`strconv`]   | the parts of Go's `strconv` and `pkg/byteconv` the casts use |
+//! | [`strconv`]   | parsing and formatting of the primitive values in strings |
 //! | [`dateparse`] | the parts of `github.com/araddon/dateparse` that casting a string to a timestamp uses |
 //!
 //! The functions take the runtime [`Context`] (Go's take the type

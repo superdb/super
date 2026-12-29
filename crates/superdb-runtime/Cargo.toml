@@ -28,7 +28,7 @@ superdb-vector = { path = "../superdb-vector" }
 # transport decodes only the gzip it asked for (see src/http.rs), and the
 # S3 engine and superdb-client want bodies as they are.
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
-# The uuid function.
+# The uuid function and casts to and from uuid.
 uuid = { version = "1", features = ["v7"] }
 
 # On macOS and Windows, HTTPS trusts the system's store, through the

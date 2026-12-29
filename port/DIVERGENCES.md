@@ -2124,6 +2124,27 @@ lists them as expected differences.
 - Where: `crates/superdb-runtime/src/expr/cast/number.rs`,
   `cast/string.rs`; Go's `runtime/expr/cast`.  Not yet fixed in Go.
 
+## cast: strings with underscores, hexadecimal floats and signed NaNs
+
+- What: Go's `strconv.ParseFloat` reads underscores between digits
+  (`"1_000"`), hexadecimal floats (`"0x1p3"`) and `"NaN"` without a sign.
+  Rust makes the first two cast errors and reads `"-nan"` and `"+nan"` as
+  NaN.  The same goes for strings cast to duration or timestamp as floats
+  and for `infer`, which leaves strings like `"1_000"` as strings.
+- Why: the casts parse with Rust's standard library rather than a port
+  of `strconv`.
+- Where: `crates/superdb-runtime/src/expr/cast/strconv.rs`.  Pinned by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/cast.rs`.
+
+## cast: a urn:uuid: prefix in any case
+
+- What: Go's `uuid.Parse` requires the `urn:uuid:` before a UUID to be
+  lowercase.  Rust's `uuid` crate takes it in any case.
+- Why: the casts parse with the `uuid` crate, and RFC 8141 makes the
+  prefix case-insensitive.
+- Where: `crates/superdb-runtime/src/expr/cast/uuid.rs`.  Pinned by
+  `go_bugs_fixed` in `crates/superdb-runtime/tests/cast.rs`.
+
 ## cast: a string cast to net keeps its unmasked address (Go bug)
 
 - What: Go's cast of a string to net (`netip.ParsePrefix`) keeps the

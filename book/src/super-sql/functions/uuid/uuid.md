@@ -27,7 +27,7 @@ A [cast](../../expressions/cast.md) converts a `uuid` to a `string` in that
 form or to its 16 bytes, and converts either back to a `uuid`.  A string
 cast to `uuid` may use uppercase hexadecimal digits.  It may also leave out
 the hyphens, or keep them and be enclosed in braces or begin with
-`urn:uuid:`, which must be lowercase.
+`urn:uuid:`.
 
 ## Examples
 

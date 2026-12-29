@@ -90,7 +90,9 @@ pub fn cast_to_string(_rctx: &Context, vec: &Any, index: Option<&[u32]>) -> Res 
             };
         }
         Any::Uuid(v) => each(&mut |idx, b| {
-            b.extend_from_slice(strconv::format_uuid(&v.values[idx as usize]).as_bytes())
+            let mut buf = uuid::Uuid::encode_buffer();
+            let u = uuid::Uuid::from_bytes(v.values[idx as usize]);
+            b.extend_from_slice(u.hyphenated().encode_lower(&mut buf).as_bytes())
         }),
         Any::Ip(v) => each(&mut |idx, b| {
             let s = match v.values[idx as usize] {
