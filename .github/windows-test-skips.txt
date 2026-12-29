@@ -11,7 +11,7 @@
 
 # Expectations written with Unix paths ("/lake", "/j/1.bsup", "/dev/stdin"),
 # or storage requests matched by Unix path pieces ("/branches/",
-# "/commits/"), which Go's Windows path rules (superdb_sio::uri::windows)
+# "/commits/"), which the Windows path rules (superdb_sio::uri::windows)
 # make absolute on the current drive ("C:\lake\branches\").  To run them
 # here, the tests need paths that are absolute on both.
 journal::tests::commit_below_tail Unix paths ("/j/...") in the mock storage's keys
