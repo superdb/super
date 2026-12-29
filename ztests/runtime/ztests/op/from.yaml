@@ -2,19 +2,19 @@ script: |
   echo === a.sup
   super -s -c 'from a.sup'
   echo ===
-  super -s -c 'values 1,2 | from a.sup'
+  super -s -c 'values 1,2 | unnest [from a.sup]'
   echo ===
   super -s -c 'values 1,2 | values (from a.sup | count())'
   echo === fork
   super -s -c 'fork (from a.sup) (from b.sup) | sort this'
   echo ===
-  super -s -c 'values 1,2 | fork (from a.sup) (from b.sup) | sort this'
+  super -s -c 'values 1,2 | unnest [fork (from a.sup) (from b.sup)] | sort this'
   echo ===
   super -s -c 'values 1,2 | values (fork (from a.sup) (from b.sup) | count())'
   echo === glob
   super -s -c 'from *.sup | sort this'
   echo ===
-  super -s -c 'values 1,2 | from *.sup | sort this'
+  super -s -c 'values 1,2 | unnest [from *.sup] | sort this'
   echo ===
   super -s -c 'values 1,2 | values (from *.sup | count())'
 

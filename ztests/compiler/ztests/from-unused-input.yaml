@@ -1,0 +1,127 @@
+# A from whose entity is constant is an error if it has input.
+script: |
+  ! super -s -c "from a.sup | pass" a.sup
+  ! super -s -c "const x=1 from a.sup" a.sup
+  ! super -s -c "values 1,2 | from a.sup"
+  ! super -s -c "values 1,2 | from *.sup"
+  ! super -s -c "values 1,2 | from f'a.sup'"
+  ! super -s -c "let q = (from a.sup) values 1,2 | from q"
+  ! super -s -c "fork (from a.sup) (pass)" a.sup
+  ! super -s -c "values 1,2 | switch this case 1 (from a.sup) case 2 (pass)"
+  ! super -s -c "values 1,2 | unnest [this] into (from a.sup)"
+  ! super -s -c "op o: (from a.sup) values 1,2 | o"
+  ! super -s -c "values 1,2 | (const x=1 from a.sup)"
+  ! super -s -c "values 1,2 | fork (select * from a.sup) (pass)"
+  ! super -s -c "values 1,2 | from 'http://localhost/a' (method POST body 'b')"
+  ! super -s -c "values [from a.sup | from b.sup] | head 1+1"
+  ! super -s -c "values 1 | select * from (from a.sup)"
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+      {a:2}
+  - name: b.sup
+    data: |
+      {b:1}
+
+outputs:
+  - name: stderr
+    data: |
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 6:
+      from a.sup | pass
+           ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 16:
+      const x=1 from a.sup
+                     ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      values 1,2 | from a.sup
+                        ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      values 1,2 | from *.sup
+                        ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      values 1,2 | from f'a.sup'
+                        ~~~~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 40:
+      let q = (from a.sup) values 1,2 | from q
+                                             ~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 12:
+      fork (from a.sup) (pass)
+                 ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 39:
+      values 1,2 | switch this case 1 (from a.sup) case 2 (pass)
+                                            ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 39:
+      values 1,2 | unnest [this] into (from a.sup)
+                                            ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 13:
+      op o: (from a.sup) values 1,2 | o
+                  ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 30:
+      values 1,2 | (const x=1 from a.sup)
+                                   ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 34:
+      values 1,2 | fork (select * from a.sup) (pass)
+                                       ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 19:
+      values 1,2 | from 'http://localhost/a' (method POST body 'b')
+                        ~~~~~~~~~~~~~~~~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 27:
+      values [from a.sup | from b.sup] | head 1+1
+                                ~~~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 27:
+      values 1 | select * from (from a.sup)
+                                ~~~~~~~~~~
+      SELECT cannot have both an embedded FROM clause and input from parents at line 1, column 12:
+      values 1 | select * from (from a.sup)
+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+---
+
+# These start a query or use their input.
+script: |
+  super -s -c "const x=1 from a.sup"
+  super -s -c "op o: (from a.sup) o"
+  super -s -c "fork (from a.sup) (from b.sup) | sort this"
+  super -s -c "let q = (from a.sup) values 1,2 | values [from q]"
+  super -s -c "values 'a.sup','b.sup' | from f'{this}'"
+  super -s -c "values 'a.sup','b.sup' | fork (from f'{this}')"
+  super -s -c "values 'a.sup' | unnest [this] into (from f'{this}')"
+  super -s -c "op o: (from a.sup) values 1,2 | values [o()]"
+  super -s -c "values {b:1} | fork (join (from b.sup) on left.b=right.b)"
+  super -s -c "values 1 | fork (values [from a.sup])"
+
+inputs:
+  - name: a.sup
+    data: |
+      {a:1}
+      {a:2}
+  - name: b.sup
+    data: |
+      {b:1}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+      {a:2}
+      {a:1}
+      {a:2}
+      {a:1}
+      {a:2}
+      {b:1}
+      [{a:1},{a:2}]
+      [{a:1},{a:2}]
+      {a:1}
+      {a:2}
+      {b:1}
+      {a:1}
+      {a:2}
+      {b:1}
+      {a:1}
+      {a:2}
+      [{a:1},{a:2}]
+      [{a:1},{a:2}]
+      {left:{b:1},right:{b:1}}
+      [{a:1},{a:2}]

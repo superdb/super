@@ -50,7 +50,7 @@ version()           // -> string
   made unique (`data.json`, `data (2).json`), so a query can name it
   (`from 'data.json'`); a query that doesn't start with `from` scans them
   all, and if that fails because the query names its own sources (a SQL
-  `FROM`), it runs without the scan, as SuperLens's Go engine does.
+  `FROM` or a `from` in a `fork`), it runs without the scan, as SuperLens's Go engine does.
 - `setInputs` keeps its inputs for `run({useLoaded: true, ...})`.
 - `input`: a string, `Uint8Array` or `ReadableStream`.  With `inputs` or
   `useLoaded` (SuperLens) it is one more input, named `input`; otherwise

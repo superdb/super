@@ -1,0 +1,42 @@
+script: |
+  super db init -q test
+  super db attach -q test
+  for table in a b; do
+    super db create -q $table
+    echo "{$table:1}" | super db load -q -use $table -
+  done
+  ! super db -s -c 'from a | from b'
+  ! super db -s -c 'from a | from *'
+  ! super db -s -c 'from a | from /b/'
+  ! super db -s -c 'from a | from b:objects'
+  ! super db -s -c 'from a | fork (from b) (pass)'
+  ! super db -s -c 'from a | unnest [this] into (from b)'
+  super db -s -c 'from a | values {...this,r:[from b]}'
+  super db -s -c 'from :tables | from f"{name}" | sort'
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1,r:[{b:1}]}
+      {a:1}
+      {b:1}
+  - name: stderr
+    data: |
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from a | from b
+                    ~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from a | from *
+                    ~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from a | from /b/
+                    ~~~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 15:
+      from a | from b:objects
+                    ~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 21:
+      from a | fork (from b) (pass)
+                          ~
+      from operator doesn't use its input (from an earlier operator or a file argument) at line 1, column 35:
+      from a | unnest [this] into (from b)
+                                        ~

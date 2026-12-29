@@ -52,7 +52,6 @@ from f"{1.0}.json"
 from f"{trim(' a ')}.json"
 values grep(trim(" a "), this)
 values {a:1} | values this[trim(" a ")]
-values a | from f"{trim(' a ')}.json"
 values this["a"+"b"]
 select (select 1)
 select exists (select 1)

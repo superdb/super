@@ -375,7 +375,6 @@ const QUERIES: &[(&str, bool)] = &[
     ("from asc | values x", false),
     ("from asc | x", false),
     ("from asc | search x", false),
-    ("from asc | from desc", false),
     ("from asc*", false),
     ("from logs*", true),
     ("from /^logs/", true),

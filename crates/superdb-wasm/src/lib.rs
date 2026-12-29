@@ -53,6 +53,7 @@ use std::sync::{Arc, Mutex};
 use js_sys::{Array, Promise, Reflect, Uint8Array};
 use superdb_compiler::compiler as comp;
 use superdb_compiler::parser::{self, AST};
+use superdb_compiler::semantic::UNUSED_INPUT;
 use superdb_runtime::exec::{Environment, Query};
 use superdb_runtime::vio::Puller;
 use superdb_sio::anyio::{self, ReaderOpts, WriterOpts};
@@ -423,10 +424,10 @@ impl Opts {
         let out = match run_query(&ast, files.clone(), &q) {
             Ok(out) => out,
             // The query names its own sources (e.g., in a SQL FROM
-            // clause), which can't be combined with the implied scan of
+            // clause or a fork), which can't be combined with the implied scan of
             // the inputs, so run it without the scan.  Any other error
             // is the query's or an input's.
-            Err((e, true)) if scan && e.contains("parent") => {
+            Err((e, true)) if scan && (e.contains("parent") || e.contains(UNUSED_INPUT)) => {
                 run_query(&parsed, files, &q).map_err(|(e, _)| e)?
             }
             Err((e, _)) => return Err(e),

@@ -65,17 +65,19 @@ Local files are not accessible when attached to a database.
 > their use is disambiguated by the presence or absence of an attached
 > database.
 
-When the entity is a text entity recognized as a file,
-the `from` operator reads data from its upstream pipe operator.
-For each input value, the file is scanned once and the data is fed to
-the output of `from`.  If `from` is the first operator, it receives
-exactly one `null` value as input so it scans the file exactly once.
+A `from` whose entity is constant reads its sources once and must be
+where a query starts, i.e., the first operator of
+* the main query, when no files are given on the
+  [super](../../command/super.md) command line,
+* a [subquery](../expressions/subqueries.md),
+* a [named query](../declarations/queries.md), or
+* the right-hand side of a [join](join.md).
 
-When the entity is a glob recognized as a file-system glob,
-the `from` operator reads data from its upstream pipe operator.
-For each input value, all matching files are scanned once and the data
-is fed to the output of `from`.  If `from` is the first operator, it receives
-exactly one `null` value as input so it scans all matching files exactly once.
+Anywhere else, `from` has input that it wouldn't use, which is an error.
+This includes the beginning of the body of an operator that has input itself,
+e.g., [`fork`](fork.md), [`switch`](switch.md), [`unnest`](unnest.md),
+or a [declared operator](../declarations/operators.md).
+To read a source for each input value, put the `from` in a subquery.
 
 When the entity is an [f-string](../expressions/f-strings.md),
 the `from` operator reads data from its upstream pipe operator
@@ -233,11 +235,12 @@ an array or set of strings.
 
 These options cannot be used with S3 URLs.
 
-When `from` has no parent, the method, headers, and body must be
-compile-time constants.  When `from` has a parent, the URL, which may be
-a constant or a computed [f-string](../expressions/f-strings.md) entity,
+When `from` has no input, the method, headers, and body must be
+compile-time constants.  When `from` has input, the URL
 is fetched for each input value and the options are evaluated
-for each input value, so they may refer to the input value as in
+for each input value.  The URL may be a computed
+[f-string](../expressions/f-strings.md) entity, or it may be constant if at least
+one of the options isn't, as in
 ```
 values {token:"abc",query:{q:"x"}}
 | from "https://example.com/api" (method POST headers {Authorization:"Bearer " || token} body json_stringify(query))
@@ -323,10 +326,10 @@ super -s -c "from people.csv (delim ';')"
 
 ---
 
-_Source data from a file repeatedly_
+_Source data from a file for each input value with a subquery_
 ```mdtest-command
 echo '1 2' > vals.sup
-super -s -c 'values 0,0,0 | from vals.sup'
+super -s -c 'values 0,0,0 | unnest [from vals.sup]'
 ```
 ```mdtest-output
 1
@@ -456,14 +459,13 @@ super db -attach example -s -c '
 
 ---
 
-_Use `pass` to combine our join output with data from yet another source_
+_Use `fork` to combine our join output with data from yet another source_
 ```mdtest-command
 super db -attach example -s -c '
-  from coinflips
-  | join ( from numbers ) on left.flip=right.number
-  | values {...left, word:right.word}
-  | fork
-    ( pass )
+  fork
+    ( from coinflips
+      | join ( from numbers ) on left.flip=right.number
+      | values {...left, word:right.word} )
     ( from coinflips@trial
       | c:=count()
       | values f"There were {c} flips" )
