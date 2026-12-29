@@ -642,7 +642,7 @@ fn typed_tables_cast() {
 fn typed_tables_union_best_fit() {
     let Some(bin) = go_super() else { return };
     let go = Go::new(bin);
-    let r = go.lake("r");
+    let r = go.rust_lake("r");
     let cases = [
         (
             "a",
