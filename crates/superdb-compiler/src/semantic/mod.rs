@@ -39,6 +39,7 @@ use crate::srcfiles::{ErrorList, List};
 
 pub(crate) use astloc::Located;
 use checker::CheckerState;
+pub use op::UNUSED_INPUT;
 pub(crate) use resolver::FuncDef;
 use resolver::Resolver;
 use scope::{Scope, ScopeRef};
@@ -257,9 +258,8 @@ pub struct Translator {
     /// operator declaration, function bodies and constants' queries, which
     /// [`MAX_OPS`] bounds.
     pub ops: usize,
-    /// Whether the ops being translated are in the body of an operator
-    /// whose input can have any number of values, which [`Translator::seq`]
-    /// doesn't show.
+    /// Whether the ops being translated are in the body of an operator that
+    /// gets input, which the seq they're added to doesn't show.
     pub in_body: bool,
 }
 

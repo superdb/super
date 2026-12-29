@@ -44,6 +44,9 @@ fn push(mut seq: Seq, op: sem::Op) -> Seq {
     seq
 }
 
+/// The error for a `from` that has input but would ignore it.
+pub const UNUSED_INPUT: &str = "from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...)";
+
 impl Translator {
     pub fn seq(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {
         self.seq_after(input, Seq::new(), typ)
@@ -74,10 +77,10 @@ impl Translator {
         (seq, typ)
     }
 
-    /// [`Translator::seq`] for the body of an operator (see
-    /// [`Translator::in_body`]).
-    fn body_seq(&mut self, input: &[ast::Op], typ: Type) -> (Seq, Type) {
-        self.with_in_body(true, |t| t.seq(input, typ))
+    /// Translates the body of an operator that follows `parent`.
+    fn body_seq(&mut self, parent: &Seq, input: &[ast::Op], typ: Type) -> (Seq, Type) {
+        let in_body = self.has_input(parent);
+        self.with_in_body(in_body, |t| t.seq(input, typ))
     }
 
     /// Calls `f` with [`Translator::in_body`] set to `in_body`.
@@ -86,6 +89,12 @@ impl Translator {
         let out = f(self);
         self.in_body = save;
         out
+    }
+
+    /// Whether an op added to `seq` gets input other than the null that
+    /// starts a query.
+    fn has_input(&self, seq: &Seq) -> bool {
+        self.in_body || !seq.is_empty()
     }
 
     fn parent_join(&mut self, input: &[ast::Op], seq: &Seq, in_type: &Type) -> Option<(Seq, Type)> {
@@ -127,6 +136,9 @@ impl Translator {
     ) -> (Seq, Option<Type>, String) {
         match entity {
             ast::FromSource::GlobExpr(entity) => {
+                if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
+                    return (bad, Some(bad_type()), String::new());
+                }
                 if self.env.is_attached() {
                     let re = super::functions::reglob(&entity.pattern);
                     let s = self.from_table_regexp(entity.loc, &re, &entity.pattern, "glob", args);
@@ -160,18 +172,22 @@ impl Translator {
             }
             ast::FromSource::Text(entity) => {
                 if let Some((s, typ)) = self.lookup_query(&entity.text) {
+                    if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
+                        return (bad, Some(bad_type()), String::new());
+                    }
                     return (s, Some(typ), entity.text.clone());
                 }
-                if !seq.is_empty() && is_url(&entity.text) {
-                    // A URL with a parent is fetched for each input value so
-                    // its HTTP options may refer to the value.
+                if self.has_input(&seq) && is_url(&entity.text) {
                     if let Err(err) = parse_request_uri(&entity.text) {
                         self.error(entity.loc, err);
                         return (push(seq, sem::Op::bad()), Some(bad_type()), String::new());
                     }
                     let e = self.literal_string(entity.loc, &entity.text);
-                    let s = self.robot_scan(entity.loc, e, args, seq);
+                    let s = self.robot_scan(entity.loc, e, true, args, seq);
                     return (s, Some(self.unknown()), String::new());
+                }
+                if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
+                    return (bad, Some(bad_type()), String::new());
                 }
                 let (op, def) = self.from_name(entity.loc, &entity.text, args);
                 if let sem::Op::FileScan(f) = &op {
@@ -320,7 +336,9 @@ impl Translator {
             (cb.node.clone(), cb.sql.clone())
         };
         let (body, scope) = self.swap_sql_scope(sql, false, |t| {
-            t.sql_query_body(&cnode.body, &[], Seq::new(), None)
+            t.with_in_body(false, |t| {
+                t.sql_query_body(&cnode.body, &[], Seq::new(), None)
+            })
         });
         let (mut body, table) = scope.end_scope(cnode.loc, body);
         if cnode.materialized {
@@ -391,26 +409,39 @@ impl Translator {
     ) -> (Seq, String) {
         let unknown = self.unknown();
         let (expr, _) = self.fstring_expr(&entity.expr, &unknown);
-        if let Some(val) = self.maybe_eval(&expr, !seq.is_empty())
+        let has_input = self.has_input(&seq);
+        if let Some(val) = self.maybe_eval(&expr, has_input)
             && !self.has_error(&val)
         {
-            if !seq.is_empty() && val.is_string() && is_url(&val.as_string()) {
-                // A URL with a parent is fetched for each input value so
-                // its HTTP options may refer to the value.
-                return (self.robot_scan(entity.loc, expr, args, seq), String::new());
+            if has_input && val.is_string() && is_url(&val.as_string()) {
+                return (
+                    self.robot_scan(entity.loc, expr, true, args, seq),
+                    String::new(),
+                );
             }
             if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
                 return (bad, String::new());
             }
             return self.from_const(&val, entity, args);
         }
-        (self.robot_scan(entity.loc, expr, args, seq), String::new())
+        (
+            self.robot_scan(entity.loc, expr, false, args, seq),
+            String::new(),
+        )
     }
 
     /// robotScan appends to seq a robot scan that computes a path or URL from each
-    /// value from seq with expr and reads it.
-    fn robot_scan(&mut self, node: Node, expr: sem::Expr, args: &[ast::OpArg], seq: Seq) -> Seq {
-        let per_value = !seq.is_empty();
+    /// value from seq with expr and reads it.  If expr is constant, it's an
+    /// error unless one of the HTTP options depends on the value.
+    fn robot_scan(
+        &mut self,
+        node: Node,
+        expr: sem::Expr,
+        is_const: bool,
+        args: &[ast::OpArg],
+        seq: Seq,
+    ) -> Seq {
+        let per_value = self.has_input(&seq);
         let unknown = self.unknown();
         let op_args = self.op_args_in(
             args,
@@ -446,6 +477,14 @@ impl Translator {
         {
             self.error(loc, err);
         }
+        if is_const {
+            let mut options = [&method, &headers, &body].into_iter().flatten();
+            if options.all(|e| self.is_const(e))
+                && let Some(bad) = self.has_from_parent(node, &seq)
+            {
+                return bad;
+            }
+        }
         push(
             seq,
             sem::Op::RobotScan(sem::RobotScan {
@@ -464,12 +503,9 @@ impl Translator {
         super::evaluator::has_error(val)
     }
 
-    fn has_from_parent(&mut self, loc: Loc, seq: &Seq) -> Option<Seq> {
-        if !seq.is_empty() {
-            self.error(
-                loc,
-                "from operator cannot have parent unless its argument is a non-constant f-string",
-            );
+    pub fn has_from_parent(&mut self, loc: Loc, seq: &Seq) -> Option<Seq> {
+        if self.has_input(seq) {
+            self.error(loc, UNUSED_INPUT);
             return Some(push(seq.clone(), sem::Op::bad()));
         }
         None
@@ -1646,7 +1682,7 @@ impl Translator {
                 // an empty body nil).
                 let mut body = None;
                 if !o.body.is_empty() {
-                    let (b, t) = self.body_seq(&o.body, typ);
+                    let (b, t) = self.with_in_body(true, |t| t.seq(&o.body, typ));
                     body = Some(b);
                     typ = t;
                 }
@@ -1950,7 +1986,7 @@ impl Translator {
         let mut paths = Vec::new();
         let mut types = Vec::new();
         for p in &op.paths {
-            let (s, typ) = self.body_seq(p, in_type.clone());
+            let (s, typ) = self.body_seq(&seq, p, in_type.clone());
             paths.push(s);
             types.push(typ);
         }
@@ -2095,7 +2131,7 @@ impl Translator {
                 ));
             }
             let narrowed = self.ck_narrow_case(in_type, expr.as_ref(), e.as_ref());
-            let (path, typ) = self.body_seq(&c.path, narrowed);
+            let (path, typ) = self.body_seq(&seq, &c.path, narrowed);
             types.push(typ);
             cases.push(sem::Case { expr: e, path });
         }
@@ -2775,7 +2811,7 @@ impl Translator {
             if let Ok(decl) = self.lookup_op(&id.id.name) {
                 let (op, typ) = match decl {
                     Some(decl) => {
-                        let in_body = self.in_body || !seq.is_empty();
+                        let in_body = self.has_input(&seq);
                         self.with_in_body(in_body, |t| t.user_op(id.id.loc, &decl, &[], in_type))
                     }
                     // Go dereferences a nil decl here and panics; report it as
@@ -2989,7 +3025,7 @@ impl Translator {
         if decl.borrow().bad {
             return (bad_seq(), bad_type());
         }
-        let in_body = self.in_body || !seq.is_empty();
+        let in_body = self.has_input(&seq);
         let (ops, typ) =
             self.with_in_body(in_body, |t| t.user_op(call.loc, &decl, &call.args, in_type));
         let mut seq = seq;

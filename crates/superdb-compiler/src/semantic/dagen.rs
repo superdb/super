@@ -15,6 +15,8 @@ pub(super) struct Dagen<'a> {
     /// The node of each output operator, by its order of generation, for
     /// errors (Go's `outputs` map).
     outputs: Vec<Node>,
+    /// Whether there was a bad op, which has no DAG.
+    bad: bool,
 }
 
 /// A DAG output operator's index into `Dagen::outputs` is carried in its
@@ -26,6 +28,7 @@ impl<'a> Dagen<'a> {
         Dagen {
             reporter,
             outputs: Vec::new(),
+            bad: false,
         }
     }
 
@@ -49,6 +52,7 @@ impl<'a> Dagen<'a> {
         let materialized_defs = self.materialized_defs(m);
         self.unmark_seq(&mut dag_seq);
         self.unmark_funcs(&mut dag_funcs);
+        assert!(!self.bad, "bad op in dagen");
         let mut materialized_defs = materialized_defs;
         for d in &mut materialized_defs {
             self.unmark_seq(&mut d.body);
@@ -62,29 +66,33 @@ impl<'a> Dagen<'a> {
     }
 
     /// Go's `assembleExpr`, which Go's evaluator uses to run a constant
-    /// expression with the runtime.
+    /// expression with the runtime.  It's `None` if the expression, or a
+    /// materialized query or function, has a bad op.
     pub fn assemble_expr(
         &mut self,
         e: &Expr,
         types: Vec<u8>,
         funcs: &BTreeMap<String, FuncDef>,
         m: &[MaterializedDef],
-    ) -> dag::MainExpr {
+    ) -> Option<dag::MainExpr> {
         let expr = self.expr(e);
         let mut dag_funcs: Vec<dag::FuncDef> = funcs.values().map(|f| self.func(f)).collect();
         self.unmark_funcs(&mut dag_funcs);
         let mut materialized_defs = self.materialized_defs(m);
+        if self.bad {
+            return None;
+        }
         for d in &mut materialized_defs {
             self.unmark_seq(&mut d.body);
         }
         let mut expr = Some(expr);
         self.unmark_expr_opt(&mut expr);
-        dag::MainExpr {
+        Some(dag::MainExpr {
             types: dag::TypeDefs(types),
             funcs: dag_funcs,
             materialized_defs,
             expr,
-        }
+        })
     }
 
     fn materialized_defs(&mut self, materialized: &[MaterializedDef]) -> Vec<dag::MaterializedDef> {
@@ -196,7 +204,10 @@ impl<'a> Dagen<'a> {
                 partials_out: false,
             }
             .into(),
-            Op::Bad(_) => panic!("bad op in dagen"),
+            Op::Bad(_) => {
+                self.bad = true;
+                dag::PassOp {}.into()
+            }
             Op::Count(op) => dag::CountOp {
                 alias: op.alias.clone(),
                 expr: op.expr.as_ref().map(|e| self.expr(e)),
