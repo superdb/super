@@ -247,6 +247,13 @@ impl<'a> Optimizer<'a> {
             // Nothing to push down.
             return Ok(());
         }
+        if matches!(seq[..2], [Op::NullScan(_), Op::FileScan(_)]) {
+            // The null scan only makes the file scan run once.
+            let mut scan = seq.split_off(1);
+            let res = self.optimize_source_path(&mut scan);
+            seq.append(&mut scan);
+            return res;
+        }
         // Go ignores the result (and the error).
         let _ = self.propagate_sort_key(seq, &[Vec::new()]);
         // See if we can lift a filtering predicate into the source op.

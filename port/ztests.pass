@@ -431,6 +431,7 @@ compiler/ztests/aggregate-func-err.yaml  815e2542
 compiler/ztests/aggregate-lhs-error.yaml  6147bfd2
 compiler/ztests/aggregate.yaml  5d8130df
 compiler/ztests/anycase-funcs.yaml  dffd264e
+compiler/ztests/body-join-subquery.yaml  d120f8e7
 compiler/ztests/call-less-op-subquery.yaml  c457dc55
 compiler/ztests/call-op.yaml  dc1607d1
 compiler/ztests/cast.yaml  d452cf79
@@ -536,6 +537,7 @@ compiler/ztests/record-literal.yaml  a5c054e9
 compiler/ztests/regexp-search.yaml  08fd3033
 compiler/ztests/remove-passops.yaml  ac46776f
 compiler/ztests/repeated-from-subquery.yaml  71bcb2e7
+compiler/ztests/scope-join-subquery.yaml  f88d9d17
 compiler/ztests/scoped-this.yaml  2a913649
 compiler/ztests/script-format.yaml  876118f5
 compiler/ztests/script.yaml  0c3249f0

@@ -6750,3 +6750,18 @@ merging duplicate members.
   already exists", as superdb/super#7826 does.
 - Where: `crates/superdb-db/src/tables.rs` (`Store::add`); Go's
   `db/tables/store.go`.  Checked by `store` in `tables.rs`.
+
+## join: a subquery in the body of an operator runs once per input value (Go bug, fixed in Rust)
+
+- What: a join with a subquery becomes a fork of the join's input and the
+  subquery.  In the body of an `op`, a path of a `fork` or `switch`, or the
+  body of an `unnest`, Go gives the subquery's path the body's input, so a
+  `from` or `values` in it runs once per value and the join's output is
+  repeated.  In Rust, the path begins with a null scan, which produces one
+  null per run of the body, so the subquery runs once, as it does outside of
+  a body.  A `from` in a body that isn't a join's subquery still runs once
+  per value.
+- Where: `crates/superdb-compiler/src/semantic/op.rs` (`join_op`),
+  `crates/superdb-runtime/src/op/null_scan.rs`; Go's
+  `compiler/semantic/op.go`.  Checked by
+  `ztests/compiler/ztests/body-join-subquery.yaml`.  Not yet fixed in Go.

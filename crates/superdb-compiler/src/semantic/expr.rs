@@ -1455,7 +1455,8 @@ impl Translator {
         if decl.borrow().bad {
             return None;
         }
-        let (user_op, typ) = self.user_op(call.loc, &decl, &call.args, in_type);
+        let (user_op, typ) =
+            self.with_in_body(false, |t| t.user_op(call.loc, &decl, &call.args, in_type));
         Some(self.new_subquery_expr(call.loc, false, false, user_op, &typ))
     }
 
@@ -1959,7 +1960,7 @@ impl Translator {
         };
         // We pass inType in whether or not it's correlated since an uncorrelated
         // subquery will just ignore it.
-        let (mut body, mut out_type) = self.seq(ast_body, in_type);
+        let (mut body, mut out_type) = self.with_in_body(false, |t| t.seq(ast_body, in_type));
         if materialized {
             body = self.subquery_materialized_scan(n, true, body, Some(out_type.clone()));
         }

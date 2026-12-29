@@ -543,7 +543,7 @@ impl Translator {
         }
         // We pass in type null for initial type here since we know a pipe subquery inside
         // of a sql table expression must always have a data source.
-        let (seq, typ) = self.seq(&pipe.body, Type::NULL);
+        let (seq, typ) = self.with_in_body(false, |t| t.seq(&pipe.body, Type::NULL));
         let table = self.new_table_from_type(Some(&typ));
         (seq, table)
     }
