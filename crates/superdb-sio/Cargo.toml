@@ -33,6 +33,8 @@ superdb = { path = "../superdb" }
 superdb-regexp = { path = "../superdb-regexp" }
 # Writers take vectors (Go's writers are vio.Pushers).
 superdb-vector = { path = "../superdb-vector" }
+# Windows paths, parsed on every platform so their tests run on each.
+typed-path = "0.13"
 
 [dev-dependencies]
 # The scale of the randomized tests (SUPER_TEST_SCALE).
