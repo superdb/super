@@ -10,7 +10,10 @@
 //! run is a frame, encoded from the sorted vector and read back as a
 //! vector.  The merge picks its output from the runs' chunks.
 
+use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::collections::binary_heap::{BinaryHeap, PeekMut};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, ErrorKind, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -71,8 +74,6 @@ pub(crate) struct MergeSort {
     /// no names.
     files: Vec<File>,
     runs: Vec<Run>,
-    /// The runs with a value, as a binary heap ordered by [`less`].
-    heap: Vec<usize>,
 }
 
 /// A run being read back (Go's `peeker`).
@@ -103,7 +104,6 @@ impl MergeSort {
             dir,
             files: Vec::new(),
             runs: Vec::new(),
-            heap: Vec::new(),
         }
     }
 
@@ -164,8 +164,6 @@ impl MergeSort {
                 source: None,
                 ordinal,
             });
-            let i = self.runs.len() - 1;
-            self.heap_push(cmp, i);
         }
         Ok(())
     }
@@ -178,14 +176,23 @@ impl MergeSort {
         let mut sources: Vec<Any> = Vec::new();
         let mut rows: Vec<(u32, u32)> = Vec::new();
         let mut nbytes = 0;
-        for run in &mut self.runs {
-            run.source = None;
-        }
+        self.runs.retain(|run| run.pos < run.chunk.len());
+        // Evaluating a chunk's keys borrows the comparator mutably, which
+        // the heap's comparisons share.
+        let cmp = RefCell::new(cmp);
+        let mut heap: BinaryHeap<HeapRun> = self
+            .runs
+            .iter_mut()
+            .map(|run| {
+                run.source = None;
+                HeapRun { run, cmp: &cmp }
+            })
+            .collect();
         while rows.len() < CHUNK_VALUES && nbytes < self.chunk_bytes {
-            let Some(&i) = self.heap.first() else {
+            let Some(mut top) = heap.peek_mut() else {
                 break;
             };
-            let run = &mut self.runs[i];
+            let run = &mut *top.run;
             let source = *run.source.get_or_insert_with(|| {
                 sources.push(run.chunk.clone());
                 (sources.len() - 1) as u32
@@ -194,19 +201,18 @@ impl MergeSort {
             nbytes += run.row_bytes;
             run.pos += 1;
             if run.pos < run.chunk.len() {
-                self.fix_first(cmp);
+                // Dropping `top` restores the heap's order.
                 continue;
             }
-            match next_chunk(&mut run.reader)? {
-                Some(chunk) => {
-                    run.keys = cmp.eval(&chunk);
-                    run.row_bytes = row_bytes(&chunk);
-                    run.chunk = chunk;
-                    run.pos = 0;
-                    run.source = None;
-                    self.fix_first(cmp);
-                }
-                None => self.heap_pop(cmp),
+            // The run has no value to compare until its next chunk is read.
+            let run = PeekMut::pop(top).run;
+            if let Some(chunk) = next_chunk(&mut run.reader)? {
+                run.keys = cmp.borrow_mut().eval(&chunk);
+                run.row_bytes = row_bytes(&chunk);
+                run.chunk = chunk;
+                run.pos = 0;
+                run.source = None;
+                heap.push(HeapRun { run, cmp: &cmp });
             }
         }
         if rows.is_empty() {
@@ -215,76 +221,39 @@ impl MergeSort {
         let sources: Vec<&Any> = sources.iter().collect();
         Ok(Some(gather(&sources, &rows)))
     }
+}
 
-    /// Go's `Less`: by the sort keys, then by the order of the runs.
-    fn less(&self, cmp: &Comparator, i: usize, j: usize) -> bool {
-        let (a, b) = (&self.runs[i], &self.runs[j]);
-        match cmp.compare(&a.keys, a.pos, &b.keys, b.pos) {
-            std::cmp::Ordering::Equal => a.ordinal < b.ordinal,
-            o => o.is_lt(),
-        }
-    }
+/// A run with a value, in the heap of a merge.  The greatest is the run
+/// whose value comes first: by the sort keys, then by the order of the
+/// runs.
+struct HeapRun<'a, 'c> {
+    run: &'a mut Run,
+    cmp: &'a RefCell<&'c mut Comparator>,
+}
 
-    // The heap operations are Go's container/heap, step for step, since
-    // with comparisons that aren't transitive (see stable_sort in
-    // sort.rs) the order of the merge depends on them.
-
-    /// Go's `heap.Push`.
-    fn heap_push(&mut self, cmp: &Comparator, run: usize) {
-        self.heap.push(run);
-        self.up(cmp, self.heap.len() - 1);
-    }
-
-    /// Go's `heap.Pop`, discarding the run.
-    fn heap_pop(&mut self, cmp: &Comparator) {
-        let n = self.heap.len() - 1;
-        self.heap.swap(0, n);
-        self.down(cmp, 0, n);
-        self.heap.pop();
-    }
-
-    /// Go's `heap.Fix` of the first run.
-    fn fix_first(&mut self, cmp: &Comparator) {
-        let n = self.heap.len();
-        if !self.down(cmp, 0, n) {
-            self.up(cmp, 0);
-        }
-    }
-
-    /// Go's `up`.
-    fn up(&mut self, cmp: &Comparator, mut j: usize) {
-        while j > 0 {
-            let i = (j - 1) / 2;
-            if !self.less(cmp, self.heap[j], self.heap[i]) {
-                break;
-            }
-            self.heap.swap(i, j);
-            j = i;
-        }
-    }
-
-    /// Go's `down`: reports whether the run at `i0` moved.
-    fn down(&mut self, cmp: &Comparator, i0: usize, n: usize) -> bool {
-        let mut i = i0;
-        loop {
-            let j1 = 2 * i + 1;
-            if j1 >= n {
-                break;
-            }
-            let mut j = j1;
-            let j2 = j1 + 1;
-            if j2 < n && self.less(cmp, self.heap[j2], self.heap[j1]) {
-                j = j2;
-            }
-            if !self.less(cmp, self.heap[j], self.heap[i]) {
-                break;
-            }
-            self.heap.swap(i, j);
-            i = j;
-        }
-        i > i0
+impl Ord for HeapRun<'_, '_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (a, b) = (&*self.run, &*other.run);
+        self.cmp
+            .borrow()
+            .compare(&b.keys, b.pos, &a.keys, a.pos)
+            .then_with(|| b.ordinal.cmp(&a.ordinal))
     }
 }
+
+impl PartialOrd for HeapRun<'_, '_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for HeapRun<'_, '_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for HeapRun<'_, '_> {}
 
 /// Writes the values of `vec` to `file` as BSUP, in frames of `chunk`
 /// values, each of which is a chunk read back: column frames, or row
@@ -393,5 +362,42 @@ fn temp_file(dir: &Path) -> Result<File> {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(spill_err(e)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use superdb_dag::{Nulls, Which};
+
+    use super::*;
+    use crate::expr::This;
+    use crate::expr::sortcmp::SortExpr;
+    use crate::op::testing::{int_values, ints, rctx};
+
+    /// Merges runs of different lengths and of several chunks, over
+    /// several calls of `next`, some of which start with a run used up.
+    #[test]
+    fn merges_runs_of_many_chunks() {
+        let rctx = rctx();
+        let exprs = vec![SortExpr::new(Box::new(This), Which::Asc, Nulls::Last)];
+        let mut cmp = Comparator::new(&rctx, exprs);
+        // Chunks of 8 values.
+        let mut ms = MergeSort::new(&rctx, 64, std::env::temp_dir());
+        let mut want = Vec::new();
+        for (len, step) in [(100, 1), (1, 7), (57, 3), (8, 20), (200, 1)] {
+            let vals: Vec<i64> = (0..len).map(|i| i * step).collect();
+            ms.write_run(&ints(&vals), 8).unwrap();
+            want.extend(vals);
+        }
+        want.sort();
+        ms.start_merge(&mut cmp).unwrap();
+        let mut got = Vec::new();
+        let mut nvecs = 0;
+        while let Some(vec) = ms.next(&mut cmp).unwrap() {
+            got.extend(int_values(&vec));
+            nvecs += 1;
+        }
+        assert_eq!(got, want);
+        assert!(nvecs > 10, "{nvecs} vectors");
     }
 }

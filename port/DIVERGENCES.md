@@ -2740,6 +2740,18 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/sort.rs` checks spilled sorts against
   Go's sorts in memory.
 
+## sort: spilled sorts of mixed numbers near 2^53 may order them differently
+
+- What: an integer and a float compare as floats, which isn't transitive
+  (2^53+1 equals 2^53 as a float, which equals 2^53), so the order in
+  which a merge of spilled runs returns such numbers depends on its heap.
+  Go's uses `container/heap`; Rust's uses the standard library's
+  `BinaryHeap` and makes it again for each vector it returns.  Other keys
+  come out in the same order, equal ones in the order they arrived.
+- Why: no order of such numbers is right, so it isn't worth a copy of
+  Go's heap.
+- Where: `MergeSort::next` in `crates/superdb-runtime/src/op/spill.rs`.
+
 ## optimizer: `sort | tail` becomes a `top` that returns other values (Go bug)
 
 - What: Go's `replaceSortAndHeadOrTailWithTop` turns `sort k | tail n`
