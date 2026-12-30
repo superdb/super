@@ -829,19 +829,13 @@ fn union_best_fit() {
             "int64|timestamp|string",
             "error({message:\"cannot cast to int64|timestamp|string\",on:1s})",
         ),
-        // A string whose cast to a timestamp isn't ported fits no
-        // timestamp member, whose fit isn't known, and doesn't fail the
-        // query; one that's a time fits.
+        // "10.1.2.3" parses as a time in year 0, which is out of range.
         (
             "\"word1\"",
             "timestamp|ip",
             "error({message:\"cannot cast to timestamp|ip\",on:\"word1\"})",
         ),
-        (
-            "\"10.1.2.3\"",
-            "timestamp|ip",
-            "error({message:\"cannot cast to timestamp|ip\",on:\"10.1.2.3\"})",
-        ),
+        ("\"10.1.2.3\"", "timestamp|ip", "10.1.2.3::(timestamp|ip)"),
         (
             "\"2020-01-01\"",
             "timestamp|ip",
@@ -941,18 +935,17 @@ fn union_best_fit_mixed_batches() {
                 "null::(int64|ip|null)".into(),
             ],
         ),
-        // Strings whose cast to a timestamp isn't ported yet ("word1", and
-        // the IPs, which Go's dateparse may take as times) are errors.
+        // "1.2.3.4" parses as a time in year 0, which is out of range.
         (
             "timestamp|ip",
             [
                 "1970-01-01T00:00:00.000000005Z::(timestamp|ip)".into(),
-                err("timestamp|ip", "\"192.168.1.1\""),
+                "192.168.1.1::(timestamp|ip)".into(),
                 err("timestamp|ip", "\"x\""),
                 "1970-01-01T00:00:00.0000002Z::(timestamp|ip)".into(),
                 "2020-01-01T00:00:00Z::(timestamp|ip)".into(),
                 err("timestamp|ip", "\"word1\""),
-                err("timestamp|ip", "\"1.2.3.4\""),
+                "1.2.3.4::(timestamp|ip)".into(),
                 "1970-01-01T00:00:00.000000001Z::(timestamp|ip)".into(),
                 "null::(timestamp|ip|null)".into(),
             ],

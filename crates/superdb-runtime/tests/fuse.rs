@@ -218,11 +218,6 @@ fn input(n: usize, seed: u64, depth: u32) -> String {
 
 /// Records whose fields hold strings of the kinds infer infers, or other
 /// values, in a few shapes.
-///
-/// The strings are chosen so that whether a field's strings are all
-/// times is never decided by a layout the port of dateparse leaves out
-/// (see `expr/cast/dateparse.rs`): each column is either never tried as
-/// times or has a string that certainly isn't one.
 fn infer_input(n: usize, seed: u64) -> String {
     let mut r = Rng(seed);
     let nums = ["\"1\"", "\"2\"", "\"1.5\""];

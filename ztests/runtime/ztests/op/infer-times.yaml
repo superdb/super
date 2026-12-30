@@ -1,0 +1,11 @@
+# Dotted numbers such as versions parse as times in year 0, which is out of the
+# range of a timestamp, so they stay strings.
+spq: infer
+
+input: |
+  {ts:"Mon Jan 2 15:04:05 2006",v:"1.2.3",s:"May 8, 2009"}
+  {ts:"3.31.2014",v:"2.10.3",s:"word1"}
+
+output: |
+  {ts:2006-01-02T15:04:05Z,v:"1.2.3",s:"May 8, 2009"}
+  {ts:2014-03-31T00:00:00Z,v:"2.10.3",s:"word1"}

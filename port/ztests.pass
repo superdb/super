@@ -697,7 +697,8 @@ compiler/ztests/sql/substring.yaml/2  257bafed
 compiler/ztests/sql/super.yaml  63f546da
 compiler/ztests/sql/table-alias.yaml  048e179a
 compiler/ztests/sql/this.yaml  384ccfbd
-compiler/ztests/sql/timestamp-and-date.yaml  f626e656
+compiler/ztests/sql/timestamp-and-date.yaml/1  f626e656
+compiler/ztests/sql/timestamp-and-date.yaml/2  9a93c029
 compiler/ztests/sql/unary-plus.yaml  cd133b7d
 compiler/ztests/sql/union-all.yaml  340c8190
 compiler/ztests/sql/union-distinct.yaml  69aaa614
@@ -888,6 +889,7 @@ runtime/ztests/expr/cast/record-to-map.yaml/3  75d555fd
 runtime/ztests/expr/cast/record-to-map.yaml/4  4f85c18a
 runtime/ztests/expr/cast/record.yaml  3a3dfe0f
 runtime/ztests/expr/cast/string.yaml  344f4353
+runtime/ztests/expr/cast/time-layouts.yaml  0568e8da
 runtime/ztests/expr/cast/time.yaml  5d6b10e4
 runtime/ztests/expr/cast/type.yaml  30233926
 runtime/ztests/expr/cast/uint.yaml/1  3a9f4aa2
@@ -1594,6 +1596,7 @@ runtime/ztests/op/fuse.yaml/7  33a11233
 runtime/ztests/op/fuse.yaml/8  ac236e56
 runtime/ztests/op/fuse.yaml/9  b1bb6c54
 runtime/ztests/op/head-zero.yaml  715cf3c4
+runtime/ztests/op/infer-times.yaml  908b8e92
 runtime/ztests/op/infer-unchanged.yaml  1cbadefe
 runtime/ztests/op/infer.yaml/1  a321d97e
 runtime/ztests/op/infer.yaml/2  9f311164

@@ -1,0 +1,35 @@
+# Strings in some of the layouts that cast to a timestamp, and some that look
+# like times but aren't, or have no year.
+spq: this::timestamp
+
+input: |
+  "Mon Jan 2 15:04:05 2006"
+  "Mon, 02 Jan 2006 15:04:05 -0700"
+  "Fri Jul 03 2015 18:04:07 GMT+0100 (GMT Daylight Time)"
+  "May 8 17:57:51 2009"
+  "September 17th, 2012 at 5:00pm UTC-05"
+  "3.31.2014"
+  "2014:07:10 06:55:38.156283"
+  "2014年04月08日"
+  "29-Jun-2016"
+  "06/May/2008:08:11:17 -0700"
+  "2014-05-11 08:20:13,787"
+  "192.168.1.1"
+  "word1"
+  "1.5"
+
+output: |
+  2006-01-02T15:04:05Z
+  2006-01-02T22:04:05Z
+  2015-07-03T17:04:07Z
+  2009-05-08T17:57:51Z
+  2012-09-17T17:00:00Z
+  2014-03-31T00:00:00Z
+  2014-07-10T06:55:38.156283Z
+  2014-04-08T00:00:00Z
+  2016-06-29T00:00:00Z
+  2008-05-06T15:11:17Z
+  2014-05-11T08:20:13.787Z
+  error({message:"cannot cast to timestamp",on:"192.168.1.1"})
+  error({message:"cannot cast to timestamp",on:"word1"})
+  error({message:"cannot cast to timestamp",on:"1.5"})

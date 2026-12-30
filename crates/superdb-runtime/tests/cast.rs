@@ -18,8 +18,7 @@
 //! listed in [`expected_difference`].
 //!
 //! Casts to timestamps, upcast, downcast and defuse have tests of their
-//! own, which leave out the rows where Go fails or where Rust's partial
-//! port of dateparse refuses a string; the Go bugs they leave out are
+//! own, which leave out the rows where Go fails; the Go bugs they leave out are
 //! checked by [`go_bugs_fixed`].
 //!
 //! These tests need Go's `super`: set SUPER to its path.  Without it,
@@ -36,6 +35,7 @@ use std::sync::Arc;
 
 use superdb_dag as dag;
 use superdb_runtime::exec::{Environment, Query};
+use superdb_runtime::expr::cast::dateparse::{Parsed, parse_any};
 use superdb_runtime::vio::Puller;
 use superdb_vector::{to_values, unlabel};
 
@@ -75,6 +75,8 @@ fn go_arm64() -> bool {
 fn run_go(sup: &Path, args: &[&str], input: &str) -> Result<String, String> {
     let mut child = Command::new(sup)
         .args(args)
+        // Go takes the names of the local time zone in a time as its offset.
+        .env("TZ", "UTC")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -242,8 +244,7 @@ const ATOMS: &[&str] = &[
     "\"2020-01-01\"",
     "\"2020-01-01T00:00:00Z\"",
     "\"2020-01-01T01:02:03.123456789+01:00\"",
-    // Times in layouts that cast/dateparse.rs ports (port/DIVERGENCES.md,
-    // "functions: not yet ported").
+    // Times in other layouts.
     "\"2020-13-01\"",
     "\"2006/01/02\"",
     "\"01/02/2006\"",
@@ -893,9 +894,26 @@ fn wrapped_len(s: &str, inner_len: fn(&str) -> Option<usize>) -> Option<usize> {
         })
 }
 
+/// The length of the time at the start of `s`, as a timestamp or its int64, if
+/// it's what Go wraps a time in year 0 to, which it gives for a string without
+/// a year (e.g., "1.5").
+fn year_zero_len(s: &str) -> Option<usize> {
+    const START: i64 = (-62_167_219_200_i128 * 1_000_000_000) as i64;
+    const END: i64 = START + 366 * 86_400_000_000_000;
+    let n = s
+        .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '.' | ':'))
+        .unwrap_or(s.len());
+    let n = s[..n].find("::").unwrap_or(n);
+    let ns = match superdb::sup::parse_primitive("timestamp", &s[..n]) {
+        Ok(superdb::Value::Timestamp(ns)) => ns,
+        _ => s[..n].parse().ok()?,
+    };
+    (START..END).contains(&ns).then_some(n)
+}
+
 /// The length of the value of Go's at the start of `s` that can stand for
-/// a Rust cast error: one of [`SATURATED`] as a whole token, with any type
-/// decorator, in any errors, options and quotes.
+/// a Rust cast error: one of [`SATURATED`] or a time in [`year_zero_len`] as a
+/// whole token, with any type decorator, in any errors, options and quotes.
 fn saturated_len(s: &str) -> Option<usize> {
     if let Some(n) = wrapped_len(s, saturated_len) {
         return Some(n);
@@ -903,10 +921,13 @@ fn saturated_len(s: &str) -> Option<usize> {
     // The longest first, as 0 is a prefix of 0s.
     let mut values = SATURATED.to_vec();
     values.sort_by_key(|v| std::cmp::Reverse(v.len()));
-    let after = values.iter().find_map(|v| {
-        s.strip_prefix(v)
-            .filter(|a| !a.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '.'))
-    })?;
+    let after = values
+        .iter()
+        .find_map(|v| {
+            s.strip_prefix(v)
+                .filter(|a| !a.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '.'))
+        })
+        .or_else(|| Some(&s[year_zero_len(s)?..]))?;
     // Skip the decorators, each a primitive or named type, a union in
     // parentheses or a record (e.g., a named type in a union).
     let mut after = after;
@@ -1402,13 +1423,38 @@ const TIMES: &[&str] = &[
     "\"May 8, 2009 24:00\"",
     "\"5/26/20 23:60\"",
     "\"Feb 30, 2020 1:00 PM\"",
+    "\"Mon Jan 2 15:04:05 2006\"",
+    "\"Mon Jan  2 15:04:05 MST 2006\"",
+    "\"Mon Jan 02 15:04:05 -0700 2006\"",
+    "\"Mon, 02 Jan 2006 15:04:05 MST\"",
+    "\"Mon, 02 Jan 2006 15:04:05 -0700\"",
+    "\"Monday, 02-Jan-06 15:04:05 MST\"",
+    "\"Fri Jul 03 2015 18:04:07 GMT+0100 (GMT Daylight Time)\"",
+    "\"Mon Aug 10 15:44:11 UTC+0100 2015\"",
+    "\"May 8 17:57:51 2009\"",
+    "\"Sept. 1, 2025\"",
+    "\"September 17th, 2012 at 5:00pm UTC-05\"",
+    "\"12 February 2006\"",
+    "\"3.31.2014\"",
+    "\"2018.09.30\"",
+    "\"2014.05\"",
+    "\"2014:07:10 06:55:38.156283\"",
+    "\"2014年04月08日\"",
+    "\"2013-Feb-03\"",
+    "\"29-Jun-2016\"",
+    "\"06/May/2008:08:11:17 -0700\"",
+    "\"171113 14:14:20\"",
+    "\"2014-05-11 08:20:13,787\"",
+    "\"2015-02-08 03:02:00.001 +0300 MSK m=+0.000000001\"",
+    "\"2006-01-02T15:04:05Z07:00\"",
+    "\"2006-01\"",
+    "\"192.168.1.1\"",
+    "\"word1\"",
 ];
 
-/// A random date string of the month-first layouts whose times
-/// cast/dateparse.rs ports (`Jan 2, 2006 15:04 PM`, `1/2/2006 3:04pm`
-/// and their variants), with fields and suffixes sometimes out of range
-/// or of a shape the port refuses, so the comparison with Go covers
-/// failures and unsupported shapes too.
+/// A random date string of the month-first layouts (`Jan 2, 2006 15:04 PM`,
+/// `1/2/2006 3:04pm` and their variants), with fields and suffixes sometimes
+/// out of range or malformed, so the comparison with Go covers failures too.
 fn month_first_time(r: &mut Rng) -> String {
     const MONTHS: &[&str] = &["Jan", "may", "OCT", "Feb", "June", "September", "Sept"];
     const SUFFIXES: &[&str] = &[
@@ -1457,40 +1503,51 @@ fn month_first_time(r: &mut Rng) -> String {
     format!("{date}{sep}{time}{}", SUFFIXES[r.below(SUFFIXES.len())])
 }
 
+/// One of [`TIMES`] with a few characters removed, repeated or, if they're
+/// digits, changed.
+fn changed_time(r: &mut Rng) -> String {
+    let s = TIMES[r.below(TIMES.len())].trim_matches('"');
+    let mut s: Vec<char> = s.chars().collect();
+    for _ in 0..1 + r.below(3) {
+        let i = r.below(s.len());
+        match r.below(4) {
+            0 if s.len() > 1 => {
+                s.remove(i);
+            }
+            1 => s.insert(i, s[i]),
+            _ if s[i].is_ascii_digit() => s[i] = char::from(b'0' + r.below(10) as u8),
+            _ => {}
+        }
+    }
+    s.into_iter().collect()
+}
+
 /// Casts random month-first date strings with times
-/// ([`month_first_time`]) to timestamps, as Go does.  Rows whose layout
-/// the port refuses are left out, as in [`timestamps`].
+/// ([`month_first_time`]), and [`TIMES`] with random changes, to timestamps, as
+/// Go does.
 #[test]
-fn random_month_first_times() {
+fn random_times() {
     let Some(sup) = go_super() else {
         eprintln!("SUPER not set; skipping");
         return;
     };
-    let query = "values {t:a::timestamp,u:a::(timestamp|ip)}".to_string();
-    let main = compile(&sup, &query).unwrap();
+    let query = "values a::timestamp".to_string();
     let mut r = Rng(0x5eed_da7e);
     let mut input: Vec<String> = (0..superdb_testutil::scaled(2000, 10000))
-        .map(|_| format!("{{a:\"{}\"}}", month_first_time(&mut r)))
+        .map(|i| match i % 2 {
+            0 => month_first_time(&mut r),
+            _ => changed_time(&mut r),
+        })
+        // Go wraps these.
+        .filter(|s| parse_any(s.as_bytes()) != Parsed::Overflow)
+        .map(|s| format!("{{a:{}}}", quote(&s)))
         .collect();
-    let n = input.len();
     // go_bugs_fixed checks these.
-    let noon_in_go =
-        |row: &str| row.contains(" 12:") && row.contains('.') && row.ends_with("AM\"}");
-    input.retain(|row| !noon_in_go(row) && run(&main, &format!("{PRELUDE}{row}")).is_ok());
-    // Most of the strings have a ported shape.
-    assert!(
-        input.len() * 2 > n,
-        "{} of {n} rows are supported",
-        input.len()
-    );
+    input.retain(|row| !(row.contains(" 12:") && row.contains('.') && row.ends_with("AM\"}")));
     report(check(&sup, &[query], &input));
 }
 
-/// Casts to timestamps, of every atom and of random values.  Casting a
-/// string to a timestamp uses a partial port of Go's dateparse, which
-/// refuses strings in layouts it doesn't port as "not yet supported"
-/// (port/DIVERGENCES.md, "functions: not yet ported"), so the rows Rust
-/// refuses are left out.
+/// Casts to timestamps, of every atom and of random values.
 #[test]
 fn timestamps() {
     let Some(sup) = go_super() else {
@@ -1500,8 +1557,7 @@ fn timestamps() {
     let query = format!(
         "{TYPEDEFS}values {{t:a::timestamp,u:a::string::timestamp,v:cast(a,<timestamp>),w:a::timestamp::int64,x:a::timestamp::string,y:a::{{a:timestamp}}}}"
     );
-    let main = compile(&sup, &query).unwrap();
-    let mut input: Vec<String> = ATOMS
+    let input: Vec<String> = ATOMS
         .iter()
         .chain(EMPTIES)
         .chain(TIMES)
@@ -1509,14 +1565,6 @@ fn timestamps() {
         .chain(rows(11, 400))
         .filter(|row| parses(row))
         .collect();
-    let n = input.len();
-    input.retain(|row| run(&main, &format!("{PRELUDE}{row}")).is_ok());
-    // Most rows are supported (about four in five when this was written).
-    assert!(
-        input.len() * 4 > n * 3,
-        "{} of {n} rows are supported",
-        input.len()
-    );
     report(check(&sup, &[query], &input));
 }
 
@@ -1578,11 +1626,8 @@ const UNIONS: &[&str] = &[
 ];
 
 /// The union types with a timestamp member that [`union_best_fit`] casts
-/// to, on the rows whose cast to a timestamp Rust supports and on a few
-/// strings that neither Go nor Rust takes as times.  (A string in a
-/// layout Rust's dateparse doesn't have yet is a union error in Rust,
-/// which Go may take as a time; `union_best_fit` in `cast/tests.rs`
-/// checks those.)
+/// to, on the same rows and on a few strings that aren't times but look a
+/// little like them.
 const TIME_UNIONS: &[&str] = &["timestamp|ip", "timestamp|int64", "timestamp|bool|net"];
 
 /// The integer types, in type order.
@@ -1700,17 +1745,6 @@ fn union_best_fit() {
         .collect();
     input.extend(rows(7, 400));
     let mut failures = check_pairs(&sup, &[pair(UNIONS)], &input);
-    let main = compile(&sup, &format!("{TYPEDEFS}values a::timestamp")).unwrap();
-    let n = input.len();
-    input.retain(|row| run(&main, &format!("{PRELUDE}{row}")).is_ok());
-    assert!(
-        input.len() * 4 > n * 3,
-        "{} of {n} rows are supported",
-        input.len()
-    );
-    // Strings Rust's dateparse doesn't have the layout of yet and Go's
-    // doesn't take as times either, among the others, so they fit no
-    // timestamp member in both and must not fail the query.
     for (i, s) in ["word1", "a1", "x1y", "10 apples"].iter().enumerate() {
         input.insert(i * 50, format!("{{a:{}}}", quote(s)));
     }

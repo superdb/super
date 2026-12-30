@@ -29,8 +29,6 @@ pub struct Context {
     /// The most bytes of values that a step of a subquery got or gave for
     /// several values at a time.
     batched_subquery_bytes: AtomicUsize,
-    /// Whether this is a context of [`Context::probe`].
-    probing: bool,
     /// What [`Context::flush`] calls (Go's `flushers`).
     flushers: Mutex<Vec<Flusher>>,
     /// What [`Context::cancel`] calls, until it has (see
@@ -63,49 +61,11 @@ impl Context {
             udf_bodies: AtomicUsize::new(0),
             batched_subquery_rows: AtomicUsize::new(0),
             batched_subquery_bytes: AtomicUsize::new(0),
-            probing: false,
             flushers: Mutex::default(),
             cancelers: Mutex::new(Some(Vec::new())),
             #[cfg(feature = "http")]
             http: std::sync::OnceLock::new(),
         })
-    }
-
-    /// A context with the same types for probing which casts succeed (a
-    /// cast to a union tries each member).  A value a probing cast can't
-    /// do because its code path isn't ported fails rather than making the
-    /// whole cast unsupported where the cast supports that (see
-    /// [`Context::probing`]); anything else unsupported is recorded in
-    /// the probe, for [`Context::unsupported_in`] to pass on.
-    pub(crate) fn probe(&self) -> Context {
-        let (tx, rx) = crossbeam_channel::bounded(0);
-        Context {
-            sctx: self.sctx.clone(),
-            cancel_tx: Mutex::new(Some(tx)),
-            cancel_rx: rx,
-            unsupported: Mutex::new(None),
-            udf_bodies: AtomicUsize::new(0),
-            batched_subquery_rows: AtomicUsize::new(0),
-            batched_subquery_bytes: AtomicUsize::new(0),
-            probing: true,
-            flushers: Mutex::default(),
-            cancelers: Mutex::new(Some(Vec::new())),
-            #[cfg(feature = "http")]
-            http: std::sync::OnceLock::new(),
-        }
-    }
-
-    /// Whether this context is probing (see [`Context::probe`]).
-    pub(crate) fn probing(&self) -> bool {
-        self.probing
-    }
-
-    /// Records in this context what `probe` recorded as unsupported, if
-    /// anything.
-    pub(crate) fn unsupported_in(&self, probe: &Context) {
-        if let Some(what) = probe.unsupported.lock().unwrap().as_deref() {
-            self.unsupported(what);
-        }
     }
 
     /// Counts a body of a recursive call compiled while the query runs.

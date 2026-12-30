@@ -522,7 +522,7 @@ impl Inferer {
     /// inferred for it.
     fn type_of(&self, rctx: &Context, typ: &Type) -> Type {
         superdb_vector::stack::grow(|| match self {
-            Inferer::Str(strs) => infer_strings(rctx, strs).unwrap_or_else(|| typ.clone()),
+            Inferer::Str(strs) => infer_strings(strs).unwrap_or_else(|| typ.clone()),
             Inferer::Node(children) => {
                 let sctx = &rctx.sctx;
                 let child_type = |k: usize, t: &Type| match children.get(k) {
@@ -566,8 +566,9 @@ impl Inferer {
 /// Go's `inferString.typeof`: the type that all of `strs` are values of,
 /// trying int64, float64, ip, net, timestamp and bool in turn, or `None`
 /// if it's none of them.  (An empty list is all of them, so it gives
-/// int64, as in Go.)
-fn infer_strings(rctx: &Context, strs: &[Vec<u8>]) -> Option<Type> {
+/// int64, as in Go.)  A time out of the range of a timestamp isn't one, unlike
+/// in Go, since casting it to a timestamp is an error.
+fn infer_strings(strs: &[Vec<u8>]) -> Option<Type> {
     let all = |f: fn(&[u8]) -> bool| strs.iter().all(|s| f(s));
     if all(|s| parse_int(s, 64).is_some()) {
         return Some(Type::INT64);
@@ -581,32 +582,13 @@ fn infer_strings(rctx: &Context, strs: &[Vec<u8>]) -> Option<Type> {
     if all(|s| parse_prefix(s).is_some()) {
         return Some(Type::NET);
     }
-    if is_time(rctx, strs) {
+    if all(|s| matches!(parse_any(s), Parsed::Time(_))) {
         return Some(Type::TIMESTAMP);
     }
     if all(|s| parse_bool(s).is_some()) {
         return Some(Type::BOOL);
     }
     None
-}
-
-/// Go's `inferString.isTime`: true if `dateparse.ParseAny` parses all of
-/// `strs`.  If none fails but one has a layout whose parsing isn't ported,
-/// the query fails as unsupported.
-fn is_time(rctx: &Context, strs: &[Vec<u8>]) -> bool {
-    let mut unsupported = false;
-    for s in strs {
-        match parse_any(s) {
-            Parsed::Fail => return false,
-            Parsed::Unsupported => unsupported = true,
-            Parsed::Time(_) | Parsed::Overflow => {}
-        }
-    }
-    if unsupported {
-        rctx.unsupported("inferring a time from a string in this layout");
-        return false;
-    }
-    true
 }
 
 #[cfg(test)]

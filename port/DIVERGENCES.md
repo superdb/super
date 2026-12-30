@@ -2135,6 +2135,8 @@ lists them as expected differences.
   the same way.  `values 9223372036854775808.::int64` gives
   9223372036854775807, `"NaN"::float64::int64` gives 0, `"300y"::duration`
   wraps negative, and `"1e30"::time` gives 2262-04-11T23:47:16.854775807Z.
+  Go also reads a string such as `"1.5"` or `"1.2.3"` as a date without a
+  year, which is in year 0, so `"1.5"::time` wraps to a time in 1753.
   Rust makes each a cast error.  One consequence:
   `"9223372036854775807"::duration`, which Go reads as the float 2^63
   and saturates, is an error in Rust.  On arm64, NaN (and the strings
@@ -2181,15 +2183,9 @@ lists them as expected differences.
   error-typed member is never picked this way (a failed cast is an
   error too); it's picked only when the value's type is that member,
   as in Go.  A value that fits no member, or several but none of its
-  own kind, is still Go's error.  So is a string cast to a union with
-  a timestamp member when Rust's dateparse doesn't have the string's
-  layout yet (see "functions: not yet ported"), since whether the
-  string is a time isn't known: `"word1"::(timestamp|ip)` is the
-  error, as in Go, and so is `"192.168.1.1"::(timestamp|ip)`, which
-  would be the ip once dateparse is complete (Go's dateparse refuses
-  it), while `"10.1.2.3"` and `"1.2.3.4"`, which Go takes as 1753
-  times, fit both.  (A cast of such a string to a timestamp alone is
-  refused as unsupported; inside a union it doesn't fail the query.)
+  own kind, is still Go's error.  `"10.1.2.3"` and `"1.2.3.4"`, which
+  Go takes as 1753 times (see "cast: out-of-range numbers are errors"),
+  aren't times in Rust, so cast to `timestamp|ip` they're ips.
   - `values "5"::(int64|ip)` gives
     `error({message:"cannot cast to int64|ip",on:"5"})` in Go and
     `5::(int64|ip)` in Rust.
@@ -2276,6 +2272,17 @@ lists them as expected differences.
   `github.com/araddon/dateparse`.  Checked by `go_bugs_fixed` in
   `crates/superdb-runtime/tests/cast.rs`.  Not yet fixed in Go.
 
+## cast: a time zone's name is ignored
+
+- What: Go reads a time with the name of a zone but no offset, such as
+  `"2006-01-02 15:04:05 PST"`, as if it were in UTC, unless the name is
+  one of the machine's local time zone, whose offset it then uses.  Rust
+  always reads it as if it were in UTC, as Go does on a machine whose
+  time zone is UTC.
+- Why: a result that depends on the machine's time zone is a bug.
+- Where: `crates/superdb-runtime/src/expr/cast/timeparse.rs`; Go's
+  `time.Parse`.  Not yet fixed in Go.
+
 ## math: results match Go on arm64
 
 - What: Go's math results depend on the platform (amd64 uses assembly
@@ -2311,14 +2318,6 @@ lists them as expected differences.
   states (about ten for `.`) to the byte-based NFA; raising the limit
   to accept all Go does would cost many GB to compile.
 - Where: `crates/superdb-regexp/src/lib.rs` (`NFA_SIZE_LIMIT`).
-
-## functions: not yet ported
-
-- What: parse_uri (Go wraps `net/url.Parse`), date strings in layouts
-  `dateparse` accepts beyond those `cast/dateparse.rs` lists, and
-  compare on values of super types are refused as not yet supported.
-- Where: `crates/superdb-runtime/src/expr/function/string.rs`,
-  `expr/cast/dateparse.rs`, `expr/function/math/compare.rs`.
 
 ## SUP: deeply nested errors and maps fail to read (Go bug)
 
@@ -4301,18 +4300,17 @@ lists them as expected differences.
   Checked by `only_strings_change` in `op/infer.rs` and
   `runtime/ztests/op/infer-unchanged.yaml`.  Not yet fixed in Go.
 
-## infer: times in layouts the port of dateparse leaves out
+## infer: times out of the range of a timestamp are strings (Go bug)
 
-- What: infer tries strings as times with `dateparse.ParseAny`, whose
-  Rust port covers the common layouts (see
-  `crates/superdb-runtime/src/expr/cast/dateparse.rs`, which now also
-  has `Jan 2, 2006`, `Jan 2 2006` and `January 2, 2006`, and times
-  with AM and PM after them and after `1/2/2006`).  When none of
-  a field's strings certainly fails to parse but one is in a layout not
-  ported (e.g., an IPv4 address among networks, which `ParseAny` reads
-  as a date of dotted numbers, or not), the query fails as not yet
-  supported rather than guessing.
-- Where: `crates/superdb-runtime/src/op/infer.rs` (`is_time`).
+- What: Go infers a timestamp for strings that `dateparse.ParseAny`
+  parses even if the time is out of the range of a timestamp, so
+  `values {v:"1.2.3"} | infer`, a version that parses as a date in year
+  0, gives a time in 1753.  Casting such a string to a timestamp is an
+  error in Rust ("cast: out-of-range numbers are errors"), so there it
+  stays a string.
+- Where: `infer_strings` in `crates/superdb-runtime/src/op/infer.rs`;
+  Go's `runtime/op/inferer.go`.  Checked by
+  `runtime/ztests/op/infer-times.yaml`.  Not yet fixed in Go.
 
 ## client: removing a remote branch (Go bug, fixed in Rust)
 

@@ -12,12 +12,13 @@
 //! | [`type`]      | `type.go`                                          |
 //! | [`uuid`]      | `uuid.go`                                          |
 //! | [`strconv`]   | the parts of Go's `strconv` and `pkg/byteconv` the casts use |
-//! | [`dateparse`] | the parts of `github.com/araddon/dateparse` that casting a string to a timestamp uses |
+//! | [`dateparse`] | `ParseAny` of `github.com/araddon/dateparse`       |
+//! | [`timeparse`] | `Parse` of Go's `time`                             |
 //!
 //! The functions take the runtime [`Context`] (Go's take the type
 //! context) so that a cast this runtime can't do yet (e.g., to a ref type,
-//! whose vector isn't ported, or from a string in a date format not ported)
-//! is refused as unsupported rather than giving a wrong result.
+//! whose vector isn't ported) is refused as unsupported rather than giving a
+//! wrong result.
 
 pub mod bool;
 pub mod bytes;
@@ -27,6 +28,7 @@ pub mod ip;
 pub mod number;
 pub mod strconv;
 pub mod string;
+mod timeparse;
 pub mod r#type;
 pub mod uuid;
 
@@ -41,7 +43,7 @@ use superdb_vector::{
 };
 
 use crate::context::Context;
-use crate::expr::{apply_all, unsupported};
+use crate::expr::apply_all;
 
 pub use complex::{Options, admits_null, cast, cast_with_options, has_error};
 pub(crate) use number::adjust_float_precision;
@@ -96,7 +98,7 @@ pub fn to(rctx: &Context, vec: &Any, typ: &Type) -> Any {
     let id = typ.id();
     if crate::expr::coerce::is_number(id) {
         assemble(rctx, vec, typ, &mut |vec, index| {
-            number::cast_to_number(rctx, vec, typ, index)
+            number::cast_to_number(vec, typ, index)
         })
     } else {
         let f: fn(&Context, &Any, Option<&[u32]>) -> Res = match typ {
@@ -127,9 +129,6 @@ pub struct Res {
     pub errs: Vec<u32>,
     /// The suffix of the error message of the values that failed.
     pub msg: &'static str,
-    /// What isn't supported if the cast is refused, which overrides the
-    /// rest.  (Go has no such case.)
-    pub unsupported: Option<&'static str>,
 }
 
 impl Res {
@@ -144,7 +143,6 @@ impl Res {
             out: Some(out),
             errs,
             msg: "",
-            unsupported: None,
         }
     }
 
@@ -154,17 +152,6 @@ impl Res {
             out: None,
             errs: Vec::new(),
             msg: "",
-            unsupported: None,
-        }
-    }
-
-    /// A cast this runtime doesn't support yet.
-    pub fn unsupported(what: &'static str) -> Res {
-        Res {
-            out: None,
-            errs: Vec::new(),
-            msg: "",
-            unsupported: Some(what),
         }
     }
 }
@@ -184,9 +171,6 @@ fn assemble(
     let res = match uvec {
         Any::Const(c) => {
             let res = f(&c.any, None);
-            if let Some(what) = res.unsupported {
-                return unsupported(rctx, what, vec.len());
-            }
             return match res.out {
                 Some(out) if res.errs.is_empty() => Const::new(out, uvec.len()).into(),
                 _ => err_cast_failed(sctx, orig, typ, res.msg),
@@ -209,9 +193,6 @@ fn assemble(
         }
         _ => f(uvec, None),
     };
-    if let Some(what) = res.unsupported {
-        return unsupported(rctx, what, vec.len());
-    }
     let Some(out) = res.out else {
         return err_cast_failed(sctx, orig, typ, res.msg);
     };

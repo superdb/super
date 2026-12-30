@@ -8,6 +8,7 @@
 //! ported yet, so this module holds just the tables and checks.
 
 use superdb::Value;
+use superdb_runtime::expr::cast::dateparse::{Parsed, parse_any};
 
 use super::evaluator::Val;
 
@@ -225,39 +226,15 @@ pub fn compile_regexp(pattern: &str) -> Result<(), String> {
         .map_err(|err| format!("error parsing regexp: {}: `{pattern}`", err.code))
 }
 
-/// Go's `dateparse.ParseAny`, for the layouts the corpus uses: a date, a
-/// date and time separated by a space or T, and RFC 3339.  It returns
-/// nanoseconds since the epoch.  Anything else gets dateparse's error.
+/// Go's `dateparse.ParseAny`, in nanoseconds since the epoch.  Every error is
+/// dateparse's for a string whose format it doesn't know.
 pub fn date_parse_any(s: &str) -> Result<i64, String> {
-    let err = || format!("Could not find format for {}", super::scope::quote(s));
-    let b = s.as_bytes();
-    let is_date = b.len() >= 10
-        && b[..10].iter().enumerate().all(|(k, c)| {
-            if k == 4 || k == 7 {
-                *c == b'-'
-            } else {
-                c.is_ascii_digit()
-            }
-        });
-    if !is_date {
-        return Err(err());
-    }
-    let text = if b.len() == 10 {
-        format!("{s}T00:00:00Z")
-    } else {
-        let (date, rest) = s.split_at(10);
-        let rest = rest.strip_prefix([' ', 'T']).ok_or_else(err)?;
-        let has_zone =
-            rest.ends_with('Z') || rest[rest.len().saturating_sub(6)..].starts_with(['+', '-']);
-        if has_zone {
-            format!("{date}T{rest}")
-        } else {
-            format!("{date}T{rest}Z")
-        }
-    };
-    match superdb::sup::parse_value(&superdb::Context::new(), &text) {
-        Ok(Value::Timestamp(ts)) => Ok(ts),
-        _ => Err(err()),
+    match parse_any(s.as_bytes()) {
+        Parsed::Time(ts) => Ok(ts),
+        Parsed::Fail | Parsed::Overflow => Err(format!(
+            "Could not find format for {}",
+            super::scope::quote(s)
+        )),
     }
 }
 

@@ -557,14 +557,6 @@ impl ComplexCaster<'_> {
     fn to_union_fit(&self, vec: &Any, to: &Type) -> Any {
         let types = union_members(to);
         let n = vec.len();
-        // The casts run in a probe, so a value whose cast to one member
-        // isn't ported (e.g., a string in a time format dateparse doesn't
-        // have yet) doesn't fit that member, rather than failing the query.
-        let probe = self.rctx.probe();
-        let prober = ComplexCaster {
-            rctx: &probe,
-            opts: self.opts,
-        };
         // With the strict option (a table's type), a record, array, set
         // or map fits only a member of a complex type: formatting it as a
         // string would get around the strictness that rejects, say, a
@@ -597,7 +589,7 @@ impl ComplexCaster<'_> {
                 break;
             }
             let member = types[tag].under();
-            let cast = prober.cast(vec, &types[tag]);
+            let cast = self.cast(vec, &types[tag]);
             let mixed = type_at_is_dynamic(&cast);
             if !mixed && *cast.typ().under() != *member {
                 continue;
@@ -622,22 +614,6 @@ impl ComplexCaster<'_> {
                 }
             }
             casts[tag] = Some(cast);
-        }
-        self.rctx.unsupported_in(&probe);
-        // A string whose cast to a timestamp isn't ported (dateparse
-        // doesn't have its layout yet) may or may not fit a timestamp
-        // member, so which members it fits isn't known: it's an error, as
-        // in Go, rather than a pick that might be wrong.
-        if *from.under() == Type::STRING && types.iter().any(|t| *t.under() == Type::TIMESTAMP) {
-            let mut sb = Builder::new();
-            for (i, b) in best.iter_mut().enumerate() {
-                if b.0 == Fit::Other
-                    && b.1 != MANY
-                    && unported_time(value_at(&mut sb, vec, i as u32).1)
-                {
-                    b.1 = MANY;
-                }
-            }
         }
         let mut rows: Vec<Vec<u32>> = vec![Vec::new(); types.len()];
         let mut errs = Vec::new();
@@ -1176,11 +1152,6 @@ fn new_list(typ: &Type, offsets: Vec<u32>, vals: Any) -> Any {
         return normalize_set(typ.clone(), offsets, vals).into();
     }
     Array::new(typ.clone(), offsets, vals).into()
-}
-
-/// Whether casting the string `b` to a timestamp isn't ported.
-fn unported_time(b: &[u8]) -> bool {
-    super::dateparse::parse_any(b) == super::dateparse::Parsed::Unsupported
 }
 
 /// Go's `retype`: `vec` as a vector of `typ`, which has the same
