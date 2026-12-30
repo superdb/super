@@ -115,6 +115,7 @@ impl Shared {
             }
             return self.write_value(ast.parsed().marshal());
         }
+        superdb_packages::link(&mut ast).map_err(|e| e.to_string())?;
         if !files.is_empty() {
             ast.prepend_file_scan(&files);
         }

@@ -151,6 +151,8 @@ pub(super) struct DerefEntry {
 
 pub struct Parser<'a> {
     pub(super) text: &'a str,
+    /// The offset of `text` in the source text that locations refer to.
+    base: usize,
     /// The current byte offset in `text`.
     pub(super) pos: usize,
     /// pigeon's `maxFailPos`: the farthest position at which a matcher
@@ -181,8 +183,14 @@ pub struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     pub fn new(text: &'a str) -> Parser<'a> {
+        Parser::with_base(text, 0)
+    }
+
+    /// A parser of `text`, which is at offset `base` in the source text.
+    pub fn with_base(text: &'a str, base: usize) -> Parser<'a> {
         Parser {
             text,
+            base,
             pos: 0,
             max_fail_pos: 0,
             invert: false,
@@ -523,7 +531,8 @@ impl<'a> Parser<'a> {
 
     /// Go's `loc(c)`: the location of the text matched since `start`.
     pub(super) fn loc(&self, start: usize) -> Loc {
-        Loc::new(start as i64, self.pos as i64 - 1)
+        let base = self.base as i64;
+        Loc::new(base + start as i64, base + self.pos as i64 - 1)
     }
 
     /// Go's `string(c.text)`: the text matched since `start`.
@@ -553,7 +562,7 @@ fn in_ranges(ranges: &[(char, char)], c: char) -> bool {
 /// grammar's case-insensitive literals and classes, which are ASCII: the
 /// non-ASCII characters whose lower case is ASCII are the Kelvin sign and
 /// the dotted capital I.
-fn go_to_lower(c: char) -> char {
+pub(super) fn go_to_lower(c: char) -> char {
     match c {
         '\u{212A}' => 'k',
         '\u{0130}' => 'i',

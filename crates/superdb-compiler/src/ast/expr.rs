@@ -98,6 +98,11 @@ node! {
     kind struct CallExpr {
         pub func: Expr,
         pub args: Vec<Expr>,
+        /// Whether the call has the method syntax,
+        /// `args[0].func(args[1..])`, which also calls a package's function
+        /// (i.e., `package.func(...)`).
+        #[serde(default, skip_serializing_if = "is_default")]
+        pub method: bool,
         pub loc: Loc,
     }
 }
@@ -160,6 +165,9 @@ node! {
 
 node! {
     kind struct FuncNameExpr {
+        /// The package of the function `name` or, if none, empty.
+        #[serde(default, skip_serializing_if = "is_default")]
+        pub package: String,
         pub name: String,
         pub loc: Loc,
     }

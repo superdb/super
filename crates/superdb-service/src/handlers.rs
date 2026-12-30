@@ -136,10 +136,24 @@ pub(crate) async fn auth_method(c: Arc<Core>, w: Writer, _r: Request) -> Respons
 /// Parses query text as Go's `parser.ParseText`, with its compilation
 /// errors as an invalid request's.
 pub(crate) fn parse(text: &str) -> Result<parser::AST, Error> {
-    parser::parse_text(text).map_err(|e| match e {
+    parser::parse_text(text).map_err(parser_error)
+}
+
+pub(crate) fn parse_query(req: &api::QueryRequest) -> Result<parser::AST, Error> {
+    let mut ast = parse(&req.query)?;
+    // Without packages from the client, imports are reported as unavailable
+    // when the query is compiled.
+    if !req.packages.is_empty() {
+        parser::link(&mut ast, &req.bundle()).map_err(parser_error)?;
+    }
+    Ok(ast)
+}
+
+fn parser_error(e: parser::Error) -> Error {
+    match e {
         parser::Error::Parse(list) => Error::from(list).with_kind(Kind::Invalid),
-        parser::Error::Io(e) => Error::invalid(e.to_string()),
-    })
+        e => Error::invalid(e.to_string()),
+    }
 }
 
 pub(crate) async fn compile(c: Arc<Core>, w: Writer, mut r: Request) -> Response {
@@ -171,7 +185,7 @@ pub(crate) async fn query_describe(c: Arc<Core>, w: Writer, mut r: Request) -> R
                     .compiler_env();
             // Go's describe.Analyze parses the text and analyzes it, with
             // any error as an invalid request.
-            let ast = parse(&req.query)?;
+            let ast = parse_query(&req)?;
             // describe::analyze without losing the semantic pass's error
             // list, which the response gives as compilation_errors.
             let main = superdb_compiler::semantic::analyze(&ast, &env, false)

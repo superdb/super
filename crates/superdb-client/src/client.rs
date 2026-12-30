@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use superdb::marshal::TypeStyle;
 use superdb::{Marshal, Marshaler, Value};
 use superdb_compiler::optimizer::sortkey::SortKeys;
-use superdb_compiler::srcfiles::{self, ErrorList, Input};
+use superdb_compiler::parser::{self, SharedResolver};
+use superdb_compiler::srcfiles::{self, ErrorList, Input, List};
 use superdb_dag::Uuid;
 use superdb_db::database::{CommitMessage, Database, QueryResults, Ts};
 use superdb_runtime::context::Context;
@@ -184,6 +185,7 @@ pub struct Connection {
     /// refresh changes.
     default_headers: Mutex<Vec<(String, String)>>,
     auth: Mutex<Option<Store>>,
+    resolver: Option<SharedResolver>,
 }
 
 /// A response with a success status (Go's `client.Response`).
@@ -309,7 +311,14 @@ impl Connection {
                 ("Content-Type".into(), api::MEDIA_TYPE_BSUP.into()),
             ]),
             auth: Mutex::new(None),
+            resolver: None,
         }
+    }
+
+    /// Sets the resolver for the packages that queries import, which are sent
+    /// to the service with the queries.
+    pub fn set_resolver(&mut self, r: SharedResolver) {
+        self.resolver = Some(r);
     }
 
     /// The service's URL (Go's `ClientHostURL`), which keys its
@@ -680,9 +689,12 @@ impl Connection {
         args: Option<&[String]>,
     ) -> Result<Scanner<Box<dyn Read + Send>>> {
         let list = srcfiles::concat(inputs).map_err(|e| Error::Other(e.to_string()))?;
+        let query = list.text().to_string();
+        let (list, packages) = self.link(list)?;
         let body = QueryRequestM(api::QueryRequest {
-            query: list.text().to_string(),
+            query,
             args: args.map(<[String]>::to_vec),
+            packages,
         });
         let req = Request::new(http::Method::POST, "/query?ctrl=T").with_value(&body)?;
         let res = match self.send(req) {
@@ -700,6 +712,25 @@ impl Connection {
         };
         let r: Box<dyn Read + Send> = Box::new(res.into_reader());
         Ok(Scanner::new(ctx, r))
+    }
+
+    /// Returns the files that the service's compilation errors for the query
+    /// in `list` refer to and the packages the query imports.
+    fn link(&self, list: List) -> Result<(List, Vec<api::QueryPackage>)> {
+        // Only a query containing the keyword import can import a package, so
+        // other queries needn't be parsed here.
+        // If the query doesn't parse here (e.g., the service is newer), the
+        // service reports any error.
+        if let Some(r) = &self.resolver
+            && parser::may_import(list.text())
+            && let Ok(mut ast) = parser::parse_list(list.clone())
+        {
+            parser::link(&mut ast, &**r).map_err(|e| Error::Other(e.to_string()))?;
+            // The service links the packages as they were linked here, so its
+            // errors refer to the linked files.
+            return Ok((ast.files().clone(), api::query_packages(&ast)));
+        }
+        Ok((list, Vec::new()))
     }
 
     /// Posts a request with a commit message that returns a commit.
@@ -742,6 +773,7 @@ impl Marshal for QueryRequestM {
         m.lookup_type_record(vec![
             ("query", superdb::Type::STRING),
             ("args", m.lookup_type::<Vec<String>>()?),
+            ("packages", m.lookup_type::<Vec<api::QueryPackage>>()?),
         ])
     }
     fn encode_any(&self, m: &Marshaler) -> superdb::Result<Value> {
@@ -750,10 +782,14 @@ impl Marshal for QueryRequestM {
             // Go's nil slice: a null of the slice's type.
             None => Value::Null,
         };
-        m.encode_record(vec![
+        let mut fields = vec![
             ("query", Value::String(self.0.query.clone())),
             ("args", args),
-        ])
+        ];
+        if !self.0.packages.is_empty() {
+            fields.push(("packages", m.encode_value(&self.0.packages)?));
+        }
+        m.encode_record(fields)
     }
     fn go_type() -> Option<superdb::marshal::GoType> {
         Some(superdb::marshal::GoType {

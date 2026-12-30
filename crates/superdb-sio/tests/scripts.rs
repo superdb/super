@@ -443,7 +443,9 @@ fn is_none(v: &Value) -> bool {
 /// Runs Go's `super args` in `dir` holding `files`.
 fn go_super(sup: &Path, dir: &Path, args: &[String], stdin: &[u8], files: &Files) -> Out {
     for (name, b) in files {
-        std::fs::write(dir.join(name), b).unwrap();
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b).unwrap();
     }
     let mut child = Command::new(sup)
         .args(args)

@@ -10,10 +10,13 @@
 //! field name with [`FromValue`].  Errors, query requests and the auth0
 //! details are JSON, as in Go, through serde.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use superdb::marshal::GoType;
 use superdb::{Marshal, Marshaler, Type, Value};
 use superdb_compiler::optimizer::sortkey::{SortKey, SortKeys};
+use superdb_compiler::parser;
 use superdb_dag::Uuid;
 use superdb_db::database::Progress;
 
@@ -154,6 +157,98 @@ pub struct QueryRequest {
     /// sent as `null` when `None`, since an empty array declares `args` as
     /// `[]`.
     pub args: Option<Vec<String>>,
+    /// The packages the query imports, which a client locates and sends with
+    /// the query.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<QueryPackage>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryPackage {
+    pub name: String,
+    /// The scope of the types that the package declares.
+    pub scope: String,
+    pub version: String,
+    /// The positions of the import declarations of the package in the text
+    /// of the query as linked (see [`parser::link`]).
+    pub imports: Vec<i64>,
+    pub files: Vec<QueryPackageFile>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryPackageFile {
+    pub name: String,
+    pub text: String,
+}
+
+pub fn query_packages(ast: &parser::AST) -> Vec<QueryPackage> {
+    let package = |p: &parser::LinkedPackage| {
+        let mut imports = p.imports.clone();
+        imports.sort_unstable();
+        QueryPackage {
+            name: p.package.name.clone(),
+            scope: p.package.scope.clone(),
+            version: p.package.version.clone(),
+            imports,
+            files: p
+                .package
+                .files
+                .iter()
+                .map(|f| QueryPackageFile {
+                    name: name_in_package(&f.name, &p.package.dir),
+                    text: f.text.clone(),
+                })
+                .collect(),
+        }
+    };
+    ast.packages().iter().map(package).collect()
+}
+
+/// Returns the slash-separated path of `file` in the package directory `dir`
+/// or its base name if it's not there.  Only a file's text matters to the
+/// service, so its name doesn't reveal the client's directories.
+fn name_in_package(file: &str, dir: &str) -> String {
+    let path = Path::new(file);
+    let rel = match path.strip_prefix(dir) {
+        Ok(rel)
+            if !dir.is_empty()
+                && rel
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))) =>
+        {
+            rel
+        }
+        _ => Path::new(path.file_name().unwrap_or_default()),
+    };
+    let elems: Vec<_> = rel.iter().map(|e| e.to_string_lossy()).collect();
+    elems.join("/")
+}
+
+impl QueryRequest {
+    pub fn bundle(&self) -> parser::Bundle {
+        let mut b = parser::Bundle::default();
+        for p in &self.packages {
+            let pkg = parser::Package {
+                id: p.name.clone(),
+                name: p.name.clone(),
+                scope: p.scope.clone(),
+                version: p.version.clone(),
+                files: p
+                    .files
+                    .iter()
+                    .map(|f| parser::PackageFile {
+                        name: format!("{}/{}", p.name, f.name),
+                        text: f.text.clone(),
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            b.paths
+                .extend(p.imports.iter().map(|&pos| (pos, pkg.clone())));
+            b.packages.insert(p.name.clone(), pkg);
+        }
+        b
+    }
 }
 
 /// Go's `api.QueryChannelSet`: the values that follow are on `channel`.
@@ -555,6 +650,17 @@ impl Marshal for TablePostRequest {
     }
 }
 
+marshal_record!(QueryPackage, "QueryPackage", API, [
+    "name" => name: String,
+    "scope" => scope: String,
+    "version" => version: String,
+    "imports" => imports: Vec<i64>,
+    "files" => files: Vec<QueryPackageFile>,
+]);
+marshal_record!(QueryPackageFile, "QueryPackageFile", API, [
+    "name" => name: String,
+    "text" => text: String,
+]);
 marshal_record!(TablePutRequest, "TablePutRequest", API, ["name" => name: String]);
 marshal_record!(BranchPostRequest, "BranchPostRequest", API, [
     "name" => name: String,
@@ -773,6 +879,8 @@ pub(crate) fn get_vec<T>(
     // The elements' Go type, for an error.
     let elem = if std::any::type_name::<T>().ends_with("Uuid") {
         "uuid"
+    } else if std::any::type_name::<T>() == "i64" {
+        "int64"
     } else {
         "string"
     };
@@ -1001,7 +1109,40 @@ impl FromValue for QueryRequest {
             args: field(v, "args")
                 .map(|_| get_vec(v, "args", string_of))
                 .transpose()?,
+            packages: get_records(v, "packages")?,
         })
+    }
+}
+
+impl FromValue for QueryPackage {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        let v = record(v)?;
+        Ok(QueryPackage {
+            name: get_string(v, "name")?,
+            scope: get_string(v, "scope")?,
+            version: get_string(v, "version")?,
+            imports: get_vec(v, "imports", as_i64)?,
+            files: get_records(v, "files")?,
+        })
+    }
+}
+
+impl FromValue for QueryPackageFile {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        let v = record(v)?;
+        Ok(QueryPackageFile {
+            name: get_string(v, "name")?,
+            text: get_string(v, "text")?,
+        })
+    }
+}
+
+/// The records of the array `name`, empty if it's missing or null.
+fn get_records<T: FromValue>(v: &Value, name: &str) -> Result<Vec<T>, String> {
+    match field(v, name).map(Value::under) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(_, vals)) => vals.iter().map(T::from_value).collect(),
+        Some(other) => Err(mismatch(name, "array", other)),
     }
 }
 
@@ -1093,6 +1234,31 @@ pub(crate) fn binds((s, name): (&str, &str), scope: &str, go: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_package_file_names() {
+        let dir = Path::new("x").join("geo");
+        let file = |elems: &[&str]| {
+            let path = elems.iter().fold(dir.clone(), |p, e| p.join(e));
+            parser::PackageFile {
+                name: path.to_string_lossy().into_owned(),
+                text: "const A = 1".into(),
+            }
+        };
+        let geo = parser::Package {
+            name: "geo".into(),
+            dir: dir.to_string_lossy().into_owned(),
+            files: vec![file(&["src", "a.spq"]), file(&["..", "secret", "b.spq"])],
+            ..Default::default()
+        };
+        let mut bundle = parser::Bundle::default();
+        bundle.packages.insert("geo".into(), geo);
+        let mut ast = parser::parse_text("import geo values 1").unwrap();
+        parser::link(&mut ast, &bundle).unwrap();
+        let pkgs = query_packages(&ast);
+        let names: Vec<_> = pkgs[0].files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["src/a.spq", "b.spq"]);
+    }
 
     #[test]
     fn media_types() {

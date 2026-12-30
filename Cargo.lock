@@ -703,6 +703,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2059,6 +2069,7 @@ dependencies = [
  "superdb-compiler",
  "superdb-dag",
  "superdb-db",
+ "superdb-packages",
  "superdb-runtime",
  "superdb-service",
  "superdb-sio",
@@ -2152,6 +2163,23 @@ dependencies = [
  "ureq",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "superdb-packages"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "superdb",
+ "superdb-compiler",
+ "superdb-db",
+ "superdb-runtime",
+ "superdb-sio",
+ "tar",
+ "tempfile",
 ]
 
 [[package]]
@@ -2297,6 +2325,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]

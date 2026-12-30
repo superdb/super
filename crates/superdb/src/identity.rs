@@ -1235,6 +1235,95 @@ pub(crate) fn hash_prefix<'a>(
     hash[..n].to_string()
 }
 
+impl Context {
+    /// Returns types of the context in `scope`, which isn't empty, with the
+    /// names and definitions of `types`, which are named types that may refer
+    /// to each other.  Where one of `types` refers to another, its counterpart
+    /// refers to the other's.
+    pub fn lookup_types_in_scope(&self, scope: &str, types: &[Type]) -> Result<Vec<Type>> {
+        let mut graph = Graph::new(self, true);
+        let mut defs = HashMap::new();
+        for t in types {
+            let Type::Named(named) = t else {
+                return Err(Error::msg(format!("type {t} isn't a named type")));
+            };
+            let def = graph.declare(Def {
+                scope: scope.into(),
+                name: named.name().to_string(),
+                labels: Vec::new(),
+                claim: None,
+            });
+            defs.insert(named.id(), (def, named));
+        }
+        // In the order of `types` so that the context is deterministic.
+        for t in types {
+            let (def, named) = defs[&t.type_id()];
+            let inner = graph.copy(named.inner(), &defs)?;
+            graph.define(def, inner)?;
+        }
+        graph.finish()?;
+        types
+            .iter()
+            .map(|t| {
+                let node = graph.named(defs[&t.type_id()].0);
+                graph.resolve(node)
+            })
+            .collect()
+    }
+}
+
+impl Graph {
+    /// Adds a copy of `t`, a type of another context, in which the named types
+    /// in `defs`, by ID, are replaced by types of the graph.
+    fn copy(&mut self, t: &Type, defs: &HashMap<u32, (usize, &Arc<NamedType>)>) -> Result<usize> {
+        crate::stack::grow(|| match t {
+            Type::Named(n) if defs.contains_key(&n.id()) => Ok(self.named(defs[&n.id()].0)),
+            Type::Primitive(_) | Type::Enum(_) | Type::Decimal(_) | Type::Named(_) => {
+                let t = self.sctx.translate_type(t)?;
+                Ok(self.typ(t))
+            }
+            Type::Record(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|f| Ok((f.name.clone(), self.copy(&f.ty, defs)?)))
+                    .collect::<Result<_>>()?;
+                self.record(fields)
+            }
+            Type::Array(t) => self.copy_wrapped(TV_ARRAY, t, defs),
+            Type::Set(t) => self.copy_wrapped(TV_SET, t, defs),
+            Type::Error(t) => self.copy_wrapped(TV_ERROR, t, defs),
+            Type::Super(t) => self.copy_wrapped(TV_SUPER, t, defs),
+            Type::Option(t) => self.copy_wrapped(TV_OPTION, t, defs),
+            Type::Map(kv) => {
+                let key = self.copy(&kv.0, defs)?;
+                let val = self.copy(&kv.1, defs)?;
+                Ok(self.map(key, val))
+            }
+            Type::Union(types) => {
+                let members = types
+                    .iter()
+                    .map(|t| self.copy(t, defs))
+                    .collect::<Result<_>>()?;
+                self.union(members)
+            }
+            Type::Ref(r) => {
+                let key = self.copy(&r.1, defs)?;
+                Ok(self.ref_type(r.0, key))
+            }
+        })
+    }
+
+    fn copy_wrapped(
+        &mut self,
+        code: u8,
+        t: &Type,
+        defs: &HashMap<u32, (usize, &Arc<NamedType>)>,
+    ) -> Result<usize> {
+        let node = self.copy(t, defs)?;
+        self.wrapped(code, node)
+    }
+}
+
 pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }

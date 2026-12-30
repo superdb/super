@@ -1,0 +1,28 @@
+[package]
+name = "superdb-packages"
+version = "0.1.0"
+edition = "2024"
+description = "SuperSQL packages: their manifests, the package cache and fetching packages from GitHub"
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+flate2 = "1"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+superdb = { path = "../superdb" }
+# The linker's Resolver trait and Package.
+superdb-compiler = { path = "../superdb-compiler" }
+# Atomic file replacement.
+superdb-db = { path = "../superdb-db" }
+# The HTTP client.
+superdb-runtime = { path = "../superdb-runtime" }
+# Go's wording of OS errors and its path functions.
+superdb-sio = { path = "../superdb-sio" }
+# Repository archives.  Without xattr support, which only its unpack uses.
+tar = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

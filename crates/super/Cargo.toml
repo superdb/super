@@ -45,6 +45,7 @@ superdb-client = { path = "../superdb-client" }
 superdb-compiler = { path = "../superdb-compiler" }
 superdb-dag = { path = "../superdb-dag" }
 superdb-db = { path = "../superdb-db" }
+superdb-packages = { path = "../superdb-packages" }
 superdb-runtime = { path = "../superdb-runtime" }
 superdb-service = { path = "../superdb-service" }
 superdb-sio = { path = "../superdb-sio" }

@@ -72,7 +72,8 @@ e.g., `acme.com/billing`, where a name isn't immutable but may have any number
 of [versions](../../formats/model.md#32-versions).
 Types in a scope are declared in [SUP](../../formats/sup.md#28-scope-declarations)
 or [BSUP](../../formats/bsup.md) data and can't yet be declared or referred
-to by name in a query.
+to by name in a query, except for the types of an
+[imported package](../declarations/imports.md#members).
 
 Each version is a type of its own, so data with different versions of a type
 can be read and processed together, e.g.,

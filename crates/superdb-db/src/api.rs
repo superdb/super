@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use superdb::Value;
 use superdb_compiler::optimizer::sortkey::SortKeys;
-use superdb_compiler::parser::parse_files;
+use superdb_compiler::parser::{SharedResolver, link, parse_files};
 use superdb_compiler::srcfiles::{Input, plain};
 use superdb_dag::Uuid;
 use superdb_runtime::context::Context;
@@ -34,6 +34,7 @@ pub fn is_remote(u: &str) -> bool {
 pub struct Local {
     root: Arc<Root>,
     compiler: Arc<dyn Compiler>,
+    resolver: Option<SharedResolver>,
 }
 
 /// Makes the compiler of a lake: [`crate::exec::new_compiler_for_db`]
@@ -63,7 +64,17 @@ impl Local {
     /// Go's `FromRoot`.
     pub fn from_root(root: Arc<Root>, new_compiler: NewCompiler) -> Local {
         let compiler = new_compiler(&root);
-        Local { root, compiler }
+        Local {
+            root,
+            compiler,
+            resolver: None,
+        }
+    }
+
+    /// Sets the resolver for the packages that queries import, without which
+    /// a query that imports a package fails.
+    pub fn set_resolver(&mut self, r: SharedResolver) {
+        self.resolver = Some(r);
     }
 
     /// Go's `Root`: the lake.
@@ -123,6 +134,9 @@ impl Database for Local {
         args: Option<&[String]>,
     ) -> Result<Box<dyn QueryResults>> {
         let mut ast = parse(query)?;
+        if let Some(r) = &self.resolver {
+            link(&mut ast, &**r).map_err(|e| Error::other(e.to_string()))?;
+        }
         if let Some(args) = args {
             ast.bind_args(args);
         }

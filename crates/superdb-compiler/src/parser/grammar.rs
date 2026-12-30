@@ -69,17 +69,10 @@ impl Parser<'_> {
     }
 
     // ScriptDecl
-    //   = v:(ConstDecl / FuncDecl / OpDecl / PragmaDecl / QueryDecl / TypeDecl) (__ ";" __ / _)
+    //   = v:AnyDecl (__ ";" __ / _)
     fn ScriptDecl(&mut self) -> Option<Decl> {
         self.seq(|p| {
-            let v = choice!(
-                p.ConstDecl(),
-                p.FuncDecl(),
-                p.OpDecl(),
-                p.PragmaDecl(),
-                p.QueryDecl(),
-                p.TypeDecl()
-            )?;
+            let v = p.AnyDecl()?;
             choice!(
                 p.seq(|p| {
                     p.__()?;
@@ -87,6 +80,39 @@ impl Parser<'_> {
                     p.__()
                 }),
                 p.ws()
+            )?;
+            Some(v)
+        })
+    }
+
+    // Package is the entry point for a script of a package, which may contain
+    // only declarations.
+    //
+    // Package
+    //   = __ decls:PackageDecl* __ EOF
+    pub(super) fn Package(&mut self) -> Option<Vec<Decl>> {
+        self.seq(|p| {
+            p.__()?;
+            let decls = p.star(|p| p.PackageDecl());
+            p.__()?;
+            p.EOF()?;
+            Some(decls)
+        })
+    }
+
+    // PackageDecl
+    //   = v:AnyDecl (__ ";" __ / _ / &EOF)
+    fn PackageDecl(&mut self) -> Option<Decl> {
+        self.seq(|p| {
+            let v = p.AnyDecl()?;
+            choice!(
+                p.seq(|p| {
+                    p.__()?;
+                    p.lit(";")?;
+                    p.__()
+                }),
+                p.ws(),
+                p.and(|p| p.EOF())
             )?;
             Some(v)
         })
@@ -392,19 +418,80 @@ impl Parser<'_> {
     }
 
     // Decl
-    //   = v:(ConstDecl / FuncDecl / OpDecl / PragmaDecl / QueryDecl / TypeDecl ) _
+    //   = v:AnyDecl _
     fn Decl(&mut self) -> Option<Decl> {
         self.seq(|p| {
-            let v = choice!(
-                p.ConstDecl(),
-                p.FuncDecl(),
-                p.OpDecl(),
-                p.PragmaDecl(),
-                p.QueryDecl(),
-                p.TypeDecl()
-            )?;
+            let v = p.AnyDecl()?;
             p.ws()?;
             Some(v)
+        })
+    }
+
+    // AnyDecl = ImportDecl / ConstDecl / FuncDecl / OpDecl / PragmaDecl / QueryDecl / TypeDecl
+    fn AnyDecl(&mut self) -> Option<Decl> {
+        choice!(
+            self.ImportDecl(),
+            self.ConstDecl(),
+            self.FuncDecl(),
+            self.OpDecl(),
+            self.PragmaDecl(),
+            self.QueryDecl(),
+            self.TypeDecl()
+        )
+    }
+
+    // ImportDecl
+    //   = IMPORT _ path:(SingleQuotedString / DoubleQuotedString) alias:ImportAlias?
+    //   / IMPORT _ name:IdentifierName version:("@" v:ImportVersion)? alias:ImportAlias?
+    //
+    // The two are folded into one, since they begin and end the same.
+    fn ImportDecl(&mut self) -> Option<Decl> {
+        self.act(|p, c| {
+            p.IMPORT()?;
+            p.ws()?;
+            let path = choice!(p.SingleQuotedString(), p.DoubleQuotedString());
+            let (mut name, mut version) = (String::new(), String::new());
+            if path.is_none() {
+                name = p.IdentifierName()?;
+                let v = p.seq(|p| {
+                    p.lit("@")?;
+                    p.ImportVersion()
+                });
+                version = v.unwrap_or_default();
+            }
+            let alias = p.ImportAlias();
+            Some(
+                ImportDecl {
+                    name,
+                    version,
+                    path: path.unwrap_or_default(),
+                    alias,
+                    loc: p.loc(c),
+                }
+                .into(),
+            )
+        })
+    }
+
+    // ImportVersion = [0-9]+ ("." [0-9]+)*
+    fn ImportVersion(&mut self) -> Option<String> {
+        self.act(|p, c| {
+            p.plus(|p| p.class(|c| c.is_ascii_digit()))?;
+            p.star(|p| {
+                p.lit(".")?;
+                p.plus(|p| p.class(|c| c.is_ascii_digit()))
+            });
+            Some(p.text(c))
+        })
+    }
+
+    // ImportAlias = _ AS _ id:Identifier
+    fn ImportAlias(&mut self) -> Option<ID> {
+        self.seq(|p| {
+            p.ws()?;
+            p.AS()?;
+            p.ws()?;
+            p.Identifier()
         })
     }
 
@@ -680,6 +767,7 @@ impl Parser<'_> {
     //   / a:AssignmentOp &EndOfOp
     //   / !(Function EndOfOp) a:Aggregation &EndOfOp
     //   / !CallIDGuard name:Identifier _ !CallExprGuard args:FuncOrExprs
+    //   / !CallIDGuard package:Identifier "." name:Identifier _ !CallExprGuard !("-" / "+") args:FuncOrExprs &EndOfOp
     //   / !CallIDGuard name:Identifier &EndOfOp
     //   / !((Identifier / Literal) __ (Pipe/EOF)) e:Expr
     fn PipeOp(&mut self) -> Option<Op> {
@@ -715,6 +803,27 @@ impl Parser<'_> {
                 let args = p.FuncOrExprs()?;
                 Some(
                     CallOp {
+                        package: None,
+                        name,
+                        args,
+                        loc: p.loc(c),
+                    }
+                    .into(),
+                )
+            }),
+            self.act(|p, c| {
+                p.not(|p| p.CallIDGuard())?;
+                let package = p.Identifier()?;
+                p.lit(".")?;
+                let name = p.Identifier()?;
+                p.ws()?;
+                p.not(|p| p.CallExprGuard())?;
+                p.not(|p| choice!(p.lit("-"), p.lit("+")))?;
+                let args = p.FuncOrExprs()?;
+                p.and(|p| p.EndOfOp())?;
+                Some(
+                    CallOp {
+                        package: Some(package),
                         name,
                         args,
                         loc: p.loc(c),
@@ -728,6 +837,7 @@ impl Parser<'_> {
                 p.and(|p| p.EndOfOp())?;
                 Some(
                     CallOp {
+                        package: None,
                         name,
                         args: Vec::new(),
                         loc: p.loc(c),
@@ -1356,11 +1466,13 @@ impl Parser<'_> {
             Some(
                 CallExpr {
                     func: FuncNameExpr {
+                        package: String::new(),
                         name: "count".into(),
                         loc: p.loc(c),
                     }
                     .into(),
                     args: Vec::new(),
+                    method: false,
                     loc: p.loc(c),
                 }
                 .into(),
@@ -1624,18 +1736,28 @@ impl Parser<'_> {
     }
 
     // CallOp
-    //   = CALL _ name:Identifier args:((_ args:FuncOrExprs))?
+    //   = CALL _ package:Identifier "." name:Identifier args:((_ args:FuncOrExprs))?
+    //   / CALL _ name:Identifier args:((_ args:FuncOrExprs))?
+    //
+    // The two are folded into one, since the second matches exactly when
+    // the first fails and begins the same.
     fn CallOp(&mut self) -> Option<Op> {
         self.act(|p, c| {
             p.CALL()?;
             p.ws()?;
-            let name = p.Identifier()?;
+            let mut name = p.Identifier()?;
+            let member = p.seq(|p| {
+                p.lit(".")?;
+                p.Identifier()
+            });
+            let package = member.map(|m| std::mem::replace(&mut name, m));
             let args = p.seq(|p| {
                 p.ws()?;
                 p.FuncOrExprs()
             });
             Some(
                 CallOp {
+                    package,
                     name,
                     args: args.unwrap_or_default(),
                     loc: p.loc(c),
@@ -3305,6 +3427,7 @@ impl Parser<'_> {
                     CallExpr {
                         func: name,
                         args: prepend(p.take_deref(left), args),
+                        method: true,
                         loc: p.loc(c),
                     }
                     .into(),
@@ -3485,6 +3608,7 @@ impl Parser<'_> {
                     CallExpr {
                         func: f,
                         args,
+                        method: false,
                         loc: p.loc(c),
                     }
                     .into(),
@@ -3516,6 +3640,7 @@ impl Parser<'_> {
             let name = p.FuncIdentifier()?;
             Some(
                 FuncNameExpr {
+                    package: String::new(),
                     name,
                     loc: p.loc(c),
                 }
@@ -3530,15 +3655,26 @@ impl Parser<'_> {
     }
 
     // FuncValue
-    //   = "&" id:IdentifierName
+    //   = "&" package:IdentifierName "." id:IdentifierName
+    //   / "&" id:IdentifierName
     //   / LambdaExpr
     fn FuncValue(&mut self) -> Option<Expr> {
         choice!(
             self.act(|p, c| {
                 p.lit("&")?;
-                let name = p.IdentifierName()?;
+                let mut name = p.IdentifierName()?;
+                // The first two alternatives, folded into one.
+                let member = p.seq(|p| {
+                    p.lit(".")?;
+                    p.IdentifierName()
+                });
+                let package = match member {
+                    Some(m) => std::mem::replace(&mut name, m),
+                    None => String::new(),
+                };
                 Some(
                     FuncNameExpr {
+                        package,
                         name,
                         loc: p.loc(c),
                     }
@@ -4311,11 +4447,27 @@ impl Parser<'_> {
     }
 
     // ComponentType
-    //   = EasyType
+    //   = package:IdentifierName "." name:IdentifierName
+    //   / EasyType
     //   / name:Name
+    //
+    // The first comes before EasyType so that a package named like a
+    // primitive type (e.g., time) can qualify its type names.
     fn ComponentType(&mut self) -> Option<Type> {
         self.nest(|p| {
             choice!(
+                p.act(|p, c| {
+                    let package = p.IdentifierName()?;
+                    p.lit(".")?;
+                    let name = p.IdentifierName()?;
+                    Some(
+                        TypeRef {
+                            name: format!("{package}.{name}"),
+                            loc: p.loc(c),
+                        }
+                        .into(),
+                    )
+                }),
                 p.EasyType(),
                 p.act(|p, c| {
                     let name = p.Name()?;
@@ -6982,6 +7134,7 @@ keywords! {
     BETWEEN = "between";
     BY = "by";
     CALL = "call";
+    IMPORT = "import";
     CASE = "case";
     MATCH = "match";
     CAST = "cast";

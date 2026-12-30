@@ -5,9 +5,12 @@
 //! `convertType`.  Rust's SUP parser has its own AST, so this is a port
 //! over the compiler's AST.
 
+use std::collections::HashSet;
+
 use superdb::{Field, Primitive, Type};
 
 use super::Translator;
+use super::package::map_type_refs;
 use super::scope::quote;
 use crate::ast;
 
@@ -21,16 +24,17 @@ impl Translator {
         Ok(typ.type_id())
     }
 
-    /// Go's `Analyzer.BindTypeScope`.  On failure it returns an error for
-    /// each declaration that failed.
+    /// Go's `Analyzer.BindTypeScope`: the ID of the type that each
+    /// declaration binds or, if the declaration failed, its error, which is
+    /// `None` if it failed only because it refers to another that did.  The
+    /// names left unbound are added to `failed_type_names`.
     pub fn bind_type_scope(
         &mut self,
         decls: &[ast::TypeDecl],
-    ) -> (Vec<u32>, Option<Vec<Option<String>>>) {
+    ) -> Vec<std::result::Result<u32, Option<String>>> {
         let mut patches = Vec::with_capacity(decls.len());
         let mut nameds = Vec::with_capacity(decls.len());
         let mut errors: Vec<Option<String>> = vec![None; decls.len()];
-        let mut have_err = false;
         for (k, d) in decls.iter().enumerate() {
             match self.defs.declare_type_named(&d.name.name) {
                 Ok((named, patch)) => {
@@ -38,7 +42,6 @@ impl Translator {
                     patches.push(patch);
                 }
                 Err(err) => {
-                    have_err = true;
                     errors[k] = Some(err.to_string());
                     nameds.push(None);
                     patches.push(None);
@@ -50,9 +53,6 @@ impl Translator {
         // the former.
         let mut bound = vec![false; decls.len()];
         for (k, d) in decls.iter().enumerate() {
-            if errors[k].is_some() {
-                continue;
-            }
             let Some(patch) = patches[k].take() else {
                 continue;
             };
@@ -64,24 +64,42 @@ impl Translator {
                     if self.failed_type_names.contains(&d.name.name) && inner != Type::MISSING =>
                 {
                     errors[k] = Some(format!("type {} redefined", quote(&d.name.name)));
-                    have_err = true;
                     drop(patch);
                 }
                 Err(err) => {
                     // Go binds the name to missing here.  Dropping the patch
                     // forgets it.
                     errors[k] = Some(err);
-                    have_err = true;
                     drop(patch);
                 }
                 Ok(inner) => {
                     if let Err(err) = self.defs.bind_type_named(patch, &inner) {
                         errors[k] = Some(err.to_string());
-                        have_err = true;
                     }
                 }
             }
         }
+        // A type that refers to one whose name was left unbound can't be used
+        // either.
+        let mut unbound: HashSet<&str> = HashSet::new();
+        for (k, d) in decls.iter().enumerate() {
+            if errors[k].is_some() {
+                unbound.insert(&d.name.name);
+            }
+        }
+        while !unbound.is_empty() {
+            let n = unbound.len();
+            for d in decls {
+                if !unbound.contains(d.name.name.as_str()) && refers_to(&d.typ, &unbound) {
+                    unbound.insert(&d.name.name);
+                }
+            }
+            if unbound.len() == n {
+                break;
+            }
+        }
+        self.failed_type_names
+            .extend(unbound.iter().map(|s| s.to_string()));
         for (k, d) in decls.iter().enumerate() {
             if errors[k].is_some() || bound[k] {
                 continue;
@@ -90,26 +108,25 @@ impl Translator {
                 continue;
             };
             match self.convert_ast_type(&d.typ) {
-                Err(err) => {
-                    errors[k] = Some(err);
-                    have_err = true;
-                }
+                Err(err) => errors[k] = Some(err),
                 Ok(inner) => {
                     if *named.inner() != inner {
                         errors[k] = Some(format!("type {} redefined", quote(&d.name.name)));
-                        have_err = true;
                     }
                 }
             }
         }
-        if have_err {
-            return (Vec::new(), Some(errors));
-        }
-        let ids = nameds
-            .into_iter()
-            .map(|n| Type::Named(n.expect("declared")).type_id())
-            .collect();
-        (ids, None)
+        decls
+            .iter()
+            .zip(errors)
+            .zip(nameds)
+            .map(|((d, err), named)| match named {
+                Some(named) if err.is_none() && !unbound.contains(d.name.name.as_str()) => {
+                    Ok(Type::Named(named).type_id())
+                }
+                _ => Err(err),
+            })
+            .collect()
     }
 
     fn convert_ast_type(&mut self, typ: &ast::Type) -> Result<Type> {
@@ -166,6 +183,9 @@ impl Translator {
                 defs.lookup_type_enum(t.symbols.iter().map(|s| s.text.clone()).collect())
             }
             ast::Type::TypeError(t) => defs.lookup_type_error(&self.convert_ast_type(&t.typ)?),
+            ast::Type::TypeRef(t) if self.package_types.contains_key(&t.name) => defs
+                .translate_type(&self.package_types[&t.name])
+                .map_err(|e| e.to_string())?,
             ast::Type::TypeRef(t) => match defs.lookup_by_name(&t.name) {
                 Some(t) => t,
                 // Go's context has it, bound to missing.
@@ -204,6 +224,15 @@ impl Translator {
             }
         })
     }
+}
+
+fn refers_to(typ: &ast::Type, names: &HashSet<&str>) -> bool {
+    let mut found = false;
+    map_type_refs(typ, &mut |r| {
+        found |= names.contains(r.name.as_str());
+        r.name.clone()
+    });
+    found
 }
 
 fn check_some_type(t: &Type) -> Result<()> {

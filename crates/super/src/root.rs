@@ -22,6 +22,8 @@ pub fn spec() -> Spec {
         crate::compile::spec(),
         crate::db::spec(),
         crate::dev::spec(),
+        crate::packages::get_spec(),
+        crate::packages::pkg_spec(),
     ];
     s
 }
@@ -89,6 +91,7 @@ impl Command for Root {
             crate::terminal::print_text(&superdb_compiler::sfmt::ast(ast.parsed()));
             return Ok(());
         }
+        superdb_packages::link(&mut ast).map_err(|e| e.to_string())?;
         let (paths, const_args) = split_args(args)?;
         if !paths.is_empty() {
             if ast.script().is_some() {

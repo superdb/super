@@ -2245,7 +2245,16 @@ impl Translator {
                 ast::Decl::PragmaDecl(d) => self.pragma_decl(d),
                 ast::Decl::QueryDecl(d) => self.query_decl(d),
                 ast::Decl::TypeDecl(d) => type_decls.push(d.clone()),
-                ast::Decl::TypeQueryDecl(d) => type_query_decls.push(d.clone()),
+                ast::Decl::TypeQueryDecl(d) => {
+                    if self.enclosing_package().is_some() {
+                        // A type query runs when it's compiled, so it would
+                        // read data whenever a query imports the package.
+                        self.error(d.loc, "type queries are not allowed in packages");
+                        continue;
+                    }
+                    type_query_decls.push(d.clone());
+                }
+                ast::Decl::ImportDecl(d) => self.import_decl(d),
             }
         }
         if !type_decls.is_empty() {
@@ -2374,22 +2383,41 @@ impl Translator {
             names.insert(name.clone());
             decls.push(d.clone());
         }
-        let decl_refs: Vec<ast::TypeDecl> = decls.iter().map(|d| (**d).clone()).collect();
-        let (ids, errs) = self.bind_type_scope(&decl_refs);
-        if let Some(errs) = errs {
-            self.failed_type_names
-                .extend(decls.iter().map(|d| d.name.name.clone()));
-            for (k, err) in errs.into_iter().enumerate() {
-                if let Some(err) = err {
-                    self.error(decls[k].typ.loc(), err);
+        let package = self.enclosing_package();
+        let local: HashSet<String> = match package {
+            Some(_) => decls.iter().map(|d| d.name.name.clone()).collect(),
+            None => HashSet::new(),
+        };
+        let mut qualified: Vec<ast::TypeDecl> = Vec::new();
+        decls.retain(|d| {
+            let Some(typ) = self.qualify_type(&d.typ, &local) else {
+                let name = self.type_name(&d.name.name);
+                self.failed_type_names.insert(name);
+                return false;
+            };
+            qualified.push(ast::TypeDecl {
+                typ,
+                ..(**d).clone()
+            });
+            true
+        });
+        let results = match package {
+            Some(i) => self.bind_package_types(i, &qualified),
+            None => self.bind_type_scope(&qualified),
+        };
+        for (d, res) in decls.iter().zip(results) {
+            let id = match res {
+                Ok(id) => id,
+                Err(err) => {
+                    if let Some(err) = err {
+                        self.error(d.typ.loc(), err);
+                    }
+                    continue;
                 }
-            }
-            return;
-        }
-        for (k, d) in decls.iter().enumerate() {
+            };
             let type_ref = sem::Expr::Type(sem::TypeExpr {
                 node: d.typ.loc(),
-                id: ids[k],
+                id,
             });
             if let Err(err) = self.bind_symbol(&d.name.name, Entry::Expr(type_ref)) {
                 self.error(d.name.loc, err);
@@ -2816,11 +2844,17 @@ impl Translator {
         }
         // For stand-alone identifiers with no arguments, see if it's a user op
         // or a named query.
+        let in_body = self.has_input(&seq);
+        if let Some((ops, typ)) = self.with_in_body(in_body, |t| t.package_op_shortcut(e, in_type))
+        {
+            let mut seq = seq;
+            seq.extend(ops);
+            return (seq, typ);
+        }
         if let ast::Expr::IDExpr(id) = e {
             if let Ok(decl) = self.lookup_op(&id.id.name) {
                 let (op, typ) = match decl {
                     Some(decl) => {
-                        let in_body = self.has_input(&seq);
                         self.with_in_body(in_body, |t| t.user_op(id.id.loc, &decl, &[], in_type))
                     }
                     // Go dereferences a nil decl here and panics; report it as
@@ -2942,6 +2976,9 @@ impl Translator {
         let ast::Expr::FuncNameExpr(f) = &call.func else {
             return None;
         };
+        if self.package_of_call(call).is_some() {
+            return None;
+        }
         let name = f.name.clone();
         if let Some((agg, typ)) = self.maybe_convert_agg(call, in_type) {
             let aggregate = sem::Op::Aggregate(sem::AggregateOp {
@@ -3017,19 +3054,26 @@ impl Translator {
     }
 
     fn call_op(&mut self, call: &ast::CallOp, seq: Seq, in_type: &Type) -> (Seq, Type) {
-        let decl = match self.lookup_op(&call.name.name) {
-            Err(err) => {
-                self.error(call.loc, err);
-                return (bad_seq(), bad_type());
+        let decl = if let Some(package) = &call.package {
+            self.package_op(call, package)
+        } else {
+            match self.lookup_op(&call.name.name) {
+                Ok(Some(decl)) => Some(decl),
+                Ok(None) => {
+                    self.error(
+                        call.loc,
+                        format!("no such user operator: {}", quote(&call.name.name)),
+                    );
+                    None
+                }
+                Err(err) => {
+                    self.error(call.loc, err);
+                    None
+                }
             }
-            Ok(None) => {
-                self.error(
-                    call.loc,
-                    format!("no such user operator: {}", quote(&call.name.name)),
-                );
-                return (bad_seq(), bad_type());
-            }
-            Ok(Some(d)) => d,
+        };
+        let Some(decl) = decl else {
+            return (bad_seq(), bad_type());
         };
         if decl.borrow().bad {
             return (bad_seq(), bad_type());

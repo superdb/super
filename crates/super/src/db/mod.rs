@@ -140,7 +140,8 @@ impl Command for Db {
         } else if !args.is_empty() {
             return Err("super db command takes no arguments except - for args from stdin".into());
         }
-        let db = self.flags.open()?;
+        let resolver = superdb_packages::Resolver::default();
+        let db = self.flags.open_with_resolver(Some(Box::new(resolver)))?;
         let ctx = new_context();
         let mut w = output.open(&ctx.sctx)?;
         let q = match db.query_with_args(&ctx, &inputs, const_args.as_deref()) {
