@@ -29,6 +29,12 @@ impl StringVec {
         self.table.append(v.as_bytes());
     }
 
+    /// Appends a value given as its bytes (which the caller keeps valid
+    /// UTF-8, e.g. a concatenation of values of a string vector).
+    pub fn append_bytes(&mut self, v: &[u8]) {
+        self.table.append(v);
+    }
+
     /// Returns the number of values.
     pub fn len(&self) -> u32 {
         self.table.len()
