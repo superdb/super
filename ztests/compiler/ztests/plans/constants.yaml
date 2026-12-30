@@ -175,7 +175,7 @@ outputs:
       | values 1
       | output main
       ## values a | from f"{trim(' a ')}.json"
-      from operator cannot have parent unless its argument is a non-constant f-string at line 1, column 17:
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 17:
       values a | from f"{trim(' a ')}.json"
                       ~~~~~~~~~~~~~~~~~~~~~
       no such field "a": . applied to null at line 1, column 8:

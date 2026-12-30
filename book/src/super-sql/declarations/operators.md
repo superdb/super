@@ -28,7 +28,9 @@ operator declaration with argument expressions substituted into referenced param
 defines how the input is processed.
 
 An operator may also source its own data by beginning the query body
-with a [from](../operators/from.md) operator or [SQL statement](../sql/intro.md).
+with a [from](../operators/from.md) operator or [SQL statement](../sql/intro.md),
+in which case it can only be called where a query starts, since it's an error for a
+constant `from` to have input.
 
 ## Nested Calls
 

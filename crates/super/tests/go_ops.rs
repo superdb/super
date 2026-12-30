@@ -971,22 +971,6 @@ fn deref_errors_match_go() {
     assert_eq!(drain(&mut *rq), go.query(&q));
 }
 
-/// A table scan in a subquery of unnest's `into`, which Go's rungen
-/// panics on, is an error (port/DIVERGENCES.md).
-#[test]
-fn unnest_into_table_scan_errors() {
-    let Some(bin) = go_super() else { return };
-    let go = Go::new(bin);
-    let g = go.rust_lake("r");
-    g.db(&["create", "-q", "-orderby", "x", "t"]);
-    g.load("t", "{x:1}");
-    let got = g.rust("values {a:[1,2]} | unnest a into (from t)", 1);
-    assert_eq!(
-        got.err.as_deref(),
-        Some("internal error: table scan cannot have a parent operator")
-    );
-}
-
 /// Delete-where on twin lakes: Go's `super db delete -where` and Rust's
 /// leave the same values (objects may be cut differently).
 #[test]

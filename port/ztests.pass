@@ -435,6 +435,7 @@ compiler/ztests/aggregate-func-err.yaml  815e2542
 compiler/ztests/aggregate-lhs-error.yaml  6147bfd2
 compiler/ztests/aggregate.yaml  5d8130df
 compiler/ztests/anycase-funcs.yaml  dffd264e
+compiler/ztests/body-join-subquery.yaml  d120f8e7
 compiler/ztests/call-less-op-subquery.yaml  c457dc55
 compiler/ztests/call-op.yaml  dc1607d1
 compiler/ztests/cast.yaml  d452cf79
@@ -462,7 +463,6 @@ compiler/ztests/f-string.yaml  0bc74be3
 compiler/ztests/filter-on-func.yaml  22b2f127
 compiler/ztests/fn-no-parens.yaml  276f598a
 compiler/ztests/fork-after-fork-demand.yaml  91cc83d0
-compiler/ztests/fork-from-and-pass.yaml  9194dcdd
 compiler/ztests/fork-from.yaml  2b65bab2
 compiler/ztests/fork-top.yaml/1  20e060ad
 compiler/ztests/fork-top.yaml/2  322fab64
@@ -470,6 +470,8 @@ compiler/ztests/from-delim.yaml  75c86381
 compiler/ztests/from-error.yaml  9b406263
 compiler/ztests/from-file-format.yaml  96ebf282
 compiler/ztests/from-fork.yaml  75744dde
+compiler/ztests/from-unused-input.yaml/1  7b201818
+compiler/ztests/from-unused-input.yaml/2  0f1b3b9d
 compiler/ztests/head.yaml  993dd25e
 compiler/ztests/implied-values-function.yaml  a144acc0
 compiler/ztests/inline-record-expr-spreads.yaml  c0a9b0d7
@@ -527,9 +529,9 @@ compiler/ztests/par-values.yaml  55c3c7d9
 compiler/ztests/path-index-const.yaml  44b12fde
 compiler/ztests/path-index.yaml  90e12e8b
 compiler/ztests/plans/aggregates.yaml  615d140b
-compiler/ztests/plans/constants.yaml  2d6883ea
+compiler/ztests/plans/constants.yaml  e15d8fbe
 compiler/ztests/plans/db-from.yaml  96c38dd2
-compiler/ztests/plans/db-query.yaml  3ec4f699
+compiler/ztests/plans/db-query.yaml  74654c97
 compiler/ztests/plans/db-write.yaml  4e77d423
 compiler/ztests/plans/functions.yaml  0041cbca
 compiler/ztests/plans/joins.yaml  87240aaf
@@ -554,6 +556,7 @@ compiler/ztests/record-literal.yaml  a5c054e9
 compiler/ztests/regexp-search.yaml  08fd3033
 compiler/ztests/remove-passops.yaml  ac46776f
 compiler/ztests/repeated-from-subquery.yaml  71bcb2e7
+compiler/ztests/scope-join-subquery.yaml  f88d9d17
 compiler/ztests/scoped-this.yaml  2a913649
 compiler/ztests/script-format.yaml  876118f5
 compiler/ztests/script.yaml  0c3249f0
@@ -758,6 +761,7 @@ db/ztests/folders-names.yaml  b66aa8c9
 db/ztests/folders-query.yaml  718833fd
 db/ztests/folders-sql.yaml  4a387396
 db/ztests/from-pattern.yaml  403c0738
+db/ztests/from-unused-input.yaml  e7111cb0
 db/ztests/get.yaml  87308e82
 db/ztests/import-check.yaml  068d1108
 db/ztests/is-ok-filter-race.yaml  56711d9c
@@ -1576,7 +1580,7 @@ runtime/ztests/op/fork-one-branch.yaml  0ab34ece
 runtime/ztests/op/fork.yaml  89bf29dc
 runtime/ztests/op/from-fstring-errors-mixed-types.yaml  7571cb30
 runtime/ztests/op/from-subquery-after-error.yaml  2d401f12
-runtime/ztests/op/from.yaml/1  5d576345
+runtime/ztests/op/from.yaml/1  606be189
 runtime/ztests/op/from.yaml/2  75b830c4
 runtime/ztests/op/fuse.yaml/1  e0505af9
 runtime/ztests/op/fuse.yaml/10  d7894c6e
@@ -1604,7 +1608,7 @@ runtime/ztests/op/join-expr.yaml/1  14e549c1
 runtime/ztests/op/join-expr.yaml/2  92db3b6c
 runtime/ztests/op/join-first-key-is-null.yaml  e611070d
 runtime/ztests/op/join-first-key-is-zero.yaml  f19de0c7
-runtime/ztests/op/join-from-pass.yaml  becb63a0
+runtime/ztests/op/join-from-pass.yaml  a8006f01
 runtime/ztests/op/join-named-union-key.yaml  d7ea2e78
 runtime/ztests/op/join-option-key.yaml/1  62d2853a
 runtime/ztests/op/join-option-key.yaml/2  f4cd95e8

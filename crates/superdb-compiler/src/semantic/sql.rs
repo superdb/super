@@ -538,8 +538,10 @@ impl Translator {
             let (seq, table) = scope.end_scope(query.loc(), seq);
             return (seq, RelScope::Static(table));
         }
-        if !seq.is_empty() {
-            panic!("semSQLOp: SQL pipes can't have parents");
+        if !seq.is_empty()
+            && let Some(bad) = self.has_from_parent(pipe.loc, &seq)
+        {
+            return (bad, bad_rel());
         }
         // We pass in type null for initial type here since we know a pipe subquery inside
         // of a sql table expression must always have a data source.

@@ -1242,6 +1242,26 @@ lists them as expected differences.
   `crates/superdb-compiler/src/semantic/evaluator.rs`;
   `ztests/compiler/ztests/plans`.
 
+## semantic: a `from` that doesn't use its input is an error
+
+- What: Go reads a constant file, glob or URL again for each input value,
+  so with a file `a.json` of two values, `super -c "from a.json" a.json`
+  gives four.  A table or a named query drops its input and is read once
+  (`from a | from b`), except in the body of an operator, where some are
+  internal errors.  Rust rejects a constant `from` with any input: ops
+  before it, files on the command line, or the input of the `fork`,
+  `switch`, `unnest`, declared operator or scope whose body it starts.  It
+  may start the main query, a subquery, a named query or a join's right
+  side.  An f-string that isn't constant, and a URL with an HTTP option
+  that isn't, are still read for each value.
+- Why: the input could only be a count of times to repeat the source,
+  which is seldom meant.  A subquery (`unnest [from a.json]`) says so.
+- Where: `has_input`, `has_from_parent` and `in_body` in
+  `crates/superdb-compiler/src/semantic/op.rs`; checked by
+  `ztests/compiler/ztests/from-unused-input.yaml` and
+  `ztests/db/ztests/from-unused-input.yaml`.
+- Issue: [#4657](https://github.com/superdb/super/issues/4657)
+
 ## semantic: column names derived from subqueries are on one line (Go bug)
 
 - What: Go names a column derived from a subquery by formatting the
@@ -4722,13 +4742,12 @@ lists them as expected differences.
   panics Go with "internal error: table scan cannot have a parent
   operator": rungen returns that error for the table scan, but
   `compileVamSubquery` runs the subquery's compile in a function that
-  panics on an error.  Rust returns the error from the query.
-  Any other error from that compile panics in Go too, e.g., from a URL
-  that refuses the connection:
+  panics on an error.  Rust rejects the query, since the `from` has input
+  that it doesn't use (see "semantic: a `from` that doesn't use its input is
+  an error").  Any other error from that compile panics in Go too, e.g., from
+  a URL that refuses the connection:
   `unnest [1] into (from "http://127.0.0.1:18099/x" (format json))`.
-- Where: `crates/superdb-db/src/ops/mod.rs` (the TableScan case of
-  `compile_op`); tested by `unnest_into_table_scan_errors` in
-  `crates/super/tests/go_ops.rs`.  Go's
+- Where: checked by `ztests/db/ztests/from-unused-input.yaml`.  Go's
   `compiler/rungen/vexpr.go` (`compileVamSubquery`).
 - Issue: [#7396](https://github.com/superdb/super/issues/7396)
 
@@ -6750,3 +6769,18 @@ merging duplicate members.
   already exists", as superdb/super#7826 does.
 - Where: `crates/superdb-db/src/tables.rs` (`Store::add`); Go's
   `db/tables/store.go`.  Checked by `store` in `tables.rs`.
+
+## join: a subquery in the body of an operator runs once per input value (Go bug, fixed in Rust)
+
+- What: a join with a subquery becomes a fork of the join's input and the
+  subquery.  In the body of an `op`, a path of a `fork` or `switch`, or the
+  body of an `unnest`, Go gives the subquery's path the body's input, so a
+  `from` or `values` in it runs once per value and the join's output is
+  repeated.  In Rust, the path begins with a null scan, which produces one
+  null per run of the body, so the subquery runs once, as it does outside of
+  a body.  A `from` in a body that isn't a join's subquery still runs once
+  per value.
+- Where: `crates/superdb-compiler/src/semantic/op.rs` (`join_op`),
+  `crates/superdb-runtime/src/op/null_scan.rs`; Go's
+  `compiler/semantic/op.go`.  Checked by
+  `ztests/compiler/ztests/body-join-subquery.yaml`.  Not yet fixed in Go.

@@ -39,6 +39,7 @@ use crate::srcfiles::{ErrorList, List};
 
 pub(crate) use astloc::Located;
 use checker::CheckerState;
+pub use op::UNUSED_INPUT;
 pub(crate) use resolver::FuncDef;
 use resolver::Resolver;
 use scope::{Scope, ScopeRef};
@@ -155,6 +156,20 @@ pub fn has_source(seq: &sem::Seq) -> bool {
     })
 }
 
+/// Reports whether the results of `seq` depend on its input.  A file scan's
+/// do, since it runs once per value of its input.
+pub fn reads_input(seq: &sem::Seq) -> bool {
+    let Some(first) = sem::first_op(seq) else {
+        return true;
+    };
+    use sem::Op::*;
+    grow(|| match first {
+        FileScan(_) => true,
+        Fork(op) => op.paths.iter().any(reads_input),
+        _ => !has_source(seq),
+    })
+}
+
 /// Go's `reporter`: collects errors in the source files' error list.
 pub struct Reporter {
     files: List,
@@ -243,6 +258,9 @@ pub struct Translator {
     /// operator declaration, function bodies and constants' queries, which
     /// [`MAX_OPS`] bounds.
     pub ops: usize,
+    /// Whether the ops being translated are in the body of an operator that
+    /// gets input, which the seq they're added to doesn't show.
+    pub in_body: bool,
 }
 
 /// The most operators a query may translate to.  (Go has no limit.)
@@ -275,6 +293,7 @@ impl Translator {
             pending_refusals: Vec::new(),
             must_eval_failed: false,
             ops: 0,
+            in_body: false,
         }
     }
 

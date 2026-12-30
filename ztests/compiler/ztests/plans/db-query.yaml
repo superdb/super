@@ -689,24 +689,9 @@ outputs:
       -- describe
       {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
       ## from asc | from desc
-      lister table <desc> commit <main>
-      | slicer
-      | seqscan table <desc>
-      | output main
-      -- parallelized
-      lister table <desc> commit <main>
-      | slicer
-      | scatter
-        (
-          seqscan table <desc>
-        )
-        (
-          seqscan table <desc>
-        )
-      | merge ts desc nulls first
-      | output main
-      -- describe
-      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 17:
+      from asc | from desc
+                      ~~~~
       ## select * from asc
       lister table <asc> commit <main>
       | slicer

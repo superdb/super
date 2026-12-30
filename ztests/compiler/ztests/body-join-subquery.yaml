@@ -1,0 +1,71 @@
+# A join's subquery in the body of an operator runs once for each run of the
+# body, not once per value of the body's input.
+script: |
+  join="join (from side.sup) as {a, b} on a.k == b.k | values {k:a.k, v:b.v} | sort k"
+  echo === op
+  super -s -c "op j: ( $join ) from in.sup | j"
+  echo === op with an argument
+  super -s -c "op j n: ( where k >= n | $join ) from in.sup | j 2"
+  echo === fork
+  super -s -c "from in.sup | fork ( $join )"
+  echo === fork, not first in the path
+  super -s -c "from in.sup | fork ( where k > 1 | $join )"
+  echo === switch
+  super -s -c "from in.sup | switch case k < 3 ( $join ) default ( pass ) | sort k"
+  echo === unnest, twice
+  super -s -c "values [{k:1},{k:2},{k:3}], [{k:2},{k:3}] | unnest this into ( $join )"
+  echo === no from in the subquery
+  super -s -c "from in.sup | fork ( join (values {k:1}, {k:3}) as {a, b} on a.k == b.k | values b | sort k )"
+  echo === unnest into a fork
+  super -s -c "values [{k:1},{k:2}], [{k:2},{k:3}] | unnest this into ( fork ( $join ) | sort k )"
+  echo === no input
+  super -s -c "from in.sup | where k > 9 | fork ( right join (from side.sup) as {a, b} on a.k == b.k | values b | sort k )"
+  echo === stopped early
+  super -s -c "from in.sup | fork ( anti join (from side.sup) as {a, b} on a.k == b.k | head 1 )"
+  super -s -c "values [1,2,3] | unnest this into ( values {k:this} | join (from side.sup | sort k | head 1) as {a, b} on a.k == b.k | values b )"
+
+inputs:
+  - name: in.sup
+    data: |
+      {k:1}
+      {k:2}
+      {k:3}
+  - name: side.sup
+    data: |
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+
+outputs:
+  - name: stdout
+    data: |
+      === op
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+      === op with an argument
+      {k:2,v:"y"}
+      === fork
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+      === fork, not first in the path
+      {k:2,v:"y"}
+      === switch
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+      {k:3}
+      === unnest, twice
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+      {k:2,v:"y"}
+      === no from in the subquery
+      {k:1}
+      {k:3}
+      === unnest into a fork
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+      {k:2,v:"y"}
+      === no input
+      {k:1,v:"x"}
+      {k:2,v:"y"}
+      === stopped early
+      {a:{k:3}}
+      {k:1,v:"x"}

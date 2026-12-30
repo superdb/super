@@ -134,6 +134,32 @@ const tests = {
     if (calls !== after) throw new Error(`read ${calls - after} more times`)
   },
 
+  // A query that names its own inputs, anywhere in it, runs without the
+  // implied scan of the inputs.
+  async "queries that name their inputs"() {
+    const { mod } = await fresh()
+    mod.setInputs([file("a.sup", "{a:1}\n{a:2}\n"), file("b.sup", "{b:1}\n")])
+    for (const [program, want] of [
+      ["select a from a.sup", "{a:1}\n{a:2}\n"],
+      ["const x=1 select a from a.sup", "{a:1}\n{a:2}\n"],
+      ["select a from (from a.sup)", "{a:1}\n{a:2}\n"],
+      ["fork (from a.sup) (from b.sup) | sort this", "{a:1}\n{a:2}\n{b:1}\n"],
+      ["op o: (from a.sup) o", "{a:1}\n{a:2}\n"],
+      ["count()", "3\n"],
+    ]) {
+      expect(await within(mod.run({ useLoaded: true, program, outputFormat: "sup" })), want)
+    }
+    // Without the scan, these would drop the inputs that the other paths read.
+    for (const program of [
+      "fork (pass) (from a.sup)",
+      "const x=1 fork (from a.sup) (select a)",
+      "switch a case 1 (from a.sup) default (pass)",
+    ]) {
+      const msg = await failure(mod.run({ useLoaded: true, program, outputFormat: "sup" }))
+      if (!msg.includes("from operator doesn't use its input")) throw new Error(`${program}: ${msg}`)
+    }
+  },
+
   // A query naming a file that isn't an input fails to compile with "file
   // does not exist", as native super's does (const-from-err.yaml).
   async "a missing file is a compile error"() {

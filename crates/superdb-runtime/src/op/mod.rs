@@ -62,6 +62,7 @@ pub mod merge;
 pub mod mux;
 pub mod nestedloopjoin;
 pub mod nones;
+pub mod null_scan;
 pub mod output;
 pub mod robot;
 // Fork's and switch's router: on a thread of its own, or with the
@@ -100,6 +101,7 @@ pub use infer::Infer;
 pub use merge::Merge;
 pub use mux::{Mux, Outputs};
 pub use nestedloopjoin::NestedLoopJoin;
+pub use null_scan::NullScan;
 pub use output::Output;
 pub use router::Route;
 pub use skip::Skip;
