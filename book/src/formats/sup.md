@@ -183,6 +183,10 @@ the following escape sequences are recognized:
 In `\uXXXX` sequences, each `X` is a hexadecimal digit, and letter
 digits may be uppercase or lowercase.
 
+A character above U+FFFF may be written as a UTF-16 surrogate pair, e.g.,
+`\ud83c\udf89` for 🎉.  An implementation should read a surrogate that isn't
+part of a pair as the replacement character U+FFFD.
+
 The behavior of an implementation that encounters an unrecognized escape
 sequence in a `string` type is undefined.
 

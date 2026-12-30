@@ -26,6 +26,10 @@ quotation marks whereby the following escape sequences allowed:
 | `\t`     | tab             U+0009 |
 | `\uXXXX` |                 U+XXXX |
 
+A character above U+FFFF may be written as a UTF-16 surrogate pair, e.g.,
+`\ud83c\udf89` for 🎉, as in JSON.  A surrogate that isn't part of a pair
+becomes the replacement character U+FFFD.
+
 The backslash character (`\`) and the control characters (U+0000 through U+001F)
 must be escaped.
 

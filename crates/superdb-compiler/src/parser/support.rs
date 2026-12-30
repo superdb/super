@@ -66,11 +66,27 @@ pub(super) fn parse_int(num: &str) -> Option<i64> {
 /// Go's `makeUnicodeChar`: the character with the hex digits `chars`.
 /// Go's `string(rune)` writes an invalid code point as U+FFFD.
 pub(super) fn make_unicode_char(chars: &[char]) -> String {
-    let mut r: u32 = 0;
-    for ch in chars {
-        r = r.wrapping_mul(16).wrapping_add(ch.to_digit(16).unwrap());
+    char::from_u32(parse_hex(chars))
+        .unwrap_or('\u{FFFD}')
+        .to_string()
+}
+
+/// The character with the UTF-16 surrogates whose hex digits are `hi` and
+/// `lo`, or `None` if they aren't a surrogate pair.
+pub(super) fn decode_surrogate_pair(hi: &[char; 4], lo: &[char; 4]) -> Option<String> {
+    let units = [parse_hex(hi) as u16, parse_hex(lo) as u16];
+    // Two units decode as one character only if they're a surrogate pair.
+    let mut chars = char::decode_utf16(units);
+    match (chars.next(), chars.next()) {
+        (Some(Ok(c)), None) => Some(c.to_string()),
+        _ => None,
     }
-    char::from_u32(r).unwrap_or('\u{FFFD}').to_string()
+}
+
+fn parse_hex(chars: &[char]) -> u32 {
+    chars.iter().fold(0, |r: u32, ch| {
+        r.wrapping_mul(16).wrapping_add(ch.to_digit(16).unwrap())
+    })
 }
 
 /// Go's `newScript(decls, first, rest)`: returns the top-level `Seq` of a
@@ -221,5 +237,20 @@ mod tests {
         assert_eq!(make_unicode_char(&['0', '0', '4', '1']), "A");
         assert_eq!(make_unicode_char(&['1', 'F', '6', '0', '0']), "\u{1F600}");
         assert_eq!(make_unicode_char(&['D', '8', '0', '0']), "\u{FFFD}");
+    }
+
+    #[test]
+    fn surrogate_pair() {
+        let decode = |hi: &str, lo: &str| {
+            let digits = |s: &str| s.chars().collect::<Vec<_>>().try_into().unwrap();
+            decode_surrogate_pair(&digits(hi), &digits(lo))
+        };
+        assert_eq!(decode("d83c", "DF89").as_deref(), Some("\u{1F389}"));
+        assert_eq!(decode("d800", "dc00").as_deref(), Some("\u{10000}"));
+        assert_eq!(decode("dbff", "dfff").as_deref(), Some("\u{10FFFF}"));
+        assert_eq!(decode("df89", "d83c"), None);
+        assert_eq!(decode("d83c", "d83c"), None);
+        assert_eq!(decode("d83c", "0041"), None);
+        assert_eq!(decode("0041", "df89"), None);
     }
 }
