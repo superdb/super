@@ -1009,6 +1009,10 @@ fn lift_filter_ops(mut seq: Seq, vol: &deadfields::Volatile) -> Seq {
                 let Some((fields, spread)) = record_elems_fields_and_spread(&re.elems) else {
                     continue;
                 };
+                // Lifting would compute a costly field twice.
+                if refers_to_costly_field(&seq[i + 1], &fields, spread) {
+                    continue;
+                }
                 let mut f: FilterOp = (**f).clone();
                 let mut lift_ok = true;
                 if let Some(e) = &mut f.expr {
@@ -1043,6 +1047,59 @@ fn lift_filter_ops(mut seq: Seq, vol: &deadfields::Volatile) -> Seq {
         }),
     );
     seq
+}
+
+/// Reports whether the filter `op` refers to a field of `fields` (or,
+/// through `spread`, to fields outside them) whose expression calls a
+/// user-defined function or holds a subquery or a map.
+fn refers_to_costly_field(op: &Op, fields: &HashMap<&str, &Expr>, spread: Option<&Expr>) -> bool {
+    let Op::FilterOp(f) = op else {
+        return false;
+    };
+    let Some(e) = &f.expr else {
+        return false;
+    };
+    let mut e = e.clone();
+    let mut costly = false;
+    walk_expr(
+        &mut e,
+        &mut ExprFn(|e: &mut Expr| {
+            if let Expr::ThisExpr(this) = e
+                && let Some(first) = this.chain.first()
+            {
+                let field = match fields.get(first.id.as_str()) {
+                    Some(f) => Some(*f),
+                    None => spread,
+                };
+                costly = costly || field.is_some_and(is_costly);
+            }
+        }),
+    );
+    costly
+}
+
+/// Reports whether `e` calls a user-defined function (whose tag is a
+/// number), directly or as a lambda, or holds a subquery or a map.
+fn is_costly(e: &Expr) -> bool {
+    struct Costly(bool);
+    impl walk::Visitor for Costly {
+        fn expr(&mut self, e: &mut Expr) {
+            match e {
+                Expr::CallExpr(call) if call.tag.parse::<i64>().is_ok() => self.0 = true,
+                Expr::SubqueryExpr(_) | Expr::MapCallExpr(_) => self.0 = true,
+                _ => {}
+            }
+        }
+        fn lambda(&mut self, call: &mut dag::CallExpr) {
+            if call.tag.parse::<i64>().is_ok() {
+                self.0 = true;
+            }
+        }
+    }
+    let mut e = e.clone();
+    let mut v = Costly(false);
+    walk_expr(&mut e, &mut v);
+    v.0
 }
 
 fn merge_values_ops(mut seq: Seq, vol: &deadfields::Volatile) -> Seq {

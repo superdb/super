@@ -506,6 +506,7 @@ compiler/ztests/let.yaml/6  f8abb49f
 compiler/ztests/let.yaml/7  9fd504b7
 compiler/ztests/let.yaml/8  99529542
 compiler/ztests/let.yaml/9  40d58791
+compiler/ztests/lift-filter-udf.yaml  7f57b006
 compiler/ztests/lift-filters.yaml  7e416193
 compiler/ztests/load-no-db.yaml  a8a5b498
 compiler/ztests/load.yaml  b6de0ea8

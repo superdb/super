@@ -1,0 +1,46 @@
+# A filter isn't lifted past a values operator when the field it uses calls
+# a user-defined function or holds a subquery, which would then be computed
+# twice.  A filter on a field computed by operators alone is still lifted.
+script: |
+  echo '{a:1}{a:2}{a:3}' > f.sup
+  super compile -C -O -c "fn f(x): (x + 1) from f.sup | values {b:f(a)} | where b > 2 | values b"
+  echo ===
+  super compile -C -O -c "from f.sup | values {b:[unnest [a] | values this + 1][0]} | where b > 2 | values b"
+  echo ===
+  super compile -C -O -c "from f.sup | values {b:a + 1} | where b > 2 | values b"
+  echo ===
+  super -s -c "fn f(x): (x + 1) from f.sup | values {b:f(a)} | where b > 2 | values b"
+
+outputs:
+  - name: stdout
+    data: |
+      fn 0/f(x): (
+        x+1
+      )
+      file f.sup format sup type {a:int64} project [a]
+      | values {b:0(a)}
+      | where b>2
+      | values b
+      | output main
+      ===
+      file f.sup format sup type {a:int64} project [a]
+      | values {b:(
+        unnest [a]
+        | values this+1
+        | aggregate
+            collect:=collect(this)
+        | values collect)[0]}
+      | where b>2
+      | values b
+      | output main
+      ===
+      file f.sup format sup type {a:int64} project [a]
+        data-filter project [a] (
+          a+1>2
+        )
+      | where a+1>2
+      | values a+1
+      | output main
+      ===
+      3
+      4
