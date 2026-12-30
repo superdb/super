@@ -270,14 +270,21 @@ impl<F: Forwarder> Router<F> {
 
 /// A router's core as its routes see it.
 trait RouterCore: Send {
-    fn pull(&mut self, i: usize, done: bool) -> Result<Option<Any>>;
+    /// Pulls route `i`, whose current stream has ended if `ended`.
+    fn pull(&mut self, i: usize, ended: bool, done: bool) -> Result<Option<Any>>;
     fn drop_route(&mut self, i: usize);
 }
 
 impl<F: Forwarder> RouterCore for Core<F> {
-    fn pull(&mut self, i: usize, done: bool) -> Result<Option<Any>> {
+    fn pull(&mut self, i: usize, ended: bool, done: bool) -> Result<Option<Any>> {
+        if ended && done {
+            return Ok(None);
+        }
         if let Some(err) = &self.failed {
             return Err(err.clone());
+        }
+        if ended {
+            return Ok(None);
         }
         if done && !self.started {
             return self.done_before_start(i);
@@ -344,10 +351,8 @@ impl Puller for Route {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
         self.rctx.err()?;
         let stream = self.stream.get();
-        if self.ended == stream {
-            return Ok(None);
-        }
-        let res = self.core.lock().unwrap().pull(self.index, done);
+        let ended = self.ended == stream;
+        let res = self.core.lock().unwrap().pull(self.index, ended, done);
         if done || matches!(res, Ok(None)) {
             self.ended = stream;
         }
