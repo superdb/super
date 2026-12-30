@@ -407,8 +407,7 @@ impl Puller for HashJoin {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
         if done {
             self.run = None;
-            self.left.pull(true)?;
-            self.right.pull(true)?;
+            pass_done(&mut self.left, &mut self.right)?;
             return Ok(None);
         }
         if self.run.is_none() {
@@ -459,17 +458,18 @@ pub(crate) fn pull_race(
 /// Pulls from `a` and `b` concurrently until one reaches EOS (Go's
 /// `pullRace`).  It returns buffers of the vectors pulled from each, one
 /// of which is at EOS (both may be).  `b` is pulled on a new thread, `a`
-/// on this one.
+/// on this one.  If one fails, both are passed done, each on its thread: a
+/// fork above them may be waiting to send to either.
 #[cfg(not(feature = "single-thread"))]
 pub(crate) fn pull_race(
     rctx: &Context,
     a: &mut BoxPuller,
     b: &mut BoxPuller,
 ) -> Result<(BufPuller, BufPuller)> {
-    let done = AtomicBool::new(false);
+    let race = Race::default();
     let (ra, rb) = std::thread::scope(|s| {
-        let hb = spawn_race_thread(s, || pull_until_eos_or_done(rctx, &done, b))?;
-        let ra = pull_until_eos_or_done(rctx, &done, a);
+        let hb = spawn_race_thread(s, || pull_until_eos_or_done(rctx, &race, b))?;
+        let ra = pull_until_eos_or_done(rctx, &race, a);
         let rb = hb.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
         Ok::<_, Error>((ra, rb))
     })?;
@@ -497,29 +497,54 @@ thread_local! {
     pub(crate) static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Passes done to `a` and `b`, the parents of a join, even if `a` fails, and
+/// returns the first error.
+pub(crate) fn pass_done(a: &mut BoxPuller, b: &mut BoxPuller) -> Result<()> {
+    let ra = a.pull(true);
+    let rb = b.pull(true);
+    ra?;
+    rb?;
+    Ok(())
+}
+
+/// What the threads of [`pull_race`] share.
+#[derive(Default)]
+struct Race {
+    /// One of them has reached EOS or failed, so the other should stop.
+    over: AtomicBool,
+    /// One of them has failed.  It's set before `over`.
+    failed: AtomicBool,
+}
+
 #[cfg(not(feature = "single-thread"))]
 fn pull_until_eos_or_done(
     rctx: &Context,
-    done: &AtomicBool,
+    race: &Race,
     parent: &mut BoxPuller,
 ) -> Result<BufPuller> {
     let mut b = BufPuller::default();
-    while !done.load(Ordering::SeqCst) {
+    while !race.over.load(Ordering::SeqCst) {
         rctx.err()?;
         match parent.pull(false) {
             Ok(Some(vec)) => b.vecs.push_back(vec),
             Ok(None) => {
-                done.store(true, Ordering::SeqCst);
+                race.over.store(true, Ordering::SeqCst);
                 b.eos = true;
                 return Ok(b);
             }
             Err(err) => {
                 // Stop the other puller, as Go's errgroup cancels its
                 // context.
-                done.store(true, Ordering::SeqCst);
+                race.failed.store(true, Ordering::SeqCst);
+                race.over.store(true, Ordering::SeqCst);
+                // The first error is the one to report.
+                let _ = parent.pull(true);
                 return Err(err);
             }
         }
+    }
+    if race.failed.load(Ordering::SeqCst) {
+        let _ = parent.pull(true);
     }
     Ok(b)
 }

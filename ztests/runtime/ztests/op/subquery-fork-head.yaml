@@ -1,0 +1,62 @@
+# A head after a fork or switch in a subquery's body ends only the current
+# value's stream.
+script: |
+  super -s -c 'values (fork (pass) (pass) | head 1)' in.sup
+  echo // ===
+  super -s -c 'values (unnest a | fork (pass) (pass) | fork (pass) (pass) | head 1)' in.sup
+  echo // ===
+  super -s -c 'unnest a into (fork (pass) (pass) | head 1)' in.sup
+  echo // ===
+  super -s -c 'values (unnest a | switch this case 1 (count()) case 2 (count()) default (count()) | head 1 | count())' in.sup
+  echo // ===
+  super -s -c 'values (unnest a | fork (pass) (values null) | head 1 | count())' in.sup
+  echo // ===
+  super -s -c 'values (unnest a | fork (head 0) (pass) | count())' in.sup
+  echo // ===
+  super -s -c 'values (unnest a | fork (head 1) (pass) | left join on left=right | head 1)' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:[1,1]}
+      {a:[2,2]}
+      {a:[3,3]}
+      {a:[4,4]}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:[1,1]}
+      {a:[2,2]}
+      {a:[3,3]}
+      {a:[4,4]}
+      // ===
+      1
+      2
+      3
+      4
+      // ===
+      1
+      2
+      3
+      4
+      // ===
+      1
+      1
+      1
+      1
+      // ===
+      1
+      1
+      1
+      1
+      // ===
+      2
+      2
+      2
+      2
+      // ===
+      {left:1,right:1}
+      {left:2,right:2}
+      {left:3,right:3}
+      {left:4,right:4}

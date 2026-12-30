@@ -75,7 +75,7 @@ struct MergeParent {
     off: u32,
     last_off: u32,
     /// The parent has been woken and the merge hasn't taken the end of its
-    /// stream.
+    /// stream, or the parent failed and hasn't been passed done.
     open: bool,
     /// The parent has been woken and hasn't sent the end of its stream, so
     /// it may send.
@@ -257,7 +257,8 @@ impl Merge {
                     let p = &mut self.parents[i];
                     p.vec = None;
                     p.keys = None;
-                    p.open = false;
+                    // After an error, the parent still needs done.
+                    p.open = matches!(msg, Msg::Err(_));
                     return match msg {
                         Msg::Eos => Ok(false),
                         Msg::Err(err) => Err(err),
@@ -537,6 +538,8 @@ fn run_parent_loop(
         }
         send(rctx, data_tx, Msg::Flushed)
     };
+    // The parent's last stream has ended, rather than failed.
+    let mut ended = true;
     loop {
         // Wait for a stream to start.
         let cmd = select! {
@@ -547,10 +550,11 @@ fn run_parent_loop(
             recv(rctx.done()) -> _ => return,
         };
         if let Cmd::Done = cmd {
-            // The stream has already ended.
-            if !on_done(parent, true) {
+            // Unless the parent failed, its stream has already ended.
+            if !on_done(parent, ended) {
                 return;
             }
+            ended = true;
             continue;
         }
         loop {
@@ -580,6 +584,7 @@ fn run_parent_loop(
                         return;
                     }
                     if end {
+                        ended = eos;
                         break;
                     }
                 }
@@ -610,7 +615,7 @@ mod tests {
     use crate::expr::This;
     use crate::expr::sortcmp::SortExpr;
     use crate::op::testing::*;
-    use crate::op::{Combine, Filter, Fork, Head};
+    use crate::op::{Combine, Filter, Fork, Head, StreamCount};
 
     fn merge(rctx: &Arc<Context>, parents: Vec<BoxPuller>, order: Which, nulls: Nulls) -> Merge {
         let cmp = Comparator::new(rctx, vec![SortExpr::new(Box::new(This), order, nulls)]);
@@ -742,8 +747,7 @@ mod tests {
     ///
     /// Ignored: it flakes in CI with `b` getting no done at all, which
     /// may mean the merge sometimes doesn't pass done upstream.  To be
-    /// investigated with the done handling after parity (see PORT.md,
-    /// "After parity").
+    /// investigated after parity (see PORT.md, "After parity").
     #[test]
     #[ignore = "flaky: b sometimes gets no done; investigate after parity"]
     fn done_then_next_stream() {
@@ -785,6 +789,25 @@ mod tests {
         });
     }
 
+    /// A parent that failed gets done when the merge does, so that a fork
+    /// above it doesn't wait for it.
+    #[test]
+    fn done_after_error() {
+        within(10, || {
+            let rctx = rctx();
+            let a = Box::new(Failing {
+                vec: ints(&[1]),
+                n: 0,
+                on_done: true,
+            });
+            let mut m = asc(&rctx, vec![a]);
+            assert_eq!(m.pull(false).unwrap_err().message(), "failed");
+            assert!(m.pull(true).unwrap().is_none());
+            assert_eq!(m.pull(false).unwrap_err().message(), "failed on done");
+            rctx.cancel();
+        });
+    }
+
     /// An error passing done upstream is the next pull's error.  (Go's
     /// merge hangs: the parent waits to send the error while the merge
     /// waits to wake it.)
@@ -822,11 +845,12 @@ mod tests {
     fn diamond() {
         within(60, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let n = 200_000;
             let batches: Vec<Any> = (0..n / 1000)
                 .map(|k| ints(&(k * 1000..(k + 1) * 1000).collect::<Vec<_>>()))
                 .collect();
-            let fork = Fork::new(&rctx, Streams::boxed(vec![batches]));
+            let fork = Fork::new(&rctx, &count, Streams::boxed(vec![batches]));
             let split = n * 3 / 4;
             let ge = Filter::new(Box::new(fork.add_branch()), pred_vec(move |x| x >= split));
             let lt = Filter::new(Box::new(fork.add_branch()), pred_vec(move |x| x < split));
@@ -840,12 +864,14 @@ mod tests {
     fn head_after_fork_merge() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let stream = |k: i64| (0..50).map(|i| ints(&[k * 100 + i])).collect::<Vec<_>>();
-            let fork = Fork::new(&rctx, Streams::boxed(vec![stream(1), stream(2)]));
+            let fork = Fork::new(&rctx, &count, Streams::boxed(vec![stream(1), stream(2)]));
             let parents: Vec<BoxPuller> =
                 vec![Box::new(fork.add_branch()), Box::new(fork.add_branch())];
             let mut h = Head::new(Box::new(asc(&rctx, parents)), 3);
             assert_eq!(drain(&mut h).unwrap(), [100, 100, 101]);
+            count.advance();
             assert_eq!(drain(&mut h).unwrap(), [200, 200, 201]);
         });
     }
@@ -855,8 +881,13 @@ mod tests {
     fn nested() {
         within(10, || {
             let rctx = rctx();
-            let fork = Fork::new(&rctx, Streams::boxed(vec![vec![ints(&[1, 2]), ints(&[3])]]));
-            let inner = Fork::new(&rctx, Box::new(fork.add_branch()));
+            let count = StreamCount::new();
+            let fork = Fork::new(
+                &rctx,
+                &count,
+                Streams::boxed(vec![vec![ints(&[1, 2]), ints(&[3])]]),
+            );
+            let inner = Fork::new(&rctx, &count, Box::new(fork.add_branch()));
             let c = Combine::new(
                 &rctx,
                 vec![Box::new(inner.add_branch()), Box::new(inner.add_branch())],

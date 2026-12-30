@@ -17,6 +17,8 @@ use crate::expr::dot::new_dotted_expr;
 use crate::expr::{BoxEval, Compare};
 use crate::op::hashjoin::{HashJoin, Style};
 use crate::op::nestedloopjoin::NestedLoopJoin;
+use crate::op::testing::within;
+use crate::op::{Combine, Fork, Head, StreamCount};
 use crate::vio::{BoxPuller, Puller, VecPuller};
 
 const STYLES: [Style; 5] = [
@@ -515,5 +517,68 @@ fn cancel_stops_a_join_mid_run() {
         rctx.cancel();
         let err = j.pull(false).unwrap_err();
         assert_eq!(err.to_string(), "context canceled", "{kind:?}");
+    }
+}
+
+/// Batches of one row each that both kinds of join match with themselves.
+fn fork_rows(rctx: &Arc<Context>) -> BoxPuller {
+    let rows: String = (0..20).map(|i| format!("{{k:{i},a:0,b:1}}\n")).collect();
+    Box::new(VecPuller::new(batches(rctx, &rows, 1)))
+}
+
+/// A join of the branches of one fork stops when its consumer does, though
+/// one branch has already stopped itself or one pulls the fork from a
+/// combine's threads.  (Go hangs.)
+#[test]
+fn head_after_join_of_fork() {
+    for kind in [Kind::Hash, Kind::Loop] {
+        for n in 0..50 {
+            within(10, move || {
+                let rctx = rctx();
+                let fork = Fork::new(&rctx, &StreamCount::new(), fork_rows(&rctx));
+                let left: BoxPuller = if n % 2 == 0 {
+                    Box::new(Head::new(Box::new(fork.add_branch()), 3))
+                } else {
+                    let a = Box::new(fork.add_branch());
+                    let b = Box::new(fork.add_branch());
+                    Box::new(Combine::new(&rctx, vec![a, b]))
+                };
+                let right = Box::new(fork.add_branch());
+                let j = join(&rctx, kind, Style::Left, left, right);
+                let mut h = Head::new(j, 1);
+                assert_eq!(h.pull(false).unwrap().unwrap().len(), 1);
+                assert!(h.pull(false).unwrap().is_none());
+            });
+        }
+    }
+}
+
+/// A join of the branches of one fork returns the error of one branch,
+/// though the fork is waiting to send to that branch.  (Go hangs.)
+#[test]
+fn error_in_join_of_fork() {
+    /// Fails after one vector, leaving its parent's stream unfinished.
+    struct FailAfterOne(BoxPuller, bool);
+    impl Puller for FailAfterOne {
+        fn pull(&mut self, done: bool) -> Result<Option<Any>> {
+            if !done && std::mem::replace(&mut self.1, true) {
+                return Err(crate::error::Error::new("failed"));
+            }
+            self.0.pull(done)
+        }
+    }
+    for kind in [Kind::Hash, Kind::Loop] {
+        for swap in [false, true] {
+            within(10, move || {
+                let rctx = rctx();
+                let fork = Fork::new(&rctx, &StreamCount::new(), fork_rows(&rctx));
+                let bad = Box::new(FailAfterOne(Box::new(fork.add_branch()), false));
+                let good = Box::new(fork.add_branch());
+                let (left, right): (BoxPuller, BoxPuller) =
+                    if swap { (good, bad) } else { (bad, good) };
+                let mut j = join(&rctx, kind, Style::Inner, left, right);
+                assert_eq!(j.pull(false).unwrap_err().message(), "failed");
+            });
+        }
     }
 }

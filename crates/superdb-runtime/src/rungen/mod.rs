@@ -44,7 +44,7 @@ use crate::op::Unnest;
 use crate::op::hashjoin::Style;
 use crate::op::{
     Combine, Count, ExprSwitch, FileScan, Filter, Fork, HashJoin, Head, Merge, NestedLoopJoin,
-    Output, Outputs, Switch, Tail, Values,
+    Output, Outputs, StreamCount, Switch, Tail, Values,
 };
 use crate::vio::{BoxPuller, VecPuller};
 
@@ -75,6 +75,9 @@ pub struct Builder {
     /// What the query's scans have read and skipped (Go's `progress`),
     /// which the builders of recursive calls share.
     progress: Arc<superdb::progress::Meter>,
+    /// Counts the streams of the flowgraph being compiled: the query's or
+    /// a subquery's.
+    stream: StreamCount,
 }
 
 impl Builder {
@@ -92,6 +95,7 @@ impl Builder {
             deletes: Arc::default(),
             db: Arc::default(),
             progress: Arc::default(),
+            stream: StreamCount::new(),
         }
     }
 
@@ -277,6 +281,21 @@ impl Builder {
         Ok(exits)
     }
 
+    /// Compiles `seq`, the body of a subquery or a materialized query, as a
+    /// flowgraph of its own whose streams `stream` counts, and returns its
+    /// one exit.
+    fn compile_body(
+        &mut self,
+        seq: &dag::Seq,
+        parents: Vec<BoxPuller>,
+        stream: StreamCount,
+    ) -> Result<Option<BoxPuller>> {
+        let outer = std::mem::replace(&mut self.stream, stream);
+        let exits = self.compile_seq(seq, parents);
+        self.stream = outer;
+        Ok(self.combine(exits?))
+    }
+
     /// Go's `combineVam`.
     fn combine(&self, mut parents: Vec<BoxPuller>) -> Option<BoxPuller> {
         match parents.len() {
@@ -292,7 +311,7 @@ impl Builder {
         fork: &dag::ForkOp,
         parent: Option<BoxPuller>,
     ) -> Result<Vec<BoxPuller>> {
-        let f = parent.map(|p| Fork::new(&self.rctx, p));
+        let f = parent.map(|p| Fork::new(&self.rctx, &self.stream, p));
         let mut exits = Vec::new();
         for seq in &fork.paths {
             let mut parents: Vec<BoxPuller> = Vec::new();
@@ -347,7 +366,7 @@ impl Builder {
         parent: BoxPuller,
     ) -> Result<Vec<BoxPuller>> {
         let e = self.compile_expr(e)?;
-        let s = ExprSwitch::new(&self.rctx, parent, e);
+        let s = ExprSwitch::new(&self.rctx, &self.stream, parent, e);
         let mut exits = Vec::new();
         for c in &swtch.cases {
             let val = match &c.expr {
@@ -373,7 +392,7 @@ impl Builder {
         swtch: &dag::SwitchOp,
         parent: BoxPuller,
     ) -> Result<Vec<BoxPuller>> {
-        let s = Switch::new(&self.rctx, parent);
+        let s = Switch::new(&self.rctx, &self.stream, parent);
         let mut exits = Vec::new();
         for c in &swtch.cases {
             let e = self

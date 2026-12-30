@@ -1849,9 +1849,8 @@ lists them as expected differences.
   never takes the done.  In the last, `head 0` returns EOS without
   pulling or passing done, so the router waits for that route forever.
 - Why: a hang is a bug.
-- How: a route that last returned EOS treats done as a no-op (between
-  streams there's nothing to stop, as a combine's parents already
-  treat it), and `head 0` passes done upstream before it returns EOS.
+- How: a route that has ended a stream treats done for it as a no-op
+  (there's nothing to stop, as a combine's parents already treat it), and `head 0` passes done upstream before it returns EOS.
   (Aggregates still pass done after their parent's EOS; the route
   ignores it.)
 - Where: `crates/superdb-runtime/src/op/{router,head}.rs`; tests
@@ -2813,10 +2812,9 @@ lists them as expected differences.
   Go.
 - Issue: [#6310](https://github.com/superdb/super/issues/6310)
 
-## joins: hangs on a fork into a join (shared with Go, not yet fixed)
+## joins: hangs on a fork into a join (Go bug, fixed in Rust)
 
-- What: a join over the branches of one fork can hang, in Go and in
-  Rust, in two ways.  With `-dynamic`, L.sup holding `{a:0} {a:1}
+- What: a join over the branches of one fork can hang Go in two ways.  With `-dynamic`, L.sup holding `{a:0} {a:1}
   {a:2} {a:3}`, B.sup holding `{a:0}` to `{a:2999}`, and Bad.sup
   holding `{a:1}` and then `{a:` (a syntax error):
   - A head in a branch and a head after the join:
@@ -2835,26 +2833,31 @@ lists them as expected differences.
     join's parents stops at the error, but the other side stays
     blocked on its route, because the router is waiting to send to the
     branch that failed, which no one pulls any more.
-  Hangs measured on an M-series Mac (Go killed after 5s, 10s for the
-  error case; Rust after 5s, on the in-process runtime):
+  Hangs of Go measured on an M-series Mac (killed after 5s, 10s for the
+  error case):
 
-  | query                       | Go      | Rust   |
-  |-----------------------------|---------|--------|
-  | `head 1`, left hash join    | 2 of 20 | 0 of 20 (4 of 10 in review) |
-  | `head 3`, hash join, head 2 | 0 of 20 | 0 of 20 (3 of 5 in review) |
-  | `head 1`, nested loop join  | 1 of 20, and one run hung for 54 minutes | 8 of 20 |
-  | error on one side           | 6 of 10 (the rest print `Bad.sup: EOF`) | 10 of 10 |
+  | query                       | Go      |
+  |-----------------------------|---------|
+  | `head 1`, left hash join    | 2 of 20 |
+  | `head 3`, hash join, head 2 | 0 of 20 |
+  | `head 1`, nested loop join  | 1 of 20, and one run hung for 54 minutes |
+  | error on one side           | 6 of 10 (the rest print `Bad.sup: EOF`) |
 
-- Why: a hang is a bug, but both come from how done works between a
-  fork's router and its routes (a route that has taken done blocks on
-  another, and nothing stops a router waiting on a route whose
-  consumer has gone).  Patching the joins would cover only these
-  cases, so the fix waits for a redesign of the router's done handling
-  after parity (PORT.md, "After parity").
+- Why: a hang is a bug.
+- How: the router takes done from any of its routes while it waits to
+  send to one of them, and a route ignores done for a stream it has
+  already ended.  When one side of the race fails, both sides are passed
+  done, so the router doesn't wait for either.  Likewise a merge passes
+  done to a parent that failed.
 - Where: `crates/superdb-runtime/src/op/router.rs`,
-  `op/hashjoin.rs` (`HashJoin::pull` and `pull_race`) and
-  `op/nestedloopjoin.rs`; Go's `runtime/op/router.go`, `hashjoin.go`
-  and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.
+  `op/hashjoin.rs` (`pull_race`),
+  `op/nestedloopjoin.rs` and `op/merge.rs`; tests
+  `head_after_join_of_fork` and `error_in_join_of_fork` in
+  `op/join_tests.rs`, `done_while_sending_to_another` in `op/fork.rs`,
+  `done_after_error` in `op/merge.rs`, and
+  `ztests/runtime/ztests/op/join-fork-head.yaml`.  Go's
+  `runtime/op/router.go`, `hashjoin.go` and `nestedloopjoin.go`.  Not yet
+  fixed in Go.
 
 ## zeekio: the writer's type error shows a Go struct (Go bug, fixed in Rust)
 
@@ -3183,9 +3186,6 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/recordops.rs` (`DIVERGENT`).  Go's
   `runtime/expr/renamer.go`.
 
-  and `nestedloopjoin.go`.  Not yet fixed in Go or Rust.  The same
-  done handling hangs subquery bodies: see "subquery: done after a fork
-  or switch merges hangs (shared with Go, not yet fixed)".
 
 ## subquery: a body that passes done before it pulls its value hangs (Go bug, fixed in Rust)
 
@@ -3208,9 +3208,9 @@ lists them as expected differences.
   `head 0`, e.g., `values (unnest a | fork (head 0) (pass) | count())`,
   also hangs in Go, for the reasons in "runtime: done after EOS or head
   0 in a branch hangs a fork or switch"; each value is a new stream for
-  the body, and the router's fix covers these.  It doesn't cover done
-  that arrives after the branches merge: see "subquery: done after a
-  fork or switch merges hangs (shared with Go, not yet fixed)".)
+  the body, and the router's fix covers these.  For done that arrives
+  after the branches merge, see "subquery: done after a fork or switch
+  merges hangs (Go bug, fixed in Rust)".)
 - Where: `Subquery::eval` in `crates/superdb-runtime/src/op/subquery.rs`;
   tests `done_before_pull` and `head_zero_in_branch_go_hangs` in
   `crates/superdb-runtime/tests/unnest.rs`.  Go's
@@ -3305,39 +3305,35 @@ lists them as expected differences.
   `runtime/expr/agg/minmax.go`.  Checked by `min_max_of_nested_constants`
   in `expr/agg/tests.rs`.  Not yet fixed in Go.
 
-## subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)
+## subquery: done after a fork or switch merges hangs (Go bug, fixed in Rust)
 
 - What: a subquery body that passes done after its fork or switch
-  branches merge can hang, in Go always and in Rust sometimes.  On 30
-  rows of `{a:[i,i+1]}` (i = 0 to 29):
+  branches merge hangs Go.  On 30 rows of `{a:[i,i+1]}` (i = 0 to 29),
+  each of these hung in 5 of 5 runs:
+  - `values (fork (pass) (pass) | head 1)`
+  - `values (unnest a | fork (pass) (pass) | head 1)`
+  - `unnest a into (fork (pass) (pass) | head 1)`
 
-  | query                                              | Go     | Rust (this branch) | Rust (review) |
-  |----------------------------------------------------|--------|--------------------|---------------|
-  | `values (fork (pass) (pass) \| head 1)`            | 5 of 5 | 16 of 40           | 15 of 40      |
-  | `values (unnest a \| fork (pass) (pass) \| head 1)` | 5 of 5 | 11 of 40           | 11 of 40      |
-  | `unnest a into (fork (pass) (pass) \| head 1)`      | 5 of 5 | 10 of 40           | about 1 in 35 |
-
-  and on `{a:[1,2,3]} {a:[4,5]} {a:[]} {a:[6]}`,
-  `values (unnest a | switch this case 1 (count()) case 2 (count()) default (count()) | head 1 | count())`
-  hangs Rust 8 of 200 runs (Go: every run).  (Go killed after 3s, Rust
-  after 3s, on the in-process runtime, M-series Mac.)  Each value is a
-  new stream for the body.  In Rust, a route that has returned EOS for
-  stream i treats done as a no-op (its `at_eos` shortcut in
-  `Route::pull`), but the combine has already resumed it for stream
-  i+1, so `head`'s done for stream i+1 hits the stale shortcut and
-  never reaches the router, which then waits on a route no one pulls.
-- Why: a hang is a bug, but this is the router's done handling, the
-  design bug shared with Go behind "joins: hangs on a fork into a join
-  (shared with Go, not yet fixed)", so it's fixed with that, after
-  parity (PORT.md, "After parity"), not patched here.  A reviewer's
-  suggested design: tag done with a stream number, so the router
-  applies a done for its current stream and drops a stale one.
-- Where: `Route::pull` in `crates/superdb-runtime/src/op/router.rs` and
-  `op/combine.rs`; Go's `runtime/op/router.go` and `combine.go`.  No
-  test runs these queries (they would hang CI), and
-  `crates/superdb-runtime/tests/unnest.rs` keeps every fork or switch in
-  a subquery body free of done after the merge.  Not yet fixed in Go or
-  Rust.
+  and so did, on `{a:[1,2,3]} {a:[4,5]} {a:[]} {a:[6]}`,
+  `values (unnest a | switch this case 1 (count()) case 2 (count()) default (count()) | head 1 | count())`.
+  Each value is a new stream for the body.  `head` can pass done for a
+  stream before every route has been pulled for it.  A route can't tell
+  that done, which skips the stream, from one that ends the last stream
+  again, as an aggregate or a join passes on after its parent's EOS.
+- Why: a hang is a bug.
+- How: the subquery numbers its values' streams, and each route of a fork
+  or switch in the body notes the number of the last stream it ended.
+  Done for that stream is ignored, and done for a later one skips it.
+  For the number to be right, nothing in the body may run between
+  streams, so the router no longer pulls the next stream until a route
+  asks for it, and the done that ends a stream on its last route waits
+  until the router has passed it upstream.  (Go's router, and Rust's
+  before, pulls the next stream at once.)
+- Where: `StreamCount` in `crates/superdb-runtime/src/op/stream.rs`,
+  `op/router.rs` and `op/subquery.rs`; tests `done_skips_stream` in
+  `op/fork.rs`, `done_after_eos` in `op/null_scan.rs`, and
+  `ztests/runtime/ztests/op/subquery-fork-head.yaml`.  Go's
+  `runtime/op/router.go` and `combine.go`.  Not yet fixed in Go.
 
 ## slice: fused bounds over fused JSON take other rows' elements (Go bug, fixed in Rust)
 

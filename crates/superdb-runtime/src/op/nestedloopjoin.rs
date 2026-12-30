@@ -17,7 +17,7 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::expr::BoxEval;
 use crate::op::filter::bool_mask;
-use crate::op::hashjoin::{BufPuller, Style, make_records, pull_race};
+use crate::op::hashjoin::{BufPuller, Style, make_records, pass_done, pull_race};
 use crate::vio::{BoxPuller, Puller};
 
 /// Joins its parents' pairs of rows for which a condition is true, or
@@ -230,8 +230,7 @@ impl Puller for NestedLoopJoin {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
         if done {
             self.run = None;
-            self.left.pull(true)?;
-            self.right.pull(true)?;
+            pass_done(&mut self.left, &mut self.right)?;
             return Ok(None);
         }
         if self.run.is_none() {

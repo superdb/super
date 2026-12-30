@@ -12,7 +12,7 @@
 //! for a few microseconds afterward, and the count here would race with
 //! it.  Joining the router on drop isn't safe yet, because the router
 //! can be blocked pulling from its parent, which doesn't watch for
-//! cancellation (the known router hang).
+//! cancellation.
 //!
 //! The queries are compiled by Go's `super` (`super compile`, as the
 //! ztest runner does): set SUPER to its path.  Without it, these tests

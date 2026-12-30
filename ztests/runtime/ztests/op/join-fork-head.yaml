@@ -1,0 +1,25 @@
+# A head after a join of a fork's branches stops the fork, even when a branch
+# has already stopped itself.
+script: |
+  super -dynamic -s -c 'from L.sup | fork (head 1) (pass) | left join on left.a=right.a | head 1'
+  super -dynamic -s -c 'from L.sup | fork (head 3) (pass) | join on left.a=right.a | head 2 | count()'
+  super -dynamic -s -c 'from L.sup | fork (head 1) (pass) | join on left.a=right.a | head 1'
+  super -dynamic -s -c 'from L.sup | fork (head 1) (pass) | cross join | count()'
+  super -dynamic -s -c 'from L.sup | fork (head 1) (pass) | left join on left.a<right.a | head 1'
+
+inputs:
+  - name: L.sup
+    data: |
+      {a:0}
+      {a:1}
+      {a:2}
+      {a:3}
+
+outputs:
+  - name: stdout
+    data: |
+      {left:{a:0},right:{a:0}}
+      2
+      {left:{a:0},right:{a:0}}
+      4
+      {left:{a:0},right:{a:1}}

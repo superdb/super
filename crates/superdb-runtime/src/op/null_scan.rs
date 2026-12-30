@@ -11,8 +11,6 @@ pub struct NullScan {
     parent: BoxPuller,
     /// The null of the current stream was returned.
     sent: bool,
-    /// The last pull returned the EOS after a null.
-    at_eos: bool,
 }
 
 impl NullScan {
@@ -20,7 +18,6 @@ impl NullScan {
         NullScan {
             parent,
             sent: false,
-            at_eos: false,
         }
     }
 }
@@ -30,18 +27,12 @@ impl Puller for NullScan {
         if self.sent {
             // The parent is at EOS or has been sent done.
             self.sent = false;
-            self.at_eos = true;
             return Ok(None);
         }
         if done {
-            // Between streams there's nothing to stop.  A fork's route that
-            // was already sent done would wait for its next stream here.
-            if !self.at_eos {
-                self.parent.pull(true)?;
-            }
+            self.parent.pull(true)?;
             return Ok(None);
         }
-        self.at_eos = false;
         if self.parent.pull(false)?.is_some() {
             self.parent.pull(true)?;
         }
@@ -56,6 +47,7 @@ mod tests {
 
     use super::*;
     use crate::op::testing::*;
+    use crate::op::{Fork, StreamCount};
 
     #[test]
     fn one_null_per_stream() {
@@ -74,16 +66,30 @@ mod tests {
         assert_eq!(log.dones.load(Ordering::SeqCst), 2);
     }
 
-    /// A join that stops early sends done to a subquery that has ended.
+    /// A join that stops early sends done to a subquery that has ended, and
+    /// one that hasn't started gets done to skip a stream.  The other
+    /// branch of the fork gets every stream.
     #[test]
     fn done_after_eos() {
-        let (src, log) = Streams::new(vec![vec![ints(&[1]), ints(&[2])], vec![ints(&[3])]]);
-        let mut scan = NullScan::new(Box::new(src));
-        for dones in 1..=2 {
-            assert!(scan.pull(false).unwrap().is_some());
-            assert!(scan.pull(false).unwrap().is_none());
-            assert!(scan.pull(true).unwrap().is_none());
-            assert_eq!(log.dones.load(Ordering::SeqCst), dones);
-        }
+        within(10, || {
+            let rctx = rctx();
+            let count = StreamCount::new();
+            let src = Streams::boxed((1..=3).map(|i| vec![ints(&[i])]).collect());
+            let fork = Fork::new(&rctx, &count, src);
+            let mut other = fork.add_branch();
+            let mut scan = NullScan::new(Box::new(fork.add_branch()));
+            for i in 1..=3 {
+                std::thread::scope(|s| {
+                    let other = s.spawn(|| drain(&mut other).unwrap());
+                    if i != 2 {
+                        assert!(scan.pull(false).unwrap().is_some());
+                        assert!(scan.pull(false).unwrap().is_none());
+                    }
+                    assert!(scan.pull(true).unwrap().is_none());
+                    assert_eq!(other.join().unwrap(), [i]);
+                });
+                count.advance();
+            }
+        });
     }
 }

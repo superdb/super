@@ -13,7 +13,7 @@ use crate::expr::BoxEval;
 use crate::expr::function::is_volatile;
 use crate::op::unnest::Unnester;
 use crate::op::vsubquery::{Step, VectorSubquery};
-use crate::op::{CachedSubquery, Subquery};
+use crate::op::{CachedSubquery, StreamCount, Subquery};
 
 /// How deep a function's calls of itself may be nested for the subqueries in
 /// the deepest call to evaluate many values at once.  If a [`VectorSubquery`]
@@ -297,8 +297,8 @@ impl Builder {
     /// subquery's input as its parent.
     pub(super) fn compile_subquery(&mut self, query: &dag::SubqueryExpr) -> Result<BoxEval> {
         if query.materialized {
-            let exits = self.compile_seq(&query.body, Vec::new())?;
-            let body = need(self.combine(exits))?;
+            let body = self.compile_body(&query.body, Vec::new(), StreamCount::new())?;
+            let body = need(body)?;
             return Ok(Box::new(CachedSubquery::new(&self.rctx, body, query.sql)));
         }
         let mode = self.env.subquery_mode;
@@ -310,9 +310,10 @@ impl Builder {
                 &self.rctx, query.sql, steps, ordered, depth, one_row,
             )));
         }
-        let (mut subquery, input) = Subquery::new(&self.rctx, query.sql);
-        let exits = self.compile_seq(&query.body, vec![Box::new(input)])?;
-        subquery.set_body(self.combine(exits));
+        let stream = StreamCount::new();
+        let (mut subquery, input) = Subquery::new(&self.rctx, query.sql, stream.clone());
+        let body = self.compile_body(&query.body, vec![Box::new(input)], stream)?;
+        subquery.set_body(body);
         Ok(Box::new(subquery))
     }
 

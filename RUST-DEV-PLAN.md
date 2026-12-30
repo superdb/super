@@ -34,7 +34,7 @@ input and comparing the results.  Keep that working after cutover.
   - *Deliberate difference.*  A design choice (for example, Arrow IPC
     metadata layout, lagged journal deletes).  Steve and Noah confirm each.
   - *Shared bug, not yet fixed.*  Go and Rust are both wrong (for
-    example, the fork-join hangs).  These go on the backlog (section 6).
+    example, `sort | tail`).  These go on the backlog (section 6).
   Then reorganize the file by area, with the status in each heading,
   so it can be searched.
 * **When Rust adds features Go doesn't have,** the comparison tests
@@ -161,9 +161,9 @@ port matches Go.  In more detail:
 ## 6. Backlog to seed
 
 Already listed in PORT.md, "After parity": the parser on rust-peg,
-morsel-driven parallelism, done handling in the router and the merge,
-and what counts as a fit in a cast to a union.  Also deferred during the
-port:
+morsel-driven parallelism, joining the router's thread, done handling in
+the merge, and what counts as a fit in a cast to a union.  Also deferred
+during the port:
 
 * **Commit contention.**  Optimistic locking can starve a writer.  The
   branch commit retry limit is 100 as a stopgap; a design that bounds

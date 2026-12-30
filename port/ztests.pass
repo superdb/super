@@ -1608,6 +1608,7 @@ runtime/ztests/op/join-expr.yaml/1  14e549c1
 runtime/ztests/op/join-expr.yaml/2  92db3b6c
 runtime/ztests/op/join-first-key-is-null.yaml  e611070d
 runtime/ztests/op/join-first-key-is-zero.yaml  f19de0c7
+runtime/ztests/op/join-fork-head.yaml  bcccd795
 runtime/ztests/op/join-from-pass.yaml  a8006f01
 runtime/ztests/op/join-named-union-key.yaml  d7ea2e78
 runtime/ztests/op/join-option-key.yaml/1  62d2853a
@@ -1718,6 +1719,7 @@ runtime/ztests/op/sort/sort-types.yaml  12d9cf33
 runtime/ztests/op/sort/subquery.yaml  fb1423a5
 runtime/ztests/op/sort/union.yaml  97a93eff
 runtime/ztests/op/sort/unnest.yaml  33284d83
+runtime/ztests/op/subquery-fork-head.yaml  df51bedb
 runtime/ztests/op/superfuse.yaml/1  3840db18
 runtime/ztests/op/superfuse.yaml/10  d7894c6e
 runtime/ztests/op/superfuse.yaml/11  8071c35a

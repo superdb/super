@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::expr::BoxEval;
 use crate::expr::mapcall::MapCall;
 use crate::expr::udf::{BodyPool, Udf};
+use crate::op::StreamCount;
 use crate::op::materialized::Materialized;
 use crate::vio::BoxPuller;
 
@@ -154,6 +155,7 @@ impl Builder {
             deletes: self.deletes.clone(),
             db: self.db.clone(),
             progress: self.progress.clone(),
+            stream: StreamCount::new(),
         }
     }
 
@@ -185,8 +187,8 @@ impl Builder {
         // The lock isn't held while the body compiles, since the body may
         // scan another materialized query.
         let defs = self.defs.materialized_defs.clone();
-        let exits = self.compile_seq(&defs[i].body, Vec::new())?;
-        let body = super::need(self.combine(exits))?;
+        let body = self.compile_body(&defs[i].body, Vec::new(), StreamCount::new())?;
+        let body = super::need(body)?;
         let m = lock(&table)[i]
             .get_or_insert_with(|| Materialized::new(body))
             .clone();

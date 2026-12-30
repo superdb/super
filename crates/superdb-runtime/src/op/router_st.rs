@@ -15,7 +15,8 @@
 //! `done` drops what it has queued of the current stream and is blocked
 //! (sent nothing) until the end of the stream, and once every route is
 //! blocked or gone, the router passes `done` to its parent and unblocks
-//! them.  A route that has just returned end of stream ignores `done`.
+//! them.  A route ignores `done` for a stream it has already ended (see
+//! [`StreamCount`]).
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,6 +27,7 @@ use superdb_vector::Any;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::op::mux::panic_message;
+use crate::op::stream::StreamCount;
 use crate::vio::{BoxPuller, Puller};
 
 pub(crate) use super::deep_drop::DeepDrop;
@@ -205,14 +207,21 @@ impl<F: Forwarder> Core<F> {
 /// A router (Go's `router`): build it, add its routes, and pull them.
 pub(crate) struct Router<F> {
     rctx: Arc<Context>,
+    stream: StreamCount,
     core: Arc<Mutex<Core<F>>>,
 }
 
 impl<F: Forwarder> Router<F> {
     /// Go's `newRouter`.
-    pub(crate) fn new(rctx: &Arc<Context>, parent: BoxPuller, forwarder: F) -> Router<F> {
+    pub(crate) fn new(
+        rctx: &Arc<Context>,
+        stream: &StreamCount,
+        parent: BoxPuller,
+        forwarder: F,
+    ) -> Router<F> {
         Router {
             rctx: rctx.clone(),
+            stream: stream.clone(),
             core: Arc::new(Mutex::new(Core {
                 parent: DeepDrop::new(parent),
                 forwarder,
@@ -251,21 +260,22 @@ impl<F: Forwarder> Router<F> {
         let strong: Arc<Mutex<dyn RouterCore>> = self.core.clone();
         Route {
             rctx: self.rctx.clone(),
+            stream: self.stream.clone(),
             core: strong,
             index,
-            at_eos: false,
+            ended: 0,
         }
     }
 }
 
 /// A router's core as its routes see it.
 trait RouterCore: Send {
-    fn pull(&mut self, i: usize, at_eos: &mut bool, done: bool) -> Result<Option<Any>>;
+    fn pull(&mut self, i: usize, done: bool) -> Result<Option<Any>>;
     fn drop_route(&mut self, i: usize);
 }
 
 impl<F: Forwarder> RouterCore for Core<F> {
-    fn pull(&mut self, i: usize, at_eos: &mut bool, done: bool) -> Result<Option<Any>> {
+    fn pull(&mut self, i: usize, done: bool) -> Result<Option<Any>> {
         if let Some(err) = &self.failed {
             return Err(err.clone());
         }
@@ -273,10 +283,6 @@ impl<F: Forwarder> RouterCore for Core<F> {
             return self.done_before_start(i);
         }
         if done {
-            if *at_eos {
-                // Between streams there's nothing to stop.
-                return Ok(None);
-            }
             // Drop what's queued of the current stream: up to and
             // including its end, if that's queued, else all of it, and
             // block the route until the stream ends.
@@ -297,7 +303,6 @@ impl<F: Forwarder> RouterCore for Core<F> {
         }
         loop {
             if let Some(msg) = self.routes.ends[i].queue.pop_front() {
-                *at_eos = matches!(msg, Ok(None));
                 return msg;
             }
             if self.ended {
@@ -326,20 +331,27 @@ impl<F: Forwarder> RouterCore for Core<F> {
 /// One of a router's outputs (Go's `route`).
 pub struct Route {
     rctx: Arc<Context>,
+    /// The stream the route's consumer is on.
+    stream: StreamCount,
     core: Arc<Mutex<dyn RouterCore>>,
     /// The route's number.
     index: usize,
-    /// The last message this route returned was EOS.
-    at_eos: bool,
+    /// The last stream that ended on this route, by EOS or done.
+    ended: u64,
 }
 
 impl Puller for Route {
     fn pull(&mut self, done: bool) -> Result<Option<Any>> {
         self.rctx.err()?;
-        self.core
-            .lock()
-            .unwrap()
-            .pull(self.index, &mut self.at_eos, done)
+        let stream = self.stream.get();
+        if self.ended == stream {
+            return Ok(None);
+        }
+        let res = self.core.lock().unwrap().pull(self.index, done);
+        if done || matches!(res, Ok(None)) {
+            self.ended = stream;
+        }
+        res
     }
 }
 

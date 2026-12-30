@@ -6,6 +6,7 @@ use superdb_vector::Any;
 
 use crate::context::Context;
 use crate::op::router::{Forwarder, Route, Router, Routes};
+use crate::op::stream::StreamCount;
 use crate::vio::BoxPuller;
 
 /// Sends each vector of its parent to every branch (Go's `Fork`).  The
@@ -15,10 +16,11 @@ pub struct Fork {
 }
 
 impl Fork {
-    /// Go's `NewFork`.
-    pub fn new(rctx: &Arc<Context>, parent: BoxPuller) -> Fork {
+    /// Go's `NewFork`.  `stream` counts the streams of the flowgraph the
+    /// fork is in.
+    pub fn new(rctx: &Arc<Context>, stream: &StreamCount, parent: BoxPuller) -> Fork {
         Fork {
-            router: Router::new(rctx, parent, ForkForwarder),
+            router: Router::new(rctx, stream, parent, ForkForwarder),
         }
     }
 
@@ -56,19 +58,23 @@ mod tests {
     fn fork_to_combine() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Streams::boxed(vec![
                 vec![ints(&[1, 2]), ints(&[3])],
                 vec![],
                 vec![ints(&[4])],
             ]);
-            let fork = Fork::new(&rctx, src);
+            let fork = Fork::new(&rctx, &count, src);
             let branches: Vec<BoxPuller> = (0..3)
                 .map(|_| Box::new(fork.add_branch()) as BoxPuller)
                 .collect();
             let mut c = Combine::new(&rctx, branches);
             assert_eq!(sorted(drain(&mut c).unwrap()), [1, 1, 1, 2, 2, 2, 3, 3, 3]);
+            count.advance();
             assert_eq!(drain(&mut c).unwrap(), Vec::<i64>::new());
+            count.advance();
             assert_eq!(drain(&mut c).unwrap(), [4, 4, 4]);
+            count.advance();
             assert_eq!(drain(&mut c).unwrap(), Vec::<i64>::new());
         });
     }
@@ -82,19 +88,19 @@ mod tests {
     fn head_after_fork() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let stream = |k: i64| (0..50).map(|i| ints(&[k * 100 + i])).collect::<Vec<_>>();
             let (src, log) = Streams::new(vec![stream(1), stream(2), stream(3)]);
-            let fork = Fork::new(&rctx, Box::new(src));
+            let fork = Fork::new(&rctx, &count, Box::new(src));
             let branches: Vec<BoxPuller> = (0..2)
                 .map(|_| Box::new(fork.add_branch()) as BoxPuller)
                 .collect();
             let mut h = Head::new(Box::new(Combine::new(&rctx, branches)), 1);
             for k in 1..=3 {
                 assert_eq!(drain(&mut h).unwrap(), [k * 100]);
+                assert_eq!(log.dones.load(Ordering::SeqCst), k as usize);
+                count.advance();
             }
-            // The last done reaches the source when it's next pulled.
-            assert_eq!(drain(&mut h).unwrap(), Vec::<i64>::new());
-            assert_eq!(log.dones.load(Ordering::SeqCst), 3);
         });
     }
 
@@ -103,13 +109,15 @@ mod tests {
     fn head_after_fork_endless() {
         within(10, || {
             let rctx = rctx();
-            let fork = Fork::new(&rctx, Box::new(Endless(ints(&[1, 2, 3]))));
+            let count = StreamCount::new();
+            let fork = Fork::new(&rctx, &count, Box::new(Endless(ints(&[1, 2, 3]))));
             let branches: Vec<BoxPuller> = (0..2)
                 .map(|_| Box::new(fork.add_branch()) as BoxPuller)
                 .collect();
             let mut h = Head::new(Box::new(Combine::new(&rctx, branches)), 5);
             for _ in 0..3 {
                 assert_eq!(sorted(drain(&mut h).unwrap()), [1, 1, 2, 2, 3]);
+                count.advance();
             }
             rctx.cancel();
         });
@@ -120,12 +128,13 @@ mod tests {
     fn parent_error() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Failing {
                 vec: ints(&[1]),
                 n: 2,
                 on_done: false,
             };
-            let fork = Fork::new(&rctx, Box::new(src));
+            let fork = Fork::new(&rctx, &count, Box::new(src));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             let other = std::thread::spawn(move || drain(&mut b));
@@ -140,7 +149,8 @@ mod tests {
     fn parent_panic() {
         within(10, || {
             let rctx = rctx();
-            let fork = Fork::new(&rctx, Box::new(Panicker));
+            let count = StreamCount::new();
+            let fork = Fork::new(&rctx, &count, Box::new(Panicker));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             let other = std::thread::spawn(move || drain(&mut b));
@@ -154,8 +164,9 @@ mod tests {
     fn dropped_branch() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Streams::boxed(vec![vec![ints(&[1]), ints(&[2]), ints(&[3])]]);
-            let fork = Fork::new(&rctx, src);
+            let fork = Fork::new(&rctx, &count, src);
             let mut a = fork.add_branch();
             let b = fork.add_branch();
             drop(b);
@@ -163,15 +174,15 @@ mod tests {
         });
     }
 
-    /// Done on a branch between streams is a no-op, even while the router
-    /// waits to send the next stream to another branch (as when an
+    /// Done on a branch that has ended its stream is a no-op (as when an
     /// aggregate passes done on after its parent's EOS).  Go hangs here.
     #[test]
     fn done_after_eos() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let (src, log) = Streams::new(vec![vec![ints(&[1])], vec![ints(&[2])]]);
-            let fork = Fork::new(&rctx, Box::new(src));
+            let fork = Fork::new(&rctx, &count, Box::new(src));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             for r in [&mut a, &mut b] {
@@ -180,8 +191,8 @@ mod tests {
             for r in [&mut a, &mut b] {
                 assert!(r.pull(false).unwrap().is_none());
             }
-            // The router is now waiting to send 2 to a.
             assert!(b.pull(true).unwrap().is_none());
+            count.advance();
             for r in [&mut a, &mut b] {
                 assert_eq!(int_values(&r.pull(false).unwrap().unwrap()), [2]);
             }
@@ -192,17 +203,79 @@ mod tests {
         });
     }
 
+    /// Done on a branch ends its stream even while the router waits to send
+    /// to another, and a second done, as from a join whose parent has
+    /// already ended, is a no-op.  Go hangs here.
+    #[test]
+    fn done_while_sending_to_another() {
+        within(10, || {
+            let rctx = rctx();
+            let count = StreamCount::new();
+            let stream = |k: i64| (0..3).map(|i| ints(&[k * 10 + i])).collect::<Vec<_>>();
+            let (src, log) = Streams::new(vec![stream(1), stream(2)]);
+            let fork = Fork::new(&rctx, &count, Box::new(src));
+            let mut a = fork.add_branch();
+            let mut b = fork.add_branch();
+            for k in [1, 2] {
+                for r in [&mut a, &mut b] {
+                    assert_eq!(int_values(&r.pull(false).unwrap().unwrap()), [k * 10]);
+                }
+                // The router now sends the next value to a, which isn't
+                // pulled.
+                assert!(b.pull(true).unwrap().is_none());
+                assert!(b.pull(true).unwrap().is_none());
+                assert_eq!(log.dones.load(Ordering::SeqCst), k as usize - 1);
+                assert!(a.pull(true).unwrap().is_none());
+                assert_eq!(log.dones.load(Ordering::SeqCst), k as usize);
+                count.advance();
+            }
+        });
+    }
+
+    /// Done on a branch at the start of a stream skips that stream, though
+    /// the branch's last pull returned EOS (as when a combine's consumer
+    /// sends done before one of the combine's parents is pulled).
+    #[test]
+    fn done_skips_stream() {
+        within(10, || {
+            let rctx = rctx();
+            let count = StreamCount::new();
+            let src = Streams::boxed(vec![
+                vec![ints(&[1])],
+                vec![ints(&[2]), ints(&[3])],
+                vec![ints(&[4])],
+            ]);
+            let fork = Fork::new(&rctx, &count, src);
+            let mut a = fork.add_branch();
+            let mut b = fork.add_branch();
+            for (i, want) in [vec![1], vec![2, 3], vec![4]].into_iter().enumerate() {
+                std::thread::scope(|s| {
+                    let a = s.spawn(|| drain(&mut a).unwrap());
+                    if i == 1 {
+                        assert!(b.pull(true).unwrap().is_none());
+                    } else {
+                        assert_eq!(drain(&mut b).unwrap(), want);
+                    }
+                    assert_eq!(a.join().unwrap(), want);
+                });
+                count.advance();
+            }
+        });
+    }
+
     /// A branch with `head 0` doesn't hold up the others.  Go hangs here.
     #[test]
     fn head_zero_branch() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Streams::boxed(vec![vec![ints(&[1]), ints(&[2])], vec![ints(&[3])]]);
-            let fork = Fork::new(&rctx, src);
+            let fork = Fork::new(&rctx, &count, src);
             let a = Box::new(fork.add_branch());
             let b = Box::new(Head::new(Box::new(fork.add_branch()), 0));
             let mut c = Combine::new(&rctx, vec![a, b]);
             assert_eq!(drain(&mut c).unwrap(), [1, 2]);
+            count.advance();
             assert_eq!(drain(&mut c).unwrap(), [3]);
         });
     }
@@ -214,8 +287,9 @@ mod tests {
     fn every_branch_done_before_start() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let (src, log) = Streams::new(vec![vec![ints(&[1])], vec![ints(&[2])]]);
-            let fork = Fork::new(&rctx, Box::new(src));
+            let fork = Fork::new(&rctx, &count, Box::new(src));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             assert!(a.pull(true).unwrap().is_none());
@@ -223,6 +297,7 @@ mod tests {
             assert!(b.pull(true).unwrap().is_none());
             assert_eq!(log.dones.load(Ordering::SeqCst), 1);
             assert_eq!(log.pulls.load(Ordering::SeqCst), 0);
+            count.advance();
             let other = std::thread::spawn(move || drain(&mut b));
             assert_eq!(drain(&mut a).unwrap(), [2]);
             assert_eq!(other.join().unwrap().unwrap(), [2]);
@@ -237,16 +312,17 @@ mod tests {
     fn one_branch_done_before_start() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let (src, log) = Streams::new(vec![vec![ints(&[1]), ints(&[2])], vec![ints(&[3])]]);
-            let fork = Fork::new(&rctx, Box::new(src));
+            let fork = Fork::new(&rctx, &count, Box::new(src));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             assert!(a.pull(true).unwrap().is_none());
-            let other = std::thread::spawn(move || (drain(&mut b), drain(&mut b)));
+            assert_eq!(drain(&mut b).unwrap(), [1, 2]);
+            count.advance();
+            let other = std::thread::spawn(move || drain(&mut b));
             assert_eq!(drain(&mut a).unwrap(), [3]);
-            let (b1, b2) = other.join().unwrap();
-            assert_eq!(b1.unwrap(), [1, 2]);
-            assert_eq!(b2.unwrap(), [3]);
+            assert_eq!(other.join().unwrap().unwrap(), [3]);
             assert_eq!(log.dones.load(Ordering::SeqCst), 0);
         });
     }
@@ -258,12 +334,13 @@ mod tests {
     fn parent_error_on_done_before_start() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Failing {
                 vec: ints(&[1]),
                 n: 1,
                 on_done: true,
             };
-            let fork = Fork::new(&rctx, Box::new(src));
+            let fork = Fork::new(&rctx, &count, Box::new(src));
             let mut routes = [fork.add_branch(), fork.add_branch()];
             assert!(routes[0].pull(true).unwrap().is_none());
             assert_eq!(
@@ -283,7 +360,8 @@ mod tests {
     fn parent_panic_on_done_before_start() {
         within(10, || {
             let rctx = rctx();
-            let fork = Fork::new(&rctx, Box::new(Panicker));
+            let count = StreamCount::new();
+            let fork = Fork::new(&rctx, &count, Box::new(Panicker));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             assert!(a.pull(true).unwrap().is_none());
@@ -304,7 +382,8 @@ mod tests {
     fn spawn_fails() {
         within(10, || {
             let rctx = rctx();
-            let fork = Fork::new(&rctx, Streams::boxed(vec![vec![ints(&[1])]]));
+            let count = StreamCount::new();
+            let fork = Fork::new(&rctx, &count, Streams::boxed(vec![vec![ints(&[1])]]));
             fork.router.fail_spawn();
             let mut routes = [fork.add_branch(), fork.add_branch()];
             for i in [0, 1, 0] {
@@ -326,7 +405,8 @@ mod tests {
     fn cancel() {
         within(10, || {
             let rctx = rctx();
-            let fork = Fork::new(&rctx, Box::new(Endless(ints(&[1]))));
+            let count = StreamCount::new();
+            let fork = Fork::new(&rctx, &count, Box::new(Endless(ints(&[1]))));
             let mut a = fork.add_branch();
             let _b = fork.add_branch();
             // b is never pulled, so the router blocks sending to it.
@@ -348,18 +428,20 @@ mod tests {
         const DEPTH: usize = 300;
         within(30, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let mut p: BoxPuller = Streams::boxed(vec![vec![ints(&[1, 2])]]);
             for _ in 0..DEPTH {
-                p = Box::new(Fork::new(&rctx, p).add_branch());
+                p = Box::new(Fork::new(&rctx, &count, p).add_branch());
             }
             assert_eq!(drain(&mut p).unwrap(), [1, 2]);
             rctx.cancel();
         });
         let rctx = rctx();
+        let count = StreamCount::new();
         let chain = move || {
             let mut p: BoxPuller = Streams::boxed(vec![]);
             for _ in 0..100_000 {
-                p = Box::new(Fork::new(&rctx, p).add_branch());
+                p = Box::new(Fork::new(&rctx, &count, p).add_branch());
             }
             drop(p);
         };

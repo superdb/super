@@ -9,6 +9,7 @@ use crate::context::Context;
 use crate::expr::BoxEval;
 use crate::op::filter::bool_mask_with_errors;
 use crate::op::router::{Forwarder, Route, Router, Routes};
+use crate::op::stream::StreamCount;
 use crate::vio::BoxPuller;
 
 /// Sends each value to the first case whose predicate is true for it
@@ -19,10 +20,11 @@ pub struct Switch {
 }
 
 impl Switch {
-    /// Go's `NewSwitch`.
-    pub fn new(rctx: &Arc<Context>, parent: BoxPuller) -> Switch {
+    /// Go's `NewSwitch`.  `stream` counts the streams of the flowgraph the
+    /// switch is in.
+    pub fn new(rctx: &Arc<Context>, stream: &StreamCount, parent: BoxPuller) -> Switch {
         Switch {
-            router: Router::new(rctx, parent, SwitchForwarder { cases: Vec::new() }),
+            router: Router::new(rctx, stream, parent, SwitchForwarder { cases: Vec::new() }),
         }
     }
 
@@ -112,14 +114,16 @@ mod tests {
     fn every_case_done_before_start() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let (src, log) = Streams::new(vec![vec![ints(&[1, 2])], vec![ints(&[3, 4])]]);
-            let s = Switch::new(&rctx, Box::new(src));
+            let s = Switch::new(&rctx, &count, Box::new(src));
             let mut even = s.add_case(pred(|x| x % 2 == 0));
             let mut odd = s.add_case(pred(|x| x % 2 == 1));
             assert!(even.pull(true).unwrap().is_none());
             assert!(odd.pull(true).unwrap().is_none());
             assert_eq!(log.dones.load(Ordering::SeqCst), 1);
             assert_eq!(log.pulls.load(Ordering::SeqCst), 0);
+            count.advance();
             let other = std::thread::spawn(move || drain(&mut odd));
             assert_eq!(drain(&mut even).unwrap(), [4]);
             assert_eq!(other.join().unwrap().unwrap(), [3]);
@@ -133,21 +137,22 @@ mod tests {
     fn first_match() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Streams::boxed(vec![vec![ints(&[1, 2, 3, 4, 5, 6])], vec![ints(&[9])]]);
-            let s = Switch::new(&rctx, src);
+            let s = Switch::new(&rctx, &count, src);
             let mut even = s.add_case(pred(|x| x % 2 == 0));
             let mut big = s.add_case(pred(|x| x > 3));
             let mut none = s.add_case(pred(|_| false));
-            let t1 = std::thread::spawn(move || (drain(&mut big), drain(&mut big)));
-            let t2 = std::thread::spawn(move || (drain(&mut none), drain(&mut none)));
-            assert_eq!(drain(&mut even).unwrap(), [2, 4, 6]);
-            assert_eq!(drain(&mut even).unwrap(), Vec::<i64>::new());
-            let (b1, b2) = t1.join().unwrap();
-            assert_eq!(b1.unwrap(), [5]);
-            assert_eq!(b2.unwrap(), [9]);
-            let (n1, n2) = t2.join().unwrap();
-            assert_eq!(n1.unwrap(), Vec::<i64>::new());
-            assert_eq!(n2.unwrap(), Vec::<i64>::new());
+            for (evens, bigs) in [(vec![2, 4, 6], vec![5]), (vec![], vec![9])] {
+                std::thread::scope(|s| {
+                    let big = s.spawn(|| drain(&mut big).unwrap());
+                    let none = s.spawn(|| drain(&mut none).unwrap());
+                    assert_eq!(drain(&mut even).unwrap(), evens);
+                    assert_eq!(big.join().unwrap(), bigs);
+                    assert_eq!(none.join().unwrap(), Vec::<i64>::new());
+                });
+                count.advance();
+            }
         });
     }
 
@@ -158,8 +163,9 @@ mod tests {
     fn error_predicate() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let src = Streams::boxed(vec![vec![ints(&[1, 2, 3, 4])]]);
-            let s = Switch::new(&rctx, src);
+            let s = Switch::new(&rctx, &count, src);
             // True for 1, an error for 2 and 4, false for 3.
             let sctx = rctx.clone();
             let first = Box::new(EvalFn(move |_: &Any| {
@@ -189,9 +195,10 @@ mod tests {
     fn head_after_switch() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let stream = |k: i64| (0..50).map(|i| ints(&[k * 100 + i])).collect::<Vec<_>>();
             let src = Streams::boxed(vec![stream(1), stream(2), stream(3)]);
-            let s = Switch::new(&rctx, src);
+            let s = Switch::new(&rctx, &count, src);
             let cases: Vec<BoxPuller> = vec![
                 Box::new(s.add_case(pred(|x| x % 2 == 0))),
                 Box::new(s.add_case(pred(|_| true))),
@@ -203,6 +210,7 @@ mod tests {
                 let got = drain(&mut h).unwrap();
                 assert_eq!(got.len(), 2);
                 assert!(got.iter().all(|v| v / 100 == k), "{got:?}");
+                count.advance();
             }
         });
     }

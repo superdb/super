@@ -249,9 +249,9 @@ const UNSUPPORTED: &[&str] = &[];
 /// fixed order, so their outputs are compared as sorted lines.
 ///
 /// None passes done after the fork's branches merge (e.g., `fork (...)
-/// (...) | head 1`): that can hang, in Go always and in Rust sometimes
-/// (port/DIVERGENCES.md, "subquery: done after a fork or switch merges
-/// hangs").  A head inside a branch is fine.
+/// (...) | head 1`), since that hangs Go (port/DIVERGENCES.md, "subquery:
+/// done after a fork or switch merges hangs").  The ztest
+/// subquery-fork-head.yaml has those.  A head inside a branch is fine.
 const UNORDERED: &[&str] = &[
     "unnest a into (fork (count()) (sort this | head 1))",
     "unnest a with id into (fork (count()) (values a))",
@@ -460,10 +460,7 @@ fn done_before_pull() {
 /// in Go for the reasons in port/DIVERGENCES.md, "runtime: done after EOS
 /// or head 0 in a branch hangs a fork or switch".  Each value's stream in
 /// the body is a new stream for the router, so these check that the
-/// router's fix holds across a subquery's streams.  (Done that arrives
-/// after the branches merge isn't fixed and can hang in Rust too, so no
-/// test runs it; see "subquery: done after a fork or switch merges
-/// hangs".)
+/// router's fix holds across a subquery's streams.
 #[test]
 fn head_zero_in_branch_go_hangs() {
     let Some(sup) = go_super() else {

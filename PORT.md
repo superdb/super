@@ -363,27 +363,16 @@ off until then, so the port can match Go exactly:
   trait: a fixed worker pool, pipelines split into partitions that
   run on all cores, and an exchange between them (as in HyPer or
   DataFusion).
-* **Done handling in the router.**  A join over the branches of one
-  fork hangs when a `head` in a branch and another after the join both
-  pass done, or when one side fails, and a subquery body hangs when it
-  passes done after a fork or switch merges (e.g., `values (unnest a |
-  fork (pass) (pass) | head 1)`), because a stale done from one stream
-  is taken for the next.  Go hangs too.  Fix it in the router's done
-  handling, perhaps by tagging done with a stream number so the router
-  drops a stale one (port/DIVERGENCES.md, "joins: hangs on a fork into
-  a join (shared with Go, not yet fixed)" and "subquery: done after a
-  fork or switch merges hangs (shared with Go, not yet fixed)").  The
-  router thread a fork spawns is detached and never joined, because a
-  join could hang on a parent pull that's blocked; once the hang is
-  fixed, have `Mux::drop` join it, and put the fork case back in
-  tests/udf_leak.rs.
+* **Joining the router's thread.**  The router thread a fork spawns is
+  detached and never joined, because it can be blocked pulling a parent
+  that doesn't watch for cancellation.  Have `Mux::drop` join it, and put
+  the fork case back in tests/udf_leak.rs.
 * **Done handling in the merge.**  The unit test
   `op::merge::tests::done_then_next_stream` is ignored because it
   flakes: a parent sometimes gets no done at all, though the query
   stops reading long before that parent's stream could end.  Find out
   whether the merge drops a done on its way upstream; fix the merge,
   or the test if its reasoning is wrong, and turn the test back on.
-  Look at it together with the router's done handling.
 * **Cast to a union: what counts as a fit.**  A cast to a union picks
   the one member a value fits or, of several, one of the value's own
   kind (port/DIVERGENCES.md, "cast: best fit in a union").  Two

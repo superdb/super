@@ -11,6 +11,7 @@ use crate::expr::{BoxEval, Compare, Evaluator, SuperDefuse, apply_all};
 use crate::op::aggregate::unwrap_options;
 use crate::op::filter::bool_mask;
 use crate::op::router::{Forwarder, Route, Router, Routes};
+use crate::op::stream::StreamCount;
 use crate::vio::BoxPuller;
 
 /// Routes each value to the first case whose value equals the value's
@@ -23,8 +24,14 @@ pub struct ExprSwitch {
 }
 
 impl ExprSwitch {
-    /// Go's `NewExprSwitch`.
-    pub fn new(rctx: &Arc<Context>, parent: BoxPuller, e: BoxEval) -> ExprSwitch {
+    /// Go's `NewExprSwitch`.  `stream` counts the streams of the flowgraph
+    /// the switch is in.
+    pub fn new(
+        rctx: &Arc<Context>,
+        stream: &StreamCount,
+        parent: BoxPuller,
+        e: BoxEval,
+    ) -> ExprSwitch {
         let forwarder = ExprSwitchForwarder {
             rctx: rctx.clone(),
             expr: e,
@@ -37,7 +44,7 @@ impl ExprSwitch {
             null_route: None,
         };
         ExprSwitch {
-            router: Router::new(rctx, parent, forwarder),
+            router: Router::new(rctx, stream, parent, forwarder),
         }
     }
 
@@ -251,7 +258,12 @@ mod tests {
     /// route at once, and returns each route's values.
     fn run(cases: &[Option<Value>], input: Vec<Any>) -> Vec<Vec<i64>> {
         let rctx = rctx();
-        let s = ExprSwitch::new(&rctx, Streams::boxed(vec![input]), Box::new(This));
+        let s = ExprSwitch::new(
+            &rctx,
+            &StreamCount::new(),
+            Streams::boxed(vec![input]),
+            Box::new(This),
+        );
         let routes: Vec<Route> = cases
             .iter()
             .map(|c| s.add_case(c.as_ref()).unwrap())
@@ -316,7 +328,12 @@ mod tests {
     #[test]
     fn case_errors() {
         let rctx = rctx();
-        let s = ExprSwitch::new(&rctx, Streams::boxed(vec![]), Box::new(This));
+        let s = ExprSwitch::new(
+            &rctx,
+            &StreamCount::new(),
+            Streams::boxed(vec![]),
+            Box::new(This),
+        );
         let mut r = s.add_case(Some(&Value::Int64(1))).unwrap();
         assert!(r.pull(false).unwrap().is_none());
     }

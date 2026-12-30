@@ -19,6 +19,7 @@ use crate::context::{Context, canceled};
 use crate::error::Result;
 use crate::expr::Evaluator;
 use crate::expr::merge::merge_same_types;
+use crate::op::stream::StreamCount;
 use crate::vio::{BoxPuller, Puller};
 
 /// A correlated subquery (Go's `Subquery`), with an `eval` method to act as
@@ -43,6 +44,9 @@ pub struct Subquery {
     /// Shared with the input: it has returned this slot's value, so its
     /// next pull returns end of stream (Go's `eos`).
     eos: Arc<AtomicBool>,
+    /// The number of the value being evaluated, for the body's forks and
+    /// switches.
+    stream: StreamCount,
 }
 
 /// The first operator of a subquery's body (Go's `Subquery.Pull`): for
@@ -58,9 +62,10 @@ pub struct SubqueryInput {
 
 impl Subquery {
     /// Go's `NewSubquery`.  It returns the subquery and the input that
-    /// rungen makes the parent of the body.  Set the body with
-    /// [`Subquery::set_body`] before evaluating.
-    pub fn new(rctx: &Arc<Context>, sql: bool) -> (Subquery, SubqueryInput) {
+    /// rungen makes the parent of the body.  Set the body, whose forks and
+    /// switches must be made with `stream`, with [`Subquery::set_body`]
+    /// before evaluating.
+    pub fn new(rctx: &Arc<Context>, sql: bool, stream: StreamCount) -> (Subquery, SubqueryInput) {
         // Go's channel has a buffer of one, so eval can send before the
         // body pulls.
         let (tx, rx) = crossbeam_channel::bounded(1);
@@ -77,6 +82,7 @@ impl Subquery {
             tx,
             rx,
             eos,
+            stream,
         };
         (sub, input)
     }
@@ -110,6 +116,7 @@ impl Evaluator for Subquery {
             if let Err(err) = self.rctx.err() {
                 return ErrorVec::new_string(sctx, err.message(), this.len()).into();
             }
+            self.stream.advance();
             // A value the body didn't pull for the last slot (e.g., one
             // whose body passed done before pulling it) must not become
             // this slot's input.  Go leaves it in the channel, where it
