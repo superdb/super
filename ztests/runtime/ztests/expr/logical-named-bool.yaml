@@ -1,0 +1,16 @@
+# and/or give a plain bool when the left side is a named bool that
+# decides every slot.
+spq: |
+  type B=bool
+  values {a:false::B,b:true::B},{a:false::B,b:true::B}
+  | values typeof(a and true), a and true, typeof(b or false), b or false
+
+output: |
+  <bool>
+  false
+  <bool>
+  true
+  <bool>
+  false
+  <bool>
+  true
