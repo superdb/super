@@ -5,7 +5,7 @@ use std::sync::Arc;
 use superdb_vector::types::Type;
 use superdb_vector::{
     APPLY_RIP_SUPERS, APPLY_RIP_UNIONS, Any, Const, Dict, Error as ErrorVec, Float, Int, Kind,
-    View, combine, float_value, int_value, is_dynamic, pick, under,
+    View, combine, flatten_view, float_value, int_value, is_dynamic, pick, under,
 };
 
 use super::cast;
@@ -132,28 +132,9 @@ fn convert(vec: &Any) -> Option<Any> {
             Const::new_int(typ, -v, vec.len()).into()
         }
         Any::Dict(d) => Dict::new(convert(&d.any)?, d.index.clone(), d.counts.clone()).into(),
-        // Only the viewed slots of a view of flat numbers: a view can look
-        // into a vector many times its length (an unnested array, a
-        // subquery's input).
-        Any::View(v) => match &v.any {
-            Any::Float(f) => Float::new(
-                f.typ.clone(),
-                v.index.iter().map(|&i| -f.values[i as usize]).collect(),
-            )
-            .into(),
-            Any::Int(iv) => {
-                let min = min_int(&iv.typ);
-                let mut out = Vec::with_capacity(v.index.len());
-                for &i in &v.index {
-                    let x = iv.values[i as usize];
-                    if x == min {
-                        return None;
-                    }
-                    out.push(-x);
-                }
-                Int::new(iv.typ.clone(), out).into()
-            }
-            _ => View::new(convert(&v.any)?, v.index.clone()).into(),
+        Any::View(v) => match flatten_view(v) {
+            Some(flat) => convert(&flat)?,
+            None => View::new(convert(&v.any)?, v.index.clone()).into(),
         },
         Any::Int(v) => {
             let min = min_int(&v.typ);
@@ -182,5 +163,63 @@ fn min_int(typ: &Type) -> i64 {
         i32::MIN as i64
     } else {
         i64::MIN
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use superdb_vector::{Named, Uint};
+
+    use super::*;
+    use crate::expr::function::math::testing::{rctx, sup};
+
+    fn negate(rctx: &Arc<Context>, vec: impl Into<Any>, index: &[u32]) -> Vec<String> {
+        let view: Any = View::new(vec.into(), index.to_vec()).into();
+        sup(&UnaryMinus::new(rctx, Box::new(crate::expr::This)).eval(&view))
+    }
+
+    #[test]
+    fn views() {
+        let r = rctx();
+        let floats = Float::new(Type::FLOAT64, vec![1.5, 2.5, -3.5]);
+        assert_eq!(
+            negate(&r, floats.clone(), &[2, 0, 0]),
+            ["3.5", "-1.5", "-1.5"]
+        );
+        assert!(negate(&r, floats.clone(), &[]).is_empty());
+        // Only the viewed slots are computed, not the vector under the view.
+        let out = convert(&View::new(floats.clone().into(), vec![1, 1]).into());
+        assert!(matches!(out, Some(Any::Float(v)) if v.len() == 2));
+        let uints = Uint::new(Type::UINT8, vec![1, 2]);
+        assert_eq!(negate(&r, uints, &[1, 1]), ["-2::int8", "-2::int8"]);
+        let foo = r.sctx.lookup_type_named("foo", &Type::FLOAT64).unwrap();
+        let view = View::new(floats.into(), vec![1, 1]);
+        let named = Named::new(foo, view.into()).into();
+        let out = UnaryMinus::new(&r, Box::new(crate::expr::This)).eval(&named);
+        assert_eq!(sup(&out), ["-2.5", "-2.5"]);
+    }
+
+    /// The minimum of a type is an error only where it's viewed.
+    #[test]
+    fn views_of_minimum() {
+        let r = rctx();
+        for (typ, min, suffix) in [
+            (Type::INT8, i8::MIN.into(), "::int8"),
+            (Type::INT16, i16::MIN.into(), "::int16"),
+            (Type::INT32, i32::MIN.into(), "::int32"),
+            (Type::INT64, i64::MIN, ""),
+        ] {
+            let ints = Int::new(typ, vec![1, min, 3]);
+            assert_eq!(
+                negate(&r, ints.clone(), &[2, 0, 2]),
+                ["-3", "-1", "-3"].map(|s| format!("{s}{suffix}"))
+            );
+            assert!(negate(&r, ints.clone(), &[]).is_empty());
+            let err = format!("error({{message:\"unary '-' underflow\",on:{min}{suffix}}})");
+            assert_eq!(
+                negate(&r, ints, &[1, 0, 1]),
+                [err.clone(), format!("-1{suffix}"), err]
+            );
+        }
     }
 }

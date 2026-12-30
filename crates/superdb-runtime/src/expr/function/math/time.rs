@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use superdb_vector::types::Type;
 use superdb_vector::{
-    APPLY_NONE, Any, Const, Dict, Error as ErrorVec, Int, StringVec, View, combine, int_value,
-    pick, string_value,
+    APPLY_NONE, Any, Const, Dict, Error as ErrorVec, Int, StringVec, View, combine, flatten_view,
+    int_value, pick, string_value,
 };
 
 use super::gotime::Time;
@@ -87,7 +87,10 @@ fn const_bin(ts: &Any, bin: i64) -> Any {
     }
     match ts {
         Any::Const(c) => Const::new(const_bin_flat(&c.any, bin), ts.len()).into(),
-        Any::View(v) => View::new(const_bin_flat(&v.any, bin), v.index.clone()).into(),
+        Any::View(v) => match flatten_view(v) {
+            Some(flat) => const_bin_flat(&flat, bin),
+            None => View::new(const_bin_flat(&v.any, bin), v.index.clone()).into(),
+        },
         Any::Dict(d) => Dict::new(
             const_bin_flat(&d.any, bin),
             d.index.clone(),
@@ -245,8 +248,10 @@ impl Function for Strftime {
 
 #[cfg(test)]
 mod tests {
+    use superdb_vector::Named;
+
     use super::super::testing::*;
-    use super::trunc;
+    use super::*;
 
     #[test]
     fn trunc_wraps() {
@@ -284,6 +289,48 @@ mod tests {
             call(&r, "bucket", vec![ts, const_of(&r, "1", 4)])[0],
             "error({message:\"bucket: second argument is not a duration\",on:1})"
         );
+    }
+
+    #[test]
+    fn bucket_views() {
+        let r = rctx();
+        let hour = 3_600_000_000_000;
+        let nanos = vec![hour + 1, i64::MIN, -1, 5 * hour / 2];
+        let view = |vec: Any, index: &[u32]| -> Any { View::new(vec, index.into()).into() };
+        let bucket = |vec: Any, bin: &str| {
+            let bin = const_of(&r, bin, vec.len());
+            call(&r, "bucket", vec![vec, bin])
+        };
+        let index = [3, 0, 0, 2];
+        let durs: Any = Int::new(Type::DURATION, nanos.clone()).into();
+        assert_eq!(
+            bucket(view(durs.clone(), &index), "1h"),
+            ["2h", "1h", "1h", "-1h"]
+        );
+        assert_eq!(bucket(view(durs.clone(), &[0]), "0s"), ["1h1ns"]);
+        assert_eq!(
+            bucket(view(durs.clone(), &[1, 0]), "1h"),
+            ["-292y171d23h47m16.854775808s", "1h"]
+        );
+        assert!(bucket(view(durs.clone(), &[]), "1h").is_empty());
+        // Only the viewed slots are computed, not the vector under the view.
+        let out = const_bin(&view(durs.clone(), &index), hour);
+        assert!(matches!(&out, Any::Int(v) if v.len() == 4));
+        let times = Int::new(Type::TIMESTAMP, nanos).into();
+        assert_eq!(
+            bucket(view(times, &index), "1h"),
+            [
+                "1970-01-01T02:00:00Z",
+                "1970-01-01T01:00:00Z",
+                "1970-01-01T01:00:00Z",
+                "1969-12-31T23:00:00Z"
+            ]
+        );
+        let dict: Any = Dict::new(durs.clone(), vec![2, 0], vec![1, 0, 1, 0]).into();
+        assert_eq!(bucket(view(dict, &[1, 1, 0]), "1h"), ["1h", "1h", "-1h"]);
+        let foo = r.sctx.lookup_type_named("foo", &Type::DURATION).unwrap();
+        let named = Named::new(foo, view(durs, &[3, 3])).into();
+        assert_eq!(bucket(named, "1h"), ["2h", "2h"]);
     }
 
     #[test]
