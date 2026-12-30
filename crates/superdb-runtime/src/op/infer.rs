@@ -13,8 +13,9 @@
 //! Differences from Go (see port/DIVERGENCES.md, "infer: ..."): values
 //! come out in an order that doesn't depend on how the input is split into
 //! vectors or on a hash map's iteration order, an option's none adds
-//! no empty string to the strings inferred from, and a cast that changes
-//! anything but strings is an error.
+//! no empty string to the strings inferred from, a cast that changes
+//! anything but strings is an error, and strings that include an IP
+//! address or a network are never times.
 
 // Types are hash keys here as in Go: a type's hash and equality depend
 // only on its immutable identity, not on the caches inside it.
@@ -564,8 +565,8 @@ impl Inferer {
 }
 
 /// Go's `inferString.typeof`: the type that all of `strs` are values of,
-/// trying int64, float64, ip, net, timestamp and bool in turn, or `None`
-/// if it's none of them.  (An empty list is all of them, so it gives
+/// trying int64, float64, ip, net, timestamp (unless one is an address or
+/// a network) and bool in turn, or `None` if it's none of them.  (An empty list is all of them, so it gives
 /// int64, as in Go.)
 fn infer_strings(rctx: &Context, strs: &[Vec<u8>]) -> Option<Type> {
     let all = |f: fn(&[u8]) -> bool| strs.iter().all(|s| f(s));
@@ -581,7 +582,12 @@ fn infer_strings(rctx: &Context, strs: &[Vec<u8>]) -> Option<Type> {
     if all(|s| parse_prefix(s).is_some()) {
         return Some(Type::NET);
     }
-    if is_time(rctx, strs) {
+    // ParseAny takes some addresses and networks for times (1.2.3.4 is
+    // January 2 of year 0 at 03:04), so they're ruled out first.
+    let has_address = strs
+        .iter()
+        .any(|s| parse_ip(s).is_some() || parse_prefix(s).is_some());
+    if !has_address && is_time(rctx, strs) {
         return Some(Type::TIMESTAMP);
     }
     if all(|s| parse_bool(s).is_some()) {

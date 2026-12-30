@@ -4309,10 +4309,24 @@ lists them as expected differences.
   has `Jan 2, 2006`, `Jan 2 2006` and `January 2, 2006`, and times
   with AM and PM after them and after `1/2/2006`).  When none of
   a field's strings certainly fails to parse but one is in a layout not
-  ported (e.g., an IPv4 address among networks, which `ParseAny` reads
-  as a date of dotted numbers, or not), the query fails as not yet
+  ported (e.g., `Mon Jan 2 15:04:05 2006`), the query fails as not yet
   supported rather than guessing.
 - Where: `crates/superdb-runtime/src/op/infer.rs` (`is_time`).
+
+## infer: addresses and networks can be taken for times (Go bug, fixed in Rust)
+
+- What: Go's infer tries `dateparse.ParseAny` on strings that aren't all
+  IP addresses or all networks, and `ParseAny` accepts some of both
+  (`1.2.3.4` is January 2 of year 0 at 03:04), so for some mixes
+
+      echo '["1.2.3.4","4.2.2.6/8"]' | super -s -c infer -
+
+  gives `[1753-08-31T01:47:41.128654848Z,1753-11-29T22:43:41.128654848Z]`
+  in Go.  Rust doesn't try times if any of the strings is an address or
+  a network, so these stay strings, as most mixes do in Go.
+- Where: `crates/superdb-runtime/src/op/infer.rs` (`infer_strings`);
+  Go's `inferString.typeof` in `runtime/op/inferer.go`.  Checked by
+  `ztests/runtime/ztests/op/infer-addresses.yaml`.  Not yet fixed in Go.
 
 ## client: removing a remote branch (Go bug, fixed in Rust)
 
