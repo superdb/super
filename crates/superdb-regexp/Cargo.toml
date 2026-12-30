@@ -8,7 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-regex-automata = "0.4"
+regex = "1"
 regex-syntax = "0.8"
 # Recursive walks of parse trees grow the stack.
 stacker = "0.1.25"

@@ -1811,7 +1811,13 @@ lists them as expected differences.
     is older than Go 1.27's (17.0).
   - The nesting limit of 1000 counts groups without captures and
     repetitions, which Go merges, and Go's limits on size are gone,
-    leaving `NFA_SIZE_LIMIT`.
+    leaving `SIZE_LIMIT`.
+  - The runtime matches with `regex::Regex`.  Its `is_match` misses a match
+    when it first finds an empty one inside a character (`ſ|\B` on `sſS`),
+    which `~` and `grep` use, and extracting groups takes memory for the
+    number of groups times the size of the pattern.
+  - In a `regexp_replace` template, `$01` is group 1, where Go looks for a
+    group named `01`.
   - The optimizer sees the crate's IR, which simplifies more in places
     (`^a{1}b` is a prefix match), and prunes with the prefix that a
     regexp's alternatives share.
@@ -2358,9 +2364,9 @@ lists them as expected differences.
 
 ## functions: regexp "expression too large" comes sooner
 
-- What: Rust's regexp engine (regex-automata's meta regex) compiles to
+- What: Rust's regexp engine (the `regex` crate's) compiles to
   an NFA over bytes with a 256 MB limit, so some patterns Go accepts are
-  too large in Rust.  The largest N that each accepts for the pattern
+  too large in Rust.  About the largest N that each accepts for the pattern
   repeated N times:
     pattern    Go 1.27    Rust
     \pL        24528      6194
@@ -2373,7 +2379,7 @@ lists them as expected differences.
 - Why: a Unicode class is one instruction to Go and hundreds of NFA
   states (about ten for `.`) to the byte-based NFA; raising the limit
   to accept all Go does would cost many GB to compile.
-- Where: `crates/superdb-regexp/src/lib.rs` (`NFA_SIZE_LIMIT`).
+- Where: `crates/superdb-regexp/src/lib.rs` (`SIZE_LIMIT`).
 
 ## functions: not yet ported
 

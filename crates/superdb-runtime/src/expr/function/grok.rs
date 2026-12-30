@@ -3,10 +3,11 @@
 //! github.com/logrusorgru/grokky).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
 use superdb::{Field, Type};
-use superdb_regexp::{ErrorCode, Regexp, SyntaxError, syntax};
+use superdb_regexp::{ErrorCode, Regex, SyntaxError, syntax};
 use superdb_vector::scode::Builder;
 use superdb_vector::types::type_under;
 use superdb_vector::{
@@ -182,15 +183,15 @@ const ERR_NOT_EXIST: &str = "pattern doesn't exist";
 /// runs out of memory.
 const MAX_EXPR: usize = 4 << 20;
 
-fn go_regexp(expr: &str) -> Regexp {
-    Regexp::compile(expr).expect("valid regexp")
+fn regex(expr: &str) -> Regex {
+    superdb_regexp::compile(expr).expect("valid regexp")
 }
 
-static PATTERN_REGEXP: LazyLock<Regexp> =
-    LazyLock::new(|| go_regexp(r"\%\{(\w+)(\:([\w\[\]\.]+)(\:(\w+))?)?}"));
-static NON_CAP_LEFT: LazyLock<Regexp> = LazyLock::new(|| go_regexp(r"\(\?[imsU\-]*\:"));
-static NON_CAP_FLAGS: LazyLock<Regexp> = LazyLock::new(|| go_regexp(r"\(?[imsU\-]+\)"));
-static LINE_REGEXP: LazyLock<Regexp> = LazyLock::new(|| go_regexp(r"^(\w+)\s+(.+)$"));
+static PATTERN_REGEXP: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\%\{(\w+)(\:([\w\[\]\.]+)(\:(\w+))?)?}"));
+static NON_CAP_LEFT: LazyLock<Regex> = LazyLock::new(|| regex(r"\(\?[imsU\-]*\:"));
+static NON_CAP_FLAGS: LazyLock<Regex> = LazyLock::new(|| regex(r"\(?[imsU\-]+\)"));
+static LINE_REGEXP: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\w+)\s+(.+)$"));
 
 /// The base patterns (Go's `NewBase`).
 static BASE: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
@@ -217,7 +218,7 @@ type Memo = HashMap<String, Arc<Expanded>>;
 
 /// A compiled pattern (Go's `Pattern`).
 pub struct Pattern {
-    re: Regexp,
+    re: Regex,
     order: HashMap<i64, String>,
 }
 
@@ -263,9 +264,9 @@ impl Host {
     /// Go's `compileExternal`, which expands the pattern references in
     /// `expr`, without compiling the result (only checking its syntax).
     fn compile_external(&self, expr: &str, memo: &mut Memo) -> Result<Expanded, String> {
-        let subs = PATTERN_REGEXP.find_all(expr);
+        let subs: Vec<_> = PATTERN_REGEXP.find_iter(expr).map(|m| m.range()).collect();
         let mut ts = HashSet::new();
-        for &(start, end) in &subs {
+        for &Range { start, end } in &subs {
             let (name, sem) = split(&expr[start..end]);
             if !self.0.contains_key(name) {
                 return Err(format!("the '{name}' pattern doesn't exist"));
@@ -284,7 +285,7 @@ impl Host {
         let mut order: i64 = 1;
         let mut b = String::new();
         let mut last = 0;
-        for &(start, end) in &subs {
+        for &Range { start, end } in &subs {
             let spl_part = &expr[last..start];
             order += cap_count(spl_part);
             let (sub_name, sub_sem) = split(&expr[start..end]);
@@ -326,7 +327,7 @@ impl Host {
             return Err(ERR_EMPTY_EXPRESSION.to_string());
         }
         let p = self.compile_external(expr, &mut HashMap::new())?;
-        let re = Regexp::compile(&p.expr).map_err(|err| err.to_string())?;
+        let re = superdb_regexp::compile(&p.expr).map_err(|err| err.to_string())?;
         let order = p.s.into_iter().map(|(k, v)| (v, k)).collect();
         Ok(Pattern { re, order })
     }
@@ -347,8 +348,8 @@ impl Host {
             if let Some(l) = line.strip_suffix('\r') {
                 line = l;
             }
-            if let Some(sub) = LINE_REGEXP.find_submatch(line) {
-                self.add(sub[1], sub[2])?;
+            if let Some(sub) = LINE_REGEXP.captures(line) {
+                self.add(&sub[1], &sub[2])?;
             }
             rest = next;
         }
@@ -360,18 +361,18 @@ impl Pattern {
     /// Go's `ParseKeyValues`: the names and values of the pattern's fields
     /// that matched `input`, or `None` if it doesn't match.
     pub fn parse_key_values<'a>(&self, input: &'a str) -> Option<(Vec<&str>, Vec<&'a str>)> {
-        let a = self.re.find_submatch_index(input)?;
+        let a = self.re.captures(input)?;
         let mut keys = Vec::new();
         let mut vals = Vec::new();
         for (i, m) in a.iter().enumerate() {
             let Some(key) = self.order.get(&(i as i64)) else {
                 continue;
             };
-            let Some((start, end)) = m else {
+            let Some(m) = m else {
                 continue;
             };
             keys.push(key.as_str());
-            vals.push(&input[*start..*end]);
+            vals.push(m.as_str());
         }
         Some((keys, vals))
     }
@@ -379,19 +380,20 @@ impl Pattern {
 
 /// Go's `split`: the pattern name and semantic of a `%{...}` reference.
 fn split(s: &str) -> (&str, &str) {
-    let ss = PATTERN_REGEXP.find_submatch(s).unwrap_or_default();
-    (
-        ss.get(1).copied().unwrap_or(""),
-        ss.get(3).copied().unwrap_or(""),
-    )
+    let caps = PATTERN_REGEXP.captures(s);
+    let group = |i| {
+        let m = caps.as_ref().and_then(|c| c.get(i));
+        m.map_or("", |m| m.as_str())
+    };
+    (group(1), group(3))
 }
 
 /// Go's `capCount`: an estimate of the number of capture groups in `s`
 /// (which can be negative).
 fn cap_count(s: &str) -> i64 {
     let left = s.matches('(').count();
-    let non_cap_left = NON_CAP_LEFT.find_all(s).len();
-    let non_cap_both = NON_CAP_FLAGS.find_all(s).len();
+    let non_cap_left = NON_CAP_LEFT.find_iter(s).count();
+    let non_cap_both = NON_CAP_FLAGS.find_iter(s).count();
     let escaped = s.matches(r"\(").count();
     left as i64 - non_cap_left as i64 - non_cap_both as i64 - escaped as i64
 }

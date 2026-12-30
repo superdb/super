@@ -6,7 +6,7 @@
 
 use superdb::{Type, Value};
 use superdb_dag as dag;
-use superdb_regexp::{Regexp, SyntaxError};
+use superdb_regexp::{Regex, SyntaxError};
 
 use super::Builder;
 use crate::error::{Error, Result};
@@ -19,8 +19,8 @@ use crate::search::SearchExpr;
 
 /// Go's `CompileRegexp` (in `runtime/sam/expr/boolean.go`): compiles
 /// `pattern`, giving an error that quotes the whole pattern.
-fn compile_regexp(pattern: &str) -> Result<Regexp> {
-    Regexp::compile(pattern)
+fn compile_regexp(pattern: &str) -> Result<Regex> {
+    superdb_regexp::compile(pattern)
         .map_err(|err| Error::new(SyntaxError::new(err.code, pattern).to_string()))
 }
 

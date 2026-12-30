@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use superdb::Type;
-use superdb_regexp::{Regexp, SyntaxError};
+use superdb_regexp::{Regex, SyntaxError};
 use superdb_vector::{
     Any, Array, Bool, Combiner, Error as ErrorVec, Kind, StringVec, bool_value, combine, pick,
     string_value, under,
@@ -36,12 +36,12 @@ fn regexp_err_msg(name: &str, err: &SyntaxError) -> String {
 /// `err` fields).  Unlike Go's, the cache starts empty, so an empty first
 /// expression is compiled rather than leaving no expression.
 #[derive(Default)]
-struct Cache(Option<(String, Result<Regexp, SyntaxError>)>);
+struct Cache(Option<(String, Result<Regex, SyntaxError>)>);
 
 impl Cache {
-    fn get(&mut self, expr: &str) -> &Result<Regexp, SyntaxError> {
+    fn get(&mut self, expr: &str) -> &Result<Regex, SyntaxError> {
         if self.0.as_ref().is_none_or(|(s, _)| s != expr) {
-            self.0 = Some((expr.to_string(), Regexp::compile(expr)));
+            self.0 = Some((expr.to_string(), superdb_regexp::compile(expr)));
         }
         &self.0.as_ref().expect("compiled").1
     }
@@ -98,8 +98,8 @@ impl Function for RegexpFn {
                 }
             };
             let s = string_value(input_vec, i);
-            for m in re.find_submatch(&s).unwrap_or_default() {
-                inner.append(m);
+            for m in re.captures(&s).iter().flat_map(|c| c.iter()) {
+                inner.append(m.map_or("", |m| m.as_str()));
             }
             offsets.push(inner.len());
         }
@@ -157,7 +157,7 @@ impl Function for RegexpReplace {
                 }
             };
             let s = string_value(s_vec, i);
-            out.append(&re.replace_all(&s, &string_value(replace_vec, i)));
+            out.append(&re.replace_all(&s, &*string_value(replace_vec, i)));
         }
         if errs.is_empty() {
             return out.into();
@@ -185,7 +185,7 @@ impl Grep {
     fn compile(&mut self, pattern: &str) -> Result<&mut Search, SyntaxError> {
         if self.cached.as_ref().is_none_or(|(p, _)| p != pattern) {
             let nfc = superdb::nfc(pattern);
-            let search = Regexp::compile(&nfc).map(|re| {
+            let search = superdb_regexp::compile(&nfc).map(|re| {
                 Search::new(&self.rctx.sctx, Box::new(RegexpMatcher(re)), Box::new(This))
             });
             self.cached = Some((pattern.to_string(), search));

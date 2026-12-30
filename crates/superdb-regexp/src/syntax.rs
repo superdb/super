@@ -13,7 +13,7 @@ pub use regex_syntax::hir::{Dot, Hir, HirKind, Look};
 
 /// The limit on the nesting of an expression, which bounds the recursion
 /// here and in the NFA compiler.
-const NEST_LIMIT: u32 = 1000;
+pub(crate) const NEST_LIMIT: u32 = 1000;
 
 /// Checks the syntax of `pattern`.
 pub fn check(pattern: &str) -> Result<(), SyntaxError> {
@@ -22,7 +22,7 @@ pub fn check(pattern: &str) -> Result<(), SyntaxError> {
 
 /// The number of capture groups in `pattern`.
 pub fn num_captures(pattern: &str) -> Result<usize, SyntaxError> {
-    Ok(translate(pattern)?.names.len() - 1)
+    Ok(translate(pattern)?.num_captures)
 }
 
 /// Returns `pattern` as an [`Hir`], or `None` if it's invalid.
@@ -77,10 +77,11 @@ fn fold_literal(subs: &[Hir]) -> Option<String> {
 
 /// A parsed pattern.
 pub(crate) struct Translated {
+    /// The pattern with its Perl classes and word boundaries made ASCII.
+    pub ast: Ast,
     pub hir: Hir,
-    /// The name of each capture group, "" for an unnamed one, with the
-    /// whole match (group 0) first.
-    pub names: Vec<String>,
+    /// The number of capture groups.
+    pub num_captures: usize,
 }
 
 /// Parses `pattern`.
@@ -93,18 +94,22 @@ pub(crate) fn translate(pattern: &str) -> Result<Translated, SyntaxError> {
         .build()
         .parse(pattern)
         .map_err(|e| err(ErrorCode::Ast(e.kind().clone()), e.span()))?;
-    let mut names = vec![String::new()];
-    rewrite(&mut ast, &mut names);
-    // The names come from the AST because the HIR drops the groups in x{0}.
+    let mut num_captures = 0;
+    rewrite(&mut ast, &mut num_captures);
+    // The groups are counted in the AST because the HIR drops the groups in x{0}.
     let hir = hir::translate::Translator::new()
         .translate(pattern, &ast)
         .map_err(|e| err(ErrorCode::Hir(e.kind().clone()), e.span()))?;
-    Ok(Translated { hir, names })
+    Ok(Translated {
+        ast,
+        hir,
+        num_captures,
+    })
 }
 
-/// Makes the Perl classes and word boundaries in `ast` ASCII and appends the
-/// names of its capture groups to `names`.
-fn rewrite(ast: &mut Ast, names: &mut Vec<String>) {
+/// Makes the Perl classes and word boundaries in `ast` ASCII and adds the
+/// number of its capture groups to `groups`.
+fn rewrite(ast: &mut Ast, groups: &mut usize) {
     stacker::maybe_grow(128 << 10, 4 << 20, || match ast {
         Ast::ClassPerl(class) => *ast = Ast::ClassBracketed(ascii_class(class)),
         Ast::ClassBracketed(class) => rewrite_class(&mut class.kind),
@@ -118,17 +123,13 @@ fn rewrite(ast: &mut Ast, names: &mut Vec<String>) {
                 *ast = ascii;
             }
         }
-        Ast::Repetition(rep) => rewrite(&mut rep.ast, names),
+        Ast::Repetition(rep) => rewrite(&mut rep.ast, groups),
         Ast::Group(group) => {
-            match &group.kind {
-                ast::GroupKind::CaptureIndex(_) => names.push(String::new()),
-                ast::GroupKind::CaptureName { name, .. } => names.push(name.name.clone()),
-                ast::GroupKind::NonCapturing(_) => {}
-            }
-            rewrite(&mut group.ast, names);
+            *groups += usize::from(group.is_capturing());
+            rewrite(&mut group.ast, groups);
         }
-        Ast::Alternation(alt) => alt.asts.iter_mut().for_each(|a| rewrite(a, names)),
-        Ast::Concat(concat) => concat.asts.iter_mut().for_each(|a| rewrite(a, names)),
+        Ast::Alternation(alt) => alt.asts.iter_mut().for_each(|a| rewrite(a, groups)),
+        Ast::Concat(concat) => concat.asts.iter_mut().for_each(|a| rewrite(a, groups)),
         Ast::Empty(_) | Ast::Flags(_) | Ast::Literal(_) | Ast::Dot(_) | Ast::ClassUnicode(_) => {}
     })
 }
@@ -157,7 +158,7 @@ fn rewrite_class_item(item: &mut ClassSetItem) {
 fn ascii_class(class: &ast::ClassPerl) -> Box<ast::ClassBracketed> {
     let ast = parse_builtin(match class.kind {
         ast::ClassPerlKind::Digit => "[0-9]",
-        ast::ClassPerlKind::Space => r"[\t\n\f\r ]",
+        ast::ClassPerlKind::Space => r"[\t\n\f\r\x20]",
         ast::ClassPerlKind::Word => "[0-9A-Za-z_]",
     });
     let Ast::ClassBracketed(ascii) = &ast else {
@@ -170,6 +171,7 @@ fn ascii_class(class: &ast::ClassPerl) -> Box<ast::ClassBracketed> {
     })
 }
 
+/// Parses a pattern that must mean the same with or without the `x` flag.
 fn parse_builtin(pattern: &str) -> Ast {
     ast::parse::Parser::new().parse(pattern).expect("valid")
 }

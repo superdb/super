@@ -613,7 +613,7 @@ impl Translator {
     /// Go's `matchTables`.  The tables are in name order (Go's are in
     /// map order; see port/DIVERGENCES.md).
     fn match_tables(&self, pattern: &str, orig: &str, which: &str) -> Result<Vec<String>, String> {
-        let re = superdb_regexp::Regexp::compile(pattern).map_err(|e| e.to_string())?;
+        let re = superdb_regexp::compile(pattern).map_err(|e| e.to_string())?;
         let mut matches: Vec<String> = self
             .env
             .list_tables()?

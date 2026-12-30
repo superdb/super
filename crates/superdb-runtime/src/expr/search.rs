@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use superdb::{Type, Value};
-use superdb_regexp::Regexp;
+use superdb_regexp::Regex;
 use superdb_vector::scode::Prefix;
 use superdb_vector::types::{TypeView, view};
 use superdb_vector::{
@@ -51,7 +51,7 @@ fn match_each(vec: &StringVec, index: Option<&[u32]>, mut pred: impl FnMut(&[u8]
 }
 
 /// Go's `regexpMatcher` (what `NewRegexpMatcher` returns).
-pub struct RegexpMatcher(pub Regexp);
+pub struct RegexpMatcher(pub Regex);
 
 impl StringMatcher for RegexpMatcher {
     fn match_strings(&self, vec: &StringVec, index: Option<&[u32]>) -> Bool {
@@ -639,7 +639,7 @@ mod tests {
                 strs.push(s);
             }
             let strs: Vec<&[u8]> = strs.iter().map(|s| &s[..]).collect();
-            let regexp = Regexp::compile(&format!("(?i){}", quote_meta(&lit))).unwrap();
+            let regexp = superdb_regexp::compile(&format!("(?i){}", quote_meta(&lit))).unwrap();
             let want = matches(&RegexpMatcher(regexp), &strs);
             let runes = ContainsFoldMatcher(Fold::Runes(FoldSearch::new(&lit)));
             assert_eq!(matches(&runes, &strs), want, "{lit:?} on {strs:?}");
@@ -670,7 +670,7 @@ mod tests {
         ];
         let got = matches(&ContainsFoldMatcher::new(&lit), strs);
         assert_eq!(got, [true, true, false, false, false]);
-        let regexp = Regexp::compile(&format!("(?i){}", quote_meta(&lit))).unwrap();
+        let regexp = superdb_regexp::compile(&format!("(?i){}", quote_meta(&lit))).unwrap();
         assert_eq!(matches(&RegexpMatcher(regexp), strs), got);
         // A periodic literal, which exercises the failure function.
         let lit = "s\u{17f}s\u{17f}k";

@@ -2158,7 +2158,7 @@ dependencies = [
 name = "superdb-regexp"
 version = "0.1.0"
 dependencies = [
- "regex-automata",
+ "regex",
  "regex-syntax",
  "stacker",
 ]
