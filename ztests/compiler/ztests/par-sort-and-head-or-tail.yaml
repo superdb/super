@@ -41,12 +41,12 @@ outputs:
       | scatter
         (
           seqscan ...
-          | top 3 b desc nulls last
+          | sort b asc nulls last
         )
         (
           seqscan ...
-          | top 3 b desc nulls last
+          | sort b asc nulls last
         )
-      | merge b desc nulls last
-      | head 3
+      | merge b asc nulls last
+      | tail 3
       | output main

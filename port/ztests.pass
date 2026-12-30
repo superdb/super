@@ -522,7 +522,7 @@ compiler/ztests/par-aggregate-func.yaml  12be38a5
 compiler/ztests/par-join.yaml  55b02e03
 compiler/ztests/par-layout-dataflow.yaml  e44e5641
 compiler/ztests/par-pushdown.yaml  11a15c09
-compiler/ztests/par-sort-and-head-or-tail.yaml  9e8e5ec5
+compiler/ztests/par-sort-and-head-or-tail.yaml  7c4c19de
 compiler/ztests/par-switch.yaml  6ab1fead
 compiler/ztests/par-ts.yaml  c5bb5aa5
 compiler/ztests/par-values.yaml  55c3c7d9
@@ -539,7 +539,7 @@ compiler/ztests/plans/pushdown.yaml  100fa3b7
 compiler/ztests/plans/regexp-errors.yaml  7db46ba6
 compiler/ztests/plans/regexp-filters.yaml  f4f1e306
 compiler/ztests/plans/regexp-pruning.yaml  3a0aea46
-compiler/ztests/plans/sort-top.yaml  6d164133
+compiler/ztests/plans/sort-top.yaml  54eba755
 compiler/ztests/plans/sql.yaml  0fdb014e
 compiler/ztests/plans/subqueries.yaml  28621176
 compiler/ztests/pragma-index-base-index.yaml  665857dc
@@ -564,6 +564,9 @@ compiler/ztests/search-regexp-not-glob.yaml  f098573b
 compiler/ztests/search-type-value.yaml  1d1b3126
 compiler/ztests/sort-skip-head-to-top.yaml/1  dcf34fc6
 compiler/ztests/sort-skip-head-to-top.yaml/2  d09c35e0
+compiler/ztests/sort-tail.yaml/1  88da8ae8
+compiler/ztests/sort-tail.yaml/2  75e7fe7e
+compiler/ztests/sort-tail.yaml/3  792e391b
 compiler/ztests/sql/agg-all.yaml  f02987ea
 compiler/ztests/sql/agg-distinct.yaml  690ff93e
 compiler/ztests/sql/agg-dups.yaml  91647cb4

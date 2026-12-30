@@ -1,0 +1,89 @@
+# A sort and tail give the last values of the sort in the sort's order.
+script: |
+  super -s -c 'values 1,2,null,3 | sort this desc | tail 2'
+  echo ===
+  super -s -c 'values 1,2,null,3 | sort this nulls first | tail 3'
+  echo ===
+  super -s -c 'values 3,1,2 | sort | tail 2'
+  echo ===
+  super -s -c 'values 3,1,2 | sort -r | tail 2'
+  echo ===
+  super -s -c 'values 3,1,2 | sort this | tail 0'
+  echo ===
+  super -s -c 'values 3,1,2 | sort this | tail 5'
+
+outputs:
+  - name: stdout
+    data: |
+      1
+      null
+      ===
+      1
+      2
+      3
+      ===
+      2
+      3
+      ===
+      2
+      1
+      ===
+      ===
+      1
+      2
+      3
+
+---
+
+# The last of the values with equal keys are kept, in input order.
+script: |
+  super -s -c 'sort k | tail 2' in.sup
+  echo ===
+  super -s -c 'sort k desc | tail 1' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      {k:2,v:"a"}
+      {k:1,v:"b"}
+      {k:2,v:"c"}
+      {k:1,v:"d"}
+      {k:2,v:"e"}
+
+outputs:
+  - name: stdout
+    data: |
+      {k:2,v:"c"}
+      {k:2,v:"e"}
+      ===
+      {k:1,v:"d"}
+
+---
+
+# Parallel paths over a database.
+script: |
+  super db init -q test
+  super db attach -q test
+  super db create -q -orderby a test
+  super db load -q -use test 1.sup
+  super db load -q -use test 2.sup
+  super db -s -c 'from test | sort b desc | tail 3'
+
+inputs:
+  - name: 1.sup
+    data: |
+      {a:1,b:4}
+      {a:2,b:null}
+      {a:3,b:1}
+  - name: 2.sup
+    data: |
+      {a:4,b:3}
+      {a:5,b:2}
+      {a:6,b:5}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:5,b:2}
+      {a:3,b:1}
+      {a:2,b:null}

@@ -1356,10 +1356,11 @@ lists them as expected differences.
   expressions in place for a `tail` before it checks the limit, so when
   the count is over 1048576 and it keeps the `sort` and `tail`, the
   sort's order is reversed: `from 'x.json' | sort a | tail 2000000`
-  sorts `a` descending and returns the smallest values.  Rust reverses
-  the order only in the `top` that replaces them.
+  sorts `a` descending and returns the smallest values.  Rust never
+  replaces `sort | tail` (see "optimizer: `sort | tail` becomes a `top`
+  that returns other values").
 - Why: the query returns the wrong values.
-- Where: `replace_sort_and_head_or_tail_with_top` in
+- Where: `replace_sort_and_head_with_top` in
   `crates/superdb-compiler/src/optimizer/mod.rs`;
   `ztests/compiler/ztests/plans`.
 
@@ -2760,7 +2761,7 @@ lists them as expected differences.
   `crates/superdb-runtime/tests/sort.rs` checks spilled sorts against
   Go's sorts in memory.
 
-## optimizer: `sort | tail` becomes a `top` that returns other values (Go bug)
+## optimizer: `sort | tail` becomes a `top` that returns other values (Go bug, fixed in Rust)
 
 - What: Go's `replaceSortAndHeadOrTailWithTop` turns `sort k | tail n`
   into `top n` with each key's order reversed, but it keeps each key's
@@ -2769,15 +2770,17 @@ lists them as expected differences.
   `values 1,2,null,3 | sort this desc | tail 2` gives `1 2` (the tail
   of `3 2 1 null` is `1 null`), and
   `values {a:1,s:1},{a:1,s:2},{a:2,s:3} | sort a | tail 2` gives
-  `{a:2,s:3} {a:1,s:1}` (should be `{a:1,s:2} {a:2,s:3}`).  No `top`
-  gives a stable sort's tail in order, so the fix is to not replace
-  `sort | tail`.
+  `{a:2,s:3} {a:1,s:1}` (should be `{a:1,s:2} {a:2,s:3}`).  Even
+  `values 3,1,2 | sort | tail 2` gives `3 2`, and `sort | tail 0`
+  panics.  No `top` gives a stable
+  sort's tail in order, so Rust keeps the `sort` and `tail`.
 - Why: the query returns the wrong values.
-- Where: Go's `compiler/optimizer/optimizer.go`.  NOT YET FIXED in Rust:
-  `replace_sort_and_head_or_tail_with_top` in
-  `crates/superdb-compiler/src/optimizer/mod.rs` copies the rewrite.
-  The runtime's tests run DAGs that Go compiles, so `tests/sort.rs`
-  avoids `sort | tail`.
+- Where: `replace_sort_and_head_with_top` in
+  `crates/superdb-compiler/src/optimizer/mod.rs`; Go's
+  `compiler/optimizer/optimizer.go`.  Tested by
+  `compiler/ztests/sort-tail.yaml`.  The runtime's tests run DAGs that
+  Go compiles, so `tests/sort.rs` avoids `sort | tail`.  Not fixed in
+  Go.
 
 ## optimizer: `sort | skip | head` becomes a `top` and `skip`
 
@@ -2787,7 +2790,7 @@ lists them as expected differences.
 - Why: `top` keeps only m+n values.  It keeps values with equal keys in
   input order, as `sort` does, so the results are the same.  For a larger
   m+n, `top` can be slower than the sort.
-- Where: `replace_sort_and_head_or_tail_with_top` in
+- Where: `replace_sort_and_head_with_top` in
   `crates/superdb-compiler/src/optimizer/mod.rs`; tested by
   `compiler/ztests/sort-skip-head-to-top.yaml`.  Go has this in
   superdb/super#7848, which wasn't merged.

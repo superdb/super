@@ -117,7 +117,7 @@ impl<'a> Optimizer<'a> {
         join::replace_join_with_hash_join(&mut seq);
         let seq = self.join_filter_pullup(seq, true);
         let seq = remove_pass_ops(seq);
-        let mut seq = replace_sort_and_head_or_tail_with_top(seq);
+        let mut seq = replace_sort_and_head_with_top(seq);
         self.optimize_parallels(&mut seq);
         let seq = merge_filters(seq);
         let seq = self.optimize_source_paths(seq)?;
@@ -1283,51 +1283,35 @@ const MAX_TOP_LIMIT: i64 = 1048576;
 /// values too.
 const MAX_TOP_SKIP_LIMIT: i64 = 10000;
 
-fn replace_sort_and_head_or_tail_with_top(mut seq: Seq) -> Seq {
+/// Replaces each `sort | head` in `seq` with a top.  Go also replaces
+/// `sort | tail`, with a top in the reverse order, but that gives other
+/// values (see port/DIVERGENCES.md).
+fn replace_sort_and_head_with_top(mut seq: Seq) -> Seq {
     walk_seq(
         &mut seq,
         &mut SeqFn(|seq: &mut Seq| {
             swap_skip_and_head_after_sort(seq);
-            // Rebuild the seq in one pass (Go removes each head or tail
-            // from the slice, which is quadratic in a long seq).
+            // Rebuild the seq in one pass (Go removes each head from the
+            // slice, which is quadratic in a long seq).
             let mut ops = std::mem::take(seq).into_iter().peekable();
             while let Some(op) = ops.next() {
-                let Op::SortOp(sort) = &op else {
+                let (Op::SortOp(sort), Some(Op::HeadOp(head))) = (&op, ops.peek()) else {
                     seq.push(op);
                     continue;
                 };
-                let (limit, tail) = match ops.peek() {
-                    Some(Op::HeadOp(op)) => (op.count, false),
-                    Some(Op::TailOp(op)) => (op.count, true),
-                    _ => {
-                        seq.push(op);
-                        continue;
-                    }
-                };
-                if limit > MAX_TOP_LIMIT {
-                    // (Go reverses the sort's order for a tail before it
-                    // gets here.  See port/DIVERGENCES.md.)
+                if head.count > MAX_TOP_LIMIT {
                     seq.push(op);
                     continue;
                 }
-                let mut exprs = sort.exprs.clone();
-                let mut reverse = sort.reverse;
-                if tail {
-                    for e in exprs.iter_mut() {
-                        e.order = sortkey::reverse(e.order);
-                    }
-                    reverse = !reverse;
-                }
-                let reverse = reverse && exprs.is_empty();
                 seq.push(
                     TopOp {
-                        limit,
-                        exprs,
-                        reverse,
+                        limit: head.count,
+                        exprs: sort.exprs.clone(),
+                        reverse: sort.reverse && sort.exprs.is_empty(),
                     }
                     .into(),
                 );
-                // Drop the head or tail.
+                // Drop the head.
                 ops.next();
             }
         }),
