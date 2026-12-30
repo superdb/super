@@ -1,8 +1,8 @@
 //! The functions of Go's `math` package that the math functions use, as
 //! Go implements them in Go (`sin.go`, `tan.go`, `trig_reduce.go`,
 //! `asin.go`, `atan.go`, `atan2.go`, `exp.go`, `log.go`, `pow.go`,
-//! `frexp.go`, `ldexp.go`, `modf.go`), so results match Go's rather than
-//! the platform's C library, whose last bits often differ.
+//! `frexp.go`, `ldexp.go`, `modf.go`, `erf.go`), so results match Go's
+//! rather than the platform's C library, whose last bits often differ.
 //!
 //! Go's results aren't the same on every platform: its compiler fuses a
 //! multiply feeding an add or subtract into one fused multiply-add on
@@ -515,6 +515,188 @@ pub fn log(x: f64) -> f64 {
     fma(k, LN2HI, -(b - f))
 }
 
+// The constants of Go's `erf.go`, from FreeBSD's `s_erf.c`:
+//
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+const ERX: f64 = 8.45062911510467529297e-01;
+// erf in [0, 0.84375].
+const EFX: f64 = 1.28379167095512586316e-01;
+const EFX8: f64 = 1.02703333676410069053e+00;
+const PP0: f64 = 1.28379167095512558561e-01;
+const PP1: f64 = -3.25042107247001499370e-01;
+const PP2: f64 = -2.84817495755985104766e-02;
+const PP3: f64 = -5.77027029648944159157e-03;
+const PP4: f64 = -2.37630166566501626084e-05;
+const QQ1: f64 = 3.97917223959155352819e-01;
+const QQ2: f64 = 6.50222499887672944485e-02;
+const QQ3: f64 = 5.08130628187576562776e-03;
+const QQ4: f64 = 1.32494738004321644526e-04;
+const QQ5: f64 = -3.96022827877536812320e-06;
+// erf in [0.84375, 1.25].
+const PA0: f64 = -2.36211856075265944077e-03;
+const PA1: f64 = 4.14856118683748331666e-01;
+const PA2: f64 = -3.72207876035701323847e-01;
+const PA3: f64 = 3.18346619901161753674e-01;
+const PA4: f64 = -1.10894694282396677476e-01;
+const PA5: f64 = 3.54783043256182359371e-02;
+const PA6: f64 = -2.16637559486879084300e-03;
+const QA1: f64 = 1.06420880400844228286e-01;
+const QA2: f64 = 5.40397917702171048937e-01;
+const QA3: f64 = 7.18286544141962662868e-02;
+const QA4: f64 = 1.26171219808761642112e-01;
+const QA5: f64 = 1.36370839120290507362e-02;
+const QA6: f64 = 1.19844998467991074170e-02;
+// erfc in [1.25, 1/0.35].
+const RA0: f64 = -9.86494403484714822705e-03;
+const RA1: f64 = -6.93858572707181764372e-01;
+const RA2: f64 = -1.05586262253232909814e+01;
+const RA3: f64 = -6.23753324503260060396e+01;
+const RA4: f64 = -1.62396669462573470355e+02;
+const RA5: f64 = -1.84605092906711035994e+02;
+const RA6: f64 = -8.12874355063065934246e+01;
+const RA7: f64 = -9.81432934416914548592e+00;
+const SA1: f64 = 1.96512716674392571292e+01;
+const SA2: f64 = 1.37657754143519042600e+02;
+const SA3: f64 = 4.34565877475229228821e+02;
+const SA4: f64 = 6.45387271733267880336e+02;
+const SA5: f64 = 4.29008140027567833386e+02;
+const SA6: f64 = 1.08635005541779435134e+02;
+const SA7: f64 = 6.57024977031928170135e+00;
+const SA8: f64 = -6.04244152148580987438e-02;
+// erfc in [1/0.35, 28].
+const RB0: f64 = -9.86494292470009928597e-03;
+const RB1: f64 = -7.99283237680523006574e-01;
+const RB2: f64 = -1.77579549177547519889e+01;
+const RB3: f64 = -1.60636384855821916062e+02;
+const RB4: f64 = -6.37566443368389627722e+02;
+const RB5: f64 = -1.02509513161107724954e+03;
+const RB6: f64 = -4.83519191608651397019e+02;
+const SB1: f64 = 3.03380607434824582924e+01;
+const SB2: f64 = 3.25792512996573918826e+02;
+const SB3: f64 = 1.53672958608443695994e+03;
+const SB4: f64 = 3.19985821950859553908e+03;
+const SB5: f64 = 2.55305040643316442583e+03;
+const SB6: f64 = 4.74528541206955367215e+02;
+const SB7: f64 = -2.24409524465858183362e+01;
+
+/// The polynomial `c[0] + y*(c[1] + y*(c[2] + ...))`, each step fused,
+/// as Go's arm64 compiler evaluates it.
+fn poly(y: f64, c: &[f64]) -> f64 {
+    let (last, rest) = c.split_last().unwrap();
+    rest.iter().rev().fold(*last, |acc, &ci| fma(y, acc, ci))
+}
+
+/// The rational approximations of `erf.go` on `[0, 0.84375)`: `r/s`
+/// for `z = x*x`.
+fn erf_small_ratio(z: f64) -> f64 {
+    let r = poly(z, &[PP0, PP1, PP2, PP3, PP4]);
+    let s = poly(z, &[1.0, QQ1, QQ2, QQ3, QQ4, QQ5]);
+    r / s
+}
+
+/// `erf.go`'s `P/Q` on `[0.84375, 1.25)` for `s = |x| - 1`.
+fn erf_mid_ratio(s: f64) -> f64 {
+    let p = poly(s, &[PA0, PA1, PA2, PA3, PA4, PA5, PA6]);
+    let q = poly(s, &[1.0, QA1, QA2, QA3, QA4, QA5, QA6]);
+    p / q
+}
+
+/// `erf.go`'s `exp(-x*x - 0.5625 + R/S)`, i.e., `erfc(x)*x`, for
+/// `1.25 <= x < 28`.
+fn erfc_tail(x: f64) -> f64 {
+    let s = 1.0 / (x * x);
+    let (r, ss) = if x < 1.0 / 0.35 {
+        (
+            poly(s, &[RA0, RA1, RA2, RA3, RA4, RA5, RA6, RA7]),
+            poly(s, &[1.0, SA1, SA2, SA3, SA4, SA5, SA6, SA7, SA8]),
+        )
+    } else {
+        (
+            poly(s, &[RB0, RB1, RB2, RB3, RB4, RB5, RB6]),
+            poly(s, &[1.0, SB1, SB2, SB3, SB4, SB5, SB6, SB7]),
+        )
+    };
+    // x with its low 32 bits cleared, so z*z is exact.
+    let z = f64::from_bits(x.to_bits() & 0xffff_ffff_0000_0000);
+    exp(fma(-z, z, -0.5625)) * exp(fma(z - x, z + x, r / ss))
+}
+
+/// Go's `math.Erf`, the error function.
+pub fn erf(x: f64) -> f64 {
+    const VERY_TINY: f64 = 2.848094538889218e-306;
+    const SMALL: f64 = 1.0 / (1u64 << 28) as f64;
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x.is_infinite() {
+        return 1f64.copysign(x);
+    }
+    // Not abs, which would lose the sign of -0.
+    let sign = x < 0.0;
+    let x = if sign { -x } else { x };
+    let temp = if x < 0.84375 {
+        if x < SMALL {
+            if x < VERY_TINY {
+                0.125 * fma(EFX8, x, 8.0 * x)
+            } else {
+                fma(EFX, x, x)
+            }
+        } else {
+            fma(x, erf_small_ratio(x * x), x)
+        }
+    } else if x < 1.25 {
+        ERX + erf_mid_ratio(x - 1.0)
+    } else if x >= 6.0 {
+        1.0
+    } else {
+        1.0 - erfc_tail(x) / x
+    };
+    if sign { -temp } else { temp }
+}
+
+/// Go's `math.Erfc`, the complementary error function, `1 - erf(x)`
+/// without the cancellation for large `x`.
+pub fn erfc(x: f64) -> f64 {
+    const TINY: f64 = 1.0 / (1u64 << 56) as f64;
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { 0.0 } else { 2.0 };
+    }
+    let sign = x < 0.0;
+    let x = x.abs();
+    if x < 0.84375 {
+        let temp = if x < TINY {
+            x
+        } else {
+            let y = erf_small_ratio(x * x);
+            if x < 0.25 {
+                fma(x, y, x)
+            } else {
+                0.5 + fma(x, y, x - 0.5)
+            }
+        };
+        return if sign { 1.0 + temp } else { 1.0 - temp };
+    }
+    if x < 1.25 {
+        let pq = erf_mid_ratio(x - 1.0);
+        return if sign { 1.0 + ERX + pq } else { 1.0 - ERX - pq };
+    }
+    if x < 28.0 {
+        if sign && x > 6.0 {
+            return 2.0;
+        }
+        let r = erfc_tail(x);
+        return if sign { 2.0 - r / x } else { r / x };
+    }
+    if sign { 2.0 } else { 0.0 }
+}
+
 /// Go's `isOddInt`.
 fn is_odd_int(x: f64) -> bool {
     if x.abs() >= (1u64 << 53) as f64 {
@@ -645,5 +827,11 @@ mod tests {
         assert_eq!(frexp(5e-324), (0.5, -1073));
         assert_eq!(ldexp(0.5, -1073), 5e-324);
         assert_eq!(modf(-3.5), (-3.0, -0.5));
+        assert_eq!(erf(1.0), 0.8427007929497149);
+        assert_eq!(erf(-0.0).to_bits(), (-0.0f64).to_bits());
+        assert_eq!(erf(1e-310), 1.1283791670955e-310);
+        assert_eq!(erfc(10.0), 2.088487583762545e-45);
+        assert_eq!(erfc(27.0), 5.23705e-319);
+        assert_eq!(erfc(-0.5), 1.5204998778130465);
     }
 }

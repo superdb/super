@@ -1,0 +1,97 @@
+# random(seed) depends on its seed alone: a float seed with an integer
+# value is that integer, and a negative integer is its 64 bits.  random
+# isn't in Go's super, so these are script tests.
+script: |
+  super -s -c 'values random(this)' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      0
+      1
+      1.
+      -0.
+      2::uint8
+      2
+      -1
+      18446744073709551615::uint64
+
+outputs:
+  - name: stdout
+    data: |
+      0.8833108082136426
+      0.43152799704850997
+      0.43152799704850997
+      0.8833108082136426
+      0.026433771592597743
+      0.026433771592597743
+      0.
+      0.
+
+---
+
+# The same seeds give the same values on every run, whatever the order
+# of the rows and however the input is split into files and batches.
+script: |
+  seq 0 999 > seeds.sup
+  super -s -c 'values {s:this, r:random(this)}' seeds.sup > a.sup
+  super -s -c 'values {s:this, r:random(this)}' seeds.sup > b.sup
+  super -s -c 'sort -r this | values {s:this, r:random(this)} | sort s' seeds.sup > c.sup
+  super -s -c 'head 600 | values {s:this, r:random(this)}' seeds.sup > d1.sup
+  super -s -c 'tail 400 | values {s:this, r:random(this)}' seeds.sup > d2.sup
+  cat d1.sup d2.sup > d.sup
+  cmp a.sup b.sup && cmp a.sup c.sup && cmp a.sup d.sup && echo same
+  super -s -c 'aggregate lo:=min(r), hi:=max(r), u:=union(r) | values {lo, hi, n:len(u)}' a.sup
+
+outputs:
+  - name: stdout
+    data: |
+      same
+      {lo:0.0004853290433640689,hi:0.9985478022502665,n:1000}
+
+---
+
+# A constant seed gives a constant, and other values are errors.
+script: |
+  super -s -c 'values random(7) = random(7), random(this)' in.sup
+
+inputs:
+  - name: in.sup
+    data: |
+      null
+      NaN
+      -Inf
+      "1"
+      error(1)
+
+outputs:
+  - name: stdout
+    data: |
+      true
+      null
+      true
+      error({message:"random: illegal argument",on:NaN})
+      true
+      error({message:"random: illegal argument",on:-Inf})
+      true
+      error({message:"random: not a number",on:"1"})
+      true
+      error({message:"random: error value encountered",on:error(1)})
+
+---
+
+# random takes a seed: random() is an error, and a declared random
+# overrides the built-in as for any function.
+script: |
+  ! super -s -c 'values random()'
+  super -s -c 'fn random(): 4 values random()'
+
+outputs:
+  - name: stdout
+    data: |
+      4
+  - name: stderr
+    data: |
+      too few arguments at line 1, column 8:
+      values random()
+             ~~~~~~~~
