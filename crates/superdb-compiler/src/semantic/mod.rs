@@ -22,16 +22,18 @@ mod resolver;
 mod schema;
 mod scope;
 pub mod sem;
+mod semijoin;
 pub(crate) mod sfmt;
 mod sql;
 mod typeconv;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use superdb::{Context, Type};
 use superdb_dag as dag;
+use superdb_dag::Uuid;
 
 use crate::compiler::Environment;
 use crate::parser::AST;
@@ -82,7 +84,13 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
     let types = t.get_types();
     let funcs = std::mem::take(&mut t.resolver.funcs);
     let mdefs = std::mem::take(&mut t.materialized_defs);
-    let mut main = dagen::Dagen::new(&mut t.reporter).assemble(&seq, types, &funcs, &mdefs);
+    let mut main = dagen::Dagen::new(&mut t.reporter, Some(&t.written_tables))
+        .assemble(&seq, types, &funcs, &mdefs);
+    // deref must see the rows that the semi-joins do.
+    main.ref_commits = std::mem::take(&mut t.semi_join_commits)
+        .into_iter()
+        .filter(|(table, _)| !t.written_tables.contains(table))
+        .collect();
     if env.fuse_input {
         fuse_input_main(&mut main);
     }
@@ -240,6 +248,14 @@ pub struct Translator {
     pub on_sql_rows: bool,
     /// Go's `aggArgType`.
     pub agg_arg_type: Option<Type>,
+    /// The tables that the query puts or loads rows into.
+    pub written_tables: HashSet<Uuid>,
+    /// The commit of each branch looked up so far, by table and name.
+    commits: HashMap<(Uuid, String), Uuid>,
+    /// The type of each table looked up so far, by table and commit.
+    row_types: HashMap<(Uuid, Uuid), Option<Type>>,
+    /// The tables that semi-joins scan and the commit they're scanned at.
+    semi_join_commits: BTreeMap<Uuid, Uuid>,
     /// The names of type declarations that failed.  Go binds them to
     /// `missing`, so a later reference resolves; the Rust context forgets
     /// them (see port/DIVERGENCES.md), so the translator remembers them to
@@ -289,12 +305,40 @@ impl Translator {
             materialized_defs: Vec::new(),
             on_sql_rows: false,
             agg_arg_type: None,
+            written_tables: HashSet::new(),
+            commits: HashMap::new(),
+            row_types: HashMap::new(),
+            semi_join_commits: BTreeMap::new(),
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),
             must_eval_failed: false,
             ops: 0,
             in_body: false,
         }
+    }
+
+    /// The commit at the tip of branch `branch` of `table`, which is the
+    /// same throughout the query even if the branch moves as the query is
+    /// compiled.
+    pub fn commit_object(&mut self, table: Uuid, branch: &str) -> Result<Uuid, String> {
+        let key = (table, branch.to_string());
+        if let Some(commit) = self.commits.get(&key) {
+            return Ok(*commit);
+        }
+        let commit = self.env.commit_object(table, branch)?;
+        self.commits.insert(key, commit);
+        Ok(commit)
+    }
+
+    /// The fused type of the data of `table` at `commit`, or `None` if it
+    /// can't be determined statically.
+    fn row_type(&mut self, table: Uuid, commit: Uuid) -> Result<Option<Type>, String> {
+        if let Some(typ) = self.row_types.get(&(table, commit)) {
+            return Ok(typ.clone());
+        }
+        let typ = self.env.table_type(&self.sctx, table, commit)?;
+        self.row_types.insert((table, commit), typ.clone());
+        Ok(typ)
     }
 
     pub fn error(&mut self, n: impl Located, msg: impl AsRef<str>) {

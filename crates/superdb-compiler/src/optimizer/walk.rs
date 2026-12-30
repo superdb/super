@@ -245,6 +245,11 @@ pub(super) fn walk_expr_fields(e: &mut Expr, v: &mut impl Visitor) {
         Expr::RegexpMatchExpr(e) => opt_expr(&mut e.expr, v),
         Expr::RegexpSearchExpr(e) => opt_expr(&mut e.expr, v),
         Expr::SearchExpr(e) => opt_expr(&mut e.expr, v),
+        Expr::SemiJoinExpr(e) => {
+            opt_expr(&mut e.r#ref, v);
+            opt_expr(&mut e.pred, v);
+            opt_expr(&mut e.join, v);
+        }
         Expr::SetExpr(e) => vector_elems(&mut e.elems, v),
         Expr::SliceExpr(e) => {
             opt_expr(&mut e.expr, v);

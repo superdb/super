@@ -210,6 +210,8 @@ fn eq_expr_inner(aexpr: &Expr, bexpr: &Expr) -> bool {
         (Expr::SearchTerm(a), Expr::SearchTerm(b)) => {
             a.text == b.text && a.value == b.value && eq_expr(&a.expr, &b.expr)
         }
+        // Their semi-joins are the same if their predicates are.
+        (Expr::SemiJoin(a), Expr::SemiJoin(b)) => a.table == b.table && eq_expr(&a.pred, &b.pred),
         (Expr::Set(a), Expr::Set(b)) => eq_array_elems(&a.elems, &b.elems),
         (Expr::Slice(a), Expr::Slice(b)) => {
             eq_expr(&a.expr, &b.expr) && eq_box(&a.from, &b.from) && eq_box(&a.to, &b.to)

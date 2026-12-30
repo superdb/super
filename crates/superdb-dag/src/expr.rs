@@ -4,6 +4,7 @@
 //! interfaces are the enums [`Expr`], [`RecordElem`], and [`VectorElem`].
 //! Go's helpers (`NewBinaryExpr`, `IsConst`, ...) aren't ported yet.
 
+use crate::Uuid;
 use crate::field::Chain;
 use crate::marshal::{go_interface, go_struct};
 use crate::op::{FuncDef, MaterializedDef, Seq};
@@ -42,6 +43,7 @@ go_interface! {
         RegexpMatchExpr,
         RegexpSearchExpr,
         SearchExpr,
+        SemiJoinExpr,
         SetExpr,
         SliceExpr,
         StringMatchExpr,
@@ -240,6 +242,20 @@ go_struct! {
         pub op: String => "op",
         pub literal: String => "literal",
         pub expr: Option<Expr> => "expr",
+    }
+}
+
+go_struct! {
+    /// A test, in a filter, of the row of `table` that `ref` refers to.
+    /// `pred`, which calls `deref` or `resolve`, and `join`, which finds
+    /// `ref` among the keys of the table's rows that pass the test, are true
+    /// of the same refs, and the runtime picks one for each batch.  Only
+    /// Rust has it.
+    pub struct SemiJoinExpr [kind] {
+        pub table: Uuid => "table",
+        pub r#ref: Option<Expr> => "ref",
+        pub pred: Option<Expr> => "pred",
+        pub join: Option<Expr> => "join",
     }
 }
 

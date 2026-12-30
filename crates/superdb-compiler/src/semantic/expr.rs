@@ -980,6 +980,7 @@ impl Translator {
             );
             return (sem::Expr::bad(), self.unknown());
         }
+        self.written_tables.insert(tbl.id);
         let (row, row_type) = self.expr(&call.args[1], in_type);
         self.ck_not_missing(row.node(), &row_type);
         let mut args = self.table_ref_args(call.args[0].loc(), &tbl);
@@ -1069,7 +1070,7 @@ impl Translator {
                 commit,
             });
         }
-        match self.env.commit_object(id, &reference) {
+        match self.commit_object(id, &reference) {
             Ok(commit) => Some(TableRef {
                 id,
                 reference,
@@ -1112,7 +1113,7 @@ impl Translator {
         let mut types = passed;
         for table in refs {
             let table = Uuid(table);
-            let Ok(commit) = self.env.commit_object(table, "main") else {
+            let Ok(commit) = self.commit_object(table, "main") else {
                 // The table may have been removed since the refs were
                 // created, so deref reports an error for each of its refs
                 // when the query runs instead of failing the query.
@@ -1157,7 +1158,7 @@ impl Translator {
         Some(match typ {
             Type::Ref(r) => {
                 let table = Uuid(r.0);
-                let commit = self.env.commit_object(table, "main").ok()?;
+                let commit = self.commit_object(table, "main").ok()?;
                 let table_type = self.table_type(call.loc, table, commit);
                 if super::is_unknown(&table_type) {
                     return None;

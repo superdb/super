@@ -93,6 +93,7 @@ fn main(funcs: Vec<dag::FuncDef>, e: dag::Expr, n: usize) -> dag::Main {
             }
             .into(),
         ],
+        ref_commits: Vec::new(),
     }
 }
 

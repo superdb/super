@@ -2,10 +2,10 @@
 //!
 //! Go: `compiler/semantic/dagen.go`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use superdb_dag as dag;
-use superdb_dag::{Expr as DExpr, Op as DOp, Seq as DSeq};
+use superdb_dag::{Expr as DExpr, Op as DOp, Seq as DSeq, Uuid};
 
 use super::sem::{self, Expr, Node, Op, Seq};
 use super::{FuncDef, MaterializedDef, Reporter, is_unknown};
@@ -15,6 +15,9 @@ pub(super) struct Dagen<'a> {
     /// The node of each output operator, by its order of generation, for
     /// errors (Go's `outputs` map).
     outputs: Vec<Node>,
+    /// The tables the query writes rows into, or `None` for a constant
+    /// expression, which can't scan a table (see [`sem::SemiJoinExpr`]).
+    written_tables: Option<&'a HashSet<Uuid>>,
     /// Whether there was a bad op, which has no DAG.
     bad: bool,
 }
@@ -24,10 +27,11 @@ pub(super) struct Dagen<'a> {
 const OUTPUT_MARK: char = '\u{0}';
 
 impl<'a> Dagen<'a> {
-    pub fn new(reporter: &'a mut Reporter) -> Dagen<'a> {
+    pub fn new(reporter: &'a mut Reporter, written_tables: Option<&'a HashSet<Uuid>>) -> Dagen<'a> {
         Dagen {
             reporter,
             outputs: Vec::new(),
+            written_tables,
             bad: false,
         }
     }
@@ -62,6 +66,7 @@ impl<'a> Dagen<'a> {
             funcs: dag_funcs,
             materialized_defs,
             body: dag_seq,
+            ref_commits: Vec::new(),
         }
     }
 
@@ -428,6 +433,16 @@ impl<'a> Dagen<'a> {
             }
             .into(),
             Expr::Call(e) => self.call(e).into(),
+            Expr::SemiJoin(e) => match self.written_tables {
+                Some(written) if !written.contains(&e.table) => dag::SemiJoinExpr {
+                    table: e.table,
+                    r#ref: Some(self.expr(&e.ref_)),
+                    pred: Some(self.expr(&e.pred)),
+                    join: Some(self.expr(&e.join)),
+                }
+                .into(),
+                _ => self.expr(&e.pred),
+            },
             Expr::Cond(e) => dag::CondExpr {
                 cond: Some(self.expr(&e.cond)),
                 then: Some(self.expr(&e.then)),
@@ -857,6 +872,11 @@ pub(crate) fn visit_expr_children(e: &mut DExpr, f: &mut dyn FnMut(&mut Option<D
         DExpr::RegexpMatchExpr(e) => f(&mut e.expr),
         DExpr::RegexpSearchExpr(e) => f(&mut e.expr),
         DExpr::SearchExpr(e) => f(&mut e.expr),
+        DExpr::SemiJoinExpr(e) => {
+            f(&mut e.r#ref);
+            f(&mut e.pred);
+            f(&mut e.join);
+        }
         DExpr::SliceExpr(e) => {
             f(&mut e.expr);
             f(&mut e.from);

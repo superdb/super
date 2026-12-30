@@ -964,6 +964,7 @@ impl Translator {
                 self.ck_expr(typ, &e.expr);
                 Type::BOOL
             }
+            Expr::SemiJoin(e) => self.ck_expr(typ, &e.pred),
             Expr::Set(e) => {
                 let t = self.ck_array_elems(typ, &e.elems);
                 self.sctx.lookup_type_set(&t)

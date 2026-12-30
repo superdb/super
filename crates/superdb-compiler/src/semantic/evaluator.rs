@@ -340,6 +340,7 @@ impl Evaluator<'_> {
             Expr::RegexpMatch(e) => self.expr(&e.expr),
             Expr::RegexpSearch(e) => self.expr(&e.expr),
             Expr::SearchTerm(e) => self.expr(&e.expr),
+            Expr::SemiJoin(e) => self.expr(&e.pred),
             Expr::Set(e) => self.array_elems(&e.elems),
             Expr::Slice(e) => self.expr(&e.expr) && self.box_expr(&e.from) && self.box_expr(&e.to),
             Expr::Subquery(e) => self.seq(&e.body),
@@ -431,6 +432,16 @@ impl Translator {
         val
     }
 
+    /// Evaluates `e` if it's constant.  Unlike [`Self::maybe_eval`], it
+    /// never leaves an error behind, for a caller that can do without the
+    /// value.
+    pub fn try_eval(&mut self, e: &Expr) -> Option<Val> {
+        let refusals = self.pending_refusals.len();
+        let (val, ..) = self.eval(e, false, true);
+        self.pending_refusals.truncate(refusals);
+        val
+    }
+
     /// Whether `e` is the same for every input value.
     pub fn is_const(&mut self, e: &Expr) -> bool {
         self.eval(e, false, true).3
@@ -469,7 +480,7 @@ impl Translator {
             return (None, Vec::new(), false, false);
         }
         let types = self.get_types();
-        let main = super::dagen::Dagen::new(&mut self.reporter).assemble_expr(
+        let main = super::dagen::Dagen::new(&mut self.reporter, None).assemble_expr(
             e,
             types,
             &self.resolver.funcs,

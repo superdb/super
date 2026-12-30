@@ -55,6 +55,7 @@ fn too_many_threads() {
                 funcs: vec![],
                 materialized_defs: vec![],
                 body: vec![file_scan(), op, out.into()],
+                ref_commits: Vec::new(),
             };
             let mut env = Environment::new();
             env.add_source("stdio:stdin", b"1".to_vec());

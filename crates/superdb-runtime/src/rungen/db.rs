@@ -17,6 +17,7 @@ use superdb_dag as dag;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
+use crate::expr::deref::Resolve;
 use crate::vio::BoxPuller;
 
 use super::Builder;
@@ -27,8 +28,13 @@ pub trait Database: Send + Sync {
     /// Returns the builder of the database operators of a query running
     /// in `rctx`.  The query's operators and functions share it, e.g., so
     /// that its calls of `get` and `put` share their caches (Go keeps
-    /// those in `rungen.Builder`).
-    fn new_builder(&self, rctx: &Arc<Context>) -> Arc<dyn DbBuilder>;
+    /// those in `rungen.Builder`).  `ref_commits` is the DAG's (see
+    /// [`dag::Main`]).
+    fn new_builder(
+        &self,
+        rctx: &Arc<Context>,
+        ref_commits: &[(dag::Uuid, dag::Uuid)],
+    ) -> Arc<dyn DbBuilder>;
 }
 
 /// Builds the database operators and functions of one query.
@@ -42,6 +48,9 @@ pub trait DbBuilder: Send + Sync {
         op: &dag::Op,
         parent: Option<BoxPuller>,
     ) -> Result<BoxPuller>;
+
+    /// Finds the rows of refs for the query's calls of `deref`.
+    fn resolve(&self) -> Arc<dyn Resolve>;
 
     /// Builds a call of `get`, `put` or `deref`.
     fn compile_call(&self, b: &mut Builder, call: &dag::CallExpr) -> Result<BoxEval>;
