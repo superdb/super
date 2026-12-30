@@ -154,10 +154,23 @@ impl Arith {
                 _ => v,
             }
         };
+        // Operators that never fail: one monomorphized loop each.
+        let total = match self.op_code {
+            ARITH_ADD => Some(apply_total(lhs.len(), &l, &r, |a, b| {
+                wrap(a.wrapping_add(b))
+            })),
+            ARITH_SUB => Some(apply_total(lhs.len(), &l, &r, |a, b| {
+                wrap(a.wrapping_sub(b))
+            })),
+            ARITH_MUL => Some(apply_total(lhs.len(), &l, &r, |a, b| {
+                wrap(a.wrapping_mul(b))
+            })),
+            _ => None,
+        };
+        if let Some(out) = total {
+            return Some((out.map(Out::Int, |v| Out::Const(Num::Int(v))), Vec::new()));
+        }
         let f: fn(i64, i64) -> Option<i64> = match self.op_code {
-            ARITH_ADD => |a, b| Some(a.wrapping_add(b)),
-            ARITH_SUB => |a, b| Some(a.wrapping_sub(b)),
-            ARITH_MUL => |a, b| Some(a.wrapping_mul(b)),
             // Go's i64::MIN / -1 is i64::MIN, and i64::MIN % -1 is 0, as
             // the wrapping operations give.
             ARITH_DIV => |a, b| (b != 0).then(|| a.wrapping_div(b)),
@@ -195,14 +208,17 @@ impl Arith {
     /// The operator (not `%`) on vectors of floats of type `typ`.
     fn eval_floats(&self, lhs: &Any, rhs: &Any, typ: &Type) -> Option<(Out, Vec<u32>)> {
         let (l, r) = (Nums::<f64>::of(lhs)?, Nums::of(rhs)?);
-        let f: fn(f64, f64) -> f64 = match self.op_code {
-            ARITH_ADD => |a, b| a + b,
-            ARITH_SUB => |a, b| a - b,
-            ARITH_MUL => |a, b| a * b,
-            ARITH_DIV => |a, b| a / b,
+        // One monomorphized loop per operator (no call through a function
+        // pointer per value): a float operator never fails.
+        let n = lhs.len();
+        let out = match self.op_code {
+            ARITH_ADD => apply_total(n, &l, &r, |a, b| a + b),
+            ARITH_SUB => apply_total(n, &l, &r, |a, b| a - b),
+            ARITH_MUL => apply_total(n, &l, &r, |a, b| a * b),
+            ARITH_DIV => apply_total(n, &l, &r, |a, b| a / b),
             _ => return None,
         };
-        let (out, errs) = apply_op(lhs.len(), &l, &r, |a, b| Some(f(a, b)));
+        let errs: Vec<u32> = Vec::new();
         // Round a float16 or float32 result to its type, as a cast does.
         let id = typ.id();
         let out = out.map(
@@ -386,6 +402,52 @@ impl<'a, T: Number> Nums<'a, T> {
 
     fn is_const(&self) -> bool {
         matches!(self, Nums::Const(_))
+    }
+
+    /// The values at slots 0..n, as one slice (gathered for a dict or view).
+    fn dense(&self, n: usize) -> std::borrow::Cow<'_, [T]> {
+        match self {
+            Nums::Flat(v) => std::borrow::Cow::Borrowed(&v[..n]),
+            Nums::Other(v) => std::borrow::Cow::Borrowed(&v[..n]),
+            Nums::Dict(v, index) => index[..n].iter().map(|&i| v[i as usize]).collect(),
+            Nums::View(v, index) => index[..n].iter().map(|&i| v[i as usize]).collect(),
+            Nums::Const(v) => std::borrow::Cow::Owned(vec![*v; n]),
+        }
+    }
+}
+
+/// Applies `f`, which never fails, to the values of `l` and `r` at each of
+/// `n` slots, with a plain loop over the slices of the common forms (flat
+/// or const operands) that the compiler can vectorize.
+fn apply_total<T: Number>(n: u32, l: &Nums<T>, r: &Nums<T>, f: impl Fn(T, T) -> T) -> Vals<T> {
+    let n = n as usize;
+    match (l, r) {
+        (Nums::Const(a), Nums::Const(b)) => Vals::Const(f(*a, *b)),
+        (Nums::Flat(a), Nums::Flat(b)) => {
+            Vals::Each(a[..n].iter().zip(&b[..n]).map(|(&x, &y)| f(x, y)).collect())
+        }
+        (Nums::Flat(a), Nums::Const(b)) => {
+            let b = *b;
+            Vals::Each(a[..n].iter().map(|&x| f(x, b)).collect())
+        }
+        (Nums::Const(a), Nums::Flat(b)) => {
+            let a = *a;
+            Vals::Each(b[..n].iter().map(|&y| f(a, y)).collect())
+        }
+        // A dict or view operand: its values gathered once, then the same
+        // plain loops.
+        _ if l.is_const() => {
+            let (a, b) = (l.get(0), r.dense(n));
+            Vals::Each(b.iter().map(|&y| f(a, y)).collect())
+        }
+        _ if r.is_const() => {
+            let (a, b) = (l.dense(n), r.get(0));
+            Vals::Each(a.iter().map(|&x| f(x, b)).collect())
+        }
+        _ => {
+            let (a, b) = (l.dense(n), r.dense(n));
+            Vals::Each(a.iter().zip(b.iter()).map(|(&x, &y)| f(x, y)).collect())
+        }
     }
 }
 
