@@ -112,32 +112,13 @@ jobs:
         save-if: false
     - run: make test-release
 
-  # The ztests and the book's examples.  mdtest go-vets the book's Go
-  # examples in the Go tree at port/SUPER_PIN, checked out here.
+  # The ztests and the book's examples.
   gate-ztest:
     needs: version
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v5
-      with:
-        path: super-rs
-
-    - name: Check out super at the pin
-      run: echo "ref=$(cat super-rs/port/SUPER_PIN)" >> "$GITHUB_OUTPUT"
-      id: super
-
-    - uses: actions/checkout@v5
-      with:
-        repository: superdb/super
-        ref: ${{ steps.super.outputs.ref }}
-        path: super
-        fetch-depth: 0
-
-    - uses: actions/setup-go@v6
-      with:
-        go-version-file: super/go.mod
-        cache-dependency-path: super/go.sum
 
     - name: Install Rust
       run: |
@@ -146,26 +127,15 @@ jobs:
 
     - uses: Swatinem/rust-cache@v2
       with:
-        workspaces: super-rs
         key: ztest
         save-if: false
 
-    # mdtest gives each of the book's examples a minute, which `go vet` can
-    # exceed if it has to download and compile what the example imports.
-    - name: Fill Go's caches
-      working-directory: super
-      run: go build ./...
-
     - name: Run the ztests
-      working-directory: super-rs
       run: make ztest
 
     - name: Run the book examples
       if: success() || failure()
-      working-directory: super-rs
       run: make mdtest
-      env:
-        SUPER_SRC: ${{ github.workspace }}/super
 
   build:
     name: build (${{ matrix.platform }})

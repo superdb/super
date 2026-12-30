@@ -89,11 +89,10 @@ build it, and again whenever the version changes:
 git worktree add ../super-pin $(cat port/SUPER_PIN)
 port/set-go-version.sh ../super-pin
 make -C ../super-pin build
-make test-quick SUPER=$PWD/../super-pin/dist/super SUPER_SRC=$PWD/../super-pin
+make test-quick SUPER=$PWD/../super-pin/dist/super
 ```
 
 The Makefile's default `SUPER` is `~/repo/super-pin/dist/super`, so with the
 worktree there, `SUPER=` isn't needed.  Without Go's `super`, `make test-quick`
 says that it skipped the comparisons: the crates' tests that make them pass
-without checking anything.  The ztests don't use it.  Without `SUPER_SRC`, the
-book's Go examples aren't checked.
+without checking anything.  The ztests don't use it.

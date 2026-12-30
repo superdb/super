@@ -252,7 +252,6 @@
     - [Format](database/format.md)
 - [Developer](dev/intro.md)
     - [Libraries](dev/libraries/intro.md)
-        - [Go](dev/libraries/go.md)
         - [JavaScript](dev/libraries/javascript.md)
         - [Python](dev/libraries/python.md)
     - [Integrations](dev/integrations/intro.md)
