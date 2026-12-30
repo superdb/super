@@ -8,8 +8,8 @@
 //! Go reports (code and offending text), and translated into the
 //! `regex-syntax` crate's high-level IR, which `regex-automata`'s meta
 //! regex engine (the engine behind the `regex` crate) compiles; see
-//! [`syntax`].  Its classes and case folding come from Go's Unicode tables,
-//! in [`unicode`].
+//! [`syntax`].  Its classes and case folding come from the ICU4X crates,
+//! by way of [`unicode`].
 //!
 //! Matching semantics (leftmost-first, submatches, empty matches in
 //! `ReplaceAll`) are the same.  Groups are extracted from a match's span

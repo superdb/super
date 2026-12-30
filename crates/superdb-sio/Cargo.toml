@@ -29,7 +29,7 @@ memchr = "2"
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "arrow_canonical_extension_types", "brotli", "flate2-rust_backend", "lz4", "snap", "zstd"] }
 stacker = "0.1"
 superdb = { path = "../superdb" }
-# Go's unicode tables (IsPrint, IsSpace) for Zeek and CSV.
+# Go's unicode.IsPrint and unicode.IsSpace for Zeek and CSV.
 superdb-regexp = { path = "../superdb-regexp" }
 # Writers take vectors (Go's writers are vio.Pushers).
 superdb-vector = { path = "../superdb-vector" }

@@ -111,11 +111,7 @@ pub fn is_print(c: char) -> bool {
 
 /// Go's `unicode.IsSpace`.
 pub fn is_space(c: char) -> bool {
-    match c as u32 {
-        0x09..=0x0d | 0x20 | 0x85 | 0xa0 => true,
-        u if u < 0x100 => false,
-        _ => in_categories(c, GeneralCategoryGroup::Separator),
-    }
+    c.is_whitespace()
 }
 
 /// A set of code points that `\p{...}` names.
@@ -217,17 +213,14 @@ mod tests {
         assert_eq!(orbit('1' as u32), ['1' as u32]);
         assert_eq!(simple_fold(MAX_RUNE + 1), MAX_RUNE + 1);
         // FOLDS has every code point that folds.
-        let mut orbits = std::collections::BTreeMap::<char, Vec<u32>>::new();
+        let mut want = std::collections::BTreeSet::new();
         for c in '\0'..=char::MAX {
-            let orbit = orbits.entry(CASE_MAPPER.simple_fold(c)).or_default();
-            orbit.push(c as u32);
+            let f = CASE_MAPPER.simple_fold(c);
+            if f != c {
+                want.extend([c as u32, f as u32]);
+            }
         }
-        let mut want: Vec<u32> = orbits
-            .into_values()
-            .filter(|o| o.len() > 1)
-            .flatten()
-            .collect();
-        want.sort_unstable();
+        let want: Vec<u32> = want.into_iter().collect();
         let mut found = Vec::new();
         for_each_folding(0, MAX_RUNE, |r| found.push(r));
         assert_eq!(found, want);

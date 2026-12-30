@@ -11,7 +11,7 @@
 //! `goregexp/go.mod` asks for.
 //!
 //! Classes are compared exactly, characters and all, except for the
-//! characters that aren't assigned in the fixture's Go but are in
+//! characters that aren't assigned in Go but are in
 //! `superdb_regexp`'s newer version of Unicode, and their case variants.
 
 use superdb_regexp::syntax;
@@ -42,9 +42,8 @@ fn ranges(s: &str) -> Vec<(u32, u32)> {
 /// `a` less the ranges in `b`, both sorted.
 fn subtract(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
-    for &(a_lo, hi) in a {
-        let mut lo = a_lo;
-        for &(blo, bhi) in b.iter().filter(|b| b.1 >= a_lo && b.0 <= hi) {
+    for &(mut lo, hi) in a {
+        for &(blo, bhi) in b.iter().take_while(|b| b.0 <= hi) {
             if blo > lo {
                 out.push((lo, blo - 1));
             }
@@ -57,19 +56,18 @@ fn subtract(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
     out
 }
 
-/// The characters that Go's `\p{^Assigned}` in the fixture has and Rust's
-/// doesn't, and their case variants, whose folding differs.
-fn new_characters() -> Vec<(u32, u32)> {
-    let text = std::fs::read_to_string(dir().join("data/goregexp.txt")).unwrap();
-    let go = text
-        .lines()
-        .find_map(|l| l.strip_suffix("\t\\p{^Assigned}"))
-        .expect("fixture has \\p{^Assigned}");
+/// The pattern whose dump says which characters aren't assigned.
+const UNASSIGNED: &str = r"\p{^Assigned}";
+
+/// The characters that aren't assigned in Go, by its dump of
+/// [`UNASSIGNED`], but are in Rust, and their case variants, whose folding
+/// differs.
+fn new_characters(go: &str) -> Vec<(u32, u32)> {
     let class = |dump: &str| {
         let (_, class) = dump.split_once('[').unwrap();
         ranges(class.strip_suffix(']').unwrap())
     };
-    let mut new = subtract(&class(go), &class(&syntax::dump(r"\p{Cn}")));
+    let mut new = subtract(&class(go), &class(&syntax::dump(UNASSIGNED)));
     for r in new.clone().into_iter().flat_map(|(lo, hi)| lo..=hi) {
         let mut f = simple_fold(r);
         while f != r {
@@ -102,10 +100,11 @@ fn without(dump: &str, new: &[(u32, u32)]) -> String {
     out
 }
 
-/// Compares Rust's dumps of `patterns` with `want` and panics with the
-/// first few mismatches.
+/// Compares Rust's dumps of `patterns`, which include [`UNASSIGNED`], with
+/// `want` and panics with the first few mismatches.
 fn compare(what: &str, patterns: &[String], want: &[String]) {
-    let new = new_characters();
+    let unassigned = patterns.iter().position(|p| p == UNASSIGNED);
+    let new = new_characters(&want[unassigned.expect("patterns have UNASSIGNED")]);
     let mut bad = Vec::new();
     for (p, w) in patterns.iter().zip(want) {
         let got = syntax::dump(p);
@@ -149,7 +148,8 @@ fn goregexp_matches_go_fixture() {
 
 #[test]
 fn goregexp_matches_go_generated() {
-    let patterns = generated(50_000);
+    let mut patterns = generated(50_000);
+    patterns.push(UNASSIGNED.to_string());
     let Some(want) = go_dumps(&patterns) else {
         return;
     };
