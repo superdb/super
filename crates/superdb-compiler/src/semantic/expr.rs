@@ -729,19 +729,15 @@ impl Translator {
             return Some((sem::Expr::bad(), self.unknown()));
         }
         let (lhs, lhs_type) = self.expr(&b.lhs, in_type);
-        if !has_string(&lhs_type) {
-            self.error(
-                b.lhs.loc(),
-                "left-hand side of ~ expression must be string type",
-            );
-        }
+        let typ = self.ck_comparison("~", b.loc, &lhs_type, &Type::STRING);
         Some((
             sem::Expr::RegexpMatch(sem::RegexpMatchExpr {
                 node: b.loc,
+                op: "~",
                 pattern,
                 expr: Box::new(lhs),
             }),
-            Type::BOOL,
+            typ,
         ))
     }
 
@@ -767,25 +763,19 @@ impl Translator {
                 self.error(e.rhs.loc(), "non-constant pattern for LIKE not supported");
                 return (sem::Expr::bad(), self.unknown());
             };
-            self.stringy(e.lhs.loc(), &lhs_type);
+            let typ = self.ck_comparison("LIKE", e.loc, &lhs_type, &Type::STRING);
             let pattern = functions::like_to_regexp(&s, '\\', false);
             // LIKE tests a string, so it's a match (like ~) and not a search.
             let expr = sem::Expr::RegexpMatch(sem::RegexpMatchExpr {
                 node: e.loc,
+                op: "LIKE",
                 pattern: format!("(?s){pattern}"),
                 expr: Box::new(lhs),
             });
             if op == "not like" {
-                return (
-                    sem::Expr::Unary(sem::UnaryExpr {
-                        node: e.loc,
-                        op: "!".into(),
-                        operand: Box::new(expr),
-                    }),
-                    Type::BOOL,
-                );
+                return (sem::new_unary(e.loc, "!", expr), typ);
             }
-            return (expr, Type::BOOL);
+            return (expr, typ);
         }
         if (op == "in" || op == "not in")
             && let sem::Expr::Subquery(q) = &mut rhs

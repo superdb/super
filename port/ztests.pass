@@ -259,10 +259,12 @@ compiler/semantic/ztests/checker-in-union.yaml/1  896eab63
 compiler/semantic/ztests/checker-in-union.yaml/2  cf01a343
 compiler/semantic/ztests/checker-in-union.yaml/3  4e430f03
 compiler/semantic/ztests/checker-in-union.yaml/4  2f50234f
-compiler/semantic/ztests/checker-like.yaml/1  fa0c61a3
-compiler/semantic/ztests/checker-like.yaml/2  7066576a
-compiler/semantic/ztests/checker-like.yaml/3  4954fcc6
+compiler/semantic/ztests/checker-like.yaml/1  46742e6b
+compiler/semantic/ztests/checker-like.yaml/2  06afe318
+compiler/semantic/ztests/checker-like.yaml/3  5f8c50b2
 compiler/semantic/ztests/checker-like.yaml/4  2a5bdf37
+compiler/semantic/ztests/checker-like.yaml/5  f7ade41d
+compiler/semantic/ztests/checker-like.yaml/6  891b4db8
 compiler/semantic/ztests/checker-map-func-type.yaml  16bdee26
 compiler/semantic/ztests/checker-map-set.yaml/1  e9e61103
 compiler/semantic/ztests/checker-map-set.yaml/2  094d9ed7
@@ -639,8 +641,8 @@ compiler/ztests/sql/lateral-alias-dot.yaml  18c1d7d0
 compiler/ztests/sql/like-newline.yaml  79cac629
 compiler/ztests/sql/like-patterns.yaml  a8aa4255
 compiler/ztests/sql/like.yaml/1  72293ac5
-compiler/ztests/sql/like.yaml/2  c895868d
-compiler/ztests/sql/like.yaml/3  88f7669c
+compiler/ztests/sql/like.yaml/2  4867727c
+compiler/ztests/sql/like.yaml/3  cdaad030
 compiler/ztests/sql/limit-offset.yaml  edbfa445
 compiler/ztests/sql/limit-zero.yaml  4cf784d9
 compiler/ztests/sql/multi-column-subquery.yaml  060edcbf
@@ -1333,7 +1335,7 @@ runtime/ztests/expr/recursive-types.yaml/2  5e16dd49
 runtime/ztests/expr/recursive-types.yaml/3  5f83fca5
 runtime/ztests/expr/recursive-types.yaml/4  a2280292
 runtime/ztests/expr/recursive-types.yaml/5  02f2d787
-runtime/ztests/expr/regexp.yaml  1b207c53
+runtime/ztests/expr/regexp.yaml  017cb7d0
 runtime/ztests/expr/rename.yaml  2a49350b
 runtime/ztests/expr/search-escaped-asterisk.yaml  e778cc0c
 runtime/ztests/expr/search-escaped-equal-sign.yaml  947f3f0e

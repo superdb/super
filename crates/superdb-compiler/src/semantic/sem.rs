@@ -267,6 +267,8 @@ pub struct RecordExpr {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegexpMatchExpr {
     pub node: Node,
+    /// The operator as errors show it: `~` or `LIKE`.
+    pub op: &'static str,
     pub pattern: String,
     pub expr: BExpr,
 }
