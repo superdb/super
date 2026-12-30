@@ -36,6 +36,7 @@ go_interface! {
         TypeAssertExpr,
         MatchExpr,
         MapCallExpr,
+        IterateCallExpr,
         MapExpr,
         PrimitiveExpr,
         RecordExpr,
@@ -163,6 +164,20 @@ go_struct! {
     pub struct MapCallExpr [kind] {
         pub expr: Option<Expr> => "expr",
         pub lambda: Option<CallExpr> => "lambda",
+    }
+}
+
+go_struct! {
+    /// `iterate(expr, &f, max)` or `iterate(expr, &f, max, &done)`:
+    /// `lambda` (and `done`) call `f` (and `done`) on `this`, the current
+    /// value, which starts as `expr`'s value.  It stops when `f` returns its
+    /// argument (or `done` returns true), or after `max` rounds with an
+    /// error.  (Not in Go's DAG: an extension of this engine.)
+    pub struct IterateCallExpr [kind] {
+        pub expr: Option<Expr> => "expr",
+        pub lambda: Option<CallExpr> => "lambda",
+        pub max: i64 => "max",
+        pub done: Option<CallExpr> => "done",
     }
 }
 

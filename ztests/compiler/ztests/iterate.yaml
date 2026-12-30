@@ -1,0 +1,308 @@
+script: |
+  super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x < 3 ? x + 1 : x, 10)
+
+outputs:
+  - name: stdout
+    data: |
+      3
+
+---
+
+# f must return the type of its argument.
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x::string, 5)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: function must return the type of its argument: it returns string for int64 at line 1, column 19:
+      values iterate(1, lambda x: x::string, 5)
+                        ~~~~~~~~~~~~~~~~~~~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate({a:1}, lambda r: {a:r.a + 1, b:1}, 5)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: function must return the type of its argument: it returns {a:int64,b:int64} for {a:int64} at line 1, column 23:
+      values iterate({a:1}, lambda r: {a:r.a + 1, b:1}, 5)
+                            ~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+---
+
+# A user function's body is checked with the type of x.
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      fn str(x): x::string
+      values iterate([1], lambda a: map(a, &str), 5)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: function must return the type of its argument: it returns [string] for [int64] at line 2, column 21:
+      values iterate([1], lambda a: map(a, &str), 5)
+                          ~~~~~~~~~~~~~~~~~~~~~~
+
+---
+
+# Errors and nulls may come from f, and unknown types pass.
+script: |
+  super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x < 3 ? x + 1 : error("stop"), 5),
+             iterate(1, lambda x: x < 3 ? x + 1 : null, 5)
+
+outputs:
+  - name: stdout
+    data: |
+      error("stop")
+      null
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x + 1, 5, lambda x: x + 1)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: done function must return a bool, not int64 at line 1, column 39:
+      values iterate(1, lambda x: x + 1, 5, lambda x: x + 1)
+                                            ~~~~~~~~~~~~~~~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x + 1, 0)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: max rounds must be from 1 to 1000000 at line 1, column 36:
+      values iterate(1, lambda x: x + 1, 0)
+                                         ~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x + 1, 1000001)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: max rounds must be from 1 to 1000000 at line 1, column 36:
+      values iterate(1, lambda x: x + 1, 1000001)
+                                         ~~~~~~~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x + 1, this)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: max rounds must be a constant integer at line 1, column 36:
+      values iterate(1, lambda x: x + 1, this)
+                                         ~~~~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x + 1, 2.5)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate: max rounds must be a constant integer at line 1, column 36:
+      values iterate(1, lambda x: x + 1, 2.5)
+                                         ~~~
+
+---
+
+# A constant max is a literal.
+script: |
+  super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      const N = 3
+      values iterate(1, lambda x: x + 1, N)
+
+outputs:
+  - name: stdout
+    data: |
+      error({message:"iterate: not converged after 3 rounds",on:4})
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x + 1)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      iterate requires three or four arguments at line 1, column 8:
+      values iterate(1, lambda x: x + 1)
+             ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, 3, 5)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      second argument to iterate must be a function at line 1, column 19:
+      values iterate(1, 3, 5)
+                        ~
+
+---
+
+script: |
+  ! super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      values iterate(1, lambda x: x, 5, 3)
+
+outputs:
+  - name: stdout
+    data: ""
+  - name: stderr
+    data: |
+      fourth argument to iterate must be a function at line 1, column 35:
+      values iterate(1, lambda x: x, 5, 3)
+                                        ~
+
+---
+
+# The DAG shows the functions by tag, and projection pushdown demands all of
+# x, whose whole value the functions see, and no field for the functions.
+script: |
+  echo '{a:{b:1,z:2},e:3,f:4}' | super -f bsup -o t.bsup -
+  super compile -C -O 'from t.bsup | values {c:iterate(a, lambda x: {b:x.b + 1,z:x.z}, 5, lambda x: x.b > 3), d:e}'
+  echo // ===
+  super compile -C -O 'from t.bsup | values {c:iterate(a.b, lambda x: x + 1, 5)}'
+
+outputs:
+  - name: stdout
+    data: |
+      fn 0/lambda(x): (
+        {b:x.b+1,z:x.z}
+      )
+      fn 1/lambda(x): (
+        x.b>3
+      )
+      file t.bsup format bsup type {a:{b:int64,z:int64},e:int64,f:int64} project [a,e]
+      | values {c:iterate(a, &0, 5, &1),d:e}
+      | output main
+      // ===
+      fn 0/lambda(x): (
+        x+1
+      )
+      file t.bsup format bsup type {a:{b:int64,z:int64},e:int64,f:int64} project [a.b]
+      | values {c:iterate(a.b, &0, 5)}
+      | output main
+
+---
+
+# In a function's body, f and done are checked on their own, even with the
+# same parameter name and type.
+script: |
+  super -s -c "$(cat q.spq)"
+
+inputs:
+  - name: q.spq
+    data: |
+      fn g(x): iterate(x, lambda v: v + 1, 3, lambda v: v > 2)
+      values g(1), g(5)
+
+outputs:
+  - name: stdout
+    data: |
+      3
+      5

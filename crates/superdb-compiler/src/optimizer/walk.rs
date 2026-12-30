@@ -10,7 +10,8 @@
 //! handful of places, so here a [`Visitor`] has a hook for each place and
 //! the walk calls them in Go's order: [`Visitor::seq`] for each `Seq`,
 //! [`Visitor::op`] for each `Op` slot, [`Visitor::expr`] for each `Expr`
-//! slot, and [`Visitor::lambda`] for a `MapCallExpr`'s lambda, which Go
+//! slot, and [`Visitor::lambda`] for a `MapCallExpr`'s lambda (and an
+//! `IterateCallExpr`'s functions), which Go
 //! holds as a `*CallExpr`.  A walk for a pointer type, e.g.,
 //! `*dag.RecordExpr`, is a walk for `Expr` that looks at that variant, as
 //! is a walk for `dag.ThisExpr` (whose values are the targets of the
@@ -224,6 +225,17 @@ pub(super) fn walk_expr_fields(e: &mut Expr, v: &mut impl Visitor) {
         Expr::MapCallExpr(e) => {
             opt_expr(&mut e.expr, v);
             if let Some(call) = &mut e.lambda {
+                exprs(&mut call.args, v);
+                v.lambda(call);
+            }
+        }
+        Expr::IterateCallExpr(e) => {
+            opt_expr(&mut e.expr, v);
+            if let Some(call) = &mut e.lambda {
+                exprs(&mut call.args, v);
+                v.lambda(call);
+            }
+            if let Some(call) = &mut e.done {
                 exprs(&mut call.args, v);
                 v.lambda(call);
             }

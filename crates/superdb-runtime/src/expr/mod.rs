@@ -58,6 +58,7 @@ pub mod function;
 pub mod hashkey;
 pub mod index;
 pub mod inexpr;
+pub mod iterate;
 pub mod listexpr;
 pub mod literal;
 pub mod literalcast;

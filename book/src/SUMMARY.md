@@ -124,6 +124,7 @@
             - [compare](super-sql/functions/generics/compare.md)
             - [hash](super-sql/functions/generics/hash.md)
             - [is_ok](super-sql/functions/generics/is_ok.md)
+            - [iterate](super-sql/functions/generics/iterate.md)
             - [len](super-sql/functions/generics/len.md)
             - [map](super-sql/functions/generics/map.md)
             - [nullif](super-sql/functions/generics/nullif.md)

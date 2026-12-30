@@ -972,6 +972,7 @@ fn pullup_expr(alias: &str, e: &Expr) -> Option<Expr> {
             Expr::AggExpr(_)
             | Expr::BadExpr(_)
             | Expr::MapCallExpr(_)
+            | Expr::IterateCallExpr(_)
             | Expr::MatchExpr(_)
             | Expr::SubqueryExpr(_) => ok = false,
             _ => {}
