@@ -1,0 +1,1022 @@
+# The plans of queries of tables with a sort key.
+script: source db-plans.sh
+
+inputs:
+  - name: db-plans.sh
+  - name: queries.spq
+    data: |
+      from :bogus
+      from asc | where ts > 1
+      from asc | where ts >= 2 and ts < 5
+      from asc | where 2 <= ts
+      from desc | where ts == 3
+      from desc | where ts > 1 or ts < 0
+      from multi | where host == "a"
+      from multi | where host == "a" and ts > 1
+      from empty | where ts > 1
+      from asc | where x == 1
+      from asc | where x == 2 | count()
+      from asc | where y > 1
+      from asc@dev | where y > 1
+      from asc | count() by ts
+      from asc | count() by x
+      from desc | sum(ts) by s
+      from asc | collect(x) by ts
+      from asc | sort ts | head 2
+      from asc | sort ts desc
+      from desc | sort ts desc | head 1
+      from asc | put y:=1 | sort ts
+      from asc | fork (where ts > 1) (count())
+      from asc | fork (pass) (pass)
+      fork (from asc) (from desc) | put foo:="bar"
+      from asc | values x
+      from asc | x
+      from asc | search x
+      from asc | from desc
+      select * from asc
+      select ts from asc where ts > 1
+      select s, count(*) as c from desc group by s
+      select * from asc a join desc d on a.ts = d.ts
+      select * from asc order by ts
+      with t as (select * from multi) select * from t
+      let q = materialized (from asc) from q
+      type port = uint16 from asc | fork (output main) (values "bar" | output secondary)
+      from asc | sum(this)
+      from multi | put host:=1
+      from multi | rename h:=host
+      from multi | drop ts
+      from multi | count() by host
+      from asc | switch ts case 1 (pass) case 2 (pass)
+      from asc | switch ts case 1 (count() by x | output a) case 2 (sort ts desc | output b)
+      fork (values 1 | output a) (values 2 | output a) (values 3 | output b) (values 4 | output b)
+
+outputs:
+  - name: stdout
+    data: |
+      ## from :bogus
+      unknown database metadata type "bogus" in from operator at line 1, column 6:
+      from :bogus
+           ~~~~~~
+      ## from asc | where ts > 1
+      lister table <asc> commit <main> pruner (compare(1, superdefuse(max), true)>=0)
+      | slicer
+      | seqscan table <asc> pruner (compare(1, superdefuse(max), true)>=0)
+          meta-filter project [max.ts] (
+            compare(max.ts, 1, true)>0
+          )
+          data-filter project [ts] (
+            ts>1
+          )
+      | output main
+      -- parallelized
+      lister table <asc> commit <main> pruner (compare(1, superdefuse(max), true)>=0)
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> pruner (compare(1, superdefuse(max), true)>=0)
+              meta-filter project [max.ts] (
+                compare(max.ts, 1, true)>0
+              )
+              data-filter project [ts] (
+                ts>1
+              )
+        )
+        (
+          seqscan table <asc> pruner (compare(1, superdefuse(max), true)>=0)
+              meta-filter project [max.ts] (
+                compare(max.ts, 1, true)>0
+              )
+              data-filter project [ts] (
+                ts>1
+              )
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc | where ts >= 2 and ts < 5
+      lister table <asc> commit <main> pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+      | slicer
+      | seqscan table <asc> pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+          meta-filter project [max.ts,min.ts] (
+            compare(max.ts, 2, true)>=0 and compare(min.ts, 5, true)<0
+          )
+          data-filter project [ts] (
+            ts>=2 and ts<5
+          )
+      | output main
+      -- parallelized
+      lister table <asc> commit <main> pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+              meta-filter project [max.ts,min.ts] (
+                compare(max.ts, 2, true)>=0 and compare(min.ts, 5, true)<0
+              )
+              data-filter project [ts] (
+                ts>=2 and ts<5
+              )
+        )
+        (
+          seqscan table <asc> pruner (compare(2, superdefuse(max), true)>0 or compare(5, superdefuse(min), true)<=0)
+              meta-filter project [max.ts,min.ts] (
+                compare(max.ts, 2, true)>=0 and compare(min.ts, 5, true)<0
+              )
+              data-filter project [ts] (
+                ts>=2 and ts<5
+              )
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc | where 2 <= ts
+      lister table <asc> commit <main> pruner (compare(2, superdefuse(max), true)>0)
+      | slicer
+      | seqscan table <asc> pruner (compare(2, superdefuse(max), true)>0)
+          meta-filter project [max.ts] (
+            compare(max.ts, 2, true)>=0
+          )
+          data-filter project [ts] (
+            2<=ts
+          )
+      | output main
+      -- parallelized
+      lister table <asc> commit <main> pruner (compare(2, superdefuse(max), true)>0)
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> pruner (compare(2, superdefuse(max), true)>0)
+              meta-filter project [max.ts] (
+                compare(max.ts, 2, true)>=0
+              )
+              data-filter project [ts] (
+                2<=ts
+              )
+        )
+        (
+          seqscan table <asc> pruner (compare(2, superdefuse(max), true)>0)
+              meta-filter project [max.ts] (
+                compare(max.ts, 2, true)>=0
+              )
+              data-filter project [ts] (
+                2<=ts
+              )
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from desc | where ts == 3
+      lister table <desc> commit <main> pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+      | slicer
+      | seqscan table <desc> pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+          meta-filter project [max.ts,min.ts] (
+            compare(3, min.ts, true)>=0 and compare(3, max.ts, true)<=0
+          )
+          data-filter project [ts] (
+            ts==3
+          )
+      | output main
+      -- parallelized
+      lister table <desc> commit <main> pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+      | slicer
+      | scatter
+        (
+          seqscan table <desc> pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+              meta-filter project [max.ts,min.ts] (
+                compare(3, min.ts, true)>=0 and compare(3, max.ts, true)<=0
+              )
+              data-filter project [ts] (
+                ts==3
+              )
+        )
+        (
+          seqscan table <desc> pruner (compare(superdefuse(min), 3, true)>0 or compare(superdefuse(max), 3, true)<0)
+              meta-filter project [max.ts,min.ts] (
+                compare(3, min.ts, true)>=0 and compare(3, max.ts, true)<=0
+              )
+              data-filter project [ts] (
+                ts==3
+              )
+        )
+      | merge ts desc nulls first
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      ## from desc | where ts > 1 or ts < 0
+      lister table <desc> commit <main> pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+      | slicer
+      | seqscan table <desc> pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+          meta-filter project [max.ts,min.ts] (
+            compare(max.ts, 1, true)>0 or compare(min.ts, 0, true)<0
+          )
+          data-filter project [ts] (
+            ts>1 or ts<0
+          )
+      | output main
+      -- parallelized
+      lister table <desc> commit <main> pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+      | slicer
+      | scatter
+        (
+          seqscan table <desc> pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+              meta-filter project [max.ts,min.ts] (
+                compare(max.ts, 1, true)>0 or compare(min.ts, 0, true)<0
+              )
+              data-filter project [ts] (
+                ts>1 or ts<0
+              )
+        )
+        (
+          seqscan table <desc> pruner (compare(1, superdefuse(max), true)>=0 and compare(0, superdefuse(min), true)<=0)
+              meta-filter project [max.ts,min.ts] (
+                compare(max.ts, 1, true)>0 or compare(min.ts, 0, true)<0
+              )
+              data-filter project [ts] (
+                ts>1 or ts<0
+              )
+        )
+      | merge ts desc nulls first
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      ## from multi | where host == "a"
+      lister table <multi> commit <main> pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+      | slicer
+      | seqscan table <multi> pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+          meta-filter project [max.host,min.host] (
+            compare("a", min.host, true)>=0 and compare("a", max.host, true)<=0
+          )
+          data-filter project [host] (
+            host=="a"
+          )
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]},{order:"asc",path:["ts"]}]}]}
+      ## from multi | where host == "a" and ts > 1
+      lister table <multi> commit <main> pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+      | slicer
+      | seqscan table <multi> pruner (compare(superdefuse(min), "a", true)>0 or compare(superdefuse(max), "a", true)<0)
+          meta-filter project [max.host,max.ts,min.host] (
+            compare("a", min.host, true)>=0 and compare("a", max.host, true)<=0 and compare(max.ts, 1, true)>0
+          )
+          data-filter project [host,ts] (
+            host=="a" and ts>1
+          )
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]},{order:"asc",path:["ts"]}]}]}
+      ## from empty | where ts > 1
+      lister table <empty> commit <main>
+      | slicer
+      | seqscan table <empty>
+          meta-filter project [max.ts] (
+            compare(max.ts, 1, true)>0
+          )
+          data-filter project [ts] (
+            ts>1
+          )
+      | output main
+      -- parallelized
+      lister table <empty> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <empty>
+              meta-filter project [max.ts] (
+                compare(max.ts, 1, true)>0
+              )
+              data-filter project [ts] (
+                ts>1
+              )
+        )
+        (
+          seqscan table <empty>
+              meta-filter project [max.ts] (
+                compare(max.ts, 1, true)>0
+              )
+              data-filter project [ts] (
+                ts>1
+              )
+        )
+      | combine
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"empty",id:<empty>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | where x == 1
+      type mismatch: int64|string == int64 at line 1, column 18:
+      from asc | where x == 1
+                       ~~~~~~
+      ## from asc | where x == 2 | count()
+      type mismatch: int64|string == int64 at line 1, column 18:
+      from asc | where x == 2 | count()
+                       ~~~~~~
+      ## from asc | where y > 1
+      no such field "y" at line 1, column 18:
+      from asc | where y > 1
+                       ~
+      ## from asc@dev | where y > 1
+      field may be missing (consider ok() or ?.) at line 1, column 22:
+      from asc@dev | where y > 1
+                           ~
+      ## from asc | count() by ts
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc> project [ts]
+      | aggregate
+          count:=count() by ts:=ts
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> project [ts]
+          | aggregate partials-out
+              count:=count() by ts:=ts
+        )
+        (
+          seqscan table <asc> project [ts]
+          | aggregate partials-out
+              count:=count() by ts:=ts
+        )
+      | merge ts asc nulls last
+      | aggregate partials-in
+          count:=count() by ts:=ts
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[["ts"]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | count() by x
+      lister table <asc> commit <main>
+      | seqscan table <asc> project [x]
+      | aggregate
+          count:=count() by x:=x
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc> project [x]
+          | aggregate partials-out
+              count:=count() by x:=x
+        )
+        (
+          seqscan table <asc> project [x]
+          | aggregate partials-out
+              count:=count() by x:=x
+        )
+      | combine
+      | aggregate partials-in
+          count:=count() by x:=x
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[["x"]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from desc | sum(ts) by s
+      lister table <desc> commit <main>
+      | seqscan table <desc> project [s,ts]
+      | aggregate
+          sum:=sum(ts) by s:=s
+      | output main
+      -- parallelized
+      lister table <desc> commit <main>
+      | scatter
+        (
+          seqscan table <desc> project [s,ts]
+          | aggregate partials-out
+              sum:=sum(ts) by s:=s
+        )
+        (
+          seqscan table <desc> project [s,ts]
+          | aggregate partials-out
+              sum:=sum(ts) by s:=s
+        )
+      | combine
+      | aggregate partials-in
+          sum:=sum(ts) by s:=s
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[["s"]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | collect(x) by ts
+      lister table <asc> commit <main>
+      | seqscan table <asc> project [ts,x]
+      | aggregate
+          collect:=collect(x) by ts:=ts
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc> project [ts,x]
+          | aggregate partials-out
+              collect:=collect(x) by ts:=ts
+        )
+        (
+          seqscan table <asc> project [ts,x]
+          | aggregate partials-out
+              collect:=collect(x) by ts:=ts
+        )
+      | combine
+      | aggregate partials-in
+          collect:=collect(x) by ts:=ts
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[["ts"]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | sort ts | head 2
+      lister table <asc> commit <main>
+      | seqscan table <asc>
+      | top 2 ts asc nulls last
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc>
+          | top 2 ts asc nulls last
+        )
+        (
+          seqscan table <asc>
+          | top 2 ts asc nulls last
+        )
+      | merge ts asc nulls last
+      | head 2
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc | sort ts desc
+      lister table <asc> commit <main>
+      | seqscan table <asc>
+      | sort ts desc nulls last
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc>
+          | sort ts desc nulls last
+        )
+        (
+          seqscan table <asc>
+          | sort ts desc nulls last
+        )
+      | merge ts desc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      ## from desc | sort ts desc | head 1
+      lister table <desc> commit <main>
+      | seqscan table <desc>
+      | top 1 ts desc nulls last
+      | output main
+      -- parallelized
+      lister table <desc> commit <main>
+      | scatter
+        (
+          seqscan table <desc>
+          | top 1 ts desc nulls last
+        )
+        (
+          seqscan table <desc>
+          | top 1 ts desc nulls last
+        )
+      | merge ts desc nulls last
+      | head 1
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      ## from asc | put y:=1 | sort ts
+      lister table <asc> commit <main>
+      | seqscan table <asc>
+      | put y:=1
+      | sort ts asc nulls last
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc>
+          | put y:=1
+          | sort ts asc nulls last
+        )
+        (
+          seqscan table <asc>
+          | put y:=1
+          | sort ts asc nulls last
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc | fork (where ts > 1) (count())
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | fork
+        (
+          where ts>1
+          | output main
+        )
+        (
+          aggregate
+              count:=count()
+          | values count
+          | output main
+        )
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | fork
+        (
+          where ts>1
+          | output main
+        )
+        (
+          aggregate
+              count:=count()
+          | values count
+          | output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | fork (pass) (pass)
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | fork
+        (
+          output main
+        )
+        (
+          output main
+        )
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | fork
+        (
+          output main
+        )
+        (
+          output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## fork (from asc) (from desc) | put foo:="bar"
+      fork
+        (
+          lister table <asc> commit <main>
+          | slicer
+          | seqscan table <asc>
+          | put foo:="bar"
+        )
+        (
+          lister table <desc> commit <main>
+          | slicer
+          | seqscan table <desc>
+          | put foo:="bar"
+        )
+      | output main
+      -- parallelized
+      fork
+        (
+          lister table <asc> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <asc>
+              | put foo:="bar"
+            )
+            (
+              seqscan table <asc>
+              | put foo:="bar"
+            )
+          | merge ts asc nulls last
+        )
+        (
+          lister table <desc> commit <main>
+          | slicer
+          | scatter
+            (
+              seqscan table <desc>
+              | put foo:="bar"
+            )
+            (
+              seqscan table <desc>
+              | put foo:="bar"
+            )
+          | merge ts desc nulls first
+        )
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>},{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | values x
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc> project [ts,x]
+      | values x
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> project [ts,x]
+        )
+        (
+          seqscan table <asc> project [ts,x]
+        )
+      | merge ts asc nulls last
+      | values x
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | x
+      no such user operator: "x" at line 1, column 12:
+      from asc | x
+                 ~
+      ## from asc | search x
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+          search-filter project [] (
+            search("x")
+          )
+          data-filter project [] (
+            search("x")
+          )
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+              search-filter project [] (
+                search("x")
+              )
+              data-filter project [] (
+                search("x")
+              )
+        )
+        (
+          seqscan table <asc>
+              search-filter project [] (
+                search("x")
+              )
+              data-filter project [] (
+                search("x")
+              )
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]}]}
+      ## from asc | from desc
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 17:
+      from asc | from desc
+                      ~~~~
+      ## select * from asc
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc> project [ts,x]
+      | values {ts:this!.ts,x:this!.x}
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> project [ts,x]
+          | values {ts:this!.ts,x:this!.x}
+        )
+        (
+          seqscan table <asc> project [ts,x]
+          | values {ts:this!.ts,x:this!.x}
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## select ts from asc where ts > 1
+      lister table <asc> commit <main> pruner (compare(1, superdefuse(max), true)>=0)
+      | slicer
+      | seqscan table <asc> pruner (compare(1, superdefuse(max), true)>=0) project [ts]
+          meta-filter project [max.ts] (
+            compare(max.ts, 1, true)>0
+          )
+          data-filter project [ts] (
+            this!.ts>1
+          )
+      | values {ts:this!.ts}
+      | output main
+      -- parallelized
+      lister table <asc> commit <main> pruner (compare(1, superdefuse(max), true)>=0)
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> pruner (compare(1, superdefuse(max), true)>=0) project [ts]
+              meta-filter project [max.ts] (
+                compare(max.ts, 1, true)>0
+              )
+              data-filter project [ts] (
+                this!.ts>1
+              )
+          | values {ts:this!.ts}
+        )
+        (
+          seqscan table <asc> pruner (compare(1, superdefuse(max), true)>=0) project [ts]
+              meta-filter project [max.ts] (
+                compare(max.ts, 1, true)>0
+              )
+              data-filter project [ts] (
+                this!.ts>1
+              )
+          | values {ts:this!.ts}
+        )
+      | merge ts asc nulls last
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## select s, count(*) as c from desc group by s
+      lister table <desc> commit <main>
+      | seqscan table <desc> project [s]
+      | aggregate
+          t0:=count() by k0:=this!.s
+      | values {s:k0,c:t0}
+      | output main
+      -- parallelized
+      lister table <desc> commit <main>
+      | scatter
+        (
+          seqscan table <desc> project [s]
+          | aggregate partials-out
+              t0:=count() by k0:=this!.s
+        )
+        (
+          seqscan table <desc> project [s]
+          | aggregate partials-out
+              t0:=count() by k0:=this!.s
+        )
+      | combine
+      | aggregate partials-in
+          t0:=count() by k0:=k0
+      | values {s:k0,c:t0}
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[["in","s"]],sort:[]::[{order:string,path:[string]}]}]}
+      ## select * from asc a join desc d on a.ts = d.ts
+      fork
+        (
+          table <asc> type {ts:int64,x:super(int64|string)}
+        )
+        (
+          table <desc> type {ts:int64,s:string}
+        )
+      | inner hashjoin as {left,right} on this!.ts==this!.ts
+      | values {ts:this!.left!.ts,x:this!.left!.x,ts_1:this!.right!.ts,s:this!.right!.s}
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>},{kind:"Table",name:"desc",id:<desc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## select * from asc order by ts
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc> project [ts,x]
+      | values {out:{ts:this!.ts,x:this!.x}}
+      | sort this!.out!.ts asc nulls last
+      | values out
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc> project [ts,x]
+        )
+        (
+          seqscan table <asc> project [ts,x]
+        )
+      | merge ts asc nulls last
+      | values {out:{ts:this!.ts,x:this!.x}}
+      | sort this!.out!.ts asc nulls last
+      | values out
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## with t as (select * from multi) select * from t
+      lister table <multi> commit <main>
+      | slicer
+      | seqscan table <multi> project [host,ts]
+      | values {host:this!.host,ts:this!.ts}
+      | values {host:this!.host,ts:this!.ts}
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## let q = materialized (from asc) from q
+      let 0/q = materialized (
+        table <asc> type {ts:int64,x:super(int64|string)}
+      )
+      materialized 0
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## type port = uint16 from asc | fork (output main) (values "bar" | output secondary)
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | fork
+        (
+          output main
+        )
+        (
+          values "bar"
+          | output secondary
+        )
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | fork
+        (
+          output main
+        )
+        (
+          values "bar"
+          | output secondary
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["ts"]}]},{name:"secondary",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | sum(this)
+      lister table <asc> commit <main>
+      | seqscan table <asc>
+      | aggregate
+          sum:=sum(this)
+      | values sum
+      | output main
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc>
+          | aggregate partials-out
+              sum:=sum(this)
+        )
+        (
+          seqscan table <asc>
+          | aggregate partials-out
+              sum:=sum(this)
+        )
+      | combine
+      | aggregate partials-in
+          sum:=sum(this)
+      | values sum
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from multi | put host:=1
+      lister table <multi> commit <main>
+      | slicer
+      | seqscan table <multi>
+      | put host:=1
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from multi | rename h:=host
+      lister table <multi> commit <main>
+      | slicer
+      | seqscan table <multi>
+      | rename h:=host
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["h"]},{order:"asc",path:["ts"]}]}]}
+      ## from multi | drop ts
+      lister table <multi> commit <main>
+      | slicer
+      | seqscan table <multi>
+      | drop ts
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[{order:"asc",path:["host"]}]}]}
+      ## from multi | count() by host
+      lister table <multi> commit <main>
+      | slicer
+      | seqscan table <multi> project [host,ts]
+      | aggregate
+          count:=count() by host:=host
+      | output main
+      -- describe
+      {sources:[{kind:"Table",name:"multi",id:<multi>}],channels:[{name:"main",aggregation_keys:[["host"]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | switch ts case 1 (pass) case 2 (pass)
+      lister table <asc> commit <main>
+      | slicer
+      | seqscan table <asc>
+      | switch ts
+        case 1 (
+          pass
+          | output main
+        )
+        case 2 (
+          pass
+          | output main
+        )
+      -- parallelized
+      lister table <asc> commit <main>
+      | slicer
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | merge ts asc nulls last
+      | switch ts
+        case 1 (
+          pass
+          | output main
+        )
+        case 2 (
+          pass
+          | output main
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"main",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}
+      ## from asc | switch ts case 1 (count() by x | output a) case 2 (sort ts desc | output b)
+      lister table <asc> commit <main>
+      | seqscan table <asc>
+      | switch ts
+        case 1 (
+          aggregate
+              count:=count() by x:=x
+          | output a
+        )
+        case 2 (
+          sort ts desc nulls last
+          | output b
+        )
+      -- parallelized
+      lister table <asc> commit <main>
+      | scatter
+        (
+          seqscan table <asc>
+        )
+        (
+          seqscan table <asc>
+        )
+      | combine
+      | switch ts
+        case 1 (
+          aggregate
+              count:=count() by x:=x
+          | output a
+        )
+        case 2 (
+          sort ts desc nulls last
+          | output b
+        )
+      -- describe
+      {sources:[{kind:"Table",name:"asc",id:<asc>}],channels:[{name:"a",aggregation_keys:[["x"]],sort:[]::[{order:string,path:[string]}]},{name:"b",aggregation_keys:[]::[[string]],sort:[{order:"desc",path:["ts"]}]}]}
+      ## fork (values 1 | output a) (values 2 | output a) (values 3 | output b) (values 4 | output b)
+      null
+      | fork
+        (
+          values 1
+          | output a
+        )
+        (
+          values 2
+          | output a
+        )
+        (
+          values 3
+          | output b
+        )
+        (
+          values 4
+          | output b
+        )
+      -- describe
+      {sources:[{kind:"Null"}],channels:[{name:"a",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]},{name:"b",aggregation_keys:[]::[[string]],sort:[]::[{order:string,path:[string]}]}]}

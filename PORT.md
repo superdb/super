@@ -93,8 +93,8 @@ the pin, but read nothing from Go's source tree.
 * Until a few days after the cutover, tests also compared the Rust
   compiler's parse trees (`--diff-ast`) and query plans (`--diff-dag`)
   with Go's for every query in the corpus (the ztests plus the book
-  examples).  Now `crates/superdb-compiler/tests/plans.rs` compares plans
-  with saved ones.
+  examples).  Now ztests have the plans of the queries that those didn't
+  (`ztests/compiler/ztests/plans`).
 
 **Book examples** (`cargo xtask mdtest`): a port of Go's `mdtest`
 runner, over the `mdtest-*` blocks in the Markdown files of `book/`,

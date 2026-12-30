@@ -1,0 +1,229 @@
+# The plans of sort, top, head, tail and skip.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      from 'x.json' | sort a | tail 2000000
+      from 'x.json' | sort a | tail 5
+      from 'x.json' | sort a | head 1048577
+      from 'x.json' | skip 3 | count()
+      values 1 | fork (values 2) (values 3) | sort this | head 1 | values 5
+      values 1 | fork (values 2) (values 3) | sort this | head 1
+      values 1 | fork (values 2) (values 3) | sort this | tail 1
+      fork ( values 1 | fork (values 2) (values 3) | sort this | head 1 ) (values 4)
+      values (values 1 | fork (values 2) (values 3) | sort this | head 1)
+      fork (values 1) (values 2) | top 1 this | values this+1
+      let q = materialized (fork (values 3) (values 1) | sort this | head 1) from q
+      from 'a.json' | sort a | values b
+      from 'a.json' | values a | sort this
+      from 'a.json' | head 3 | values a
+      from 'a.json' | top 3 a | values a
+      from 'a.json' | uniq | values a
+      from 'a.json' | fuse | values a
+      from 'a.json' | tail | values a
+      from 'a.json' | sort -r a, b nulls first | values a
+      from 'a.json' | values this | sort a | head 5
+      from 'a.json' | sort a | values b | sort c | head 1
+      values 1 | sort this | tail 2000000
+      from 'a.json' | sort | tail 3
+      values 1 | sort | tail 1
+
+outputs:
+  - name: stdout
+    data: |
+      ## from 'x.json' | sort a | tail 2000000
+      file x.json format json
+      | sort a asc nulls last
+      | tail 2000000
+      | output main
+      ## from 'x.json' | sort a | tail 5
+      file x.json format json
+      | top 5 a desc nulls last
+      | output main
+      ## from 'x.json' | sort a | head 1048577
+      file x.json format json
+      | sort a asc nulls last
+      | head 1048577
+      | output main
+      ## from 'x.json' | skip 3 | count()
+      file x.json format json project []
+      | skip 3
+      | aggregate
+          count:=count()
+      | values count
+      | output main
+      ## values 1 | fork (values 2) (values 3) | sort this | head 1 | values 5
+      null
+      | values 1
+      | fork
+        (
+          values 2
+          | top 1 this asc nulls last
+        )
+        (
+          values 3
+          | top 1 this asc nulls last
+        )
+      | top 1 this asc nulls last
+      | values 5
+      | output main
+      ## values 1 | fork (values 2) (values 3) | sort this | head 1
+      null
+      | values 1
+      | fork
+        (
+          values 2
+          | top 1 this asc nulls last
+        )
+        (
+          values 3
+          | top 1 this asc nulls last
+        )
+      | top 1 this asc nulls last
+      | output main
+      ## values 1 | fork (values 2) (values 3) | sort this | tail 1
+      null
+      | values 1
+      | fork
+        (
+          values 2
+          | top 1 this desc nulls last
+        )
+        (
+          values 3
+          | top 1 this desc nulls last
+        )
+      | top 1 this desc nulls last
+      | output main
+      ## fork ( values 1 | fork (values 2) (values 3) | sort this | head 1 ) (values 4)
+      null
+      | fork
+        (
+          values 1
+          | fork
+            (
+              values 2
+              | top 1 this asc nulls last
+            )
+            (
+              values 3
+              | top 1 this asc nulls last
+            )
+          | top 1 this asc nulls last
+          | output main
+        )
+        (
+          values 4
+          | output main
+        )
+      ## values (values 1 | fork (values 2) (values 3) | sort this | head 1)
+      null
+      | values (
+        values 1
+        | fork
+          (
+            values 2
+          )
+          (
+            values 3
+          )
+        | top 1 this asc nulls last)
+      | output main
+      ## fork (values 1) (values 2) | top 1 this | values this+1
+      null
+      | fork
+        (
+          values 1
+          | top 1 this asc nulls last
+        )
+        (
+          values 2
+          | top 1 this asc nulls last
+        )
+      | top 1 this asc nulls last
+      | values this+1
+      | output main
+      ## let q = materialized (fork (values 3) (values 1) | sort this | head 1) from q
+      let 0/q = materialized (
+        null
+        | fork
+          (
+            values 3
+            | top 1 this asc nulls last
+          )
+          (
+            values 1
+            | top 1 this asc nulls last
+          )
+        | top 1 this asc nulls last
+      )
+      materialized 0
+      | output main
+      ## from 'a.json' | sort a | values b
+      file a.json format json project [a,b]
+      | sort a asc nulls last
+      | values b
+      | output main
+      ## from 'a.json' | values a | sort this
+      file a.json format json project [a]
+      | values a
+      | sort this asc nulls last
+      | output main
+      ## from 'a.json' | head 3 | values a
+      file a.json format json project [a]
+      | head 3
+      | values a
+      | output main
+      ## from 'a.json' | top 3 a | values a
+      file a.json format json project [a]
+      | top 3 a asc nulls last
+      | values a
+      | output main
+      ## from 'a.json' | uniq | values a
+      file a.json format json
+      | uniq
+      | values a
+      | output main
+      ## from 'a.json' | fuse | values a
+      file a.json format json
+      | fuse
+      | values a
+      | output main
+      ## from 'a.json' | tail | values a
+      file a.json format json project [a]
+      | tail 1
+      | values a
+      | output main
+      ## from 'a.json' | sort -r a, b nulls first | values a
+      file a.json format json project [a,b]
+      | sort a desc nulls last, b desc nulls first
+      | values a
+      | output main
+      ## from 'a.json' | values this | sort a | head 5
+      file a.json format json
+      | values this
+      | top 5 a asc nulls last
+      | output main
+      ## from 'a.json' | sort a | values b | sort c | head 1
+      file a.json format json project [a,b]
+      | sort a asc nulls last
+      | values b
+      | top 1 c asc nulls last
+      | output main
+      ## values 1 | sort this | tail 2000000
+      null
+      | values 1
+      | sort this asc nulls last
+      | tail 2000000
+      | output main
+      ## from 'a.json' | sort | tail 3
+      file a.json format json
+      | top -r 3
+      | output main
+      ## values 1 | sort | tail 1
+      null
+      | values 1
+      | top -r 1
+      | output main

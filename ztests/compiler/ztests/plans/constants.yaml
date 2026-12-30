@@ -1,0 +1,299 @@
+# The plans of expressions that are evaluated when a query is compiled.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      const x = (values 1 | pass) values x
+      head (values 1 | pass)
+      const x = null == null values x
+      const x = null != null values x
+      const x = false and error("x") values x
+      const x = error("x") and false values x
+      const x = true or error("x") values x
+      const x = error("x") or true values x
+      const x = missing ?? 1 values x
+      const x = null ?? 1 values x
+      const x = -(-9223372036854775807-1) values x
+      const x = (0.0/0.0)==(0.0/0.0) values x
+      const x = [0.0/0.0]==[0.0/0.0] values x
+      const x = {a:0.0/0.0}=={a:0.0/0.0} values x
+      const x = lower("ΑΣ") values x
+      const x = upper("ß") values x
+      const x = upper("ﬁ") values x
+      const x = cast(1.0,<string>) values x
+      const x = cast(100.0,<string>) values x
+      const x = cast(0.0,<string>) values x
+      const x = 0x0102::string values x
+      const x = error("x")::string values x
+      const x = cast(null,<string>) values x
+      const x = {a:missing} values x
+      from f"{1.0}.json"
+      from f"{trim(' a ')}.json"
+      values grep(trim(" a "), this)
+      values {a:1} | values this[trim(" a ")]
+      values a | from f"{trim(' a ')}.json"
+      values this["a"+"b"]
+      values -0.0
+      values {"x\u0000"}
+      values {a:1} | put "x\u0000"
+      where grep(is_error(this) ? 'a' : 'b', this)
+      values {a:1} | values this[is_error(this) ? 'a' : 'b']
+      values this[is_error(this) ? 'a' : 'b']
+      values 1 | from f"{is_error(this) ? 'a.json' : 'b.json'}"
+      from f"{is_error(this) ? 'a.json' : 'b.json'}"
+      from f"{is_error(this) ? 'http://a.com/x' : 'http://b.com/y'}"
+      from f"{this}.json"
+      from f"{coalesce(this.x,'a')}.json"
+      from f"{typeof(this)}.json"
+      from f"http://a.com/{coalesce(this.x,'a')}"
+      from "http://a.com/x" (method f"{is_error(this) ? 'GET' : 'POST'}")
+      (type t = t values 1) | (type t = int64 values <t>)
+      (type t = t values 1) | (type t = missing values <t>)
+      (type t = t, u = int64 values 1) | (type u = string values <u>)
+      const x = 1 == "a" values x
+      const x = 1 ? 1 : 2 values x
+      from f"{'a'+'b'}.json"
+      values 'a' | values (this=='a') ? (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'
+      values 'a' | values (this=='a') ? (values 1,2 | head len(f"{1.5}{is_error({a:1}.b)}")) : 'z'
+      values 'a' | values (this=='a') ? (const x = f"{1.5}{is_error({a:1}.b)}" values x) : 'z'
+      values 'a' | where true ? grep(f"{1.5}{is_error({a:1}.b)}", this) : false
+      values {a:1} | values (this.a==1) ? this[f"{1.5}{is_error({a:1}.b)}"] : 1
+
+outputs:
+  - name: stdout
+    data: |
+      ## const x = (values 1 | pass) values x
+      null
+      | values 1
+      | output main
+      ## head (values 1 | pass)
+      null
+      | head 1
+      | output main
+      ## const x = null == null values x
+      null
+      | values null
+      | output main
+      ## const x = null != null values x
+      null
+      | values null
+      | output main
+      ## const x = false and error("x") values x
+      null
+      | values false
+      | output main
+      ## const x = error("x") and false values x
+      null
+      | values false
+      | output main
+      ## const x = true or error("x") values x
+      null
+      | values true
+      | output main
+      ## const x = error("x") or true values x
+      null
+      | values true
+      | output main
+      ## const x = missing ?? 1 values x
+      null
+      | values missing
+      | output main
+      ## const x = null ?? 1 values x
+      null
+      | values 1
+      | output main
+      ## const x = -(-9223372036854775807-1) values x
+      null
+      | values error({message:"unary '-' underflow",on:-9223372036854775808})
+      | output main
+      ## const x = (0.0/0.0)==(0.0/0.0) values x
+      null
+      | values true
+      | output main
+      ## const x = [0.0/0.0]==[0.0/0.0] values x
+      null
+      | values true
+      | output main
+      ## const x = {a:0.0/0.0}=={a:0.0/0.0} values x
+      null
+      | values true
+      | output main
+      ## const x = lower("ΑΣ") values x
+      null
+      | values "ασ"
+      | output main
+      ## const x = upper("ß") values x
+      null
+      | values "ß"
+      | output main
+      ## const x = upper("ﬁ") values x
+      null
+      | values "ﬁ"
+      | output main
+      ## const x = cast(1.0,<string>) values x
+      null
+      | values "1"
+      | output main
+      ## const x = cast(100.0,<string>) values x
+      null
+      | values "100"
+      | output main
+      ## const x = cast(0.0,<string>) values x
+      null
+      | values "0"
+      | output main
+      ## const x = 0x0102::string values x
+      null
+      | values "\u0001\u0002"
+      | output main
+      ## const x = error("x")::string values x
+      null
+      | values error("x")
+      | output main
+      ## const x = cast(null,<string>) values x
+      null
+      | values cast(null, <string|null>)
+      | output main
+      ## const x = {a:missing} values x
+      null
+      | values {a:error("unexpected missing value")}
+      | output main
+      ## from f"{1.0}.json"
+      file 1.json format json
+      | output main
+      ## from f"{trim(' a ')}.json"
+      file a.json format json
+      | output main
+      ## values grep(trim(" a "), this)
+      null
+      | values regexp_search(r"a", this)
+      | output main
+      ## values {a:1} | values this[trim(" a ")]
+      null
+      | values 1
+      | output main
+      ## values a | from f"{trim(' a ')}.json"
+      from operator doesn't use its input: remove the input (an earlier operator or a file argument) or use a subquery, e.g., join (from ...) at line 1, column 17:
+      values a | from f"{trim(' a ')}.json"
+                      ~~~~~~~~~~~~~~~~~~~~~
+      no such field "a": . applied to null at line 1, column 8:
+      values a | from f"{trim(' a ')}.json"
+             ~
+      ## values this["a"+"b"]
+      type mismatch: string + string at line 1, column 13:
+      values this["a"+"b"]
+                  ~~~~~~~
+      indexed entity is not indexable at line 1, column 8:
+      values this["a"+"b"]
+             ~~~~
+      ## values -0.0
+      null
+      | values -0.
+      | output main
+      ## values {"x\u0000"}
+      null
+      | values {"x\u0000":"x\u0000"}
+      | output main
+      ## values {a:1} | put "x\u0000"
+      null
+      | values {a:1}
+      | put `x?`:="x\u0000"
+      | output main
+      ## where grep(is_error(this) ? 'a' : 'b', this)
+      null
+      | where grep((is_error(this)) ? "a" : "b", this)
+      | output main
+      ## values {a:1} | values this[is_error(this) ? 'a' : 'b']
+      null
+      | values {a:1}
+      | values this[(is_error(this)) ? "a" : "b"]
+      | output main
+      ## values this[is_error(this) ? 'a' : 'b']
+      indexed entity is not indexable at line 1, column 8:
+      values this[is_error(this) ? 'a' : 'b']
+             ~~~~
+      ## values 1 | from f"{is_error(this) ? 'a.json' : 'b.json'}"
+      null
+      | values 1
+      | robot cast((is_error(this)) ? "a.json" : "b.json", <string>)
+      | output main
+      ## from f"{is_error(this) ? 'a.json' : 'b.json'}"
+      file a.json format json
+      | output main
+      ## from f"{is_error(this) ? 'http://a.com/x' : 'http://b.com/y'}"
+      get http://a.com/x format auto
+      | output main
+      ## from f"{this}.json"
+      null
+      | robot concat(cast(this, <string>), ".json")
+      | output main
+      ## from f"{coalesce(this.x,'a')}.json"
+      file a.json format json
+      | output main
+      ## from f"{typeof(this)}.json"
+      file <error(string)>.json format json
+      | output main
+      ## from f"http://a.com/{coalesce(this.x,'a')}"
+      get http://a.com/a format auto
+      | output main
+      ## from "http://a.com/x" (method f"{is_error(this) ? 'GET' : 'POST'}")
+      get http://a.com/x format auto
+      | output main
+      ## (type t = t values 1) | (type t = int64 values <t>)
+      named type "t" is bound to itself at line 1, column 11:
+      (type t = t values 1) | (type t = int64 values <t>)
+                ~
+      type "t" redefined at line 1, column 35:
+      (type t = t values 1) | (type t = int64 values <t>)
+                                        ~~~~~
+      ## (type t = t values 1) | (type t = missing values <t>)
+      named type "t" is bound to itself at line 1, column 11:
+      (type t = t values 1) | (type t = missing values <t>)
+                ~
+      ## (type t = t, u = int64 values 1) | (type u = string values <u>)
+      parse error at line 1, column 24:
+      (type t = t, u = int64 values 1) | (type u = string values <u>)
+                         === ^ ===
+      ## const x = 1 == "a" values x
+      type mismatch: int64 == string at line 1, column 11:
+      const x = 1 == "a" values x
+                ~~~~~~~~
+      ## const x = 1 ? 1 : 2 values x
+      boolean type required, encountered type "int64" at line 1, column 11:
+      const x = 1 ? 1 : 2 values x
+                ~
+      ## from f"{'a'+'b'}.json"
+      type mismatch: string + string at line 1, column 9:
+      from f"{'a'+'b'}.json"
+              ~~~~~~~
+      ## values 'a' | values (this=='a') ? (values 1,2 | head is_error({a:1}.b) ? 1 : 2) : 'z'
+      null
+      | values "a"
+      | values (this=="a") ? (
+        values 1, 2
+        | head 1) : "z"
+      | output main
+      ## values 'a' | values (this=='a') ? (values 1,2 | head len(f"{1.5}{is_error({a:1}.b)}")) : 'z'
+      null
+      | values "a"
+      | values (this=="a") ? (
+        values 1, 2
+        | head 7) : "z"
+      | output main
+      ## values 'a' | values (this=='a') ? (const x = f"{1.5}{is_error({a:1}.b)}" values x) : 'z'
+      null
+      | values "a"
+      | values (this=="a") ? (
+        values "1.5true") : "z"
+      | output main
+      ## values 'a' | where true ? grep(f"{1.5}{is_error({a:1}.b)}", this) : false
+      null
+      | values "a"
+      | where (true) ? regexp_search(r"1.5true", this) : false
+      | output main
+      ## values {a:1} | values (this.a==1) ? this[f"{1.5}{is_error({a:1}.b)}"] : 1
+      null
+      | values (1==1) ? error("no such field \"1.5true\"") : 1
+      | output main

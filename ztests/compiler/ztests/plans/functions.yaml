@@ -1,0 +1,71 @@
+# The plans of functions, lambdas and operators.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      values (&upper)
+      fn f(g): g values f(&upper)
+      fn f(g): [g] values f(&upper)
+      fn f(x,x): x values f(1,2)
+      values (lambda x,x: x)(1,2)
+      op f x, x: (values x) f 1, 2
+      fn f(x,x): 1 values 1
+      fn f(g,g): g(1) values f(&upper,&lower)
+      values map([1], lambda x,x: x)
+      values {(fn f(x): (x+1) values f(1))}
+
+outputs:
+  - name: stdout
+    data: |
+      ## values (&upper)
+      function reference used as a value at line 1, column 9:
+      values (&upper)
+              ~~~~~~
+      ## fn f(g): g values f(&upper)
+      function reference used as a value at line 1, column 10:
+      fn f(g): g values f(&upper)
+               ~
+      ## fn f(g): [g] values f(&upper)
+      function reference used as a value at line 1, column 11:
+      fn f(g): [g] values f(&upper)
+                ~
+      ## fn f(x,x): x values f(1,2)
+      duplicate parameter "x" at line 1, column 8:
+      fn f(x,x): x values f(1,2)
+             ~
+      ## values (lambda x,x: x)(1,2)
+      duplicate parameter "x" at line 1, column 18:
+      values (lambda x,x: x)(1,2)
+                       ~
+      ## op f x, x: (values x) f 1, 2
+      duplicate parameter "x" at line 1, column 9:
+      op f x, x: (values x) f 1, 2
+              ~
+      no such user operator: "f" at line 1, column 23:
+      op f x, x: (values x) f 1, 2
+                            ~~~~~~
+      ## fn f(x,x): 1 values 1
+      duplicate parameter "x" at line 1, column 8:
+      fn f(x,x): 1 values 1
+             ~
+      ## fn f(g,g): g(1) values f(&upper,&lower)
+      duplicate parameter "g" at line 1, column 8:
+      fn f(g,g): g(1) values f(&upper,&lower)
+             ~
+      ## values map([1], lambda x,x: x)
+      duplicate parameter "x" at line 1, column 26:
+      values map([1], lambda x,x: x)
+                               ~
+      "lambda": expected 2 params but called with 1 at line 1, column 17:
+      values map([1], lambda x,x: x)
+                      ~~~~~~~~~~~~~
+      ## values {(fn f(x): (x+1) values f(1))}
+      fn 0/f(x): (
+        x+1
+      )
+      null
+      | values {"((fn f(x): (x+1) values f(1)))":(
+        values 0(1))}
+      | output main

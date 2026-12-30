@@ -1071,7 +1071,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `eq_op`, `eq_expr` in
   `crates/superdb-compiler/src/semantic/compare.rs`; the queries are in
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: comparing map expressions ignores their lengths (Go bug)
 
@@ -1084,7 +1084,7 @@ lists them as expected differences.
   key's value, `map{1:2,3:4}`.  Rust compares the lengths first.
 - Why: the map literals differ.
 - Where: `eq_expr` in `crates/superdb-compiler/src/semantic/compare.rs`;
-  the queries are in `tests/data/dag_edges.spq`.
+  the queries are in `ztests/compiler/ztests/plans`.
 
 ## semantic: `drop this` panics (Go bug)
 
@@ -1095,7 +1095,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: the `DropOp` case of `ck_op` in
   `crates/superdb-compiler/src/semantic/checker.rs` and of
-  `sem_op` in `op.rs`; `tests/data/dag_edges.spq`.
+  `sem_op` in `op.rs`; `ztests/compiler/ztests/plans`.
 
 ## semantic: an out-of-range ordinal panics (Go bug)
 
@@ -1105,7 +1105,7 @@ lists them as expected differences.
   treats it as an expression, whose literal reports "invalid integer".
 - Why: a panic on any input is a bug.
 - Where: `is_ordinal` in `crates/superdb-compiler/src/semantic/sql.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: a function reference used as a value panics (Go bug)
 
@@ -1116,7 +1116,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `Dagen::expr` in
   `crates/superdb-compiler/src/semantic/dagen.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: an assignment in a SQL expression's pipe subquery panics (Go bug)
 
@@ -1129,7 +1129,7 @@ lists them as expected differences.
   supported", and not also "illegal left-hand side of assignment".
 - Why: a panic on any input is a bug.
 - Where: `lval` in `crates/superdb-compiler/src/semantic/expr.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: duplicate function parameters panic (Go bug)
 
@@ -1144,7 +1144,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `check_lambda_params` in
   `crates/superdb-compiler/src/semantic/op.rs`, `resolve_call` in
-  `resolver.rs`; `tests/data/dag_edges.spq`.
+  `resolver.rs`; `ztests/compiler/ztests/plans`.
 
 ## semantic: an ORDER BY ordinal over a dynamic select panics (Go bug)
 
@@ -1157,7 +1157,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `resolve_ordinal_outer` in
   `crates/superdb-compiler/src/semantic/sql.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: compile-time evaluation of `pass` or `count` panics (Go bug)
 
@@ -1168,7 +1168,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `Evaluator::op` in
   `crates/superdb-compiler/src/semantic/evaluator.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: a type query yielding a type value of type any fails (Go bug)
 
@@ -1240,7 +1240,7 @@ lists them as expected differences.
 - Why: `this` is each input value there, not an error.
 - Where: `maybe_eval` (its `per_value`) in
   `crates/superdb-compiler/src/semantic/evaluator.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: a `from` that doesn't use its input is an error
 
@@ -1283,7 +1283,7 @@ lists them as expected differences.
 - Where: `ast_expr_one_line` in
   `crates/superdb-compiler/src/semantic/sfmt.rs`, used by
   `derive_name_from_expr` in `expr.rs`;
-  `tests/data/dag_edges.spq`; `tests/subquery_names.rs`.
+  `ztests/compiler/ztests/plans`; `tests/subquery_names.rs`.
 - Also: Go's translator rewrites `cut a` to `cut a:=a` in the AST before
   it names the column, so its name for `values {(values {a:1} | cut a)}`
   is "(  values {a:1}\n  | cut a:=a\n)".  Rust rewrites a copy, and
@@ -1304,7 +1304,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `is_correlated` in
   `crates/superdb-compiler/src/semantic/expr.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## semantic: a table's name wins over a declaration in table.column (changed in Rust)
 
@@ -1348,7 +1348,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `Canon::op_inner` and `Canon::fmt_from_item` in
   `crates/superdb-compiler/src/semantic/sfmt.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## optimizer: `sort | tail` past the limit of `top` reverses the sort (Go bug)
 
@@ -1361,7 +1361,7 @@ lists them as expected differences.
 - Why: the query returns the wrong values.
 - Where: `replace_sort_and_head_or_tail_with_top` in
   `crates/superdb-compiler/src/optimizer/mod.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## optimizer: skip runs in each parallel path (Go bug, fixed in Rust)
 
@@ -1379,7 +1379,7 @@ lists them as expected differences.
   `compiler/optimizer/parallelize.go`.  Checked by
   `order_sensitive_ops_end_the_parallel_section` in
   `crates/superdb-compiler/tests/optimizer_units.rs`;
-  `tests/data/dag_edges.spq`.  Not yet fixed in Go.
+  `ztests/compiler/ztests/plans`.  Not yet fixed in Go.
 
 ## optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)
 
@@ -1456,7 +1456,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `lift_filter_into_join` in
   `crates/superdb-compiler/src/optimizer/join.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## optimizer: a filter on `this` after a join panics (Go bug)
 
@@ -1468,7 +1468,7 @@ lists them as expected differences.
 - Why: a panic on any input is a bug.
 - Where: `first_this_path_component` in
   `crates/superdb-compiler/src/optimizer/join.rs`;
-  `tests/data/dag_edges.spq`.
+  `ztests/compiler/ztests/plans`.
 
 ## optimizer: projections are sorted
 
@@ -4810,7 +4810,7 @@ lists them as expected differences.
   over `superdb_db::Root::list_tables`; Go's
   `compiler/semantic/op.go` (`matchTables`) and `db/journal/store.go`
   (`Store.All`).  Checked by `from logs*` in
-  `crates/superdb-compiler/tests/data/db.spq`.
+  `ztests/compiler/ztests/plans/db-from.yaml`.
 
 ## describe: an aggregation key that isn't a field (Go bug, fixed in Rust)
 

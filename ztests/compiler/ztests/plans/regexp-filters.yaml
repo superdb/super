@@ -1,0 +1,1081 @@
+# The plans of filters with a regexp, some of which match a prefix or a substring.
+script: source plans.sh
+
+inputs:
+  - name: plans.sh
+  - name: queries.spq
+    data: |
+      from 'a.json' | where a ~ '^(?:a|a)b'
+      from 'a.json' | where a ~ '^(foo|bar)'
+      from 'a.json' | where a ~ 'foo|bar'
+      from 'a.json' | where a ~ '^(?:ab)(?:cd)$'
+      from 'a.json' | where a ~ '\\Afoo'
+      from 'a.json' | where a ~ '^foo\\z'
+      from 'a.json' | where a ~ '^(?U)foo$'
+      from 'a.json' | where a ~ '^(?m)foo$'
+      from 'a.json' | where a ~ '(?i)^foo$'
+      from 'a.json' | where a ~ '(?i)^k'
+      from 'a.json' | where a ~ '(?i)^s'
+      from 'a.json' | where a ~ '^(?i:a)b'
+      from 'a.json' | where a ~ '^ab(?i)c'
+      from 'a.json' | where a ~ '^[a-a]$'
+      from 'a.json' | where a ~ '^[Kk]'
+      from 'a.json' | where a ~ '^a{0}b'
+      from 'a.json' | where a ~ '^a{1}b'
+      from 'a.json' | where a ~ '^a{0,}b'
+      from 'a.json' | where a ~ '^(a*)*$'
+      from 'a.json' | where a ~ '^\\x{10FFFF}'
+      from 'a.json' | where a ~ '^\\pL'
+      from 'a.json' | where a ~ '^\\d'
+      from 'a.json' | where a ~ '^é'
+      from 'a.json' | where a ~ '(?i)^é'
+      from 'a.json' | where a ~ '(?s)^.*foo.*$'
+      from 'a.json' | where a ~ '(?s).*foo.*'
+      from 'a.json' | where a ~ '^.*foo.*$'
+      from 'a.json' | where a ~ '(?s)^a.*b.*c$'
+      from 'a.json' | where a ~ ''
+      from 'a.json' | where a ~ '^$'
+      from 'a.json' | where a ~ '^(?:abc|abd|aef|bcx|bcy)'
+      from 'a.json' | where a ~ '^(?:abc|abd)'
+      from 'a.json' | where a ~ '^(?:a|b|c)x'
+      from 'a.json' | where a ~ '^(?:[ab]x|[ab]y)'
+      from 'a.json' | where a ~ '^(?:ax|ay)z$'
+      from 'a.json' | where a ~ '^(?i)(?:ab|ac)'
+      from 'a.json' | where a ~ '^(?:(?i)ab|ac)'
+      from 'a.json' | where a ~ '^(?:a(?i)b|ac)'
+      from 'a.json' | where a ~ '^(?:a{2}x|a{2}y)'
+      from 'a.json' | where a ~ '^(?:\d|x)'
+      from 'a.json' | where a ~ '^(?:\pL|x)'
+      from 'a.json' | where a ~ '^(?:)'
+      from 'a.json' | where a ~ '^(?:|a)'
+      from 'a.json' | where a ~ '^(?:a|)'
+      from 'a.json' | where a ~ '^x(?:|)y'
+      from 'a.json' | where a ~ '^(?:.|\n)'
+      from 'a.json' | where a ~ '^(?s:.|\n)foo'
+      from 'a.json' | where a ~ '^[^\n]foo'
+      from 'a.json' | where a ~ '^[\x00-\x{10FFFF}]foo'
+      from 'a.json' | where a ~ '^(?i)[k]'
+      from 'a.json' | where a ~ '^(?i)[1]x'
+      from 'a.json' | where a ~ '^(?i)a'
+      from 'a.json' | where a ~ '^[Aa]bc'
+      from 'a.json' | where a ~ '^[Δδ]x'
+      from 'a.json' | where a ~ '^[aA]'
+      from 'a.json' | where a ~ '^(?i)ſ'
+      from 'a.json' | where a ~ '^\Qa.b\E'
+      from 'a.json' | where a ~ '^\Qa.b'
+      from 'a.json' | where a ~ '^\x41\x{42}\103'
+      from 'a.json' | where a ~ '^\0'
+      from 'a.json' | where a ~ '^\a\f\t'
+      from 'a.json' | where a ~ '^[[:alpha:]]'
+      from 'a.json' | where a ~ '^[[:^alpha:]]'
+      from 'a.json' | where a ~ '^[\d]'
+      from 'a.json' | where a ~ '^[^a]'
+      from 'a.json' | where a ~ '^[a-]'
+      from 'a.json' | where a ~ '^[-a]'
+      from 'a.json' | where a ~ '^[]a]'
+      from 'a.json' | where a ~ '^a{2,}'
+      from 'a.json' | where a ~ '^a{2,3}'
+      from 'a.json' | where a ~ '^a{1,1}b'
+      from 'a.json' | where a ~ '^a{0,1}'
+      from 'a.json' | where a ~ '^(?:ab){1}c'
+      from 'a.json' | where a ~ '^(ab)'
+      from 'a.json' | where a ~ '^(?P<n>ab)c'
+      from 'a.json' | where a ~ '^(?<n>ab)c'
+      from 'a.json' | where a ~ '^ab*'
+      from 'a.json' | where a ~ '^ab+'
+      from 'a.json' | where a ~ '^ab?'
+      from 'a.json' | where a ~ '^a.*$'
+      from 'a.json' | where a ~ '^a.*?$'
+      from 'a.json' | where a ~ '(?U)^a.*$'
+      from 'a.json' | where a ~ '(?s)^a.*?$'
+      from 'a.json' | where a ~ '\Aab\z'
+      from 'a.json' | where a ~ 'ab\z'
+      from 'a.json' | where a ~ '^ab$'
+      from 'a.json' | where a ~ '^ab\b'
+      from 'a.json' | where a ~ '(?m)^ab'
+      from 'a.json' | where a ~ '(?m)ab$'
+      from 'a.json' | where a ~ '(?-s:.)*ab'
+      from 'a.json' | where a ~ '(?i:a)(?-i)^b'
+      from 'a.json' | where a ~ '^ab(?:c|c)d'
+      from 'a.json' | where a ~ '^(?:ab|ab)*'
+      from 'a.json' | where a ~ '^(?:ab|ab)+c'
+      from 'a.json' | where a ~ '^a|^a'
+      from 'a.json' | where a ~ '^ab|^ab'
+      from 'a.json' | where a ~ '^(?:foo|foobar|foobaz)'
+      from 'a.json' | where a ~ 'foo|foo'
+      from 'a.json' | where a ~ '(?:foo|foo)'
+      from 'a.json' | where a ~ '^(?:a|b)(?:c|d)'
+      from 'a.json' | where a ~ '^\pN'
+      from 'a.json' | where a ~ '^\p{Greek}'
+      from 'a.json' | where a ~ '^\PL'
+      from 'a.json' | where a ~ '^\p{^L}'
+      from 'a.json' | where a ~ '^\p{Zl}x'
+      from 'a.json' | where a ~ '^\p{Any}'
+      from 'a.json' | where a ~ '^[\p{Zl}]x'
+      from 'a.json' | where a ~ '^(?i)\p{Lu}'
+      from 'a.json' | where a ~ '^é(?:e|é)'
+      from 'a.json' | where a ~ '^\x{1F600}ab'
+      from 'a.json' | where a ~ '^(?:\x{1F600}a|\x{1F600}b)'
+      from 'a.json' | where a ~ '^[a-c]{2}x'
+      from 'a.json' | where a ~ '^(?:[ab]{2}x|[ab]{2}y)'
+      from 'a.json' | where a ~ '^(?:fo|fa)'
+      from 'a.json' | where a ~ '^(?:foo|foobar)'
+      from 'a.json' | where a ~ '^(?:x|x)$'
+      from 'a.json' | where a ~ '^(?:foo|foo)bar'
+      from 'a.json' | where a ~ '^fo(?:o|o)'
+      from 'a.json' | where a ~ '^(?:a|[a])b'
+      from 'a.json' | where a ~ '^(?:ab|ab|ab)'
+      from 'a.json' | where a ~ '^(?:a*|a*)'
+      from 'a.json' | where a ~ '^(?:.|.)foo'
+      from 'a.json' | where a ~ '(?s)^(?:.|.)foo'
+      from 'a.json' | where a ~ '^(?:a|a|b)'
+      from 'a.json' | where a ~ '(?:^foo|^foo)'
+      from 'a.json' | where a ~ '^foo(?:|)'
+      from 'a.json' | where a ~ '^(?:)foo'
+
+outputs:
+  - name: stdout
+    data: |
+      ## from 'a.json' | where a ~ '^(?:a|a)b'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "ab")
+        )
+      | where prefix(a, "ab")
+      | output main
+      ## from 'a.json' | where a ~ '^(foo|bar)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(foo|bar)/, a)
+        )
+      | where regexp_match(/^(foo|bar)/, a)
+      | output main
+      ## from 'a.json' | where a ~ 'foo|bar'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/foo|bar/, a)
+        )
+      | where regexp_match(/foo|bar/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:ab)(?:cd)$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("abcd", min.a, true)>=0 and compare("abcd", max.a, true)<=0
+        )
+        data-filter project [a] (
+          equal(a, "abcd")
+        )
+      | where equal(a, "abcd")
+      | output main
+      ## from 'a.json' | where a ~ '\\Afoo'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "foo")
+        )
+      | where prefix(a, "foo")
+      | output main
+      ## from 'a.json' | where a ~ '^foo\\z'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", min.a, true)>=0 and compare("foo", max.a, true)<=0
+        )
+        data-filter project [a] (
+          equal(a, "foo")
+        )
+      | where equal(a, "foo")
+      | output main
+      ## from 'a.json' | where a ~ '^(?U)foo$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", min.a, true)>=0 and compare("foo", max.a, true)<=0
+        )
+        data-filter project [a] (
+          equal(a, "foo")
+        )
+      | where equal(a, "foo")
+      | output main
+      ## from 'a.json' | where a ~ '^(?m)foo$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?m)foo$/, a)
+        )
+      | where regexp_match(/^(?m)foo$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?i)^foo$'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?i)^foo$/, a)
+        )
+      | where regexp_match(/(?i)^foo$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?i)^k'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?i)^k/, a)
+        )
+      | where regexp_match(/(?i)^k/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?i)^s'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?i)^s/, a)
+        )
+      | where regexp_match(/(?i)^s/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?i:a)b'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?i:a)b/, a)
+        )
+      | where regexp_match(/^(?i:a)b/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^ab(?i)c'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab(?i)c/, a)
+        )
+      | where regexp_match(/^ab(?i)c/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[a-a]$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", min.a, true)>=0 and compare("a", max.a, true)<=0
+        )
+        data-filter project [a] (
+          equal(a, "a")
+        )
+      | where equal(a, "a")
+      | output main
+      ## from 'a.json' | where a ~ '^[Kk]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[Kk]/, a)
+        )
+      | where regexp_match(/^[Kk]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{0}b'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^a{0}b/, a)
+        )
+      | where regexp_match(/^a{0}b/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{1}b'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^a{1}b/, a)
+        )
+      | where regexp_match(/^a{1}b/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{0,}b'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^a{0,}b/, a)
+        )
+      | where regexp_match(/^a{0,}b/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(a*)*$'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(a*)*$/, a)
+        )
+      | where regexp_match(/^(a*)*$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^\\x{10FFFF}'
+      file a.json format json
+        data-filter project [a] (
+          prefix(a, "􏿿")
+        )
+      | where prefix(a, "􏿿")
+      | output main
+      ## from 'a.json' | where a ~ '^\\pL'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^\pL/, a)
+        )
+      | where regexp_match(/^\pL/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^\\d'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^\d/, a)
+        )
+      | where regexp_match(/^\d/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^é'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("é", max.a, true)<=0 and compare("ê", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "é")
+        )
+      | where prefix(a, "é")
+      | output main
+      ## from 'a.json' | where a ~ '(?i)^é'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?i)^é/, a)
+        )
+      | where regexp_match(/(?i)^é/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?s)^.*foo.*$'
+      file a.json format json
+        data-filter project [a] (
+          contains(a, "foo")
+        )
+      | where contains(a, "foo")
+      | output main
+      ## from 'a.json' | where a ~ '(?s).*foo.*'
+      file a.json format json
+        data-filter project [a] (
+          contains(a, "foo")
+        )
+      | where contains(a, "foo")
+      | output main
+      ## from 'a.json' | where a ~ '^.*foo.*$'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^.*foo.*$/, a)
+        )
+      | where regexp_match(/^.*foo.*$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?s)^a.*b.*c$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/(?s)^a.*b.*c$/, a)
+        )
+      | where regexp_match(/(?s)^a.*b.*c$/, a)
+      | output main
+      ## from 'a.json' | where a ~ ''
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(//, a)
+        )
+      | where regexp_match(//, a)
+      | output main
+      ## from 'a.json' | where a ~ '^$'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^$/, a)
+        )
+      | where regexp_match(/^$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:abc|abd|aef|bcx|bcy)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:abc|abd|aef|bcx|bcy)/, a)
+        )
+      | where regexp_match(/^(?:abc|abd|aef|bcx|bcy)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:abc|abd)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:abc|abd)/, a)
+        )
+      | where regexp_match(/^(?:abc|abd)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a|b|c)x'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a|b|c)x/, a)
+        )
+      | where regexp_match(/^(?:a|b|c)x/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:[ab]x|[ab]y)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:[ab]x|[ab]y)/, a)
+        )
+      | where regexp_match(/^(?:[ab]x|[ab]y)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:ax|ay)z$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:ax|ay)z$/, a)
+        )
+      | where regexp_match(/^(?:ax|ay)z$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?i)(?:ab|ac)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?i)(?:ab|ac)/, a)
+        )
+      | where regexp_match(/^(?i)(?:ab|ac)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:(?i)ab|ac)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:(?i)ab|ac)/, a)
+        )
+      | where regexp_match(/^(?:(?i)ab|ac)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a(?i)b|ac)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a(?i)b|ac)/, a)
+        )
+      | where regexp_match(/^(?:a(?i)b|ac)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a{2}x|a{2}y)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a{2}x|a{2}y)/, a)
+        )
+      | where regexp_match(/^(?:a{2}x|a{2}y)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:\d|x)'
+      parse error at line 1, column 33:
+      from 'a.json' | where a ~ '^(?:\d|x)'
+                                  === ^ ===
+      ## from 'a.json' | where a ~ '^(?:\pL|x)'
+      parse error at line 1, column 33:
+      from 'a.json' | where a ~ '^(?:\pL|x)'
+                                  === ^ ===
+      ## from 'a.json' | where a ~ '^(?:)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:)/, a)
+        )
+      | where regexp_match(/^(?:)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:|a)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:|a)/, a)
+        )
+      | where regexp_match(/^(?:|a)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a|)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a|)/, a)
+        )
+      | where regexp_match(/^(?:a|)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^x(?:|)y'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("x", max.a, true)<=0 and compare("y", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^x(?:|)y/, a)
+        )
+      | where regexp_match(/^x(?:|)y/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:.|\n)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:.|
+      )/, a)
+        )
+      | where regexp_match(/^(?:.|
+      )/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?s:.|\n)foo'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?s:.|
+      )foo/, a)
+        )
+      | where regexp_match(/^(?s:.|
+      )foo/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[^\n]foo'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[^
+      ]foo/, a)
+        )
+      | where regexp_match(/^[^
+      ]foo/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[\x00-\x{10FFFF}]foo'
+      parse error at line 1, column 31:
+      from 'a.json' | where a ~ '^[\x00-\x{10FFFF}]foo'
+                                === ^ ===
+      ## from 'a.json' | where a ~ '^(?i)[k]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?i)[k]/, a)
+        )
+      | where regexp_match(/^(?i)[k]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?i)[1]x'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("1", max.a, true)<=0 and compare("2", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?i)[1]x/, a)
+        )
+      | where regexp_match(/^(?i)[1]x/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?i)a'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?i)a/, a)
+        )
+      | where regexp_match(/^(?i)a/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[Aa]bc'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[Aa]bc/, a)
+        )
+      | where regexp_match(/^[Aa]bc/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[Δδ]x'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[Δδ]x/, a)
+        )
+      | where regexp_match(/^[Δδ]x/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[aA]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[aA]/, a)
+        )
+      | where regexp_match(/^[aA]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?i)ſ'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?i)ſ/, a)
+        )
+      | where regexp_match(/^(?i)ſ/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^\Qa.b\E'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\Qa.b\E'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\Qa.b'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\Qa.b'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\x41\x{42}\103'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\x41\x{42}\103'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\0'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\0'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\a\f\t'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\a\f\t'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^[[:alpha:]]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[[:alpha:]]/, a)
+        )
+      | where regexp_match(/^[[:alpha:]]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[[:^alpha:]]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[[:^alpha:]]/, a)
+        )
+      | where regexp_match(/^[[:^alpha:]]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[\d]'
+      parse error at line 1, column 31:
+      from 'a.json' | where a ~ '^[\d]'
+                                === ^ ===
+      ## from 'a.json' | where a ~ '^[^a]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[^a]/, a)
+        )
+      | where regexp_match(/^[^a]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[a-]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[a-]/, a)
+        )
+      | where regexp_match(/^[a-]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[-a]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[-a]/, a)
+        )
+      | where regexp_match(/^[-a]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^[]a]'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[]a]/, a)
+        )
+      | where regexp_match(/^[]a]/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{2,}'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^a{2,}/, a)
+        )
+      | where regexp_match(/^a{2,}/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{2,3}'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^a{2,3}/, a)
+        )
+      | where regexp_match(/^a{2,3}/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{1,1}b'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^a{1,1}b/, a)
+        )
+      | where regexp_match(/^a{1,1}b/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a{0,1}'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^a{0,1}/, a)
+        )
+      | where regexp_match(/^a{0,1}/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:ab){1}c'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:ab){1}c/, a)
+        )
+      | where regexp_match(/^(?:ab){1}c/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(ab)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(ab)/, a)
+        )
+      | where regexp_match(/^(ab)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?P<n>ab)c'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?P<n>ab)c/, a)
+        )
+      | where regexp_match(/^(?P<n>ab)c/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?<n>ab)c'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?<n>ab)c/, a)
+        )
+      | where regexp_match(/^(?<n>ab)c/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^ab*'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab*/, a)
+        )
+      | where regexp_match(/^ab*/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^ab+'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab+/, a)
+        )
+      | where regexp_match(/^ab+/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^ab?'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^ab?/, a)
+        )
+      | where regexp_match(/^ab?/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a.*$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^a.*$/, a)
+        )
+      | where regexp_match(/^a.*$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a.*?$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^a.*?$/, a)
+        )
+      | where regexp_match(/^a.*?$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?U)^a.*$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/(?U)^a.*$/, a)
+        )
+      | where regexp_match(/(?U)^a.*$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?s)^a.*?$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("a", max.a, true)<=0 and compare("b", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "a")
+        )
+      | where prefix(a, "a")
+      | output main
+      ## from 'a.json' | where a ~ '\Aab\z'
+      parse error at line 1, column 29:
+      from 'a.json' | where a ~ '\Aab\z'
+                              === ^ ===
+      ## from 'a.json' | where a ~ 'ab\z'
+      parse error at line 1, column 31:
+      from 'a.json' | where a ~ 'ab\z'
+                                === ^ ===
+      ## from 'a.json' | where a ~ '^ab$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", min.a, true)>=0 and compare("ab", max.a, true)<=0
+        )
+        data-filter project [a] (
+          equal(a, "ab")
+        )
+      | where equal(a, "ab")
+      | output main
+      ## from 'a.json' | where a ~ '^ab\b'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab\b", max.a, true)<=0 and compare("ab\t", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "ab\b")
+        )
+      | where prefix(a, "ab\b")
+      | output main
+      ## from 'a.json' | where a ~ '(?m)^ab'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?m)^ab/, a)
+        )
+      | where regexp_match(/(?m)^ab/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?m)ab$'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?m)ab$/, a)
+        )
+      | where regexp_match(/(?m)ab$/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?-s:.)*ab'
+      file a.json format json
+        data-filter project [a] (
+          contains(a, "ab")
+        )
+      | where contains(a, "ab")
+      | output main
+      ## from 'a.json' | where a ~ '(?i:a)(?-i)^b'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?i:a)(?-i)^b/, a)
+        )
+      | where regexp_match(/(?i:a)(?-i)^b/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^ab(?:c|c)d'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("abcd", max.a, true)<=0 and compare("abce", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "abcd")
+        )
+      | where prefix(a, "abcd")
+      | output main
+      ## from 'a.json' | where a ~ '^(?:ab|ab)*'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:ab|ab)*/, a)
+        )
+      | where regexp_match(/^(?:ab|ab)*/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:ab|ab)+c'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:ab|ab)+c/, a)
+        )
+      | where regexp_match(/^(?:ab|ab)+c/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^a|^a'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^a|^a/, a)
+        )
+      | where regexp_match(/^a|^a/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^ab|^ab'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^ab|^ab/, a)
+        )
+      | where regexp_match(/^ab|^ab/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:foo|foobar|foobaz)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:foo|foobar|foobaz)/, a)
+        )
+      | where regexp_match(/^(?:foo|foobar|foobaz)/, a)
+      | output main
+      ## from 'a.json' | where a ~ 'foo|foo'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/foo|foo/, a)
+        )
+      | where regexp_match(/foo|foo/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?:foo|foo)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?:foo|foo)/, a)
+        )
+      | where regexp_match(/(?:foo|foo)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a|b)(?:c|d)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a|b)(?:c|d)/, a)
+        )
+      | where regexp_match(/^(?:a|b)(?:c|d)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^\pN'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\pN'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\p{Greek}'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\p{Greek}'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\PL'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\PL'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\p{^L}'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\p{^L}'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\p{Zl}x'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\p{Zl}x'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^\p{Any}'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\p{Any}'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^[\p{Zl}]x'
+      parse error at line 1, column 31:
+      from 'a.json' | where a ~ '^[\p{Zl}]x'
+                                === ^ ===
+      ## from 'a.json' | where a ~ '^(?i)\p{Lu}'
+      parse error at line 1, column 34:
+      from 'a.json' | where a ~ '^(?i)\p{Lu}'
+                                   === ^ ===
+      ## from 'a.json' | where a ~ '^é(?:e|é)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("é", max.a, true)<=0 and compare("ê", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^é(?:e|é)/, a)
+        )
+      | where regexp_match(/^é(?:e|é)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^\x{1F600}ab'
+      parse error at line 1, column 30:
+      from 'a.json' | where a ~ '^\x{1F600}ab'
+                               === ^ ===
+      ## from 'a.json' | where a ~ '^(?:\x{1F600}a|\x{1F600}b)'
+      parse error at line 1, column 33:
+      from 'a.json' | where a ~ '^(?:\x{1F600}a|\x{1F600}b)'
+                                  === ^ ===
+      ## from 'a.json' | where a ~ '^[a-c]{2}x'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^[a-c]{2}x/, a)
+        )
+      | where regexp_match(/^[a-c]{2}x/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:[ab]{2}x|[ab]{2}y)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:[ab]{2}x|[ab]{2}y)/, a)
+        )
+      | where regexp_match(/^(?:[ab]{2}x|[ab]{2}y)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:fo|fa)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("f", max.a, true)<=0 and compare("g", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:fo|fa)/, a)
+        )
+      | where regexp_match(/^(?:fo|fa)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:foo|foobar)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:foo|foobar)/, a)
+        )
+      | where regexp_match(/^(?:foo|foobar)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:x|x)$'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("x", min.a, true)>=0 and compare("x", max.a, true)<=0
+        )
+        data-filter project [a] (
+          equal(a, "x")
+        )
+      | where equal(a, "x")
+      | output main
+      ## from 'a.json' | where a ~ '^(?:foo|foo)bar'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:foo|foo)bar/, a)
+        )
+      | where regexp_match(/^(?:foo|foo)bar/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^fo(?:o|o)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "foo")
+        )
+      | where prefix(a, "foo")
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a|[a])b'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          prefix(a, "ab")
+        )
+      | where prefix(a, "ab")
+      | output main
+      ## from 'a.json' | where a ~ '^(?:ab|ab|ab)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("ab", max.a, true)<=0 and compare("ac", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^(?:ab|ab|ab)/, a)
+        )
+      | where regexp_match(/^(?:ab|ab|ab)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a*|a*)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a*|a*)/, a)
+        )
+      | where regexp_match(/^(?:a*|a*)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:.|.)foo'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:.|.)foo/, a)
+        )
+      | where regexp_match(/^(?:.|.)foo/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?s)^(?:.|.)foo'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?s)^(?:.|.)foo/, a)
+        )
+      | where regexp_match(/(?s)^(?:.|.)foo/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:a|a|b)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:a|a|b)/, a)
+        )
+      | where regexp_match(/^(?:a|a|b)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '(?:^foo|^foo)'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/(?:^foo|^foo)/, a)
+        )
+      | where regexp_match(/(?:^foo|^foo)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^foo(?:|)'
+      file a.json format json
+        meta-filter project [max.a,min.a] (
+          compare("foo", max.a, true)<=0 and compare("fop", min.a, true)>0
+        )
+        data-filter project [a] (
+          regexp_match(/^foo(?:|)/, a)
+        )
+      | where regexp_match(/^foo(?:|)/, a)
+      | output main
+      ## from 'a.json' | where a ~ '^(?:)foo'
+      file a.json format json
+        data-filter project [a] (
+          regexp_match(/^(?:)foo/, a)
+        )
+      | where regexp_match(/^(?:)foo/, a)
+      | output main
