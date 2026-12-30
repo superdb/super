@@ -506,18 +506,27 @@ fn go_bugs_fixed() {
         return;
     };
     let cases: &[(&str, &str, &[&str], bool)] = &[
-        // An operand that can't be cast to the promoted type is the
-        // cast's error.  (Go panics.)
+        // An unsigned operand too large for the promoted type gives an
+        // exact result if it fits that type, and otherwise the operand's
+        // cast error.  (Go panics.)
         (
             "values a+b",
-            "{a:255::uint8,b:1::int8}\n{a:1::uint8,b:1::int8}\n{a:18446744073709551615,b:-1}",
+            "{a:255::uint8,b:1::int8}\n{a:255::uint8,b:-128::int8}\n{a:1::uint8,b:1::int8}\n{a:18446744073709551615,b:-1}",
             &[
                 "error({message:\"cannot cast to int8\",on:255::uint8})",
+                "127::int8",
                 "2::int8",
                 "error({message:\"cannot cast to int64\",on:18446744073709551615::uint64})",
             ],
             true,
         ),
+        (
+            "values a%b, b/a",
+            "{a:18446744073709551615,b:-10}\n{a:18446744073709551615,b:0}",
+            &["5", "0", "error(\"divide by zero\")", "0"],
+            true,
+        ),
+        // With a duration, it's always the cast error.
         (
             "values b*a",
             "{a:18446744073709551615,b:2s}",

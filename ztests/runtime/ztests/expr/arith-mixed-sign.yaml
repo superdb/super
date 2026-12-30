@@ -1,0 +1,45 @@
+# A sample taken with a modulus includes unsigned values too large for the
+# signed type of the other operand.
+spq: where u % 10 == 0 | count()
+
+input: |
+  {u:20::uint64}
+  {u:21::uint64}
+  {u:9223372036854775810::uint64}
+  {u:9223372036854775811::uint64}
+
+output: |
+  2
+
+---
+
+# Arithmetic on such a value is exact when the result fits the signed type.
+spq: values [u%10==5, u/10==1844674407370955161, u+i==9223372036854775807, u*0==0, i/u==0, i%u==i]
+
+input: |
+  {u:18446744073709551615::uint64,i:-9223372036854775808}
+
+output: |
+  [true,true,true,true,true,true]
+
+---
+
+# Such a value is an error if the result doesn't fit the signed type, and
+# doesn't change the other values' results, even one that wraps around.
+spq: values u-i
+
+input: |
+  {u:5::uint64,i:6}
+  {u:9223372036854775808::uint64,i:1}
+  {u:9223372036854775809::uint64,i:1}
+  {u:200::uint8,i:100::int8}
+  {u:200::uint8,i:1::int8}
+  {u:127::uint8,i:-1::int8}
+
+output: |
+  -1
+  9223372036854775807
+  error({message:"cannot cast to int64",on:9223372036854775809::uint64})
+  100::int8
+  error({message:"cannot cast to int8",on:200::uint8})
+  -128::int8
