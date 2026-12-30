@@ -36,8 +36,8 @@ mod tests;
 use superdb::Type;
 use superdb_vector::types::{TypeView, is_unimplemented, view};
 use superdb_vector::{
-    APPLY_NONE, Any, Const, Dict, Error as ErrorVec, Kind, Named, NoneVec, Null, OptionVec, Union,
-    combine, pick, under,
+    APPLY_NONE, Any, Const, Dict, Empty, Error as ErrorVec, Kind, Named, NoneVec, Null, OptionVec,
+    Union, combine, fill_empty, pick, under,
 };
 
 use crate::context::Context;
@@ -180,7 +180,16 @@ fn assemble(
 ) -> Any {
     let sctx = &rctx.sctx;
     let orig = vec;
-    let uvec = under(vec);
+    let empty;
+    let mut uvec = under(vec);
+    if let Any::Const(_) = uvec
+        && uvec.is_empty()
+    {
+        // The value of a constant of no values mustn't be cast, as it may
+        // fail.
+        empty = fill_empty(&Empty::new(uvec.typ()).into());
+        uvec = &empty;
+    }
     let res = match uvec {
         Any::Const(c) => {
             let res = f(&c.any, None);

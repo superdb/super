@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{Any, Array, Empty, Map, Record, Set, Super, pick};
+use crate::{Any, Array, Empty, Map, Record, Set, Super, fill_empty, pick};
 
 /// The values of `any` at the slots in `index` (Go's `View`, which embeds
 /// `any`).
@@ -66,10 +66,10 @@ pub fn push_view_or_const(val: &Any) -> Any {
         }
     }
     let Any::View(view) = val else {
-        return val.clone();
+        return fill_empty(val);
     };
     if view.index.is_empty() {
-        return Empty::new(view.any.typ()).into();
+        return fill_empty(&Empty::new(view.any.typ()).into());
     }
     let n = view.index.len() as u32;
     match &view.any {

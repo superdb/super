@@ -433,9 +433,9 @@ fn push_view_or_const_unwraps_containers() {
     // A const of a primitive isn't expanded.
     let c: Any = Const::new_int(Type::INT64, 5, 3).into();
     assert!(matches!(push_view_or_const(&c), Any::Const(_)));
-    // An empty view is an empty vector of its type.
+    // An empty view is a vector of its type with no values.
     let empty = push_view_or_const(&View::new(vec.clone(), vec![]).into());
-    assert!(matches!(empty, Any::Empty(_)));
+    assert!(matches!(empty, Any::Record(_)));
     assert_eq!(empty.typ(), vec.typ());
     assert_eq!(empty.kind(), Kind::Record);
 }
@@ -1222,6 +1222,49 @@ fn empty_typeonly_named_labeled() {
     assert_eq!(unlabel(&n).1, "");
     let c: Any = Control { any: ints(&[5]) }.into();
     assert_eq!((c.kind(), c.len()), (Kind::Int, 1));
+}
+
+#[test]
+fn fill_empty_forms() {
+    let sctx = Context::new();
+    let rt = sctx.must_lookup_type_record(vec![Field::new("a", Type::INT64)]);
+    let union = sctx.must_lookup_type_union(&[Type::INT64, Type::STRING]);
+    for (t, form) in [
+        (Type::UINT8, "Uint"),
+        (Type::DURATION, "Int"),
+        (Type::FLOAT16, "Float"),
+        (Type::BOOL, "Bool"),
+        (Type::BYTES, "Bytes"),
+        (Type::STRING, "String"),
+        (Type::IP, "IP"),
+        (Type::NET, "Net"),
+        (Type::UUID, "UUID"),
+        (Type::TYPE, "TypeValue"),
+        (Type::NULL, "Null"),
+        (Type::NONE, "None"),
+        (Type::MISSING, "Missing"),
+        (rt.clone(), "Record"),
+        (sctx.lookup_type_array(&rt), "Array"),
+        (sctx.lookup_type_set(&rt), "Set"),
+        (sctx.lookup_type_map(&Type::STRING, &rt), "Map"),
+        (sctx.lookup_type_error(&rt), "Error"),
+        (sctx.lookup_type_option(&rt), "Option"),
+        (sctx.lookup_type_enum(vec!["a".into()]), "Enum"),
+        (named("n", Type::NET).0, "Named"),
+        // These stay empty.
+        (union, "Empty"),
+        (sctx.super_all(), "Empty"),
+        (Type::Primitive(types::Primitive::Int128), "Empty"),
+    ] {
+        let vec = fill_empty(&Empty::new(t.clone()).into());
+        assert_eq!((vec.go_type(), vec.len()), (form, 0), "{t}");
+        assert_eq!(vec.typ(), t);
+    }
+    // A named vector of an empty one is filled too.
+    let (nt, _) = named("n", Type::INT64);
+    let vec = fill_empty(&Named::new(nt.clone(), Empty::new(Type::INT64).into()).into());
+    assert_eq!(vec.typ(), nt);
+    assert_eq!(under(&vec).go_type(), "Int");
 }
 
 #[test]

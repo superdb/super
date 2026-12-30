@@ -1247,6 +1247,9 @@ runtime/ztests/expr/logical-not.yaml/1  17c71b30
 runtime/ztests/expr/logical-not.yaml/2  0a3b384d
 runtime/ztests/expr/logical-or.yaml/1  1b337032
 runtime/ztests/expr/logical-or.yaml/2  b21c834f
+runtime/ztests/expr/map-empty.yaml/1  4e83b6f1
+runtime/ztests/expr/map-empty.yaml/2  000e1b93
+runtime/ztests/expr/map-empty.yaml/3  e03093b6
 runtime/ztests/expr/map-func.yaml/1  4ededeae
 runtime/ztests/expr/map-func.yaml/2  7744ae27
 runtime/ztests/expr/map-func.yaml/3  b186e0b9

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::types::Type;
 use crate::{
-    Any, Dynamic, Missing, OptionVec, Union, defuse_any, fused, is_super_all, pick,
+    Any, Dynamic, Missing, OptionVec, Union, defuse_any, fill_empty, fused, is_super_all, pick,
     push_view_or_const, under,
 };
 
@@ -39,6 +39,8 @@ pub struct NoRip {
 /// ripped vectors, and stitches the results together into a `Dynamic`.  A
 /// [`NoRip`] element isn't ripped but is unwrapped before `eval` sees it.
 /// `eval` may return `None` (Go's nil) to drop its slots, as may `apply`.
+/// `eval` sees an [`Empty`](crate::Empty) only of a type that
+/// [`fill_empty`] leaves as one.
 pub fn apply<F>(opt: ApplyOpt, eval: &mut F, vecs: Vec<Any>) -> Option<Any>
 where
     F: FnMut(&[Any]) -> Option<Any>,
@@ -124,6 +126,9 @@ where
         for vec in vecs.iter_mut() {
             if let Any::NoRip(r) = vec {
                 *vec = r.any.clone();
+            }
+            if matches!(under(vec), Any::Empty(_)) {
+                *vec = fill_empty(vec);
             }
         }
         return eval(&vecs);

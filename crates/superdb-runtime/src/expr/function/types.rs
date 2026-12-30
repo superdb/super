@@ -442,7 +442,8 @@ fn kind(vec: &Any) -> Any {
         }
         Kind::Super => match push_view_or_const(vec) {
             Any::Super(sup) => kind(&Any::TypeValue(sup.subtypes.clone())),
-            _ => unreachable!("pushed super isn't a super"),
+            // With no values, it's an Empty.
+            _ => StringVec::new_empty(0).into(),
         },
         _ => Const::new_string(kind_string(vec.typ().kind()), vec.len()).into(),
     }
@@ -563,6 +564,7 @@ impl Under {
             // builds those vectors with their tags around type-only values,
             // so under leaves it as is just as it would its data.
             Any::TypeOnly(_) => return arg.clone(),
+            Any::TypeValue(tv) if tv.is_empty() => vec.clone(),
             Any::TypeValue(tv) => {
                 let mut b = DynamicValueBuilder::new();
                 for i in 0..tv.len() {

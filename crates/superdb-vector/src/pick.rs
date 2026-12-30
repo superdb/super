@@ -36,6 +36,7 @@ fn pick_any(val: &Any, index: &[u32]) -> Any {
             Dict::new(d.any.clone(), index2, counts).into()
         }
         Any::Error(e) => Error::new(e.typ.clone(), pick(&e.vals, index)).into(),
+        Any::Empty(_) => val.clone(),
         Any::Missing(_) => Missing::new(n).into(),
         Any::TypeOnly(t) => TypeOnly::new(t.typ.clone(), n).into(),
         Any::None(_) => NoneVec::new(n).into(),
