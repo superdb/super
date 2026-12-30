@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use superdb_vector::types::Type;
 use superdb_vector::{
-    APPLY_NONE, Any, Const, Dict, Error as ErrorVec, Int, StringVec, View, combine, flatten_view,
-    int_value, pick, string_value,
+    APPLY_NONE, Any, Const, Dict, Error as ErrorVec, Int, StringVec, combine, flatten_view,
+    int_value, pick, string_value, under,
 };
 
 use super::gotime::Time;
@@ -85,28 +85,21 @@ fn const_bin(ts: &Any, bin: i64) -> Any {
         // Go casts ts to its own type.
         return ts.clone();
     }
-    match ts {
-        Any::Const(c) => Const::new(const_bin_flat(&c.any, bin), ts.len()).into(),
+    match under(ts) {
+        Any::Const(c) => Const::new(const_bin(&c.any, bin), ts.len()).into(),
         Any::View(v) => match flatten_view(v) {
-            Some(flat) => const_bin_flat(&flat, bin),
-            None => View::new(const_bin_flat(&v.any, bin), v.index.clone()).into(),
+            Some(flat) => const_bin(&flat, bin),
+            None => pick(&const_bin(&v.any, bin), &v.index),
         },
-        Any::Dict(d) => Dict::new(
-            const_bin_flat(&d.any, bin),
-            d.index.clone(),
-            d.counts.clone(),
-        )
-        .into(),
-        _ => const_bin_flat(ts, bin),
+        Any::Dict(d) => Dict::new(const_bin(&d.any, bin), d.index.clone(), d.counts.clone()).into(),
+        Any::Int(v) => {
+            let ints = v.values.iter().map(|&x| trunc(x, bin)).collect();
+            Int::new(v.typ.clone(), ints).into()
+        }
+        // E.g., the values of an empty array.
+        vec if vec.is_empty() => vec.clone(),
+        vec => panic!("bucket of {}", vec.go_type()),
     }
-}
-
-/// Go's `constBinFlat`, for a nonzero `bin`.
-fn const_bin_flat(ts: &Any, bin: i64) -> Any {
-    let ints = (0..ts.len())
-        .map(|i| trunc(int_value(ts, i), bin))
-        .collect();
-    Int::new(result_type(ts), ints).into()
 }
 
 /// Go's `resultType`.
@@ -248,7 +241,7 @@ impl Function for Strftime {
 
 #[cfg(test)]
 mod tests {
-    use superdb_vector::Named;
+    use superdb_vector::{Empty, Named, View};
 
     use super::super::testing::*;
     use super::*;
@@ -313,6 +306,7 @@ mod tests {
             ["-292y171d23h47m16.854775808s", "1h"]
         );
         assert!(bucket(view(durs.clone(), &[]), "1h").is_empty());
+        assert!(bucket(Empty::new(Type::DURATION).into(), "1h").is_empty());
         // Only the viewed slots are computed, not the vector under the view.
         let out = const_bin(&view(durs.clone(), &index), hour);
         assert!(matches!(&out, Any::Int(v) if v.len() == 4));
