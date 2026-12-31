@@ -323,7 +323,6 @@ pub(crate) async fn branch_post(c: Arc<Core>, w: Writer, mut r: Request) -> Resp
     }
 }
 
-/// The event of a commit to a branch.
 fn commit_event(
     commit_id: Uuid,
     table_id: Uuid,

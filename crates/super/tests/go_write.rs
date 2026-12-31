@@ -36,7 +36,6 @@ use superdb_runtime::context::Context;
 use superdb_runtime::vio::{BoxPuller, Puller, VecPuller};
 use superdb_vector::{Any, from_values};
 
-/// Rust's `super`.
 const RUST: &str = env!("CARGO_BIN_EXE_super");
 
 /// The Go `super` to compare with, if `$SUPER` names one.
@@ -75,7 +74,6 @@ impl Go {
         self.lake_of(self.bin.clone(), name)
     }
 
-    /// A lake for Rust's `super`.
     fn rust_lake(&self, name: &str) -> Lake<'_> {
         self.lake_of(RUST.into(), name)
     }
@@ -177,7 +175,6 @@ impl Lake<'_> {
             .collect()
     }
 
-    /// The lake opened by Rust.
     fn root(&self) -> Arc<Root> {
         let engine: Arc<dyn Engine> = Arc::new(FileSystem::new());
         Arc::new(Root::open(engine, Uri::parse(self.path.to_str().unwrap()).unwrap()).unwrap())
@@ -274,7 +271,6 @@ struct ScanCompiler {
     pred: Arc<Pred>,
 }
 
-/// The values of a data object.
 fn read_object(table: &Table, o: &superdb_db::data::Object) -> Vec<Value> {
     let mut b = Vec::new();
     table.open_object(o).unwrap().read_to_end(&mut b).unwrap();
@@ -380,7 +376,6 @@ fn rctx() -> Arc<Context> {
     Context::new(superdb::Context::new())
 }
 
-/// A puller of the values of SUP text `sup`.
 fn sup_puller(rctx: &Context, sup: &str) -> VecPuller {
     let vals: Vec<Value> = superdb::sup::Reader::new(&rctx.sctx, sup.as_bytes())
         .map(Result::unwrap)
@@ -405,7 +400,6 @@ fn no_pred() -> Pred {
     Box::new(|_| false)
 }
 
-/// Rust loads `data` into branch `branch` of table `t`.
 fn rust_load(db: &api::Local, t: &str, branch: &str, data: &str, m: &CommitMessage) -> Uuid {
     let ctx = rctx();
     let id = db.table_id(&ctx, t).unwrap();
@@ -705,7 +699,6 @@ fn delete_and_delete_where() {
     db.delete(&ctx, id, "main", &[parse_id(&rs_ids[0]).unwrap()], &dm())
         .unwrap();
     assert_eq!(g.state("t", "main"), r.state("t", "main"));
-    // Delete by a filter.
     g.db(&["delete", "-use", "t", "-where", "x > 2"]);
     db.delete_where(&ctx, id, "main", "x > 2", &dm()).unwrap();
     // Go's scan pulls the values kept a frame at a time, and the writer
@@ -830,7 +823,6 @@ fn branch_merge_revert() {
     let e = db.revert(&ctx, id, "main", nope, &dm()).unwrap_err();
     let go_err = g.db_err(&["revert", "-use", "t", &nope.to_string()]);
     assert_eq!(go_err.trim_end(), e.to_string());
-    // Delete branches.
     g.db(&["branch", "-use", "t", "-q", "-d", "child"]);
     db.remove_branch(&ctx, id, "child").unwrap();
     let e = db.remove_branch(&ctx, id, "child").unwrap_err();

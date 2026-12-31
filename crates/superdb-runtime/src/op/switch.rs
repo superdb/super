@@ -96,7 +96,6 @@ mod tests {
     use crate::op::{Combine, Head};
     use crate::vio::Puller;
 
-    /// A predicate on int64 values.
     fn pred(f: fn(i64) -> bool) -> BoxEval {
         Box::new(EvalFn(move |vec: &Any| {
             let bits: Vec<bool> = int_values(vec).into_iter().map(f).collect();

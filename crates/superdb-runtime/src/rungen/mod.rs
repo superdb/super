@@ -101,7 +101,6 @@ impl Builder {
         &self.progress
     }
 
-    /// The query's context.
     pub fn rctx(&self) -> &Arc<Context> {
         &self.rctx
     }

@@ -56,7 +56,6 @@ pub fn new_literal_cast(
     }
 }
 
-/// The target of a [`Caster`].
 enum Target {
     /// Go's `casterPrimitive`: a type whose ID is a primitive type's
     /// (including a named type of one).

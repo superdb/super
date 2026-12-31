@@ -56,7 +56,6 @@ fn total_memory() -> u64 {
     pages as u64 * size as u64
 }
 
-/// The memory-limit flags.
 #[derive(Default)]
 pub struct Flags {
     agg_mem_max: Rc<Cell<i64>>,

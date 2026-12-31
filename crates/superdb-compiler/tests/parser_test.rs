@@ -9,7 +9,6 @@ use std::path::PathBuf;
 
 use superdb_compiler::{ast, parser};
 
-/// The workspace's ztests.
 fn ztests_dir() -> PathBuf {
     let src = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ztests"));
     assert!(

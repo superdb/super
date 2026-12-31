@@ -212,7 +212,6 @@ impl Logger {
         l
     }
 
-    /// Whether entries of `level` are written.
     pub fn enabled(&self, level: Level) -> bool {
         self.sink.as_ref().is_some_and(|s| level >= s.level)
     }

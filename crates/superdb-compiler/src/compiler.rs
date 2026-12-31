@@ -28,7 +28,6 @@ pub trait FileTyper {
     ) -> Result<Option<superdb::Type>, String>;
 }
 
-/// A shared [`FileTyper`].
 #[derive(Clone)]
 pub struct FileTyperRef(pub std::rc::Rc<dyn FileTyper>);
 

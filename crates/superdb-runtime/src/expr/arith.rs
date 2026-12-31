@@ -372,7 +372,6 @@ impl<'a, T: Number> Nums<'a, T> {
         })
     }
 
-    /// The value at slot `k`.
     #[inline]
     fn get(&self, k: usize) -> T {
         match self {

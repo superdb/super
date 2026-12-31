@@ -269,7 +269,6 @@ fn unescape_bytes(s: &str) -> Vec<u8> {
     out
 }
 
-/// Generated reader cases.
 fn generated_cases() -> Vec<Input> {
     let mut out = Vec::new();
     let mut add = |name: &str, data: Vec<u8>, flags: &[&str]| {
@@ -566,7 +565,6 @@ fn decode_bsup(b: &[u8]) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-/// Decodes BSUP `b` with its types in `sctx`.
 fn decode_bsup_in(b: &[u8], sctx: &Context) -> Result<Vec<Value>, String> {
     let mut r = superdb::bsup::Reader::with_context(b, sctx.clone());
     let mut vals = Vec::new();

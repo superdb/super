@@ -91,7 +91,6 @@ pub fn analyze_dag(main: &dag::Main, env: &Environment) -> Result<Info, String> 
     Ok(info)
 }
 
-/// A copy of `seq` with each switch replaced by a fork of its cases.
 fn switches_to_forks(seq: &[Op]) -> Seq {
     seq.iter()
         .map(|op| match op {

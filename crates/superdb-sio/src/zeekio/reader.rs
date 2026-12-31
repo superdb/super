@@ -113,7 +113,6 @@ struct Parser {
 
 /// The record type of the values and how to build them.
 struct Descriptor {
-    /// The record type's fields.
     fields: Vec<Field>,
     /// Whether a `_path` field was added as the first field.
     addpath: bool,

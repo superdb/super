@@ -141,12 +141,10 @@ impl Queue {
         Ok(q)
     }
 
-    /// The journal's directory.
     pub fn path(&self) -> &Uri {
         &self.path
     }
 
-    /// The journal's engine.
     pub fn engine(&self) -> &Arc<dyn Engine> {
         &self.engine
     }
@@ -519,7 +517,6 @@ impl Queue {
         }
     }
 
-    /// The URI of entry `id`.
     pub fn uri(&self, id: Id) -> Uri {
         self.path.join(&format!("{id}.{EXT}"))
     }

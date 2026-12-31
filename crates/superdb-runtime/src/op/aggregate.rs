@@ -52,7 +52,6 @@ pub struct Aggregate {
 struct State {
     shared: Shared,
     patterns: Vec<crate::expr::agg::Pattern>,
-    /// Whether each aggregation's function is order-sensitive.
     order_sensitive: Vec<bool>,
     index: HashMap<Vec<Type>, usize>,
     tables: Vec<SuperTable>,
@@ -1086,7 +1085,6 @@ mod tests {
         pub(super) static IN_ORDER_RIPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    /// A batch of the SUP values `vals`, of mixed types.
     fn mixed(rctx: &Arc<Context>, vals: &[&str]) -> Option<Any> {
         let mut b = superdb_vector::DynamicValueBuilder::new();
         for v in vals {
@@ -1098,7 +1096,6 @@ mod tests {
         Some(b.build(&rctx.sctx))
     }
 
-    /// An aggregation of `name(this)`.
     fn agg(rctx: &Arc<Context>, name: &str) -> Aggregator {
         let pattern = new_pattern(rctx, name, false, true, &[]).unwrap();
         Aggregator::new(rctx, name, false, Some(Box::new(This)), None, pattern)

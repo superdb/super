@@ -96,7 +96,6 @@ impl Text {
         }
     }
 
-    /// Whether `decls` declares a type in a scope.
     pub(crate) fn has_scoped(&self, decls: &[Decl]) -> bool {
         decls.iter().any(|d| match d {
             Decl::Type(name, _) => name.prefix.is_some() || name.version.is_some(),

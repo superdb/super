@@ -270,7 +270,6 @@ fn run_go(sup: &Path, args: &[&str], input: &str) -> Result<Vec<u8>, String> {
 /// one type.
 type RustOut = Result<(Vec<String>, bool), String>;
 
-/// Runs `main` on `input` on the Rust runtime.
 fn run_rust(main: &dag::Main, input: &str) -> RustOut {
     let mut env = Environment::new();
     env.add_source("stdio:stdin", input.as_bytes().to_vec());

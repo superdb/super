@@ -666,7 +666,6 @@ fn generate(data: &Path, sup: &Path, events: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// DuckDB's row group size.
 const DUCK_ROW_GROUP: usize = 122_880;
 
 fn duck_props() -> WriterProperties {

@@ -106,7 +106,6 @@ impl Table {
         self.hashes.len() as u32
     }
 
-    /// Returns true if the table has no keys.
     pub fn is_empty(&self) -> bool {
         self.hashes.is_empty()
     }

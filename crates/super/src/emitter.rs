@@ -14,7 +14,6 @@ use crate::goerr;
 
 /// A destination for a query's output values (Go's `vio.PushCloser`).
 pub trait Output {
-    /// Writes a value.
     fn write(&mut self, val: &Value) -> Result<(), String>;
     /// Writes the values of one batch (a vector, in Go).
     fn write_batch(&mut self, vals: &[Value]) -> Result<(), String> {

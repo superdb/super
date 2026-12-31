@@ -61,7 +61,6 @@ pub enum ErrorKind {
     /// A conditional replace found the object changed (or gone) since
     /// the version it was given (HTTP's 412 Precondition Failed).
     Changed,
-    /// Any other failure.
     Other,
 }
 
@@ -72,11 +71,9 @@ pub struct Error {
     msg: String,
 }
 
-/// The database's result type.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
-    /// Returns an error of `kind` with message `msg`.
     pub fn new(kind: ErrorKind, msg: impl Into<String>) -> Error {
         Error {
             kind,
@@ -84,7 +81,6 @@ impl Error {
         }
     }
 
-    /// Returns an error of kind [`ErrorKind::Other`].
     pub fn other(msg: impl Into<String>) -> Error {
         Error::new(ErrorKind::Other, msg)
     }
@@ -103,12 +99,10 @@ impl Error {
         )
     }
 
-    /// The error's kind.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The error's message.
     pub fn message(&self) -> &str {
         &self.msg
     }

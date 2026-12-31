@@ -18,9 +18,7 @@ use superdb_client::api;
 
 use crate::srverr::{Error, Kind};
 
-/// The claim of a token's tenant ID.
 pub const TENANT_ID_CLAIM: &str = "https://db.brimdata.io/tenant_id";
-/// The claim of a token's user ID.
 pub const USER_ID_CLAIM: &str = "https://db.brimdata.io/user_id";
 /// The tenant of a request without authentication.
 pub const ANONYMOUS_TENANT_ID: &str = "tenant_000000000000000000000000001";

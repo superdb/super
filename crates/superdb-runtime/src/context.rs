@@ -95,7 +95,6 @@ impl Context {
         }
     }
 
-    /// Whether this context is probing (see [`Context::probe`]).
     pub(crate) fn probing(&self) -> bool {
         self.probing
     }

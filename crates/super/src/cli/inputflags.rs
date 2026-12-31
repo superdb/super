@@ -7,7 +7,6 @@ use superdb_sio::anyio::ReaderOpts;
 
 use crate::goflag::FlagSet;
 
-/// The flags that say how to read inputs.
 #[derive(Default)]
 pub struct Flags {
     pub dynamic: Rc<Cell<bool>>,

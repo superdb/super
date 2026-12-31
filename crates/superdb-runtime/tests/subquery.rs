@@ -551,7 +551,6 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
     }
 }
 
-/// A random body of a subquery.
 fn body(rng: &mut Rng, depth: usize) -> String {
     let agg = |rng: &mut Rng| {
         let name = rng.pick(&[

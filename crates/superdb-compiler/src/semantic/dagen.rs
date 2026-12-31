@@ -802,7 +802,6 @@ pub(crate) fn visit_op_exprs(op: &mut DOp, f: &mut dyn FnMut(&mut Option<DExpr>)
     }
 }
 
-/// Calls `f` on each direct child expression of `e`.
 pub(crate) fn visit_expr_children(e: &mut DExpr, f: &mut dyn FnMut(&mut Option<DExpr>)) {
     fn vec(v: &mut [DExpr], f: &mut dyn FnMut(&mut Option<DExpr>)) {
         for e in v.iter_mut() {
@@ -1005,7 +1004,6 @@ fn add_chain_to_record_expr(rec: &mut dag::RecordExpr, chain: &[dag::ChainElem],
     add_chain_to_record_expr(inner, &chain[1..], e);
 }
 
-/// Calls `f` on each sequence held directly by `op`.
 pub(crate) fn visit_op_seqs(op: &mut DOp, f: &mut dyn FnMut(&mut DSeq)) {
     match op {
         DOp::ForkOp(o) => o.paths.iter_mut().for_each(f),

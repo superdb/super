@@ -197,7 +197,6 @@ impl Reporter {
         self.files.add_error(msg, pos, end);
     }
 
-    /// Reports whether an error was reported within node `n`.
     pub fn has_error_within(&self, n: Node) -> bool {
         self.files.has_error_within(n.pos(), n.end())
     }
@@ -405,7 +404,6 @@ pub fn is_url(s: &str) -> bool {
 
 /// When less stack than this remains, recursion moves to a new segment.
 const STACK_RED_ZONE: usize = 128 * 1024;
-/// The size of a new stack segment.
 pub(crate) const STACK_SEGMENT: usize = 4 * 1024 * 1024;
 
 /// Runs `f` on a stack with room to recurse.

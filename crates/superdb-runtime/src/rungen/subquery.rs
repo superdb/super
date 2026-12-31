@@ -32,9 +32,7 @@ pub(super) enum Batching {
     /// than those of the same numbers in a flat vector.
     #[default]
     Exact,
-    /// The results are the same.
     Same,
-    /// The results may differ.
     Differs,
 }
 

@@ -294,7 +294,6 @@ impl Prefix {
 }
 
 impl Prefixer {
-    /// The prefix of row `i` of `keys`.
     pub fn prefix(&self, keys: &SortKeys, i: u32) -> Prefix {
         let (p, slot) = keys.cols[0].lookup(i);
         if p.class == Class::Null {

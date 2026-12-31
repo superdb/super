@@ -155,7 +155,6 @@ const CHARS: &[&str] = &[
     ")", "[", "]", "|", ":", "{", "}",
 ];
 
-/// A SUP string literal.
 fn sup_string(s: &str) -> String {
     superdb::sup::quoted_string(s)
 }

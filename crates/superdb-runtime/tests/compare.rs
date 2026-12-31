@@ -456,7 +456,6 @@ fn check_seeds(seeds: std::ops::Range<u64>, n: usize) {
     );
 }
 
-/// Every atom against every atom.
 #[test]
 fn atom_pairs() {
     let Some(sup) = go_super() else {
@@ -478,7 +477,6 @@ fn atom_pairs() {
     );
 }
 
-/// Random nested values.
 #[test]
 fn random_values() {
     check_seeds(superdb_testutil::scaled(1..4, 1..9), 300);

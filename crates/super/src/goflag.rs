@@ -52,7 +52,6 @@ pub struct FlagSet {
 }
 
 impl FlagSet {
-    /// Returns an empty flag set.
     pub fn new() -> FlagSet {
         FlagSet::default()
     }
@@ -411,7 +410,6 @@ impl Value for DurationValue {
 /// Go's `funcValue`.
 pub struct FuncValue(pub SetFunc);
 
-/// The function of a [`FuncValue`].
 pub type SetFunc = Box<dyn FnMut(&str) -> Result<(), String>>;
 
 impl Value for FuncValue {

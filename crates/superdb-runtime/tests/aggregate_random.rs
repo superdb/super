@@ -75,12 +75,10 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// A number in `0..n`.
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
-    /// One of `items`.
     fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
         items[self.below(items.len())]
     }

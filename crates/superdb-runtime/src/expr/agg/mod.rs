@@ -113,7 +113,6 @@ pub trait AggFunc: Send {
     }
 }
 
-/// A boxed aggregate function.
 pub type BoxAgg = Box<dyn AggFunc>;
 
 /// Makes the aggregate functions of an aggregation (Go's `AggPattern`).

@@ -75,12 +75,10 @@ impl Table {
         })
     }
 
-    /// The table's name.
     pub fn name(&self) -> &str {
         &self.config.name
     }
 
-    /// The table's ID.
     pub fn id(&self) -> Uuid {
         self.config.id
     }
@@ -100,7 +98,6 @@ impl Table {
         &self.engine
     }
 
-    /// The store of the table's branch configs.
     pub fn branches(&self) -> &branches::Store {
         &self.branches
     }

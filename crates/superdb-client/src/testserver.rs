@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-/// A request the server received.
 pub struct Request {
     pub method: String,
     /// The path and query.
@@ -27,7 +26,6 @@ impl Request {
     }
 }
 
-/// A handler's reply.
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -63,7 +61,6 @@ pub struct TestServer {
 }
 
 impl TestServer {
-    /// Starts a server that answers each request with `handler`'s reply.
     pub fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> TestServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();

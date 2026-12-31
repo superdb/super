@@ -26,7 +26,6 @@ pub struct Preprocess<R> {
     /// The last field, of which `leftover[pos..]` is still to be read.
     leftover: Vec<u8>,
     pos: usize,
-    /// Set at the end of the input.
     eof: bool,
     /// The bytes read since the last newline, whether they're all NUL,
     /// and the newlines read.

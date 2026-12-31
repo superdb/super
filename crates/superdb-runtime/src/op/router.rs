@@ -70,7 +70,6 @@ pub(crate) struct Routes {
 }
 
 impl Routes {
-    /// The number of routes.
     pub(crate) fn len(&self) -> usize {
         self.ends.len()
     }
@@ -365,7 +364,6 @@ pub struct Route {
     start: Arc<dyn Start>,
     rx: Receiver<Msg>,
     done_tx: Sender<()>,
-    /// The route's number.
     index: usize,
     /// The last message this route returned was EOS.
     at_eos: bool,

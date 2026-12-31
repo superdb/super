@@ -40,7 +40,6 @@ pub(crate) fn to_bsup(vals: &[Value]) -> Result<Vec<u8>> {
     w.finish().map_err(sd_err)
 }
 
-/// The values of the BSUP stream `b`.
 pub(crate) fn from_bsup(b: &[u8]) -> Result<Vec<Value>> {
     let mut r = bsup::Reader::new(b);
     let mut vals = Vec::new();

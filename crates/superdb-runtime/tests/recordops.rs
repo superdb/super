@@ -436,7 +436,6 @@ const LIKE_GO: Shapes = Shapes {
     record_unions: false,
 };
 
-/// A generator of random values.
 struct Gen {
     r: Rng,
     shapes: Shapes,
@@ -534,7 +533,6 @@ fn random_input(n: usize, seed: u64, shapes: Shapes) -> String {
     lines.join("\n")
 }
 
-/// The queries run over random inputs.
 const RANDOM_QUERIES: &[&str] = &[
     // put
     "put a:=1",

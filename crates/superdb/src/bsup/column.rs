@@ -120,7 +120,6 @@ struct Decoder<'a> {
 }
 
 impl<'a> Decoder<'a> {
-    /// Reads the next segment.
     fn segment(&mut self) -> Result<Vec<u8>> {
         let format = self.loc.byte()?;
         let mem_len = self.loc.uvarint()?;

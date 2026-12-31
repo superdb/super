@@ -1974,8 +1974,6 @@ impl Translator {
         self.new_subquery_expr(n, array, materialized, body, &out_type)
     }
 
-    /// newSubqueryExpr returns a subquery expression for body, whose output has
-    /// type outType.
     pub fn new_subquery_expr(
         &mut self,
         n: Node,

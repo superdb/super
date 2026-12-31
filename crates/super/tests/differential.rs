@@ -22,7 +22,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// One command line.
 struct Case {
     name: &'static str,
     args: &'static [&'static str],
@@ -672,7 +671,6 @@ fn super_matches_go() {
     );
 }
 
-/// What a command did.
 struct Outcome {
     stdout: String,
     stdout_bytes: Vec<u8>,

@@ -619,7 +619,6 @@ impl FieldType {
 /// value), failing with its `UnmarshalJSON` error.
 pub type CustomDecoder<'d, 'a> = &'d dyn Fn(&str, &'a [u8]) -> Result<(), String>;
 
-/// A decoded field value.
 #[derive(Clone, Debug)]
 pub enum FieldValue<'a> {
     String(String),

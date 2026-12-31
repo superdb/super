@@ -168,7 +168,6 @@ impl<R: Read + Send> QueryResults for Scanner<R> {
     }
 }
 
-/// A control message.
 enum Control {
     ChannelSet(QueryChannelSet),
     ChannelEnd(QueryChannelEnd),
@@ -420,7 +419,6 @@ impl<W: Write> BsupWriter<W> {
         Ok(())
     }
 
-    /// Ends the output.
     pub fn close(&mut self) -> std::result::Result<(), superdb_sio::Error> {
         if let Some(w) = self.writer.take() {
             w.finish()?.flush()?;

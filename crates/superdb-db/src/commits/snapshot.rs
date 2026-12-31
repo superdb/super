@@ -75,7 +75,6 @@ impl Snapshot {
         self.objects.len()
     }
 
-    /// Whether the snapshot has no data objects.
     pub fn is_empty(&self) -> bool {
         self.objects.is_empty()
     }

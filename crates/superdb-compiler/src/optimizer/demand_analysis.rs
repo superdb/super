@@ -49,7 +49,6 @@ pub fn demand_for_seq(seq: &Seq, downstreams: Vec<Demand>) -> Vec<Demand> {
     DemandAnalyzer::default().demand_for_seq(seq, downstreams)
 }
 
-/// Returns the demand of `expr` on its input.
 pub(super) fn demand_for_expr(expr: Option<&Expr>) -> Demand {
     DemandAnalyzer::default().demand_for_expr(expr)
 }
