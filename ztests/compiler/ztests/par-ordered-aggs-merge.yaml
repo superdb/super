@@ -1,0 +1,15 @@
+# collect after a merge keeps the merged order, so it isn't split into
+# partials; an unordered aggregate still is.
+script: |
+  super compile -C -P 2 'fork (from /dev/null | where v < 1.) (from /dev/null | where v >= 1.) | sort v | aggregate c:=collect(v)' | grep aggregate
+  echo ===
+  super compile -C -P 2 'fork (from /dev/null | where v < 1.) (from /dev/null | where v >= 1.) | sort v | aggregate s:=sum(v)' | grep aggregate
+
+outputs:
+  - name: stdout
+    data: |
+      | aggregate
+      ===
+          | aggregate partials-out
+          | aggregate partials-out
+      | aggregate partials-in
