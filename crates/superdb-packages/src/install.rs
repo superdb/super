@@ -65,7 +65,7 @@ impl<'a> Installer<'a> {
             }
             _ => None,
         };
-        let _lock = self.cache.lock()?;
+        let _lock = self.cache.lock(ctx)?;
         let ix = self.cache.load_index()?;
         match link {
             Some(dir) => self.link(ix, dir, opts),
@@ -150,6 +150,7 @@ impl<'a> Installer<'a> {
             linked: false,
         };
         check_replace(&ix, &e, &pkg.scope, opts.update)?;
+        ctx.err().map_err(|e| e.to_string())?;
         self.replace(ix, &e, Some(stage))?;
         Ok(e)
     }
@@ -189,9 +190,9 @@ impl<'a> Installer<'a> {
     /// Uninstalls the versions of a package referenced by `spec` (e.g., geo
     /// for all versions or geo@1.2.3 for one) and returns their entries.  The
     /// directory of a linked package isn't removed.
-    pub fn remove(&self, spec: &str) -> Result<Vec<Entry>> {
+    pub fn remove(&self, ctx: &Context, spec: &str) -> Result<Vec<Entry>> {
         let (name, c) = parse_spec(spec)?;
-        let _lock = self.cache.lock()?;
+        let _lock = self.cache.lock(ctx)?;
         let mut ix = self.cache.load_index()?;
         let removed = ix.select(&name, &c);
         if removed.is_empty() {
@@ -239,6 +240,18 @@ fn relabel(msg: &str, dir: &Path, label: &str) -> String {
 /// Fails if `e`, an entry for the package whose manifest names it
 /// `manifest_name`, can't be installed because of an entry in `ix`.
 fn check_replace(ix: &Index, e: &Entry, manifest_name: &str, update: bool) -> Result<()> {
+    // Names that differ only in case share a directory on a case-insensitive
+    // file system.
+    if let Some(old) = ix
+        .entries
+        .iter()
+        .find(|old| old.name != e.name && old.name.eq_ignore_ascii_case(&e.name))
+    {
+        return Err(format!(
+            "package name {} differs only in case from installed package {old} (use -as to install under another name)",
+            e.name
+        ));
+    }
     // The versions installed under a name must be of one package, since a query
     // may use any of them.
     for old in ix.entries.iter().filter(|old| old.name == e.name) {
@@ -358,13 +371,13 @@ mod tests {
         assert_eq!(lookup(""), Some("1.1.0"));
         assert_eq!(lookup("2"), None);
 
-        assert_eq!(inst.remove("geo@1.0.0").unwrap().len(), 1);
+        assert_eq!(inst.remove(&ctx(), "geo@1.0.0").unwrap().len(), 1);
         assert!(!path.exists());
         assert!(inst.cache.package_dir("geo", "1.1.0").exists());
-        assert_eq!(inst.remove("geo").unwrap().len(), 1);
+        assert_eq!(inst.remove(&ctx(), "geo").unwrap().len(), 1);
         assert!(!inst.cache.dir().join("geo").exists());
         assert_eq!(
-            inst.remove("geo"),
+            inst.remove(&ctx(), "geo"),
             Err("no installed package matches geo".into())
         );
     }
@@ -390,10 +403,52 @@ mod tests {
         }
         assert_eq!(get(&other, false, false, "geo2").unwrap().name, "geo2");
         // The only version of a package may be replaced.
-        inst.remove("geo@1.0").unwrap();
+        inst.remove(&ctx(), "geo@1.0").unwrap();
         let other = geo("other.com", "1.1.0");
         assert!(get(&other, false, false, "").is_err());
         get(&other, true, false, "").unwrap();
+    }
+
+    #[test]
+    fn install_name_differing_in_case() {
+        let (_dir, inst) = installer();
+        let geo = temp_geo("1.0.0", "const A = 1");
+        let e = inst
+            .get(&ctx(), str(geo.path()), &opts(false, false, ""))
+            .unwrap();
+        let other = temp_package(&[
+            ("package.sup", &manifest("Geo", "1.0.0")),
+            ("src/Geo.spq", "const A = 2"),
+        ]);
+        for (update, link) in [(false, false), (true, false), (false, true)] {
+            assert_eq!(
+                inst.get(&ctx(), str(other.path()), &opts(update, link, "")),
+                Err("package name Geo differs only in case from installed package geo@1.0.0 (use -as to install under another name)".into())
+            );
+        }
+        assert_eq!(read(Path::new(&e.path).join("src/geo.spq")), "const A = 1");
+        inst.get(&ctx(), str(other.path()), &opts(false, false, "geo2"))
+            .unwrap();
+    }
+
+    #[test]
+    fn cancel_while_locked() {
+        let (_dir, inst) = installer();
+        let geo = temp_geo("1.0.0", "");
+        let held = inst.cache.lock(&ctx()).unwrap();
+        let waiting = ctx();
+        std::thread::scope(|s| {
+            let cache = inst.cache.clone();
+            let get = s.spawn(|| {
+                Installer::new(cache).get(&waiting, str(geo.path()), &GetOptions::default())
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!get.is_finished());
+            waiting.cancel();
+            assert_eq!(get.join().unwrap(), Err("context canceled".into()));
+        });
+        drop(held);
+        assert!(inst.cache.load_index().unwrap().entries.is_empty());
     }
 
     #[test]
@@ -415,7 +470,7 @@ mod tests {
         let ix = inst.cache.load_index().unwrap();
         assert_eq!(installed(&ix), ["g2@1.1.0", "geo@1.1.0"]);
         // Removing a linked package leaves its directory.
-        inst.remove("geo").unwrap();
+        inst.remove(&ctx(), "geo").unwrap();
         assert!(src.path().join("src/geo.spq").exists());
         assert_eq!(
             inst.get(&ctx(), "github.com/o/r", &opts(false, true, "")),
@@ -517,7 +572,7 @@ mod tests {
         let geo = inst.cache.package_dir("geo", "1.0.0");
         assert_eq!(ix.lookup("geo", &[]).unwrap().path, str(&geo));
         assert_eq!(ix.lookup("linked", &[]).unwrap().path, source);
-        inst.remove("geo").unwrap();
+        inst.remove(&ctx(), "geo").unwrap();
         assert!(!geo.exists());
     }
 

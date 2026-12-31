@@ -281,9 +281,10 @@ impl Command for Rm {
         if args.is_empty() {
             return Err("rm requires at least one package name".into());
         }
+        let ctx = crate::db::new_context();
         let inst = Installer::new(Cache::open()?);
         for arg in args {
-            for e in inst.remove(arg)? {
+            for e in inst.remove(&ctx, arg)? {
                 if !self.quiet.get() {
                     println!("{e} removed");
                 }

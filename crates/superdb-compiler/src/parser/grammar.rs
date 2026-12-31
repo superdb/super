@@ -767,7 +767,7 @@ impl Parser<'_> {
     //   / a:AssignmentOp &EndOfOp
     //   / !(Function EndOfOp) a:Aggregation &EndOfOp
     //   / !CallIDGuard name:Identifier _ !CallExprGuard args:FuncOrExprs
-    //   / !CallIDGuard package:Identifier "." name:Identifier _ !CallExprGuard !("-" / "+") args:FuncOrExprs &EndOfOp
+    //   / !CallIDGuard package:Identifier "." name:Identifier _ !CallExprGuard !BetweenGuard !("-" / "+") args:FuncOrExprs &EndOfOp
     //   / !CallIDGuard name:Identifier &EndOfOp
     //   / !((Identifier / Literal) __ (Pipe/EOF)) e:Expr
     fn PipeOp(&mut self) -> Option<Op> {
@@ -818,6 +818,7 @@ impl Parser<'_> {
                 let name = p.Identifier()?;
                 p.ws()?;
                 p.not(|p| p.CallExprGuard())?;
+                p.not(|p| p.BetweenGuard())?;
                 p.not(|p| choice!(p.lit("-"), p.lit("+")))?;
                 let args = p.FuncOrExprs()?;
                 p.and(|p| p.EndOfOp())?;
@@ -884,6 +885,18 @@ impl Parser<'_> {
             self.IS(),
             self.OR().map(|_| ()),
             self.AND().map(|_| ())
+        )
+    }
+
+    // BetweenGuard = BETWEEN / NOT _ (IN / LIKE / BETWEEN)
+    fn BetweenGuard(&mut self) -> Option<()> {
+        choice!(
+            self.BETWEEN(),
+            self.seq(|p| {
+                p.NOT()?;
+                p.ws()?;
+                choice!(p.IN(), p.LIKE(), p.BETWEEN())
+            })
         )
     }
 

@@ -1,10 +1,12 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use superdb::Timestamp;
 use superdb::sup::Reader;
+use superdb_runtime::context::Context;
 use superdb_sio::goerr;
 
 use crate::manifest::{reserved_name, valid_name};
@@ -51,8 +53,9 @@ impl Cache {
     }
 
     /// Locks the cache's index, which a process changes only while holding
-    /// the lock, waiting for another holder.  Dropping the result unlocks it.
-    pub(crate) fn lock(&self) -> Result<File> {
+    /// the lock, waiting for another holder unless `ctx` is canceled.  Dropping the
+    /// result unlocks it.
+    pub(crate) fn lock(&self, ctx: &Context) -> Result<File> {
         mkdir_all(&self.dir)?;
         let path = self.dir.join("index.lock");
         let file = create(
@@ -60,10 +63,15 @@ impl Cache {
             &path,
         )?;
         loop {
-            match file.lock() {
+            ctx.err().map_err(|e| e.to_string())?;
+            match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(goerr::path_error("lock", &path, &e)),
+                Err(TryLockError::WouldBlock) => {
+                    // Returns early if ctx is canceled.
+                    let _ = ctx.done().recv_timeout(Duration::from_millis(50));
+                }
+                Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(TryLockError::Error(e)) => return Err(goerr::path_error("lock", &path, &e)),
             }
         }
     }

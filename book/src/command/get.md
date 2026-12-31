@@ -101,7 +101,8 @@ the others.
 
 The versions installed under a name must all be of one package, so it's an
 error to install, e.g., `other.com/geo` when `acme.com/geo` is installed as
-`geo`.  With `-as`, a package is installed under a name of your choosing, which
+`geo`.  Names may not differ only in case, so `acme.com/Geo` conflicts with
+`geo` too.  With `-as`, a package is installed under a name of your choosing, which
 avoids such a conflict.  The types it declares are the same under any name.
 
 With `-link`, a local package is used in place, so changes to it take

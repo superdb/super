@@ -1,0 +1,20 @@
+# A comparison of a dotted field is not a call of an imported package's operator.
+script: |
+  for q in "a.b not in (1,2)" "a.b not in(1)" "a.s not like ('z%')" "a.b between (1) and (5)" "a.b not between (1) and (2)" "a.b not between -1 and 2"; do
+    super -s -c "$q" in.sup
+  done
+
+inputs:
+  - name: in.sup
+    data: |
+      {a:{b:3,s:"y"}}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:{b:3,s:"y"}}
+      {a:{b:3,s:"y"}}
+      {a:{b:3,s:"y"}}
+      {a:{b:3,s:"y"}}
+      {a:{b:3,s:"y"}}
+      {a:{b:3,s:"y"}}

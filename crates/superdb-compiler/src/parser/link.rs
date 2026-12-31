@@ -78,30 +78,39 @@ pub fn link(a: &mut AST, r: &dyn Resolver) -> Result<(), Error> {
         return Ok(());
     }
     let mut known = HashMap::new();
+    let mut err = None;
     for _ in 0..MAX_LINK_PASSES {
         let mut l = Linker {
             resolver: r,
             files: a.files.clone(),
-            known,
+            known: &known,
             constraints: HashMap::new(),
             packages: Vec::new(),
             by_name: HashMap::new(),
+            changed: Vec::new(),
+            roots: Vec::new(),
         };
-        if l.link(&imports)? {
+        err = l.link(&imports).err();
+        if l.changed.is_empty() {
+            if let Some(err) = err {
+                return Err(err);
+            }
             l.check_cycles()?;
             a.files = l.files;
             a.packages = Arc::new(l.packages.into_iter().map(|p| p.linked).collect());
             return Ok(());
         }
-        // Start over knowing the constraints seen in this pass, which
-        // include one that excludes a version loaded in this pass.
-        // Constraints seen only in earlier passes are dropped since they
-        // may come from versions no longer selected.
-        known = l.constraints;
+        // Start over with the constraints that exclude versions loaded in
+        // this pass.  Any error may be due to one of those versions.
+        let next = l.remaining_constraints();
+        if next == known {
+            break;
+        }
+        known = next;
     }
-    Err(Error::Link(
-        "cannot select package versions that satisfy every import".into(),
-    ))
+    Err(err.unwrap_or_else(|| {
+        Error::Link("cannot select package versions that satisfy every import".into())
+    }))
 }
 
 /// Reports whether `text` contains the keyword import, without which a query
@@ -122,42 +131,88 @@ struct PackageNode {
 struct Linker<'a> {
     resolver: &'a dyn Resolver,
     files: List,
-    /// The version constraints on each package seen in the previous pass.
-    known: HashMap<String, Vec<String>>,
-    /// The version constraints on each package seen in this pass.
-    constraints: HashMap<String, Vec<String>>,
+    /// The version constraints on each package from the previous pass.
+    known: &'a HashMap<String, Vec<String>>,
+    /// The version constraints on each package seen in this pass, each with
+    /// the importing package or, for the query, `None`.
+    constraints: HashMap<String, Vec<(String, Option<usize>)>>,
     packages: Vec<PackageNode>,
     by_name: HashMap<String, usize>,
+    /// The packages whose version must change.
+    changed: Vec<usize>,
+    /// The packages that the query imports.
+    roots: Vec<usize>,
 }
 
 impl Linker<'_> {
-    /// Returns false if linking must start over because the version of
-    /// a package must change.
-    fn link(&mut self, imports: &[ImportDecl]) -> Result<bool, Error> {
+    /// Visits every import, even after an error, to find each package whose
+    /// version must change, and returns the first error.
+    fn link(&mut self, imports: &[ImportDecl]) -> Result<(), Error> {
+        let mut result = Ok(());
         let mut queue: VecDeque<(ImportDecl, Option<usize>)> =
             imports.iter().map(|imp| (imp.clone(), None)).collect();
         while let Some((imp, from)) = queue.pop_front() {
-            let loaded = self.packages.len();
-            let Some(i) = self.resolve(&imp, from)? else {
-                return Ok(false);
-            };
-            self.packages[i].linked.imports.push(imp.loc.pos());
-            if let Some(from) = from {
-                self.packages[from].deps.push(i);
+            match self.import(&imp, from) {
+                Ok(imports) => queue.extend(imports),
+                Err(e) => result = result.and(Err(e)),
             }
-            if i < loaded {
-                continue;
-            }
-            self.load(i)?;
-            let imports = find_imports(&self.packages[i].linked.decls)?;
-            queue.extend(imports.into_iter().map(|imp| (imp, Some(i))));
         }
-        Ok(true)
+        result
     }
 
-    /// Returns the package that `imp` imports, which is the last if it's new,
-    /// or `None` if the version of an already resolved package must change.
-    fn resolve(&mut self, imp: &ImportDecl, from: Option<usize>) -> Result<Option<usize>, Error> {
+    /// Links `imp` and returns the imports of the package it imports if that
+    /// package is new.
+    fn import(
+        &mut self,
+        imp: &ImportDecl,
+        from: Option<usize>,
+    ) -> Result<Vec<(ImportDecl, Option<usize>)>, Error> {
+        let loaded = self.packages.len();
+        let i = self.resolve(imp, from)?;
+        self.packages[i].linked.imports.push(imp.loc.pos());
+        match from {
+            Some(from) => self.packages[from].deps.push(i),
+            None => self.roots.push(i),
+        }
+        if i < loaded {
+            return Ok(Vec::new());
+        }
+        self.load(i)?;
+        let imports = find_imports(&self.packages[i].linked.decls)?;
+        Ok(imports.into_iter().map(|imp| (imp, Some(i))).collect())
+    }
+
+    /// Returns the constraints seen in this pass except those that apply only
+    /// if a version that must change is selected.
+    fn remaining_constraints(&self) -> HashMap<String, Vec<String>> {
+        let mut out = HashMap::new();
+        for (name, constraints) in &self.constraints {
+            // A changed package's own dependencies may be why it must change.
+            let this = self.by_name.get(name);
+            let mut stays = vec![false; self.packages.len()];
+            let mut stack: Vec<usize> = self.roots.clone();
+            while let Some(i) = stack.pop() {
+                if stays[i] || (self.changed.contains(&i) && this != Some(&i)) {
+                    continue;
+                }
+                stays[i] = true;
+                stack.extend(&self.packages[i].deps);
+            }
+            let mut kept = Vec::new();
+            for (c, from) in constraints {
+                if from.is_none_or(|i| stays[i]) && !kept.contains(c) {
+                    kept.push(c.clone());
+                }
+            }
+            if !kept.is_empty() {
+                out.insert(name.clone(), kept);
+            }
+        }
+        out
+    }
+
+    /// Returns the package that `imp` imports, which is the last if it's new.
+    fn resolve(&mut self, imp: &ImportDecl, from: Option<usize>) -> Result<usize, Error> {
         if !imp.path.is_empty() {
             if let Some(i) = from
                 && let from = &self.packages[i].linked.package
@@ -183,9 +238,9 @@ impl Linker<'_> {
                     );
                     return Err(self.error_at(imp, &msg));
                 }
-                return Ok(Some(i));
+                return Ok(i);
             }
-            return Ok(Some(self.add(pkg, true)));
+            return Ok(self.add(pkg, true));
         }
         let name = &imp.name;
         let i = self.by_name.get(name).copied();
@@ -198,33 +253,46 @@ impl Linker<'_> {
                 );
                 return Err(self.error_at(imp, &msg));
             }
-            if self.constraints[name].contains(&imp.version) {
-                // The package was resolved with these constraints.
-                return Ok(Some(i));
+        }
+        let constraints = self.constraints.entry(name.clone()).or_default();
+        let resolved = constraints.iter().any(|(c, _)| *c == imp.version);
+        constraints.push((imp.version.clone(), from));
+        if let Some(i) = i
+            && resolved
+        {
+            return Ok(i);
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for (c, _) in constraints {
+            if !seen.contains(c) {
+                seen.push(c.clone());
             }
         }
-        let seen = self.constraints.entry(name.clone()).or_default();
-        seen.push(imp.version.clone());
-        let mut constraints = self.known.get(name).cloned().unwrap_or_default();
-        for c in seen {
-            if !constraints.contains(c) {
-                constraints.push(c.clone());
-            }
-        }
+        let mut all = self.known.get(name).cloned().unwrap_or_default();
+        all.extend(
+            seen.iter()
+                .filter(|c| !all.contains(c))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        // A known constraint may be from a version that's not selected in this
+        // pass, so it can't cause an error.
         let pkg = self
             .resolver
-            .resolve(name, &constraints)
+            .resolve(name, &all)
+            .or_else(|_| self.resolver.resolve(name, &seen))
             .map_err(|e| self.error_at(imp, &e))?;
         if let Some(i) = i {
-            // If the constraint excludes the version loaded, start over with
-            // the narrower version.
-            return Ok((self.packages[i].linked.package.id == pkg.id).then_some(i));
+            if self.packages[i].linked.package.id != pkg.id {
+                self.changed.push(i);
+            }
+            return Ok(i);
         }
         if pkg.name != *name {
             let msg = format!("resolver returned package \"{}\" for \"{name}\"", pkg.name);
             return Err(self.error_at(imp, &msg));
         }
-        Ok(Some(self.add(pkg, false)))
+        Ok(self.add(pkg, false))
     }
 
     fn add(&mut self, package: Package, by_path: bool) -> usize {
@@ -490,6 +558,42 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("b/src/main.spq"), "{err}");
+    }
+
+    #[test]
+    fn drops_constraints_of_unselected_versions() {
+        let r = packages(&[
+            ("a", "1.0.0", "import b@1"),
+            ("a", "2.0.0", "import b@2 import x"),
+            ("b", "1.0.0", ""),
+            ("b", "2.0.0", ""),
+            ("c", "1.0.0", "import a@1"),
+            ("d", "1.0.0", "import c"),
+            ("x", "1.0.0", "import b@3"),
+        ]);
+        let ids = |query: &str| {
+            let a = try_link(query, &r).unwrap();
+            let mut ids: Vec<_> = package_ids(&a).iter().map(|s| s.to_string()).collect();
+            ids.sort();
+            ids
+        };
+        let want = ["a@1.0.0", "b@1.0.0", "c@1.0.0"];
+        assert_eq!(ids("import a import c values 1"), want);
+        assert_eq!(ids("import c import a values 1"), want);
+        // The conflict over b is found before the constraint on a.
+        assert_eq!(ids("import a import b@1 import c values 1"), want);
+        assert_eq!(
+            ids("import a import b@1 import d values 1"),
+            ["a@1.0.0", "b@1.0.0", "c@1.0.0", "d@1.0.0"]
+        );
+        // Conflicts that remain are errors.
+        let err = try_link("import a import b@2 import c values 1", &r).unwrap_err();
+        assert!(
+            err.contains(r#"no version of b satisfies ["2", "1"]"#),
+            "{err}"
+        );
+        let err = try_link("import a import a@2 import c values 1", &r).unwrap_err();
+        assert!(err.contains("no version of"), "{err}");
     }
 
     #[test]
