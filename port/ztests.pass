@@ -631,6 +631,8 @@ compiler/ztests/sql/issue-7468.yaml  5c872ddc
 compiler/ztests/sql/join-dynamic-err.yaml  c4fac93a
 compiler/ztests/sql/join-filter-pullup-operand-order.yaml  de9be6d2
 compiler/ztests/sql/join-filter-pullup.yaml  95bda86e
+compiler/ztests/sql/join-null-tuple-key.yaml/1  0506cbc2
+compiler/ztests/sql/join-null-tuple-key.yaml/2  80a59ee4
 compiler/ztests/sql/join-nulls.yaml  6e1992e5
 compiler/ztests/sql/join-static.yaml  b286aeb3
 compiler/ztests/sql/join-using-table-star.yaml  63abcdae
