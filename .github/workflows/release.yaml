@@ -180,6 +180,12 @@ jobs:
         rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
         echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
 
+    # A tag's release builds everything from scratch.
+    - uses: Swatinem/rust-cache@v2
+      if: github.ref_type != 'tag'
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
     # ring needs clang to build for Windows on Arm.
     - name: Install clang
       if: matrix.platform == 'windows-arm64'
