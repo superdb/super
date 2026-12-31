@@ -1,0 +1,105 @@
+# Errors of SQL that needs the columns of a table whose type isn't known.
+script: |
+  ! super -c "from s.json | SELECT *"
+  ! super -c "SELECT *" s.json
+  ! super -c "SELECT *" s.json s.csv
+  ! super -c "SELECT * FROM (from s.csv | where id==1)"
+  ! super -c "SELECT * FROM (from s.json | values this.id)"
+  ! super -c "SELECT *" - < s.json
+  ! super -c "SELECT * FROM s*.json"
+  ! super -c "SELECT * FROM f's.json'"
+  ! super -dynamic -c "SELECT * FROM s.json"
+  ! super -c "SELECT * FROM l.txt"
+  ! super -c "SELECT * FROM array.json"
+  ! super -c "SELECT * FROM numbers.json"
+  ! super -c "SELECT * FROM empty.json"
+
+inputs:
+  - name: s.json
+    data: |
+      {"id":1,"name":"ann"}
+  - name: s.csv
+    data: |
+      id,name
+      1,ann
+  - name: l.txt
+    data: |
+      hello
+  - name: array.json
+    data: |
+      [{"id":1},{"id":2}]
+  - name: numbers.json
+    data: |
+      1 2
+  - name: empty.json
+    data: ""
+
+outputs:
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and a pipe "from" doesn't look for them at line 1, column 22:
+      from s.json | SELECT *
+                           ~
+      You can:
+        name the file in SQL:   SELECT * FROM s.json
+        read it anyway:         super -static -c "..."
+      SELECT * needs to know the columns, and super doesn't look for them in file arguments at line 1, column 8:
+      SELECT *
+             ~
+      You can:
+        name the file in SQL:   SELECT * FROM s.json
+        read it anyway:         super -static -c "..."
+      SELECT * needs to know the columns, and super doesn't look for them in file arguments at line 1, column 8:
+      SELECT *
+             ~
+      You can:
+        read it anyway:   super -static -c "..."
+      SELECT * needs to know the columns, and a pipe "from" doesn't look for them at line 1, column 8:
+      SELECT * FROM (from s.csv | where id==1)
+             ~
+      You can:
+        read it anyway:   super -static -c "..."
+      SELECT * needs to know the columns, and they aren't known until the query runs at line 1, column 8:
+      SELECT * FROM (from s.json | values this.id)
+             ~
+      SELECT * needs to know the columns, and finding them means reading all of standard input first at line 1, column 8:
+      SELECT *
+             ~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o input.bsup -
+      SELECT * needs to know the columns, and super doesn't look for them in the files that match s*.json at line 1, column 8:
+      SELECT * FROM s*.json
+             ~
+      You can:
+        use a pipe query:    from s*.json
+        convert them once:   super -o all.bsup -c "from s*.json"
+      SELECT * needs to know the columns, and super doesn't look for them in a file that an expression names at line 1, column 8:
+      SELECT * FROM f's.json'
+             ~
+      You can:
+        name the file in SQL:   SELECT * FROM s.json
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
+      SELECT * FROM s.json
+             ~
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      SELECT * needs to know the columns, and super doesn't look for them in line files at line 1, column 8:
+      SELECT * FROM l.txt
+             ~
+      You can:
+        select the whole value:   SELECT this FROM l.txt
+      SELECT * needs to know the columns, and the values of array.json are arrays, not records at line 1, column 8:
+      SELECT * FROM array.json
+             ~
+      You can:
+        use a pipe query:   from array.json | unnest this
+        unnest them once:   super -o array.bsup -c "from array.json | unnest this"
+      SELECT * needs to know the columns, and the values of numbers.json aren't records at line 1, column 8:
+      SELECT * FROM numbers.json
+             ~
+      You can:
+        select the whole value:   SELECT this FROM numbers.json
+      SELECT * needs to know the columns, and empty.json has no values to find them in at line 1, column 8:
+      SELECT * FROM empty.json
+             ~

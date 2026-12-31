@@ -12,6 +12,9 @@ use std::sync::Arc;
 
 use superdb::{Context, Fuser, Type};
 use superdb_compiler::compiler::FileTyper;
+use superdb_compiler::filetype::{
+    FileType, MAX_JSON_SCAN, Untyped, csv_type, fuse_values, json_type,
+};
 use superdb_sio::anyio::{self, ReaderOpts};
 
 use crate::files::{Data, Files, Local};
@@ -34,25 +37,28 @@ impl FileTyper for Typer {
         path: &str,
         format: &str,
         delim: &str,
-    ) -> Result<Option<Type>, String> {
+        sql: bool,
+    ) -> Result<FileType, String> {
         let path = superdb_sio::uri::input_path(path);
         let files = &self.files.0;
         let (data, seekable) = if path == "stdio:stdin" || path == "-" {
             match &files.stdin {
                 Some(b) => (Data::Bytes(b.clone()), false),
-                None => return Ok(None),
+                None => return Ok(FileType::Unknown(Untyped::Once)),
             }
         } else {
             match files.get(path) {
                 Some(d) => (d.clone(), true),
                 // A URL's error comes when the query opens it.
-                None if crate::files::is_remote(path) => return Ok(None),
+                None if crate::files::is_remote(path) => {
+                    return Ok(FileType::Unknown(Untyped::Once));
+                }
                 // As the super command's typer, which stats the file.
                 None => return Err("file does not exist".into()),
             }
         };
         if !seekable && !self.static_ {
-            return Ok(None);
+            return Ok(FileType::Unknown(Untyped::Once));
         }
         let mut opts = self.reader_opts.clone();
         opts.format = format.to_string();
@@ -71,44 +77,47 @@ impl FileTyper for Typer {
                 match bsup_fused_type(sctx, &data)? {
                     // Too deep for the browser: no static type, since
                     // fusing the values' types would give the same type.
-                    None => return Ok(None),
-                    Some(typ) if typ.is_some() || !self.static_ => return Ok(typ),
+                    None => return Ok(FileType::Unknown(Untyped::Format)),
+                    Some(typ) if typ.is_some() || !self.static_ => return Ok(values_type(typ)),
                     Some(_) => {}
                 }
             }
-            "sup" => return fuse_values(sctx, &rctx, &mut reader),
+            "sup" => return Ok(values_type(fuse_values(sctx, &rctx, &mut reader)?)),
             "parquet" | "arrows" => {
                 if let Some(t) = reader.schema_type() {
-                    return sctx.translate_type(&t).map(Some).map_err(|e| e.to_string());
+                    return sctx
+                        .translate_type(&t)
+                        .map(FileType::Known)
+                        .map_err(|e| e.to_string());
                 }
+            }
+            "csv" | "tsv" if sql && !self.static_ => return Ok(csv_type(sctx, &mut reader)),
+            "json" if sql && !self.static_ => {
+                return json_type(sctx, &opts, data.size(), gzipped, MAX_JSON_SCAN, || {
+                    anyio::gunzip(data.input()).map_err(sio_err)
+                });
+            }
+            "csv" | "tsv" | "json" if !self.static_ => {
+                let size = data.size();
+                if read_format == "json" && !gzipped && size > MAX_JSON_SCAN {
+                    return Ok(FileType::Unknown(Untyped::Big { size, gzipped }));
+                }
+                let sql = read_format != "json" || !gzipped;
+                return Ok(FileType::Unknown(Untyped::Pipe { sql }));
             }
             _ => {}
         }
         if !self.static_ {
-            return Ok(None);
+            return Ok(FileType::Unknown(Untyped::Format));
         }
-        fuse_values(sctx, &rctx, &mut reader)
+        Ok(values_type(fuse_values(sctx, &rctx, &mut reader)?))
     }
 }
 
-/// Fuses the types of the values of `reader` (created in `rctx`) into a
-/// type of `sctx`.
-fn fuse_values(
-    sctx: &Context,
-    rctx: &Context,
-    reader: &mut anyio::BoxReader,
-) -> Result<Option<Type>, String> {
-    let mut fuser = Fuser::new(sctx);
-    loop {
-        match reader.read() {
-            Ok(Some(v)) => {
-                let t = v.try_typ(rctx).map_err(|e| e.to_string())?;
-                fuser.fuse(&t).map_err(|e| e.to_string())?;
-            }
-            Ok(None) => return Ok(fuser.fused_type()),
-            Err(e) => return Err(sio_err(e)),
-        }
-    }
+/// The file type of an input whose values have the fused type `typ`, or
+/// none if it has no values.
+fn values_type(typ: Option<Type>) -> FileType {
+    typ.map_or(FileType::Unknown(Untyped::Empty), FileType::Known)
 }
 
 const MAX_META_SIZE: u64 = 100 * 1024 * 1024;

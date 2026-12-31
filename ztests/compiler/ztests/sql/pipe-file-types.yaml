@@ -1,0 +1,83 @@
+# A pipe from and file arguments don't look for the types of JSON and CSV
+# files, even if a SELECT reads from them.
+script: |
+  for f in s.json s.csv; do
+    super -s -c "from $f"
+    super -s -c "from $f | values name"
+    super -s -c "from $f | values nmae"
+    super -s -c "values nmae" $f
+    super -s -c "from $f | SELECT nmae"
+    super -s -c "SELECT nmae" $f
+    super -s -c "SELECT nmae FROM (from $f)"
+    super -s -c "from $f | join (from c.json) on left.name=right.name"
+    super compile -C -O "from $f | nmae==1"
+    echo // ===
+  done
+
+inputs:
+  - name: s.json
+    data: |
+      {"id":1,"name":"ann"}
+      {"id":2,"name":"bob"}
+  - name: s.csv
+    data: |
+      id,name
+      1,ann
+      2,bob
+  - name: c.json
+    data: |
+      {"name":"ann","city":"NYC"}
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1,name:"ann"}
+      {id:2,name:"bob"}
+      "ann"
+      "bob"
+      error("no such field nmae")
+      error("no such field nmae")
+      error("no such field nmae")
+      error("no such field nmae")
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {left:{id:1,name:"ann"},right:{name:"ann",city:"NYC"}}
+      file s.json format json
+        meta-filter project [max.nmae,min.nmae] (
+          compare(1, min.nmae, true)>=0 and compare(1, max.nmae, true)<=0
+        )
+        data-filter project [nmae] (
+          nmae==1
+        )
+      | where nmae==1
+      | output main
+      // ===
+      {id:1.,name:"ann"}
+      {id:2.,name:"bob"}
+      "ann"
+      "bob"
+      error("no such field nmae")
+      error("no such field nmae")
+      error("no such field nmae")
+      error("no such field nmae")
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {nmae:null}
+      {left:{id:1.,name:"ann"},right:{name:"ann",city:"NYC"}}
+      file s.csv format csv
+        meta-filter project [max.nmae,min.nmae] (
+          compare(1, min.nmae, true)>=0 and compare(1, max.nmae, true)<=0
+        )
+        data-filter project [nmae] (
+          nmae==1
+        )
+      | where nmae==1
+      | output main
+      // ===

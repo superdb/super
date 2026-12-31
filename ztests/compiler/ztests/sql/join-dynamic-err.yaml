@@ -16,12 +16,12 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      join on dynamic column "t1" requires table-qualified reference at line 1, column 41:
+      "t1" in a join needs to know the columns, and the values of a.sup aren't records at line 1, column 41:
       select * from a.sup t1 join b.sup t2 on t1=t2
                                               ~~
-      join on dynamic column "t2" requires table-qualified reference at line 1, column 44:
+      "t2" in a join needs to know the columns, and the values of a.sup aren't records at line 1, column 44:
       select * from a.sup t1 join b.sup t2 on t1=t2
                                                  ~~
-      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      SELECT * needs to know the columns, and the values of a.sup aren't records at line 1, column 8:
       select * from a.sup t1 join b.sup t2 on t1=t2
              ~

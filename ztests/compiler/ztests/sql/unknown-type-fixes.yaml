@@ -1,0 +1,86 @@
+# What the errors in unknown-type-err.yaml suggest works.
+script: |
+  super -s -static -c "from s.json | SELECT *"
+  super -s -static -c "SELECT *" s.json s.csv
+  super -s -static -c "SELECT * FROM (from s.csv | where id==1)"
+  super -s -static -c "SELECT *" - < s.json
+  echo // ===
+  super -o input.bsup - < s.json
+  super -s -c "SELECT * FROM input.bsup"
+  echo // ===
+  super -s -c "from s*.json"
+  super -o all.bsup -c "from s*.json"
+  super -s -c "SELECT * FROM all.bsup"
+  echo // ===
+  super -s -c "from array.json | unnest this"
+  super -o array.bsup -c "from array.json | unnest this"
+  super -s -c "SELECT * FROM array.bsup"
+  echo // ===
+  super -s -c "SELECT this FROM numbers.json"
+  super -s -c "SELECT this FROM l.txt"
+  echo // ===
+  super -s -c "SELECT * FROM 'noext' (format json)"
+  super -o noext.bsup -i json noext
+  super -s -c "SELECT * FROM noext.bsup"
+  super -s -c "SELECT * FROM semi.csv (delim ';')"
+  super -o semi.bsup -csv.delim ';' semi.csv
+  super -s -c "SELECT * FROM semi.bsup"
+  echo // ===
+  super -s -dynamic -c "SELECT name FROM s.json s"
+  super -s -dynamic -c "SELECT this FROM s.json s"
+
+inputs:
+  - name: s.json
+    data: |
+      {"id":1,"name":"ann"}
+  - name: s.csv
+    data: |
+      id,name
+      1,ann
+  - name: l.txt
+    data: |
+      hello
+  - name: array.json
+    data: |
+      [{"id":1},{"id":2}]
+  - name: noext
+    data: |
+      {"id":3}
+  - name: semi.csv
+    data: |
+      id;name
+      4;dee
+  - name: numbers.json
+    data: |
+      1 2
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1,name:"ann"}
+      {id:1,name:"ann"}
+      {id:1.,name:"ann"}
+      {id:1.,name:"ann"}
+      {id:1,name:"ann"}
+      // ===
+      {id:1,name:"ann"}
+      // ===
+      {id:1,name:"ann"}
+      {id:1,name:"ann"}
+      // ===
+      {id:1}
+      {id:2}
+      {id:1}
+      {id:2}
+      // ===
+      {that:1}
+      {that:2}
+      {that:"hello"}
+      // ===
+      {id:3}
+      {id:3}
+      {id:4.,name:"dee"}
+      {id:4.,name:"dee"}
+      // ===
+      {name:"ann"}
+      {that:{id:1,name:"ann"}}

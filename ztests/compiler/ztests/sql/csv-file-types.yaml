@@ -1,0 +1,112 @@
+# SQL finds the columns of the CSV and TSV files it names in their headers.
+script: |
+  super -s -c "SELECT * FROM s.csv"
+  echo // ===
+  super -s -c "SELECT a.id, c.city FROM s.csv a JOIN c.csv c ON a.name=c.name"
+  echo // ===
+  super -s -c "SELECT * FROM s.csv JOIN c.csv USING (name)"
+  echo // ===
+  super -s -c "SELECT s.name FROM s.csv s"
+  echo // ===
+  super -s -c "WITH t AS (SELECT * FROM s.csv) SELECT name FROM t"
+  echo // ===
+  super -s -c "SELECT x, y FROM s.csv AS t(x, y)"
+  echo // ===
+  super -s -c "SELECT name, count(*) AS n, sum(id) AS ids FROM s.csv GROUP BY name ORDER BY name"
+  echo // ===
+  super -s -c "SELECT id, name FROM s.csv UNION ALL SELECT city, name FROM c.csv ORDER BY name"
+  echo // ===
+  super -s -c "SELECT id FROM s.csv WHERE name IN (SELECT name FROM c.csv)"
+  echo // ===
+  super -s -c "SELECT * FROM t.tsv"
+  echo // ===
+  super -s -c "SELECT * FROM semi.csv (delim ';')"
+  echo // ===
+  printf '\357\273\277"a b", "c,""d"""\r\n1,2\r\n' > quoted.csv
+  super -s -c "SELECT * FROM quoted.csv"
+  super -s -c "SELECT \"a b\" FROM quoted.csv"
+  echo // ===
+  gzip -c s.csv > z.csv.gz
+  super -s -c "SELECT * FROM z.csv.gz"
+  ! super -s -c "SELECT nmae FROM s.csv"
+  ! super -s -c "SELECT s.nmae FROM s.csv s"
+  ! super -s -c "SELECT id FROM s.csv ORDER BY nmae"
+
+inputs:
+  - name: s.csv
+    data: |
+      id,name,age
+      1,ann,30
+      2,bob,
+      3,ann,n/a
+  - name: c.csv
+    data: |
+      name,city
+      ann,NYC
+  - name: t.tsv
+    data: "a\tb\n1\tx\n"
+  - name: semi.csv
+    data: |
+      a;b
+      1;2
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1.,name:"ann",age:30.}
+      {id:2.,name:"bob",age:null}
+      {id:3.,name:"ann",age:"n/a"}
+      // ===
+      {id:1.,city:"NYC"}
+      {id:3.,city:"NYC"}
+      // ===
+      {name:"ann",id:1.,age:30.,city:"NYC"}
+      {name:"ann",id:3.,age:"n/a",city:"NYC"}
+      // ===
+      {name:"ann"}
+      {name:"bob"}
+      {name:"ann"}
+      // ===
+      {name:"ann"}
+      {name:"bob"}
+      {name:"ann"}
+      // ===
+      {x:1.,y:"ann"}
+      {x:2.,y:"bob"}
+      {x:3.,y:"ann"}
+      // ===
+      {name:"ann",n:2,ids:4.}
+      {name:"bob",n:1,ids:2.}
+      // ===
+      {id:1.,name:"ann"}
+      {id:3.,name:"ann"}
+      {id:"NYC",name:"ann"}
+      {id:2.,name:"bob"}
+      // ===
+      {id:1.}
+      {id:3.}
+      // ===
+      {a:1.,b:"x"}
+      // ===
+      {a:1.,b:2.}
+      // ===
+      {"a b":1.,"c,\"d\"":2.}
+      {"a b":1.}
+      // ===
+      {id:1.,name:"ann",age:30.}
+      {id:2.,name:"bob",age:null}
+      {id:3.,name:"ann",age:"n/a"}
+  - name: stderr
+    data: |
+      "nmae" is not a column or table at line 1, column 8:
+      SELECT nmae FROM s.csv
+             ~~~~
+      column "nmae" does not exist in table "s" at line 1, column 8:
+      SELECT s.nmae FROM s.csv s
+             ~~~~~~
+      "nmae" is not a column or table at line 1, column 31:
+      SELECT id FROM s.csv ORDER BY nmae
+                                    ~~~~
+      "nmae" is not a column or table at line 1, column 31:
+      SELECT id FROM s.csv ORDER BY nmae
+                                    ~~~~

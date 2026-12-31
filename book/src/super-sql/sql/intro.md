@@ -73,10 +73,14 @@ it as a relational schema thereby enabling familiar SQL concepts like
 static type checking and unqualified column resolution.
 
 However, SuperSQL also allows for non-record data as well as data
-whose type is unknown at compile time (e.g., large JSON files that are not
-parsed for their type information prior to compilation).
-A table reference to input data who type is unknown is called
+whose type is unknown at compile time (e.g., JSON files over 100 MB, which
+are not parsed for their type information prior to compilation, or standard
+input).
+A table reference to input data whose type is unknown is called
 a _dynamic table_.
+A local JSON file of up to 100 MB and a CSV file of any size aren't dynamic
+tables when they're named in a [FROM](from.md) clause; see
+[JSON and CSV Files in SQL](../../command/input.md#json-and-csv-files-in-sql).
 
 Dynamic tables pose a challenge to traditional SQL semantics because
 the compiler cannot know the columns that comprise the input and thus
@@ -267,9 +271,8 @@ resolved by searching the input scope over all tables that match
   an ambiguous column reference and the query fails to compile;
 * if there is no match, then the resolution fails without error.
 
-For dynamic tables, all qualified references bind to any column name and
-runtime errors are generated when referencing columns that do not exist
-in the dynamic table.
+When any of the tables in scope is dynamic, qualified references are not
+allowed.  In this case, an error is reported and the query fails to compile.
 
 ### Table References
 

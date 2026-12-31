@@ -16,6 +16,7 @@ use super::schema::{
     bad_rel, bad_table,
 };
 use super::sem::{self, Node, Seq};
+use super::untyped::{Need, ScopeError};
 use crate::ast;
 
 pub struct SqlCte {
@@ -241,7 +242,7 @@ impl Translator {
                 let paths = match sel.star(star.loc, &star.table, &[]) {
                     Ok(p) => p,
                     Err(err) => {
-                        self.error(as_.loc, err);
+                        self.scope_error(as_.loc, Need::Star(&star.table), &err);
                         Vec::new()
                     }
                 };
@@ -433,9 +434,10 @@ impl Translator {
             if in_type.is_none_or(|t| *t == Type::NULL) {
                 // Model no or null input as an input table so that column checks fail.
                 let empty = self.sctx.must_lookup_type_record(Vec::new());
-                return (seq, self.new_table_from_type(Some(&empty)));
+                return (seq, self.new_table_from_type(Some(&empty), &Seq::new()));
             }
-            return (seq, self.new_table_from_type(in_type));
+            let table = self.new_table_from_type(in_type, &seq);
+            return (seq, table);
         };
         let off = seq.len();
         let has_parent = off > 0;
@@ -546,7 +548,7 @@ impl Translator {
         // We pass in type null for initial type here since we know a pipe subquery inside
         // of a sql table expression must always have a data source.
         let (seq, typ) = self.seq(&pipe.body, Type::NULL);
-        let table = self.new_table_from_type(Some(&typ));
+        let table = self.new_table_from_type(Some(&typ), &seq);
         (seq, table)
     }
 
@@ -839,7 +841,7 @@ impl Translator {
                 for id in &cond.fields {
                     let (left, _, err) = jsch.left.resolve_unqualified(&id.name);
                     if let Some(err) = err {
-                        self.error(id.loc, err);
+                        self.scope_error(id.loc, Need::Using(&id.name), &err);
                         continue;
                     }
                     let Some(left) = left else {
@@ -854,7 +856,7 @@ impl Translator {
                     };
                     let (right, _, err) = jsch.right.resolve_unqualified(&id.name);
                     if let Some(err) = err {
-                        self.error(id.loc, err);
+                        self.scope_error(id.loc, Need::Using(&id.name), &err);
                         continue;
                     }
                     let Some(right) = right else {
@@ -996,7 +998,7 @@ pub fn apply_alias(
     alias: Option<&ast::TableAlias>,
     t: RelScope,
     seq: Seq,
-) -> (Seq, RelScope, Option<String>) {
+) -> (Seq, RelScope, Option<ScopeError>) {
     let Some(alias) = alias else {
         return (seq, t, None);
     };
@@ -1006,23 +1008,24 @@ pub fn apply_alias(
     if alias.columns.is_empty() {
         return (seq, add_table_alias(&t, &alias.name), None);
     }
-    if let RelScope::Static(st) = &t {
-        return match map_columns(
-            sctx,
-            st.typ.as_ref().expect("static table type"),
-            alias,
-            seq,
-        ) {
-            Ok((seq, table)) => (seq, RelScope::Static(table), None),
-            // Go returns a nil seq and table with the error.
-            Err(err) => (Seq::new(), bad_rel(), Some(err)),
-        };
-    }
-    (
+    let st = match &t {
+        RelScope::Static(st) => st,
+        RelScope::Dynamic(d) => {
+            let err = Some(d.untyped());
+            return (seq, bad_rel(), err);
+        }
+        _ => unreachable!("an alias of a scope that isn't a table"),
+    };
+    match map_columns(
+        sctx,
+        st.typ.as_ref().expect("static table type"),
+        alias,
         seq,
-        t,
-        Some("cannot apply column aliases to dynamically typed data".into()),
-    )
+    ) {
+        Ok((seq, table)) => (seq, RelScope::Static(table), None),
+        // Go returns a nil seq and table with the error.
+        Err(err) => (Seq::new(), bad_rel(), Some(err.into())),
+    }
 }
 
 fn map_columns(

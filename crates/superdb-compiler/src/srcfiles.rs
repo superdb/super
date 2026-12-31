@@ -105,8 +105,17 @@ impl List {
     }
 
     pub fn add_error(&mut self, msg: &str, pos: i64, end: i64) {
+        self.add_error_help(msg, "", pos, end);
+    }
+
+    /// Adds an error with what to do about it, lines shown after the
+    /// error's position unless an error before it has the same.
+    pub fn add_error_help(&mut self, msg: &str, help: &str, pos: i64, end: i64) {
         let list = self.clone();
         self.errors.append(&list, msg, pos, end);
+        if !self.errors.0.iter().any(|e| e.help == help) {
+            self.errors.0.last_mut().expect("an error").help = help.to_string();
+        }
     }
 
     /// Reports whether an error was added at a position from `pos` to
@@ -266,6 +275,7 @@ impl ErrorList {
     pub fn append(&mut self, list: &List, msg: &str, pos: i64, end: i64) {
         self.0.push(Error {
             msg: msg.to_string(),
+            help: String::new(),
             pos,
             end,
             list: Some(list.src.clone()),
@@ -291,6 +301,8 @@ impl std::error::Error for ErrorList {}
 #[derive(Clone, Debug)]
 pub struct Error {
     pub msg: String,
+    /// What to do about the error, if anything.
+    pub help: String,
     pub pos: i64,
     pub end: i64,
     list: Option<Arc<Source>>,
@@ -318,6 +330,10 @@ impl fmt::Display for Error {
             format_span_error(&mut b, &line, start, end);
         } else {
             format_point_error(&mut b, start);
+        }
+        if !self.help.is_empty() {
+            b.push('\n');
+            b.push_str(&self.help);
         }
         f.write_str(&b)
     }

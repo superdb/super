@@ -26,6 +26,7 @@ mod semijoin;
 pub(crate) mod sfmt;
 mod sql;
 mod typeconv;
+mod untyped;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -36,6 +37,7 @@ use superdb_dag as dag;
 use superdb_dag::Uuid;
 
 use crate::compiler::Environment;
+use crate::filetype::FileType;
 use crate::parser::AST;
 use crate::srcfiles::{ErrorList, List};
 
@@ -192,6 +194,11 @@ impl Reporter {
         self.files.add_error(msg, n.pos(), n.end());
     }
 
+    /// An error with what to do about it.
+    pub fn error_help(&mut self, n: Node, msg: &str, help: &str) {
+        self.files.add_error_help(msg, help, n.pos(), n.end());
+    }
+
     /// Go's `AddError`: an error at a position (-1 for none).
     pub fn add_error_at(&mut self, msg: &str, pos: i64, end: i64) {
         self.files.add_error(msg, pos, end);
@@ -254,6 +261,8 @@ pub struct Translator {
     commits: HashMap<(Uuid, String), Uuid>,
     /// The type of each table looked up so far, by table and commit.
     row_types: HashMap<(Uuid, Uuid), Option<Type>>,
+    /// The type of each file that SQL names, by path, format and delimiter.
+    file_types: HashMap<(String, String, String), Result<FileType, String>>,
     /// The tables that semi-joins scan and the commit they're scanned at.
     semi_join_commits: BTreeMap<Uuid, Uuid>,
     /// The names of type declarations that failed.  Go binds them to
@@ -308,6 +317,7 @@ impl Translator {
             written_tables: HashSet::new(),
             commits: HashMap::new(),
             row_types: HashMap::new(),
+            file_types: HashMap::new(),
             semi_join_commits: BTreeMap::new(),
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),

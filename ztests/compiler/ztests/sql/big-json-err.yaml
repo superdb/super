@@ -1,0 +1,73 @@
+# A JSON file over the limit isn't read to find its type.  (This one is
+# sparse.)
+script: |
+  dd if=/dev/zero of=big.json bs=1 count=0 seek=12000000000 2>/dev/null
+  ! super -c "SELECT * FROM big.json"
+  ! super -c "SELECT b.* FROM big.json b"
+  ! super -c "SELECT a.x FROM big.json a JOIN s.json b ON a.id=id"
+  ! super -c "SELECT b.x FROM big.json b"
+  ! super -c "SELECT b FROM big.json b"
+  ! super -c "SELECT x FROM big.json AS t(x)"
+  ! super -c "from big.json | SELECT *"
+
+inputs:
+  - name: s.json
+    data: |
+      {"id":1}
+
+outputs:
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT * FROM big.json
+             ~
+      You can:
+        use a pipe query:   from big.json
+        read it anyway:     super -static -c "..."
+        convert it once:    super -o big.bsup big.json
+      SELECT b.* needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT b.* FROM big.json b
+             ~~~
+      You can:
+        use a pipe query:   from big.json
+        read it anyway:     super -static -c "..."
+        convert it once:    super -o big.bsup big.json
+      "a.id" in a join needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 45:
+      SELECT a.x FROM big.json a JOIN s.json b ON a.id=id
+                                                  ~~~~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big.bsup big.json
+      "id" in a join needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 50:
+      SELECT a.x FROM big.json a JOIN s.json b ON a.id=id
+                                                       ~~
+      "a.x" in a join needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT a.x FROM big.json a JOIN s.json b ON a.id=id
+             ~~~
+      table-qualified name "b.x" needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT b.x FROM big.json b
+             ~~~
+      You can:
+        leave out the table name:   x
+        read it anyway:             super -static -c "..."
+        convert it once:            super -o big.bsup big.json
+      table name "b" needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT b FROM big.json b
+             ~
+      You can:
+        select the whole value:   SELECT this
+        read it anyway:           super -static -c "..."
+        convert it once:          super -o big.bsup big.json
+      the column aliases of "t" need to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 27:
+      SELECT x FROM big.json AS t(x)
+                                ~~~~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big.bsup big.json
+      SELECT * needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 24:
+      from big.json | SELECT *
+                             ~
+      You can:
+        use a pipe query:   from big.json
+        read it anyway:     super -static -c "..."
+        convert it once:    super -o big.bsup big.json

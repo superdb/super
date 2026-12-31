@@ -17,6 +17,8 @@ outputs:
       {T:{a:3}}
   - name: stderr
     data: |
-      cannot use unqualified reference "T" when table of same name is in scope (consider qualified reference) at line 1, column 8:
+      table name "T" needs to know the columns, and the values of a.sup aren't records at line 1, column 8:
       select T from a.sup T
              ~
+      You can:
+        select the whole value:   SELECT this

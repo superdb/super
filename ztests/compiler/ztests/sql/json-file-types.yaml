@@ -1,0 +1,75 @@
+# SQL finds the types of the JSON files it names.
+script: |
+  super -s -c "SELECT * FROM s.json"
+  echo // ===
+  super -s -c "SELECT a.id, c.city FROM s.json a JOIN c.json c ON a.name=c.name"
+  echo // ===
+  super -s -c "SELECT id, city FROM s.json JOIN c.json USING (name)"
+  echo // ===
+  super -s -c "SELECT s.name FROM s.json s"
+  echo // ===
+  super -s -c "SELECT s.name FROM s.json"
+  echo // ===
+  super -s -c "WITH t AS (SELECT * FROM s.json) SELECT name FROM t"
+  echo // ===
+  super -s -c "SELECT x FROM s.json AS t(x)"
+  echo // ===
+  super -s -c "SELECT a.id, b.name FROM s.json a JOIN s.json b ON a.id=b.id"
+  echo // ===
+  gzip -c s.json > z.json.gz
+  super -s -c "SELECT * FROM z.json.gz"
+  ! super -s -c "SELECT nmae FROM s.json"
+  ! super -s -c "SELECT s.nmae FROM s.json s"
+  ! super -s -c "SELECT nmae FROM z.json.gz"
+  ! super -s -c "SELECT id+name FROM s.json"
+
+inputs:
+  - name: s.json
+    data: |
+      {"id":1,"name":"ann","age":30}
+      {"id":2,"name":"bob"}
+  - name: c.json
+    data: |
+      {"name":"ann","city":"NYC"}
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1,name:"ann",age:30}
+      {id:2,name:"bob",age:null}
+      // ===
+      {id:1,city:"NYC"}
+      // ===
+      {id:1,city:"NYC"}
+      // ===
+      {name:"ann"}
+      {name:"bob"}
+      // ===
+      {name:"ann"}
+      {name:"bob"}
+      // ===
+      {name:"ann"}
+      {name:"bob"}
+      // ===
+      {x:1}
+      {x:2}
+      // ===
+      {id:1,name:"ann"}
+      {id:2,name:"bob"}
+      // ===
+      {id:1,name:"ann",age:30}
+      {id:2,name:"bob",age:null}
+  - name: stderr
+    data: |
+      "nmae" is not a column or table at line 1, column 8:
+      SELECT nmae FROM s.json
+             ~~~~
+      column "nmae" does not exist in table "s" at line 1, column 8:
+      SELECT s.nmae FROM s.json s
+             ~~~~~~
+      "nmae" is not a column or table at line 1, column 8:
+      SELECT nmae FROM z.json.gz
+             ~~~~
+      type mismatch: int64 + string at line 1, column 8:
+      SELECT id+name FROM s.json
+             ~~~~~~~

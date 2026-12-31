@@ -375,6 +375,29 @@ const tests = {
     expect(await within(mod.run({ program: "values 1", input: "", outputFormat: "sup" })), "1\n")
   },
 
+  // SQL that names a JSON or CSV file knows its columns, and a pipe query
+  // doesn't look for them.
+  async "SQL knows the columns of JSON and CSV files"() {
+    const { mod } = await fresh()
+    const inputs = [file("a.json", '{"k":"x","a":1}\n'), file("b.csv", "k,b\nx,y\n")]
+    const run = (program) => within(mod.run({ program, inputs, outputFormat: "sup" }))
+    expect(await run("SELECT * FROM a.json JOIN b.csv USING (k)"), '{k:"x",a:1,b:"y"}\n')
+    expect(await run("from b.csv | values c"), 'error("no such field c")\n')
+    const err = (await rejection(run("SELECT c FROM b.csv"))).error
+    if (!err || !/"c" is not a column or table/.test(err.message)) throw new Error(`misspelled: ${err?.message}`)
+    let bytes = 0
+    const read = (_off, len) => {
+      bytes += len
+      return new Uint8Array(len).fill(0x20)
+    }
+    const big = { name: "big.json", size: 2e8, read }
+    const r = await rejection(mod.run({ program: "SELECT * FROM big.json", inputs: [big], outputFormat: "sup" }))
+    if (!r.error || !/reading all of big.json \(200 MB\) first/.test(r.error.message)) {
+      throw new Error(`big: ${r.error ? r.error.message : r.value}`)
+    }
+    if (bytes > 1e7) throw new Error(`read ${bytes} bytes of big.json`)
+  },
+
   // A run stops reading when it reaches its limit, rather than reading
   // the rest of the file and holding its values in memory.
   async "a limit stops reading"() {

@@ -1,0 +1,60 @@
+# The errors of missing, empty and malformed files are those that a query
+# reports when it reads them.
+script: |
+  ! super -s -c "SELECT a FROM bad.json"
+  ! super -s -c "SELECT * FROM bad.json"
+  ! super -s -c "SELECT a FROM bad.csv"
+  ! super -s -c "SELECT * FROM bad.csv"
+  ! super -s -c "SELECT a FROM dup.csv"
+  ! super -s -c "SELECT * FROM dup.csv"
+  ! super -s -c "SELECT a FROM empty.csv"
+  ! super -s -c "SELECT * FROM header.csv"
+  ! super -s -c "SELECT a FROM missing.json"
+  ! super -s -c "SELECT a FROM missing.csv"
+  super -s -c "SELECT a FROM empty.json"
+
+inputs:
+  - name: bad.json
+    data: |
+      {"a":1}
+      {"a"
+  - name: bad.csv
+    data: |
+      a,b
+      1
+  - name: dup.csv
+    data: |
+      a,a
+      1,2
+  - name: header.csv
+    data: |
+      a,b
+  - name: empty.csv
+    data: ""
+  - name: empty.json
+    data: ""
+
+outputs:
+  - name: stdout
+    data: |
+      {a:1}
+  - name: stderr
+    data: |
+      bad.json: line 2: invalid JSON value
+      bad.json: line 2: invalid JSON value at line 1, column 8:
+      SELECT * FROM bad.json
+             ~
+      bad.csv: record on line 2: wrong number of fields
+      bad.csv: record on line 2: wrong number of fields
+      dup.csv: duplicate field: "a"
+      dup.csv: duplicate field: "a" at line 1, column 8:
+      SELECT * FROM dup.csv
+             ~
+      empty.csv: empty csv file
+      header.csv: empty csv file
+      file does not exist at line 1, column 15:
+      SELECT a FROM missing.json
+                    ~~~~~~~~~~~~
+      file does not exist at line 1, column 15:
+      SELECT a FROM missing.csv
+                    ~~~~~~~~~~~

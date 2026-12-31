@@ -6852,3 +6852,24 @@ merging duplicate members.
   `crates/superdb-runtime/src/op/null_scan.rs`; Go's
   `compiler/semantic/op.go`.  Checked by
   `ztests/compiler/ztests/body-join-subquery.yaml`.  Not yet fixed in Go.
+
+## compiler: SQL knows the columns of local JSON, CSV, and TSV files
+
+- What: Go types a JSON, CSV, or TSV file only with `-static`, so SQL that
+  needs a table's columns (`SELECT *`, a name in a join, a table-qualified
+  name, column aliases) is an error over such a file.  Rust types a local
+  one that a SQL `FROM` or `JOIN` names: it fuses the values of a JSON file
+  with up to 100 MB of data, and gives each column in the header of a CSV or
+  TSV file type `any`.  So a type error in SQL over a small JSON file is a
+  compile-time error in Rust and an error value or null in Go.  A pipe
+  `from` and file arguments are as in Go.  Where the columns still aren't
+  known, Rust's error says why and what to do.  Go's says that `*` "cannot
+  be used for dynamic inputs" or that a name "requires table-qualified
+  reference", though a qualified name fails too.
+- Why: these are the first queries that people try on their own files.
+- Where: `crates/superdb-compiler/src/filetype.rs`,
+  `crates/superdb-compiler/src/semantic/untyped.rs`, and
+  `crates/super/src/typer.rs`; `json-file-types.yaml`,
+  `csv-file-types.yaml`, `pipe-file-types.yaml`, `big-json-err.yaml`,
+  `unknown-type-err.yaml`, and `unknown-type-fixes.yaml` in
+  `ztests/compiler/ztests/sql`.

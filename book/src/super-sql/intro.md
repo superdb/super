@@ -471,9 +471,16 @@ without reading its data.  Data stored as [super values](types/super.md) is chec
 fused type of its super type, since that is the type the query sees for
 every value.  For formats that don't carry types, like JSON or CSV, computing
 the fused type requires reading all of the data when the query is compiled,
-so by default these inputs are dynamically typed (SUP files are the exception
-and are scanned for their type).  The
-[`-static` and `-dynamic` flags](../command/input.md#type-checking)
+so by default these inputs are dynamically typed, with two exceptions:
+* SUP files are scanned for their type, and
+* because SQL needs to know the columns of its tables,
+  [a local JSON or CSV file named in SQL](../command/input.md#json-and-csv-files-in-sql)
+  is statically typed, by scanning the file if it's JSON of up to 100 MB or
+  from the names in the header if it's CSV.
+
+As a result, a type error in SQL over a small JSON file stops the query, while
+the same query over a larger file runs and its type errors become error values
+or nulls.  The [`-static` and `-dynamic` flags](../command/input.md#type-checking)
 override these defaults.
 
 ### Strict and Supple Checking
@@ -549,12 +556,18 @@ Now supposing this data is in the file `input.json`:
 {"b":1,"c":2}
 {"b":3,"c":4}
 ```
-With `-static`, the query is type checked against the fused type of the
-file and produces a compile-time error.  But
-if we run the query without type checking data from the source
-(the default for JSON, or for any input with the `-dynamic` flag), then the
-query runs even though there are type errors.  In this case, dynamic type
-errors turn into SQL NULL for SQL queries:
+the query is type checked against the fused type of the file, since SQL names
+the file and it's small, and produces a compile-time error:
+```
+$ super -c "select a from input.json"
+"a" is not a column or table at line 1, column 8:
+select a from input.json
+       ~
+```
+But if we run the query without type checking data from the source
+(the default for a JSON file over 100 MB, or for any input with the `-dynamic`
+flag), then the query runs even though there are type errors.  In this case,
+dynamic type errors turn into SQL NULL for SQL queries:
 ```
 $ super -dynamic -c "select a from input.json"
 {a:null}

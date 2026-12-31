@@ -17,6 +17,7 @@ use superdb::{Context, Type, Value};
 use superdb_dag::{Chain, ChainElem, Nulls, Uuid, Which};
 
 use crate::ast::Loc;
+use crate::filetype::Untyped;
 
 /// The location of the AST node a sem node came from (Go's `ast.Node`).
 pub type Node = Loc;
@@ -760,6 +761,8 @@ pub struct FileScan {
     pub paths: Vec<String>,
     pub formats: Vec<String>,
     pub delim: String,
+    /// Why the type isn't known, if it isn't.
+    pub untyped: Option<Untyped>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -772,6 +775,8 @@ pub struct HTTPScan {
     pub method: String,
     pub headers: Option<BTreeMap<String, Vec<String>>>,
     pub body: String,
+    /// Why the type isn't known, if it isn't.
+    pub untyped: Option<Untyped>,
 }
 
 impl HTTPScan {

@@ -15,9 +15,11 @@ outputs:
       select 1 x union all select 1 x, 1 y
       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       // ===
-      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
       select * from a.sup union all select * from a.sup
              ~
-      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 38:
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 38:
       select * from a.sup union all select * from a.sup
                                            ~

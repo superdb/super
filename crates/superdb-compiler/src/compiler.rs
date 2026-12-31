@@ -8,6 +8,7 @@ use std::sync::Arc;
 use superdb_dag as dag;
 use superdb_dag::Uuid;
 
+use crate::filetype::FileType;
 use crate::optimizer::sortkey::{self, SortKeys};
 use crate::parser::AST;
 use crate::srcfiles::ErrorList;
@@ -18,14 +19,17 @@ use crate::{optimizer, semantic};
 pub trait FileTyper {
     /// Returns the fused type of the input at `path` read as `format`
     /// (with CSV delimiter `delim`, if not empty), with its types in
-    /// `sctx`, or `None` if the input is dynamically typed.
+    /// `sctx`, or why it isn't known.  `sql` is whether SQL names the
+    /// input, which is then typed if it's a CSV file or a JSON file that
+    /// isn't too large (see [`crate::filetype`]).
     fn file_type(
         &self,
         sctx: &superdb::Context,
         path: &str,
         format: &str,
         delim: &str,
-    ) -> Result<Option<superdb::Type>, String>;
+        sql: bool,
+    ) -> Result<FileType, String>;
 }
 
 /// A shared [`FileTyper`].
