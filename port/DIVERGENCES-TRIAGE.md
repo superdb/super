@@ -1,15 +1,15 @@
 # Triage of DIVERGENCES.md (draft)
 
-This sorts the 333 entries of [DIVERGENCES.md](DIVERGENCES.md), as of
-bc56371, into the statuses that [RUST-DEV-PLAN.md](../RUST-DEV-PLAN.md)
+This sorts the 335 entries of [DIVERGENCES.md](DIVERGENCES.md), as of
+98fc7cf, into the statuses that [RUST-DEV-PLAN.md](../RUST-DEV-PLAN.md)
 asks for.  It's a draft for Noah and Steve to confirm.  DIVERGENCES.md
 itself hasn't changed.
 
 | Status | Entries | Unsure |
 |---|---|---|
 | [Open](#open) | 11 | 1 |
-| [Deliberate difference](#deliberate-differences) | 95 | 20 |
-| [Go bug, fixed in Rust](#go-bugs-fixed-in-rust) | 227 | 19 |
+| [Deliberate difference](#deliberate-differences) | 96 | 21 |
+| [Go bug, fixed in Rust](#go-bugs-fixed-in-rust) | 228 | 19 |
 
 To review it:
 
@@ -26,6 +26,7 @@ covers both.
 The open entries were checked against the code on main, most of them by
 running their queries in Rust and in the pinned Go.  For the others, the
 status comes from what the entry says; the fixes weren't tested again.
+Neither were fixes that aren't merged yet.
 
 ## Open
 
@@ -33,9 +34,9 @@ status comes from what the entry says; the fixes weren't tested again.
 
 | Entry | What happens | State |
 |---|---|---|
-| [optimizer: `sort \| tail` becomes a `top` that returns other values](DIVERGENCES.md#optimizer-sort--tail-becomes-a-top-that-returns-other-values-go-bug) | Wrong results: `values 1,2,null,3 \| sort this desc \| tail 2` gives `1 2`, not `1 null`. | Reproduced.  The heading doesn't say it's still open in Rust. |
-| [joins: hangs on a fork into a join (shared with Go, not yet fixed)](DIVERGENCES.md#joins-hangs-on-a-fork-into-a-join-shared-with-go-not-yet-fixed) | A query that joins the branches of a fork can hang. | Reproduced (2 of 10 runs).  Fixed by c15bf3a and 7b9100a, which aren't merged. |
-| [subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)](DIVERGENCES.md#subquery-done-after-a-fork-or-switch-merges-hangs-shared-with-go-not-yet-fixed) | A subquery that stops early after a fork or switch can hang. | Reproduced (3 of 10 runs).  Fixed by the same commits. |
+| [optimizer: `sort \| tail` becomes a `top` that returns other values](DIVERGENCES.md#optimizer-sort--tail-becomes-a-top-that-returns-other-values-go-bug) | Wrong results: `values 1,2,null,3 \| sort this desc \| tail 2` gives `1 2`, not `1 null`. | Reproduced.  Fixed by 40c5b0e, which isn't merged.  The heading on main doesn't say it's still open. |
+| [joins: hangs on a fork into a join (shared with Go, not yet fixed)](DIVERGENCES.md#joins-hangs-on-a-fork-into-a-join-shared-with-go-not-yet-fixed) | A query that joins the branches of a fork can hang. | Reproduced (2 of 12 runs).  Fixed on `nwt/fork-and-join`, which isn't merged. |
+| [subquery: done after a fork or switch merges hangs (shared with Go, not yet fixed)](DIVERGENCES.md#subquery-done-after-a-fork-or-switch-merges-hangs-shared-with-go-not-yet-fixed) | A subquery that stops early after a fork or switch can hang. | Reproduced (3 of 12 runs).  Fixed on the same branch. |
 | [SQL: a CTE with a volatile call runs once per reference (shared with Go, to revisit)](DIVERGENCES.md#sql-a-cte-with-a-volatile-call-runs-once-per-reference-shared-with-go-to-revisit) | `uuid()` or `now()` in a CTE runs once for each reference to it, unlike in PostgreSQL. | Reproduced. |
 | [demand: a drop that empties a projected record (Go bug, not fixed)](DIVERGENCES.md#demand-a-drop-that-empties-a-projected-record-go-bug-not-fixed) | An error names the wrong field after `drop` on a BSUP file. | Reproduced.  The entry argues against a fix, because it would slow every `drop`. |
 | [An option of a named option type (same as Go)](DIVERGENCES.md#an-option-of-a-named-option-type-same-as-go) | Both accept `option(foo)` in a type value where `foo` is an option. The compiler and SUP reader reject it. A bug to fix, or fine as it is? | **Unsure** that it's a bug.  Not run. |
@@ -44,8 +45,8 @@ status comes from what the entry says; the fixes weren't tested again.
 
 | Entry | What's missing | State |
 |---|---|---|
-| [functions: not yet ported](DIVERGENCES.md#functions-not-yet-ported) | Casting a string to a timestamp fails the whole query for some date layouts, such as `Mon Jan 2 15:04:05 2006`. | Reproduced; Go reads it.  The other two items in the entry, `parse_uri` and `compare` on super values, work now. |
-| [infer: times in layouts the port of dateparse leaves out](DIVERGENCES.md#infer-times-in-layouts-the-port-of-dateparse-leaves-out) | `infer` fails the whole query on strings such as `192.168.1.1` beside `10.0.0.0/8`. | Reproduced; Go leaves them as strings.  Same cause as the entry above. |
+| [functions: not yet ported](DIVERGENCES.md#functions-not-yet-ported) | Casting a string to a timestamp fails the whole query for some date layouts, such as `Mon Jan 2 15:04:05 2006`. | Reproduced; Go reads it.  Fixed by 36b290d, which isn't merged.  The other two items in the entry, `parse_uri` and `compare` on super values, work now. |
+| [infer: times in layouts the port of dateparse leaves out](DIVERGENCES.md#infer-times-in-layouts-the-port-of-dateparse-leaves-out) | `infer` fails the whole query on strings such as `192.168.1.1` beside `10.0.0.0/8`. | Reproduced; Go leaves them as strings.  Fixed by cf17462, which isn't merged. |
 | [super: -aggmem is checked but not enforced](DIVERGENCES.md#super--aggmem-is-checked-but-not-enforced) | `-aggmem` is accepted, but aggregates never spill to disk. | Confirmed in the code. |
 | [Parquet reader: no meta filter](DIVERGENCES.md#parquet-reader-no-meta-filter) | Parquet row groups that a filter rules out are still read.  Results are the same. | Confirmed in the code. |
 | [semantic: compile-time evaluation that needs an unported runtime path is an error](DIVERGENCES.md#semantic-compile-time-evaluation-that-needs-an-unported-runtime-path-is-an-error) | Constant expressions that need something Rust lacks are errors. | **Unsure** that it's still needed.  The date layouts above are the only case found. |
@@ -102,7 +103,7 @@ by Steve, and [service: no /metrics or /debug/pprof](DIVERGENCES.md#service-no-m
 | [BSUP reader: stricter than Go on corrupt files, in its own words](DIVERGENCES.md#bsup-reader-stricter-than-go-on-corrupt-files-in-its-own-words) | Corrupt BSUP files that Go partly reads are errors. | **Unsure.** Rust rejects some corrupt files that Go reads. Also covers Go panics and hangs that Rust fixes. |
 | [BSUP reader: a type name bound two ways in one stream](DIVERGENCES.md#bsup-reader-a-type-name-bound-two-ways-in-one-stream) | One type name bound to two types in a stream is an error. Go silently drops the second name. |  |
 
-### Compiler (11)
+### Compiler (12)
 
 | Entry | What differs in Rust | Question |
 |---|---|---|
@@ -114,6 +115,7 @@ by Steve, and [service: no /metrics or /debug/pprof](DIVERGENCES.md#service-no-m
 | [semantic: a table's name wins over a declaration in table.column (changed in Rust)](DIVERGENCES.md#semantic-a-tables-name-wins-over-a-declaration-in-tablecolumn-changed-in-rust) | In `t.id`, a table in FROM wins over a CTE, constant or other declaration named `t`. |  |
 | [optimizer: projections are sorted](DIVERGENCES.md#optimizer-projections-are-sorted) | Projections are sorted. Go's order is random. |  |
 | [optimizer: typeof, kind and is load only the types they need](DIVERGENCES.md#optimizer-typeof-kind-and-is-load-only-the-types-they-need) | `typeof`, `kind` and `is` load only the types they need. The pinned Go loads all the data for `is`. | **Unsure.** Tracks a Go change made after the pinned commit, and lists bugs in that change that Rust doesn't have. |
+| [semantic: a filter on the row of a ref is a semi-join](DIVERGENCES.md#semantic-a-filter-on-the-row-of-a-ref-is-a-semi-join) | A filter on `deref(r)` runs as a semi-join when that's cheaper than looking up each ref. The pinned Go looks up each ref. | **Unsure.** Built on a Go change that wasn't merged, and lists bugs in that change that Rust doesn't have. |
 | [compiler and runtime: regexps are parsed by a port of Go's `regexp/syntax`](DIVERGENCES.md#compiler-and-runtime-regexps-are-parsed-by-a-port-of-gos-regexpsyntax) | Regexps are parsed by a port of Go's parser, so they match Go. | **Unsure.** The entry says it isn't a difference in behavior. |
 | [optimizer: `sort \| skip \| head` becomes a `top` and `skip`](DIVERGENCES.md#optimizer-sort--skip--head-becomes-a-top-and-skip) | `sort \| skip m \| head n` becomes `top` and `skip` when m+n is at most 10,000. Results are the same. |  |
 | [compiler: tables a glob or regexp matches are in name order](DIVERGENCES.md#compiler-tables-a-glob-or-regexp-matches-are-in-name-order) | Tables matched by a glob or regexp are scanned in name order. Go's order is random. |  |
@@ -387,7 +389,7 @@ These are also in the lists by area below.
 - [infer: an option's none adds an empty string](DIVERGENCES.md#infer-an-options-none-adds-an-empty-string-go-bug-fixed-in-rust)
 - [infer: a cast can change more than strings](DIVERGENCES.md#infer-a-cast-can-change-more-than-strings-go-bug-fixed-in-rust)
 
-### Functions, casts and expressions: fixed (33)
+### Functions, casts and expressions: fixed (34)
 
 - [Ripping a super vector gives each value as it is](DIVERGENCES.md#ripping-a-super-vector-gives-each-value-as-it-is-go-bug)
 - [resolve: a union of refs keeps unresolved members in its type](DIVERGENCES.md#resolve-a-union-of-refs-keeps-unresolved-members-in-its-type-go-bug-fixed-in-rust)
@@ -422,6 +424,7 @@ These are also in the lists by area below.
 - [UDFs: an overflow lowers the depth limit for later calls](DIVERGENCES.md#udfs-an-overflow-lowers-the-depth-limit-for-later-calls-go-bug-fixed-in-rust)
 - [UDFs: a recursive call changes the arguments of the call it re-enters](DIVERGENCES.md#udfs-a-recursive-call-changes-the-arguments-of-the-call-it-re-enters-go-bug-fixed-in-rust)
 - [vam: field access and `under` fail on dict-encoded type values](DIVERGENCES.md#vam-field-access-and-under-fail-on-dict-encoded-type-values-go-bug-fixed-in-rust)
+- [functions and operators on an empty array's elements](DIVERGENCES.md#functions-and-operators-on-an-empty-arrays-elements-go-bug-fixed-in-rust)
 
 ### Text formats and format detection: fixed (17)
 
@@ -523,8 +526,8 @@ These are also in the lists by area below.
 
 - [BSUP of constant vectors differs in bytes](DIVERGENCES.md#bsup-of-constant-vectors-differs-in-bytes): out of date.  Rust and the pinned Go now write the same
   bytes for all four of its examples, so it can probably be deleted.
-- [functions: not yet ported](DIVERGENCES.md#functions-not-yet-ported): only the date layouts are left, so it can be merged with
-  [infer: times in layouts the port of dateparse leaves out](DIVERGENCES.md#infer-times-in-layouts-the-port-of-dateparse-leaves-out).
+- [functions: not yet ported](DIVERGENCES.md#functions-not-yet-ported): only the date layouts are left, and 36b290d deletes it
+  along with [infer: times in layouts the port of dateparse leaves out](DIVERGENCES.md#infer-times-in-layouts-the-port-of-dateparse-leaves-out).
 - [client: remote query stats count the response stream](DIVERGENCES.md#client-remote-query-stats-count-the-response-stream-go-bug-fixed-in-rust) and [super db -stats against a service counts the response's frames](DIVERGENCES.md#super-db--stats-against-a-service-counts-the-responses-frames-go-bug) describe the same bug.
 - [super db manage: -log.filemode rotate appends](DIVERGENCES.md#super-db-manage--logfilemode-rotate-appends) and [service: -log.filemode=rotate appends](DIVERGENCES.md#service--logfilemoderotate-appends) describe the same difference, but give
   different reasons for it.
@@ -535,20 +538,40 @@ These are also in the lists by area below.
 - [runtime: a combine pulled after done hangs or leaks the old stream](DIVERGENCES.md#runtime-a-combine-pulled-after-done-hangs-or-leaks-the-old-stream-go-bug-fixed-in-rust): says the Rust runtime doesn't run subqueries yet.  It does,
   so its queries could be ztests.
 - [super: -version without a tag to describe or without git](DIVERGENCES.md#super--version-without-a-tag-to-describe-or-without-git): says the repository has no tag yet, but it has.
-- [rename: renaming nothing in a map keeps its type (Rust behavior we keep)](DIVERGENCES.md#rename-renaming-nothing-in-a-map-keeps-its-type-rust-behavior-we-keep): ends with three stray lines from the entry on joins.  c15bf3a,
+- [rename: renaming nothing in a map keeps its type (Rust behavior we keep)](DIVERGENCES.md#rename-renaming-nothing-in-a-map-keeps-its-type-rust-behavior-we-keep): ends with three stray lines from the entry on joins.  `nwt/fork-and-join`,
   which isn't merged, removes them.
 
 ## Changes that aren't merged yet
 
-Merging these commits will change this list:
+Merging these will change this list.
 
-- 7b9100a and c15bf3a turn the two hangs into fixed Go bugs.
-- b687d21 (regexps) rewrites [compiler and runtime: regexps are parsed by a port of Go's `regexp/syntax`](DIVERGENCES.md#compiler-and-runtime-regexps-are-parsed-by-a-port-of-gos-regexpsyntax),
+Entries that change status or go away:
+
+- `nwt/fork-and-join` turns the two hangs into fixed Go bugs.
+- 40c5b0e turns [optimizer: `sort | tail` becomes a `top` that returns other values](DIVERGENCES.md#optimizer-sort--tail-becomes-a-top-that-returns-other-values-go-bug) into a fixed Go bug.
+- 36b290d deletes [functions: not yet ported](DIVERGENCES.md#functions-not-yet-ported) and [infer: times in layouts the port of dateparse leaves out](DIVERGENCES.md#infer-times-in-layouts-the-port-of-dateparse-leaves-out), and adds two entries: one on
+  time zone names and one on `infer` and out-of-range times.
+- cf17462 adds an entry on `infer` taking addresses for times.
+- `nwt/go-regexp` rewrites [compiler and runtime: regexps are parsed by a port of Go's `regexp/syntax`](DIVERGENCES.md#compiler-and-runtime-regexps-are-parsed-by-a-port-of-gos-regexpsyntax),
   making it a real difference, and removes [optimizer: a regexp match of a surrogate escape becomes a match of U+FFFD](DIVERGENCES.md#optimizer-a-regexp-match-of-a-surrogate-escape-becomes-a-match-of-ufffd-go-bug-fixed-in-rust).
 - 53e155e (math functions) rewrites [math: results match Go on arm64](DIVERGENCES.md#math-results-match-go-on-arm64).  Math results would then
   differ from Go's in the last digits.
-- [#7935](https://github.com/superdb/super/pull/7935) adds an entry on
-  filters that become semi-joins.
-- [#7924](https://github.com/superdb/super/pull/7924) and ten branches
-  without pull requests add twelve entries between them, on URLs, MCP,
-  sorting, string escapes, Zeek, CSV, flags, number parsing and casts.
+
+New entries in open pull requests:
+
+- [#7807](https://github.com/superdb/super/pull/7807): packages and
+  imports.
+- [#7924](https://github.com/superdb/super/pull/7924): escapes of UTF-16
+  surrogate pairs.
+- [#7940](https://github.com/superdb/super/pull/7940),
+  [#7941](https://github.com/superdb/super/pull/7941) and
+  [#7942](https://github.com/superdb/super/pull/7942): three on join keys
+  and hash joins.
+- [#7944](https://github.com/superdb/super/pull/7944): three, on SQL
+  columns of local files, `distinct` and indexing empty arrays.
+
+New entries on branches without pull requests:
+
+- `none-super-all`: none, options and `super(all)`.
+- Ten other branches add eleven entries between them, on URLs, MCP,
+  sorting, Zeek, CSV, flags, number parsing and casts.
