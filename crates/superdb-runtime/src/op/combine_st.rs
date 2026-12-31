@@ -48,12 +48,10 @@ impl Puller for Combine {
         self.rctx.err()?;
         let n = self.parents.len();
         if done {
-            // Every parent whose stream hasn't ended passes done
-            // upstream, and the next pull starts a new stream.
+            // As in combine.rs, a parent gets done even if its stream has
+            // ended.
             for i in 0..n {
-                if !self.eos[i]
-                    && let Err(err) = self.parents[i].pull(true)
-                {
+                if let Err(err) = self.parents[i].pull(true) {
                     self.pending_err.get_or_insert(err);
                 }
                 self.eos[i] = false;

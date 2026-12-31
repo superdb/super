@@ -1824,7 +1824,7 @@ lists them as expected differences.
   versions (`... | merge this | head 2`) are right.
 - Why: wrong results and hangs.
 - How: on done, each of the combine's parents passes done upstream
-  (unless its stream has ended), acknowledges, and waits to resume; the
+  (even if its stream has ended), acknowledges, and waits to resume; the
   combine discards what they send until every parent has acknowledged,
   keeping only an error from passing done, which the next pull returns.
   The next pull then starts a new stream on every parent.
@@ -1850,7 +1850,8 @@ lists them as expected differences.
   pulling or passing done, so the router waits for that route forever.
 - Why: a hang is a bug.
 - How: a route that has ended a stream treats done for it as a no-op
-  (there's nothing to stop, as a combine's parents already treat it), and `head 0` passes done upstream before it returns EOS.
+  (there's nothing to stop), and `head 0` passes done upstream before
+  it returns EOS.
   (Aggregates still pass done after their parent's EOS; the route
   ignores it.)
 - Where: `crates/superdb-runtime/src/op/{router,head}.rs`; tests
@@ -3328,7 +3329,10 @@ lists them as expected differences.
   streams, so the router no longer pulls the next stream until a route
   asks for it, and the done that ends a stream on its last route waits
   until the router has passed it upstream.  (Go's router, and Rust's
-  before, pulls the next stream at once.)
+  before, pulls the next stream at once.)  A combine or merge passes
+  done on even when its parents are at EOS, so that done for a stream it
+  hasn't been pulled for reaches a fork above it, as in
+  `values (unnest a | fork (fork (pass) (pass) | head 0) (pass) | count())`.
 - Where: `StreamCount` in `crates/superdb-runtime/src/op/stream.rs`,
   `op/router.rs` and `op/subquery.rs`; tests `done_skips_stream` in
   `op/fork.rs`, `done_after_eos` in `op/null_scan.rs`, and

@@ -13,6 +13,10 @@ script: |
   echo // ===
   super -s -c 'values (unnest a | fork (head 0) (pass) | count())' in.sup
   echo // ===
+  super -s -c 'values (unnest a | fork (fork (pass) (pass) | head 0) (pass) | count())' in.sup
+  echo // ===
+  super -s -c 'values (unnest a | fork (fork (pass) (pass) | merge this | head 0) (pass) | count())' in.sup
+  echo // ===
   super -s -c 'values (unnest a | fork (head 1) (pass) | left join on left=right | head 1)' in.sup
 
 inputs:
@@ -50,6 +54,16 @@ outputs:
       1
       1
       1
+      // ===
+      2
+      2
+      2
+      2
+      // ===
+      2
+      2
+      2
+      2
       // ===
       2
       2

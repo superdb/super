@@ -199,7 +199,7 @@ impl CombineParent {
                 Err(TryRecvError::Disconnected) => return,
             };
             if got_done {
-                if !self.on_done(None) {
+                if !self.on_done() {
                     return;
                 }
                 continue;
@@ -211,14 +211,14 @@ impl CombineParent {
                 Err(TryRecvError::Disconnected) => return,
             };
             if got_done {
-                if !self.on_done(Some(msg)) {
+                if !self.on_done() {
                     return;
                 }
                 continue;
             }
             let eos = matches!(msg, Ok(None));
             select! {
-                send(self.result_tx, Msg::Data(msg.clone())) -> res => {
+                send(self.result_tx, Msg::Data(msg)) -> res => {
                     if res.is_err() {
                         return;
                     }
@@ -228,7 +228,7 @@ impl CombineParent {
                     }
                 }
                 recv(self.done_rx) -> res => {
-                    if res.is_err() || !self.on_done(Some(msg)) {
+                    if res.is_err() || !self.on_done() {
                         return;
                     }
                 }
@@ -237,20 +237,21 @@ impl CombineParent {
         }
     }
 
-    /// Handles done when the parent last returned `msg` (unsent), or
-    /// nothing yet: passes done upstream unless the stream has ended,
-    /// sends any error from that, acknowledges, and waits to resume.
-    /// Returns false if the thread should end.
-    fn on_done(&mut self, msg: Option<Result<Option<Any>>>) -> bool {
-        // At EOS, don't send done upstream.  If we did, we'd skip the
-        // next stream.
-        if !matches!(msg, Some(Ok(None)))
-            && let Err(err) = self.parent.pull(true)
+    /// Passes done upstream, sends any error from that, acknowledges, and
+    /// waits to resume.  Returns false if the thread should end.
+    fn on_done(&mut self) -> bool {
+        self.pass_done() && self.wait_for_resume()
+    }
+
+    /// Passes done upstream even if the stream has ended, since the done
+    /// may skip the next stream (see [`StreamCount`](crate::op::StreamCount)).
+    fn pass_done(&mut self) -> bool {
+        if let Err(err) = self.parent.pull(true)
             && !self.send(Msg::DoneErr(err))
         {
             return false;
         }
-        self.send(Msg::Ack) && self.wait_for_resume()
+        self.send(Msg::Ack)
     }
 
     fn send(&self, msg: Msg) -> bool {
@@ -260,13 +261,13 @@ impl CombineParent {
         }
     }
 
-    /// Go's `waitForResume`, acknowledging each done meanwhile.  Returns
-    /// false if the thread should end.
-    fn wait_for_resume(&self) -> bool {
+    /// Go's `waitForResume`, but passing each done meanwhile upstream.
+    /// Returns false if the thread should end.
+    fn wait_for_resume(&mut self) -> bool {
         loop {
             select! {
                 recv(self.done_rx) -> res => {
-                    if res.is_err() || !self.send(Msg::Ack) {
+                    if res.is_err() || !self.pass_done() {
                         return false;
                     }
                 }
@@ -282,8 +283,8 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::op::Head;
     use crate::op::testing::*;
+    use crate::op::{Fork, Head, StreamCount};
 
     fn combine(rctx: &Arc<Context>, parents: Vec<BoxPuller>) -> Combine {
         Combine::new(rctx, parents)
@@ -340,18 +341,26 @@ mod tests {
         });
     }
 
-    /// Done between streams, when every parent is at EOS, goes nowhere.
+    /// Done at EOS doesn't skip the next stream of a fork, but done after
+    /// that stream has started does.
     #[test]
-    fn done_at_eos() {
+    fn done_between_streams() {
         within(10, || {
             let rctx = rctx();
-            let (a, alog) = Streams::new(vec![vec![ints(&[1])], vec![ints(&[2])]]);
-            let mut c = combine(&rctx, vec![Box::new(a), Streams::boxed(vec![])]);
-            assert_eq!(drain(&mut c).unwrap(), [1]);
+            let count = StreamCount::new();
+            let (src, log) = Streams::new((1..=3).map(|i| vec![ints(&[i])]).collect());
+            let fork = Fork::new(&rctx, &count, Box::new(src));
+            let branches = (0..2).map(|_| Box::new(fork.add_branch()) as BoxPuller);
+            let mut c = combine(&rctx, branches.collect());
+            assert_eq!(drain(&mut c).unwrap(), [1, 1]);
             assert!(c.pull(true).unwrap().is_none());
             assert!(c.pull(true).unwrap().is_none());
-            assert_eq!(drain(&mut c).unwrap(), [2]);
-            assert_eq!(alog.dones.load(Ordering::SeqCst), 0);
+            assert_eq!(log.dones.load(Ordering::SeqCst), 0);
+            count.advance();
+            assert!(c.pull(true).unwrap().is_none());
+            assert_eq!(log.dones.load(Ordering::SeqCst), 1);
+            count.advance();
+            assert_eq!(drain(&mut c).unwrap(), [3, 3]);
         });
     }
 
