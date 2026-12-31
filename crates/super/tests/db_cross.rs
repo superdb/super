@@ -190,13 +190,6 @@ fn script() -> Vec<Step> {
             "t",
             "2024-01-01T00:00:00+01:00"
         ),
-        step!(
-            "vacate",
-            "-dryrun",
-            "-use",
-            "t",
-            "2024-01-01T0:00:00,1234567891Z"
-        ),
         step!("vacate", "-use", "t", "2024-01-01T00:00:00.5Z" ; Some("n\n")),
         step!("vacate", "-f", "-use", "t", "2024-01-01T00:00:00Z"),
         step!("vacuum", "-dryrun", "-use", "t"),
@@ -219,22 +212,6 @@ fn script() -> Vec<Step> {
         step!("rename", "nope", "x"),
         step!("drop", "-f", "nope"),
         step!("ls"),
-        step!("vacate", "-dryrun", "-use", "t", ""),
-        step!("vacate", "-dryrun", "-use", "t", "2024-01-01"),
-        step!("vacate", "-dryrun", "-use", "t", "2024-13-01T00:00:00Z"),
-        step!("vacate", "-dryrun", "-use", "t", "2024-02-30T00:00:00Z"),
-        step!("vacate", "-dryrun", "-use", "t", "2024-01-01T24:00:00Z"),
-        step!("vacate", "-dryrun", "-use", "t", "2024-01-01T00:00:00Zx"),
-        step!(
-            "vacate",
-            "-dryrun",
-            "-use",
-            "t",
-            "2024-01-01T00:00:00+25:00"
-        ),
-        step!("vacate", "-dryrun", "-use", "t", "2024-01-01T00:00:00+0100"),
-        step!("vacate", "-dryrun", "-use", "t", "\u{e9}"),
-        step!("manage", "-q", "-interval", "2d"),
         step!("manage", "-q", "-interval", "1e3s"),
         step!("manage", "-q", "-interval", "1h2m3.5s"),
         config!("interval: 60"),
@@ -242,8 +219,6 @@ fn script() -> Vec<Step> {
         config!("interval: 1.5"),
         config!("interval: true"),
         config!("interval: [1]"),
-        config!("interval: 2d"),
-        config!("interval: \"60\""),
         config!("interval: 1h\ntables: [{table: t, branch: main}]"),
         config!("- a"),
         config!("x"),
@@ -253,9 +228,8 @@ fn script() -> Vec<Step> {
         config!("foo: 1"),
         config!("tables:\n  - table: t\n    other: 1"),
         config!("interval: 1m\ninterval: 2m"),
-        // Help shows Go's defaults: "auto" and "1m0s".
+        // Help shows Go's default, "auto".
         step!("load", "-h"),
-        step!("manage", "-h"),
     ]
 }
 

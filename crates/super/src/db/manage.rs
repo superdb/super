@@ -27,7 +27,7 @@ use crate::charm::{Error, Spec};
 use crate::goflag::{DurationValue, FlagSet};
 
 /// Go's `dbmanage.DefaultInterval`: a minute.
-const DEFAULT_INTERVAL: i64 = 60_000_000_000;
+const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
 
 pub fn spec() -> Spec {
     sub_spec::<Manage>(
@@ -49,7 +49,7 @@ struct TableConfig {
 /// flag, which, as in Go, either may set.
 #[derive(Clone, Debug)]
 struct Config {
-    interval: Rc<std::cell::Cell<i64>>,
+    interval: Rc<std::cell::Cell<Duration>>,
     tables: Vec<TableConfig>,
 }
 
@@ -338,7 +338,9 @@ fn parse_config(text: &str, c: &mut Config) -> Result<(), String> {
                 }
                 match (v, v.resolve()) {
                     (Node::Scalar(s, ..), Some(yaml_rust2::Yaml::String(_))) => {
-                        c.interval.set(crate::gotime::parse_duration(s)?)
+                        let d = humantime::parse_duration(s)
+                            .map_err(|e| format!("invalid interval {s:?}: {e}"))?;
+                        c.interval.set(d);
                     }
                     _ => {
                         return Err(format!(
@@ -425,17 +427,16 @@ fn is_conn_refused(e: &str) -> bool {
     e.to_lowercase().contains("connection refused")
 }
 
-/// Sleeps for `d` nanoseconds, or until `ctx` is canceled (then its
-/// error).
-fn sleep(ctx: &Context, d: i64) -> Result<(), String> {
-    let end = std::time::Instant::now() + Duration::from_nanos(d.max(0) as u64);
+/// Sleeps for `d`, or until `ctx` is canceled (then its error).
+fn sleep(ctx: &Context, d: Duration) -> Result<(), String> {
+    let start = std::time::Instant::now();
     loop {
         ctx.err().map_err(|e| e.to_string())?;
-        let now = std::time::Instant::now();
-        if now >= end {
+        let left = d.saturating_sub(start.elapsed());
+        if left.is_zero() {
             return Ok(());
         }
-        std::thread::sleep((end - now).min(Duration::from_millis(50)));
+        std::thread::sleep(left.min(Duration::from_millis(50)));
     }
 }
 
@@ -455,7 +456,7 @@ fn monitor(
             Err(e) => return Err(e),
             Ok(()) => {}
         }
-        sleep(ctx, 5_000_000_000)?;
+        sleep(ctx, Duration::from_secs(5))?;
     }
 }
 

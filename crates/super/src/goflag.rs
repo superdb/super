@@ -18,6 +18,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// The value of a flag (Go's `flag.Value`).
 pub trait Value {
@@ -393,18 +394,17 @@ impl Value for StringValue {
     }
 }
 
-/// Go's `durationValue`: a `time.Duration` in nanoseconds.
-pub struct DurationValue(pub Rc<Cell<i64>>);
+/// A duration flag, e.g. `90s`, `1h30m` or `1day`.
+pub struct DurationValue(pub Rc<Cell<Duration>>);
 
 impl Value for DurationValue {
     fn set(&mut self, s: &str) -> Result<(), String> {
-        // Go's flag.Duration hides ParseDuration's error.
         self.0
-            .set(crate::gotime::parse_duration(s).map_err(|_| ERR_PARSE)?);
+            .set(humantime::parse_duration(s).map_err(|_| ERR_PARSE)?);
         Ok(())
     }
     fn string(&self) -> String {
-        crate::gotime::format_duration(self.0.get())
+        humantime::format_duration(self.0.get()).to_string()
     }
 }
 
@@ -489,5 +489,21 @@ mod tests {
         assert_eq!(parse_int("08"), Err(ERR_PARSE));
         assert_eq!(parse_int(""), Err(ERR_PARSE));
         assert_eq!(parse_uint("-1"), Err(ERR_PARSE));
+    }
+
+    #[test]
+    fn durations() {
+        let d = Rc::new(Cell::new(Duration::from_secs(60)));
+        let mut fs = FlagSet::new();
+        fs.var(Box::new(DurationValue(d.clone())), "d", "");
+        for (s, secs) in [("0", 0.0), ("1h2m3.5s", 3723.5), ("2d", 172_800.0)] {
+            fs.parse(&args(&["-d", s])).unwrap();
+            assert_eq!(d.get().as_secs_f64(), secs, "{s}");
+        }
+        for s in ["", "60", "-1m", "1e3s"] {
+            assert!(fs.parse(&args(&["-d", s])).is_err(), "{s}");
+        }
+        d.set(Duration::from_secs(5400));
+        assert_eq!(DurationValue(d).string(), "1h 30m");
     }
 }

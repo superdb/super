@@ -18,7 +18,6 @@ mod devbsup;
 mod emitter;
 mod goerr;
 mod goflag;
-mod gotime;
 mod query;
 mod rlimit;
 mod root;

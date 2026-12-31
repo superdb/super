@@ -2047,8 +2047,10 @@ version = "0.1.0"
 dependencies = [
  "arrow-ipc",
  "arrow-schema",
+ "chrono",
  "crossbeam-channel",
  "flate2",
+ "humantime",
  "libc",
  "libmimalloc-sys",
  "mimalloc",
