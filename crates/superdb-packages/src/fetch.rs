@@ -16,6 +16,10 @@ const GITHUB_API: &str = "https://api.github.com";
 const MAX_FILES: usize = 10_000;
 /// Bounds the size of a download and of the files extracted from it.
 const MAX_BYTES: u64 = 64 << 20;
+
+/// Bounds the decompressed size of a repository archive, as a multiple of the
+/// limit on its download, since all of it is decompressed to find a package.
+const MAX_EXPANSION: u64 = 16;
 /// What to escape in an element of a URL's path.
 const PATH_ELEMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -196,7 +200,7 @@ struct GistRevision {
 
 fn read_all(r: impl Read) -> Result<Vec<u8>> {
     let mut b = Vec::new();
-    LimitedReader::new(r, MAX_BYTES)
+    LimitedReader::new(r, "download", MAX_BYTES)
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
     Ok(b)
@@ -205,13 +209,14 @@ fn read_all(r: impl Read) -> Result<Vec<u8>> {
 /// Reads from `r` and fails once it has read more than `max` bytes.
 struct LimitedReader<R> {
     r: R,
+    what: &'static str,
     max: u64,
     n: u64,
 }
 
 impl<R> LimitedReader<R> {
-    fn new(r: R, max: u64) -> LimitedReader<R> {
-        LimitedReader { r, max, n: 0 }
+    fn new(r: R, what: &'static str, max: u64) -> LimitedReader<R> {
+        LimitedReader { r, what, max, n: 0 }
     }
 }
 
@@ -221,8 +226,8 @@ impl<R: Read> Read for LimitedReader<R> {
         self.n += n as u64;
         if self.n > self.max {
             return Err(io::Error::other(format!(
-                "download exceeds {} bytes",
-                self.max
+                "{} exceeds {} bytes",
+                self.what, self.max
             )));
         }
         Ok(n)
@@ -233,8 +238,9 @@ impl<R: Read> Read for LimitedReader<R> {
 /// gzipped tar archive `r` into `dst`.  Other kinds of files, such as symbolic
 /// links, are skipped.
 fn extract_tarball(r: impl Read, subdir: &str, dst: &Path, max_bytes: u64) -> Result<()> {
-    let gz = flate2::read::MultiGzDecoder::new(LimitedReader::new(r, max_bytes));
-    let mut archive = tar::Archive::new(gz);
+    let gz = flate2::read::MultiGzDecoder::new(LimitedReader::new(r, "download", max_bytes));
+    let tar = LimitedReader::new(gz, "decompressed archive", max_bytes * MAX_EXPANSION);
+    let mut archive = tar::Archive::new(tar);
     let (mut nfiles, mut total) = (0, 0);
     for entry in archive.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(error_chain)?;
@@ -484,6 +490,14 @@ mod tests {
         assert_eq!(
             extract(&[("top/a.spq", &[0; 4096])], "", 1024),
             Err("archive exceeds 1024 bytes".into())
+        );
+        assert_eq!(
+            extract(
+                &[("top/big", &[0; 32768]), ("top/sub/a.spq", b"")],
+                "sub",
+                1024
+            ),
+            Err("decompressed archive exceeds 16384 bytes".into())
         );
         // Incompressible.  The file is skipped since it's not in a top-level
         // directory, so only the size of the download is checked.
