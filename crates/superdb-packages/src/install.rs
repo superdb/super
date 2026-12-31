@@ -33,7 +33,6 @@ pub struct GetOptions {
     pub install_as: String,
 }
 
-/// A directory that's removed when it's dropped.
 struct Staging(PathBuf);
 
 impl Drop for Staging {
@@ -155,7 +154,6 @@ impl<'a> Installer<'a> {
         Ok(e)
     }
 
-    /// Reads and checks the package in `dir`, naming it as it's to be installed.
     fn load(&self, dir: &Path, opts: &GetOptions) -> Result<Package> {
         let mut pkg = load_package(dir, !opts.link)?;
         if !opts.install_as.is_empty() {
@@ -207,7 +205,6 @@ impl<'a> Installer<'a> {
         Ok(removed)
     }
 
-    /// Removes `dir`, which must be in the cache.
     fn remove_copy(&self, dir: &Path) -> Result<()> {
         match dir.strip_prefix(self.cache.dir()) {
             Ok(rel)
@@ -227,7 +224,6 @@ impl<'a> Installer<'a> {
     }
 }
 
-/// The current time, truncated to the second.
 fn now() -> Timestamp {
     let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
     Timestamp(since_epoch.unwrap_or_default().as_secs() as i64 * 1_000_000_000)

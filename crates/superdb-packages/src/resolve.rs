@@ -87,7 +87,6 @@ impl parser::Resolver for Resolver {
     }
 }
 
-/// Reads the package in `dir`, which is an installed copy if `copied`.
 pub(crate) fn load_package(dir: &Path, copied: bool) -> Result<Package> {
     let m = Manifest::read(dir)?;
     let files = m

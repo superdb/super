@@ -22,7 +22,6 @@ pub use source::is_local_source;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Quotes `s` as Go's `%q` does.
 fn quote(s: &str) -> String {
     superdb_sio::go_quote(s.as_bytes())
 }

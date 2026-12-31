@@ -186,7 +186,6 @@ impl<'a> Parser<'a> {
         Parser::with_base(text, 0)
     }
 
-    /// A parser of `text`, which is at offset `base` in the source text.
     pub fn with_base(text: &'a str, base: usize) -> Parser<'a> {
         Parser {
             text,

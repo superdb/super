@@ -39,7 +39,6 @@ impl Cache {
         Cache { dir }
     }
 
-    /// Returns the cache in the user's SuperDB home directory.
     pub fn open() -> Result<Cache> {
         Ok(Cache::new(home_dir()?.join("packages")))
     }
@@ -115,7 +114,6 @@ impl Cache {
         Ok(ix)
     }
 
-    /// Writes `ix` to the cache's index, replacing it atomically.
     pub(crate) fn save_index(&self, ix: &Index) -> Result<()> {
         mkdir_all(&self.dir)?;
         let mut text = String::new();
@@ -201,7 +199,6 @@ impl Index {
             .find(|e| e.name == name && e.version == version)
     }
 
-    /// Adds `e`, replacing any entry for the same name and version.
     pub(crate) fn put(&mut self, e: Entry) {
         self.entries
             .retain(|old| (&old.name, &old.version) != (&e.name, &e.version));

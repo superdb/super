@@ -205,7 +205,6 @@ fn read_all(r: impl Read) -> Result<Vec<u8>> {
     Ok(b)
 }
 
-/// Reads from `r` and fails once it has read more than `max` bytes.
 struct LimitedReader<R> {
     r: R,
     what: &'static str,

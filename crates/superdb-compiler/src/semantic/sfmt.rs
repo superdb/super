@@ -1475,7 +1475,6 @@ fn qualified_func_name(f: &ast::FuncNameExpr) -> String {
     format!("{}.{}", quoted_id(&f.package), quoted_id(&f.name))
 }
 
-/// Returns `name` as an identifier, in backticks if needed.
 fn quoted_id(name: &str) -> String {
     if superdb::sup::is_identifier(name) {
         return name.to_string();

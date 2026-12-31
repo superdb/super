@@ -101,7 +101,6 @@ impl Translator {
         self.on_sql_rows && self.sql_scope().is_some_and(|s| s.has_named_table(name))
     }
 
-    /// The package whose declarations enclose the current scope.
     pub fn enclosing_package(&self) -> Option<usize> {
         let mut scope = Some(self.scope.clone());
         while let Some(s) = scope {

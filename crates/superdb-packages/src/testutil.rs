@@ -29,7 +29,6 @@ pub fn temp_geo(version: &str, text: &str) -> TempDir {
     ])
 }
 
-/// The manifest of a package whose script is src/name.spq.
 pub fn manifest(name: &str, version: &str) -> String {
     format!("{{name:\"acme.com/{name}\",version:\"{version}\",scripts:[\"src/{name}.spq\"]}}")
 }
@@ -42,7 +41,6 @@ pub fn str(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-/// An installer with an empty cache in the returned directory.
 pub fn installer() -> (TempDir, Installer<'static>) {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path().join("packages"));
