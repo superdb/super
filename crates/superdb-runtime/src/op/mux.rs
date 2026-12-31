@@ -202,6 +202,12 @@ fn run_pump(rctx: &Context, outputs: &Outputs, mut p: BoxPuller) {
     }
 }
 
+/// Runs `f`, making a panic an error.
+pub(crate) fn catch_panic<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(f))
+        .unwrap_or_else(|panic| Err(Error::new(format!("panic: {}", panic_message(&panic)))))
+}
+
 pub(crate) fn panic_message(panic: &Box<dyn StdAny + Send>) -> String {
     if let Some(s) = panic.downcast_ref::<&str>() {
         s.to_string()

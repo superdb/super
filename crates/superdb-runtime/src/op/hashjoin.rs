@@ -500,11 +500,7 @@ thread_local! {
 /// Passes done to `a` and `b`, the parents of a join, even if `a` fails, and
 /// returns the first error.
 pub(crate) fn pass_done(a: &mut BoxPuller, b: &mut BoxPuller) -> Result<()> {
-    let ra = a.pull(true);
-    let rb = b.pull(true);
-    ra?;
-    rb?;
-    Ok(())
+    a.pull(true).and(b.pull(true)).map(|_| ())
 }
 
 /// What the threads of [`pull_race`] share.

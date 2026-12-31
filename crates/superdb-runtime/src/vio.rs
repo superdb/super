@@ -17,6 +17,13 @@ use crate::error::Result;
 /// reuses one pipeline for several streams.  A source of data (e.g., a
 /// scan) keeps returning EOS once it has.
 ///
+/// An operator that stops pulling a parent before EOS, even because of an
+/// error, must pass it `done`, or a fork or switch upstream may wait for it
+/// forever.  An operator may pass `done` to a parent whose stream has
+/// already ended.  What drives a pipeline through several streams must
+/// count them (see [`StreamCount`](crate::op::StreamCount)) if it has a fork
+/// or switch, whose branches return EOS until the count advances.
+///
 /// Pullers are `Send` so that a thread can drive them where Go drives
 /// one from a goroutine.
 pub trait Puller: Send {

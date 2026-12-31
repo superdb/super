@@ -16,8 +16,7 @@ pub struct Fork {
 }
 
 impl Fork {
-    /// Go's `NewFork`.  `stream` counts the streams of the flowgraph the
-    /// fork is in.
+    /// Go's `NewFork`.
     pub fn new(rctx: &Arc<Context>, stream: &StreamCount, parent: BoxPuller) -> Fork {
         Fork {
             router: Router::new(rctx, stream, parent, ForkForwarder),
@@ -128,13 +127,12 @@ mod tests {
     fn parent_error() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
             let src = Failing {
                 vec: ints(&[1]),
                 n: 2,
                 on_done: false,
             };
-            let fork = Fork::new(&rctx, &count, Box::new(src));
+            let fork = Fork::new(&rctx, &StreamCount::new(), Box::new(src));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             let other = std::thread::spawn(move || drain(&mut b));
@@ -149,8 +147,7 @@ mod tests {
     fn parent_panic() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
-            let fork = Fork::new(&rctx, &count, Box::new(Panicker));
+            let fork = Fork::new(&rctx, &StreamCount::new(), Box::new(Panicker));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             let other = std::thread::spawn(move || drain(&mut b));
@@ -164,9 +161,8 @@ mod tests {
     fn dropped_branch() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
             let src = Streams::boxed(vec![vec![ints(&[1]), ints(&[2]), ints(&[3])]]);
-            let fork = Fork::new(&rctx, &count, src);
+            let fork = Fork::new(&rctx, &StreamCount::new(), src);
             let mut a = fork.add_branch();
             let b = fork.add_branch();
             drop(b);
@@ -334,13 +330,12 @@ mod tests {
     fn parent_error_on_done_before_start() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
             let src = Failing {
                 vec: ints(&[1]),
                 n: 1,
                 on_done: true,
             };
-            let fork = Fork::new(&rctx, &count, Box::new(src));
+            let fork = Fork::new(&rctx, &StreamCount::new(), Box::new(src));
             let mut routes = [fork.add_branch(), fork.add_branch()];
             assert!(routes[0].pull(true).unwrap().is_none());
             assert_eq!(
@@ -360,8 +355,7 @@ mod tests {
     fn parent_panic_on_done_before_start() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
-            let fork = Fork::new(&rctx, &count, Box::new(Panicker));
+            let fork = Fork::new(&rctx, &StreamCount::new(), Box::new(Panicker));
             let mut a = fork.add_branch();
             let mut b = fork.add_branch();
             assert!(a.pull(true).unwrap().is_none());
@@ -382,8 +376,11 @@ mod tests {
     fn spawn_fails() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
-            let fork = Fork::new(&rctx, &count, Streams::boxed(vec![vec![ints(&[1])]]));
+            let fork = Fork::new(
+                &rctx,
+                &StreamCount::new(),
+                Streams::boxed(vec![vec![ints(&[1])]]),
+            );
             fork.router.fail_spawn();
             let mut routes = [fork.add_branch(), fork.add_branch()];
             for i in [0, 1, 0] {
@@ -405,8 +402,7 @@ mod tests {
     fn cancel() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
-            let fork = Fork::new(&rctx, &count, Box::new(Endless(ints(&[1]))));
+            let fork = Fork::new(&rctx, &StreamCount::new(), Box::new(Endless(ints(&[1]))));
             let mut a = fork.add_branch();
             let _b = fork.add_branch();
             // b is never pulled, so the router blocks sending to it.

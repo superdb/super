@@ -17,7 +17,7 @@ use crate::expr::dot::new_dotted_expr;
 use crate::expr::{BoxEval, Compare};
 use crate::op::hashjoin::{HashJoin, Style};
 use crate::op::nestedloopjoin::NestedLoopJoin;
-use crate::op::testing::within;
+use crate::op::testing::{rctx, within};
 use crate::op::{Combine, Fork, Head, StreamCount};
 use crate::vio::{BoxPuller, Puller, VecPuller};
 
@@ -40,10 +40,6 @@ const RIGHT: &str = r#"
 {k:1.,b:1} {k:1,b:2} {k:null,b:3} {k:[1,2],b:4} {b:5} {k:1::int32,b:6}
 {k:1,b:7} {k:{x:{y:[{z:1}]}},b:8} {k:3,b:9} {k:"x",b:10} {k:[1,2,3],b:11}
 "#;
-
-fn rctx() -> Arc<Context> {
-    Context::new(superdb::Context::new())
-}
 
 fn values(rctx: &Context, text: &str) -> Vec<superdb::Value> {
     superdb::sup::Reader::new(&rctx.sctx, text.as_bytes())
@@ -557,25 +553,29 @@ fn head_after_join_of_fork() {
 /// though the fork is waiting to send to that branch.  (Go hangs.)
 #[test]
 fn error_in_join_of_fork() {
-    /// Fails after one vector, leaving its parent's stream unfinished.
-    struct FailAfterOne(BoxPuller, bool);
-    impl Puller for FailAfterOne {
+    /// Fails instead of returning a vector.
+    struct Fails(BoxPuller);
+    impl Puller for Fails {
         fn pull(&mut self, done: bool) -> Result<Option<Any>> {
-            if !done && std::mem::replace(&mut self.1, true) {
-                return Err(crate::error::Error::new("failed"));
+            match self.0.pull(done)? {
+                Some(_) => Err(crate::error::Error::new("failed")),
+                None => Ok(None),
             }
-            self.0.pull(done)
         }
     }
     for kind in [Kind::Hash, Kind::Loop] {
-        for swap in [false, true] {
+        for i in 0..40 {
             within(10, move || {
                 let rctx = rctx();
                 let fork = Fork::new(&rctx, &StreamCount::new(), fork_rows(&rctx));
-                let bad = Box::new(FailAfterOne(Box::new(fork.add_branch()), false));
+                // A combine's threads go on pulling the fork after it
+                // returns a vector.
+                let n = if i % 4 < 2 { 1 } else { 2 };
+                let branches = (0..n).map(|_| Box::new(fork.add_branch()) as BoxPuller);
+                let bad = Box::new(Fails(Box::new(Combine::new(&rctx, branches.collect()))));
                 let good = Box::new(fork.add_branch());
                 let (left, right): (BoxPuller, BoxPuller) =
-                    if swap { (good, bad) } else { (bad, good) };
+                    if i % 2 == 0 { (good, bad) } else { (bad, good) };
                 let mut j = join(&rctx, kind, Style::Inner, left, right);
                 assert_eq!(j.pull(false).unwrap_err().message(), "failed");
             });

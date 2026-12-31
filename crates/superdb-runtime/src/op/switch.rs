@@ -20,8 +20,7 @@ pub struct Switch {
 }
 
 impl Switch {
-    /// Go's `NewSwitch`.  `stream` counts the streams of the flowgraph the
-    /// switch is in.
+    /// Go's `NewSwitch`.
     pub fn new(rctx: &Arc<Context>, stream: &StreamCount, parent: BoxPuller) -> Switch {
         Switch {
             router: Router::new(rctx, stream, parent, SwitchForwarder { cases: Vec::new() }),
@@ -163,9 +162,8 @@ mod tests {
     fn error_predicate() {
         within(10, || {
             let rctx = rctx();
-            let count = StreamCount::new();
             let src = Streams::boxed(vec![vec![ints(&[1, 2, 3, 4])]]);
-            let s = Switch::new(&rctx, &count, src);
+            let s = Switch::new(&rctx, &StreamCount::new(), src);
             // True for 1, an error for 2 and 4, false for 3.
             let sctx = rctx.clone();
             let first = Box::new(EvalFn(move |_: &Any| {

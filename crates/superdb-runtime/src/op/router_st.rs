@@ -19,14 +19,13 @@
 //! [`StreamCount`]).
 
 use std::collections::VecDeque;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 
 use superdb_vector::Any;
 
 use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::op::mux::panic_message;
+use crate::op::mux::catch_panic;
 use crate::op::stream::StreamCount;
 use crate::vio::{BoxPuller, Puller};
 
@@ -79,22 +78,17 @@ impl Routes {
         true
     }
 
-    /// Sends `msg` to every route that isn't gone, ignoring done (as Go
-    /// does with an error from passing done upstream).
-    fn send_all_ignoring_done(&mut self, msg: &Msg) {
-        for r in &mut self.ends {
-            if !r.gone {
-                r.queue.push_back(msg.clone());
-            }
-        }
-    }
-
     /// Go's `unblockBranches`.
     fn unblock(&mut self) {
         for r in &mut self.ends {
             r.blocked = false;
         }
         self.nblocked = 0;
+    }
+
+    /// Whether every route that isn't gone has sent done.
+    fn ended(&self) -> bool {
+        self.nblocked + self.ngone == self.len()
     }
 
     /// Marks route `i` blocked (it sent done), if it isn't.
@@ -111,96 +105,50 @@ struct Core<F> {
     parent: DeepDrop<BoxPuller>,
     forwarder: F,
     routes: Routes,
-    /// The router has ended (as the threaded router's thread does): the
-    /// query was canceled, its parent panicked, or it failed when passed
-    /// done.
-    ended: bool,
-    /// The router has pulled its parent (the threaded router's thread
-    /// has started).
-    started: bool,
-    /// The parent failed when passed done before the router pulled it
-    /// (the threaded router's `State::Failed`): every pull returns this.
-    failed: Option<Error>,
+    /// The error that ended the router, as the threaded router's `Failure`.
+    failure: Option<Error>,
 }
 
 impl<F: Forwarder> Core<F> {
     /// One turn of the threaded router's loop (Go's `router.run`): passes
     /// done upstream if every route has sent it, else pulls the parent
     /// and sends what it returns to the routes.
-    fn turn(&mut self) {
-        let res = catch_unwind(AssertUnwindSafe(|| self.turn_inner()));
-        if let Err(panic) = res {
-            let err = Error::new(format!("panic: {}", panic_message(&panic)));
-            self.routes.send_all_ignoring_done(&Err(err));
-            self.ended = true;
+    fn turn(&mut self) -> Result<()> {
+        if self.routes.ended() {
+            return self.pass_done();
         }
-    }
-
-    fn turn_inner(&mut self) {
-        self.started = true;
-        let routes = &mut self.routes;
-        if routes.ngone == routes.len() {
-            self.ended = true;
-            return;
-        }
-        if routes.nblocked + routes.ngone == routes.len() {
-            self.pass_done();
-            return;
-        }
-        let res = self.parent.pull(false);
-        if let Ok(Some(vec)) = res {
-            if !self.forwarder.forward(vec, &mut self.routes) {
-                self.ended = true;
+        let res = catch_panic(|| {
+            let res = self.parent.pull(false);
+            if let Ok(Some(vec)) = res {
+                self.forwarder.forward(vec, &mut self.routes);
+                return Ok(());
             }
-            return;
-        }
-        let eos = matches!(res, Ok(None));
-        for i in 0..self.routes.len() {
-            if !self.routes.send(i, res.clone()) {
-                self.ended = true;
-                return;
+            let eos = matches!(res, Ok(None));
+            for i in 0..self.routes.len() {
+                self.routes.send(i, res.clone());
             }
-        }
-        if eos {
-            // EOS unblocks all routes.
-            self.routes.unblock();
-        }
+            if eos {
+                self.routes.unblock();
+            }
+            Ok(())
+        });
+        self.note_failure(res)
     }
 
     /// Every route has sent done (or is gone), so passes it upstream and
-    /// unblocks them.  An error from that goes to every route.
-    fn pass_done(&mut self) {
-        let res = catch_unwind(AssertUnwindSafe(|| self.parent.pull(true)))
-            .unwrap_or_else(|panic| Err(Error::new(format!("panic: {}", panic_message(&panic)))));
-        match res {
-            Ok(_) => self.routes.unblock(),
-            Err(err) => {
-                // As the threaded router's loop, which ends.
-                self.routes.send_all_ignoring_done(&Err(err));
-                self.ended = true;
-            }
-        }
+    /// unblocks them.
+    fn pass_done(&mut self) -> Result<()> {
+        let res = catch_panic(|| self.parent.pull(true));
+        self.note_failure(res)?;
+        self.routes.unblock();
+        Ok(())
     }
 
-    /// Done from route `i` before the router has pulled its parent (the
-    /// threaded router's `done_before_start`): once every route has sent
-    /// it, the parent gets done here, and an error from that is the
-    /// result of this pull and of every pull after it.
-    fn done_before_start(&mut self, i: usize) -> Result<Option<Any>> {
-        self.routes.block(i);
-        if self.routes.nblocked < self.routes.len() {
-            return Ok(None);
+    fn note_failure<T>(&mut self, res: Result<T>) -> Result<T> {
+        if let Err(err) = &res {
+            self.failure = Some(err.clone());
         }
-        self.routes.unblock();
-        let res = catch_unwind(AssertUnwindSafe(|| self.parent.pull(true)))
-            .unwrap_or_else(|panic| Err(Error::new(format!("panic: {}", panic_message(&panic)))));
-        match res {
-            Ok(_) => Ok(None),
-            Err(err) => {
-                self.failed = Some(err.clone());
-                Err(err)
-            }
-        }
+        res
     }
 }
 
@@ -231,9 +179,7 @@ impl<F: Forwarder> Router<F> {
                     nblocked: 0,
                     ngone: 0,
                 },
-                ended: false,
-                started: false,
-                failed: None,
+                failure: None,
             })),
         }
     }
@@ -280,16 +226,13 @@ impl<F: Forwarder> RouterCore for Core<F> {
         if ended && done {
             return Ok(None);
         }
-        if let Some(err) = &self.failed {
-            return Err(err.clone());
-        }
         if ended {
-            return Ok(None);
-        }
-        if done && !self.started {
-            return self.done_before_start(i);
+            return self.failure.clone().map_or(Ok(None), Err);
         }
         if done {
+            if let Some(err) = &self.failure {
+                return Err(err.clone());
+            }
             // Drop what's queued of the current stream: up to and
             // including its end, if that's queued, else all of it, and
             // block the route until the stream ends.
@@ -301,8 +244,8 @@ impl<F: Forwarder> RouterCore for Core<F> {
                 None => {
                     q.clear();
                     self.routes.block(i);
-                    if self.routes.nblocked + self.routes.ngone == self.routes.len() {
-                        self.pass_done();
+                    if self.routes.ended() {
+                        self.pass_done()?;
                     }
                 }
             }
@@ -312,12 +255,11 @@ impl<F: Forwarder> RouterCore for Core<F> {
             if let Some(msg) = self.routes.ends[i].queue.pop_front() {
                 return msg;
             }
-            if self.ended {
-                self.routes.rctx.err()?;
-                return Err(Error::new("internal error: router has ended"));
+            if let Some(err) = &self.failure {
+                return Err(err.clone());
             }
             self.routes.rctx.err()?;
-            self.turn();
+            self.turn()?;
         }
     }
 

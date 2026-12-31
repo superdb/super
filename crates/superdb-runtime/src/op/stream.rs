@@ -32,7 +32,6 @@ impl StreamCount {
         StreamCount(Arc::new(AtomicU64::new(1)))
     }
 
-    /// Starts the next stream.
     pub(crate) fn advance(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }

@@ -24,8 +24,7 @@ pub struct ExprSwitch {
 }
 
 impl ExprSwitch {
-    /// Go's `NewExprSwitch`.  `stream` counts the streams of the flowgraph
-    /// the switch is in.
+    /// Go's `NewExprSwitch`.
     pub fn new(
         rctx: &Arc<Context>,
         stream: &StreamCount,

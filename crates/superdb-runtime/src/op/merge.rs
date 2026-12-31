@@ -406,11 +406,7 @@ impl Merge {
             let p = &mut self.parents[i];
             p.open = false;
             p.sending = false;
-            let res =
-                catch_unwind(AssertUnwindSafe(|| p.parent.pull(true))).unwrap_or_else(|panic| {
-                    Err(Error::new(format!("panic: {}", panic_message(&panic))))
-                });
-            if let Err(err) = res {
+            if let Err(err) = crate::op::mux::catch_panic(|| p.parent.pull(true)) {
                 self.pending_err.get_or_insert(err);
             }
         }
@@ -845,12 +841,11 @@ mod tests {
     fn diamond() {
         within(60, || {
             let rctx = rctx();
-            let count = StreamCount::new();
             let n = 200_000;
             let batches: Vec<Any> = (0..n / 1000)
                 .map(|k| ints(&(k * 1000..(k + 1) * 1000).collect::<Vec<_>>()))
                 .collect();
-            let fork = Fork::new(&rctx, &count, Streams::boxed(vec![batches]));
+            let fork = Fork::new(&rctx, &StreamCount::new(), Streams::boxed(vec![batches]));
             let split = n * 3 / 4;
             let ge = Filter::new(Box::new(fork.add_branch()), pred_vec(move |x| x >= split));
             let lt = Filter::new(Box::new(fork.add_branch()), pred_vec(move |x| x < split));
