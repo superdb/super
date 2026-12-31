@@ -107,9 +107,6 @@ jobs:
       run: |
         rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
         echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-    - uses: Swatinem/rust-cache@v2
-      with:
-        save-if: false
     - run: make test-release
 
   # The ztests and the book's examples.
