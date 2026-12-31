@@ -1,0 +1,18 @@
+# Parquet has no timestamps in seconds: they're written in milliseconds,
+# multiplied by 1,000, and read back as the same time.
+script: |
+  super -o f.parquet in.sup
+  super -s -c 'from f.parquet'
+
+inputs:
+  - name: in.sup
+    data: |
+      type arrow_timestamp_s = timestamp
+      {s:1970-01-02T00:00:00Z::arrow_timestamp_s,ns:1970-01-02T00:00:00.5Z}
+      {s:2022-12-04T19:43:48Z::arrow_timestamp_s,ns:2022-12-04T19:43:48.25Z}
+
+outputs:
+  - name: stdout
+    data: |
+      {s:1970-01-02T00:00:00Z,ns:1970-01-02T00:00:00.5Z}
+      {s:2022-12-04T19:43:48Z,ns:2022-12-04T19:43:48.25Z}

@@ -1,0 +1,35 @@
+# Arithmetic on integers narrower than 64 bits wraps around in their own
+# type, and arithmetic on float32 is rounded to float32 (16777216 + 1 is
+# 16777217 in float64, 16777216 in float32).
+spq: values {sum:a+b,diff:a-b,prod:a*b}
+
+input: |
+  {a:65535::uint16,b:1::uint16}
+  {a:65535::uint16,b:2::uint16}
+  {a:0::uint16,b:1::uint16}
+  {a:255::uint8,b:1::uint8}
+  {a:32767::int16,b:1::int16}
+  {a:-2147483648::int32,b:-1::int32}
+
+output: |
+  {sum:0::uint16,diff:65534::uint16,prod:65535::uint16}
+  {sum:1::uint16,diff:65533::uint16,prod:65534::uint16}
+  {sum:1::uint16,diff:65535::uint16,prod:0::uint16}
+  {sum:0::uint8,diff:254::uint8,prod:255::uint8}
+  {sum:-32768::int16,diff:32766::int16,prod:32767::int16}
+  {sum:2147483647::int32,diff:-2147483647::int32,prod:-2147483648::int32}
+
+---
+
+# back is (a+b)-a: 0 for the first row once a+b is rounded to float32.
+spq: values {sum:a+b,quo:a/b,prod:a*b,back:(a+b)-a}
+
+input: |
+  {a:16777216::float32,b:1::float32}
+  {a:1::float32,b:3::float32}
+  {a:0.1::float32,b:0.2::float32}
+
+output: |
+  {sum:16777216.::float32,quo:16777216.::float32,prod:16777216.::float32,back:0.::float32}
+  {sum:4.::float32,quo:0.33333334::float32,prod:3.::float32,back:3.::float32}
+  {sum:0.3::float32,quo:0.5::float32,prod:0.020000001::float32,back:0.20000002::float32}

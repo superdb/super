@@ -759,6 +759,95 @@ mod tests {
         assert_eq!(server.join().unwrap(), "PROBE\r\n");
     }
 
+    /// Serves `listener` until the test ends: each request's lines go to
+    /// `tx`; `/same` redirects to `/end` on this host, `/other` to `/end`
+    /// on `localhost` (another host to the client), anything else is 200.
+    fn redirecting_server(
+        listener: std::net::TcpListener,
+        port: u16,
+        tx: std::sync::mpsc::Sender<Vec<String>>,
+    ) {
+        use std::io::{BufRead, BufReader, Write};
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { return };
+                let mut lines = Vec::new();
+                let mut r = BufReader::new(&conn);
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    lines.push(line.trim_end().to_string());
+                }
+                let path = lines
+                    .first()
+                    .and_then(|l| l.split(' ').nth(1))
+                    .unwrap_or("")
+                    .to_string();
+                let _ = tx.send(lines);
+                let resp = match path.as_str() {
+                    "/same" => "HTTP/1.1 302 Found\r\nLocation: /end\r\nContent-Length: 0\r\n\r\n"
+                        .to_string(),
+                    "/other" => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/end\r\nContent-Length: 0\r\n\r\n"
+                    ),
+                    _ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_string(),
+                };
+                let _ = conn.write_all(resp.as_bytes());
+            }
+        });
+    }
+
+    fn header<'a>(lines: &'a [String], name: &str) -> Option<&'a str> {
+        lines.iter().skip(1).find_map(|l| {
+            let (n, v) = l.split_once(':')?;
+            n.eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    }
+
+    /// A redirect keeps `Authorization` on the same host and drops it on
+    /// another, and the request after a redirect has a `Referer`.
+    #[test]
+    fn redirects_drop_credentials_for_another_host() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // `localhost` may resolve to ::1 first: serve it there too.
+        if let Ok(v6) = std::net::TcpListener::bind(("::1", port)) {
+            redirecting_server(v6, port, tx.clone());
+        }
+        redirecting_server(listener, port, tx);
+        let mut headers = Headers::new();
+        headers.insert("Authorization".into(), vec!["Bearer secret".into()]);
+        for (path, keeps) in [("/same", true), ("/other", false)] {
+            let url = format!("http://127.0.0.1:{port}{path}");
+            let req = Request {
+                url: &url,
+                method: "",
+                headers: Some(&headers),
+                body: None,
+            };
+            let mut body = String::new();
+            send(None, &req)
+                .unwrap()
+                .body
+                .read_to_string(&mut body)
+                .unwrap();
+            assert_eq!(body, "ok", "{path}");
+            let first = rx.recv().unwrap();
+            let second = rx.recv().unwrap();
+            assert_eq!(header(&first, "Authorization"), Some("Bearer secret"));
+            assert_eq!(header(&first, "Referer"), None, "{path}");
+            assert_eq!(
+                header(&second, "Authorization"),
+                keeps.then_some("Bearer secret"),
+                "{path}"
+            );
+            assert_eq!(header(&second, "Referer"), Some(url.as_str()), "{path}");
+        }
+    }
+
     #[test]
     fn resolves_locations() {
         let base = u("http://h:1/a/b/c?q=1");
