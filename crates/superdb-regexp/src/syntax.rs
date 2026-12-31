@@ -149,7 +149,6 @@ pub fn parse_literal(pattern: &str) -> Option<(String, bool)> {
 
 /// A Go pattern translated for the `regex-automata` crate.
 pub struct Translated {
-    /// The expression.
     pub hir: Hir,
     /// The name of each capture group, "" for an unnamed one, with the
     /// whole match (group 0) first (Go's `SubexpNames`).
@@ -226,14 +225,12 @@ impl fmt::Display for ErrorCode {
 /// string is valid UTF-8, `ErrInvalidUTF8` are never returned.)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyntaxError {
-    /// The kind of error.
     pub code: ErrorCode,
     /// The offending part of the expression.
     pub expr: String,
 }
 
 impl SyntaxError {
-    /// An error with `code` about `expr`.
     pub fn new(code: ErrorCode, expr: &str) -> SyntaxError {
         SyntaxError {
             code,
@@ -652,7 +649,6 @@ impl Parser {
         false
     }
 
-    /// Pushes a literal for the rune `r`.
     fn literal(&mut self, mut r: i32) -> R<()> {
         let id = self.new_regexp(Op::Literal);
         self.res[id].flags = self.flags;
@@ -664,7 +660,6 @@ impl Parser {
         Ok(())
     }
 
-    /// Pushes a node for `op` and returns it.
     fn op(&mut self, op: Op) -> R<Id> {
         let id = self.new_regexp(op);
         self.res[id].flags = self.flags;
@@ -1032,7 +1027,6 @@ impl Parser {
         })
     }
 
-    /// The leading regexp that `id` begins with.
     fn leading_regexp(&self, id: Id) -> Option<Id> {
         let re = &self.res[id];
         if re.op == Op::EmptyMatch {
@@ -1358,7 +1352,6 @@ impl Parser {
         }
     }
 
-    /// Handles a | in the input.
     fn parse_vertical_bar(&mut self) -> R<()> {
         self.concat()?;
         // The concatenation just parsed is on top of the stack.  If it
@@ -1450,7 +1443,6 @@ impl Parser {
         false
     }
 
-    /// Handles a ) in the input.
     fn parse_right_paren(&mut self) -> R<()> {
         self.concat()?;
         if self.swap_vertical_bar() {
@@ -2038,7 +2030,6 @@ fn parse_int(s: &str) -> Option<(i32, &str)> {
     Some((n, &s[ndigits..]))
 }
 
-/// Parses an escape sequence at the start of `s` and returns the rune.
 fn parse_escape(s: &str) -> R<(i32, &str)> {
     let t = &s[1..];
     if t.is_empty() {

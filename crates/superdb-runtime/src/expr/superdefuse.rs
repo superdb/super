@@ -64,7 +64,6 @@ impl SuperDefuse {
         SuperDefuse::with_sctx(&rctx.sctx)
     }
 
-    /// A defuser whose types are in `sctx`.
     pub fn with_sctx(sctx: &superdb_vector::types::Context) -> SuperDefuse {
         SuperDefuse {
             sctx: sctx.clone(),

@@ -81,7 +81,6 @@ struct State {
     resolved: HashSet<Vec<u8>>,
     /// The number of frames read (for tests).
     frames_read: usize,
-    /// The number of rows read.
     rows_read: u64,
     /// See [`Lookup::compression_ratio`].
     ratio: Option<f64>,

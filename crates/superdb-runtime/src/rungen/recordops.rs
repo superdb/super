@@ -127,7 +127,6 @@ impl Builder {
         Ok(RecordExpr::new_put(&self.rctx, elems))
     }
 
-    /// Compiles an element of a record expression.
     fn compile_record_elem(&mut self, elem: &dag::RecordElem) -> Result<RecordElem> {
         Ok(match elem {
             dag::RecordElem::Field(f) => {

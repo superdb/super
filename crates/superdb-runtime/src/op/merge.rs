@@ -70,7 +70,6 @@ struct MergeParent {
     /// What the parent sent while the merge waited for another.
     queue: VecDeque<Msg>,
     vec: Option<Any>,
-    /// The sort keys of `vec`.
     keys: Option<SortKeys>,
     off: u32,
     last_off: u32,
@@ -671,7 +670,6 @@ mod tests {
         });
     }
 
-    /// Descending order and the place of nulls.
     #[test]
     fn order_and_nulls() {
         let n = i64::MIN;
@@ -835,7 +833,6 @@ mod tests {
         });
     }
 
-    /// Head after a fork into a merge.
     #[test]
     fn head_after_fork_merge() {
         within(10, || {

@@ -65,12 +65,10 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
-    /// Returns a mutable reference to the underlying writer.
     pub fn get_mut(&mut self) -> &mut W {
         &mut self.writer
     }
 
-    /// Returns the underlying writer.
     pub fn into_inner(self) -> W {
         self.writer
     }
@@ -279,7 +277,6 @@ fn is_none(mut val: &Value) -> bool {
     matches!(val, Value::Option(_, None))
 }
 
-/// The symbol of enum value `v`.
 fn convert_enum(v: &Value) -> &str {
     v.enum_symbol().unwrap_or("<bad enum>")
 }

@@ -16,7 +16,6 @@ use crate::op::filter::bool_mask;
 pub struct Aggregator {
     /// Makes the function's state for a set of groups.
     pub pattern: Pattern,
-    /// The function's name.
     pub name: String,
     /// Whether the call has the distinct modifier.
     pub distinct: bool,

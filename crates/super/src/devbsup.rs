@@ -25,7 +25,6 @@ use crate::dev::Dev;
 use crate::emitter::Output;
 use crate::goflag::FlagSet;
 
-/// The spec of `super dev bsup`.
 pub fn spec() -> Spec {
     let mut s = Spec::new("bsup", Bsup::construct);
     s.usage = "bsup uri";
@@ -220,7 +219,6 @@ impl Dumper<'_> {
         }
     }
 
-    /// The named type `name` of the record `val`.
     fn named_type(&self, name: &str, val: Value) -> Result<Type, Error> {
         let val = self.named(name, val)?;
         val.try_typ(&self.sctx).map_err(err)

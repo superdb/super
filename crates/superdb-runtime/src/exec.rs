@@ -137,17 +137,14 @@ impl Buffer {
         }
     }
 
-    /// The number of bytes.
     pub fn len(&self) -> u64 {
         self.0.iter().map(|c| c.len() as u64).sum()
     }
 
-    /// Whether there are no bytes.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Whether the bytes start with `prefix`.
     pub fn starts_with(&self, prefix: &[u8]) -> bool {
         let mut b = Vec::with_capacity(prefix.len());
         let _ = std::io::Read::read_to_end(
@@ -841,7 +838,6 @@ pub struct Query {
 }
 
 impl Query {
-    /// Builds `main` to run in `rctx`, reading inputs from `env`.
     pub fn new(rctx: &Arc<Context>, env: Arc<Environment>, main: &Main) -> Result<Query> {
         let outputs = Arc::new(Outputs::new());
         let mut b = Builder::new(rctx, env, outputs.clone());

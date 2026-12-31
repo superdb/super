@@ -160,7 +160,6 @@ fn bsup_order_matches_sup() {
     );
 }
 
-/// The `data_bytes_loaded` of `super -stats` running `query` in `dir`.
 fn data_bytes_loaded(bin: &Path, dir: &Path, query: &str) -> u64 {
     let out = run(bin, dir, &["-stats", "-s", "-c", query]);
     let k = out.find("data_bytes_loaded:").expect(&out) + "data_bytes_loaded:".len();

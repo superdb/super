@@ -442,7 +442,8 @@ fn kind(vec: &Any) -> Any {
         }
         Kind::Super => match push_view_or_const(vec) {
             Any::Super(sup) => kind(&Any::TypeValue(sup.subtypes.clone())),
-            _ => unreachable!("pushed super isn't a super"),
+            // With no values, it's an Empty.
+            _ => StringVec::new_empty(0).into(),
         },
         _ => Const::new_string(kind_string(vec.typ().kind()), vec.len()).into(),
     }
@@ -563,6 +564,7 @@ impl Under {
             // builds those vectors with their tags around type-only values,
             // so under leaves it as is just as it would its data.
             Any::TypeOnly(_) => return arg.clone(),
+            Any::TypeValue(tv) if tv.is_empty() => vec.clone(),
             Any::TypeValue(tv) => {
                 let mut b = DynamicValueBuilder::new();
                 for i in 0..tv.len() {
@@ -705,12 +707,10 @@ pub(super) mod tests {
     use crate::expr::function::new;
     use superdb_vector::{from_values, to_values};
 
-    /// A runtime context.
     pub fn rctx() -> Arc<Context> {
         Context::new(superdb::Context::new())
     }
 
-    /// The vector of the SUP values `vals`.
     pub fn vec_of(rctx: &Arc<Context>, vals: &[&str]) -> Any {
         let vals: Vec<superdb::Value> = vals
             .iter()
@@ -719,7 +719,6 @@ pub(super) mod tests {
         from_values(&rctx.sctx, &vals).unwrap()
     }
 
-    /// The values of `vec` as SUP.
     pub fn sup(vec: &Any) -> Vec<String> {
         to_values(vec)
             .unwrap()
@@ -736,7 +735,6 @@ pub(super) mod tests {
         sup(&apply_all(opt, |vecs| f.call(vecs), args))
     }
 
-    /// Calls the function `name` on vectors of the SUP values `args`.
     pub fn run(name: &str, args: &[&[&str]]) -> Vec<String> {
         let rctx = rctx();
         let args = args.iter().map(|a| vec_of(&rctx, a)).collect();

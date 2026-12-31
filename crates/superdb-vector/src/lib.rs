@@ -88,7 +88,7 @@ pub use constant::Const;
 pub use debug::{format, format_values, print_slot};
 pub use dict::Dict;
 pub use dynamic::{Dynamic, is_dynamic};
-pub use empty::{Empty, kind_of};
+pub use empty::{Empty, fill_empty, kind_of};
 pub use enums::Enum;
 pub use equal::equal_values;
 pub use error::{Error, new_combined_error};

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use superdb_vector::scode::{Builder, Iter};
 use superdb_vector::types::{Field, Type, TypeView, view};
-use superdb_vector::{Any, Const, DynamicValueBuilder, Error as ErrorVec};
+use superdb_vector::{Any, Const, DynamicValueBuilder, Error as ErrorVec, TypeValue};
 
 use super::types::{str_at, type_value_bytes, wrap_error};
 use super::{Function, Spec};
@@ -205,6 +205,9 @@ impl Function for TypeCons {
             let msg = format!("{}: argument must be {}", self.name, self.arg);
             return ErrorVec::new_wrapped(&self.sctx, &msg, vec).into();
         }
+        if vec.is_empty() {
+            return TypeValue::new_empty(&self.sctx).into();
+        }
         let mut sb = Builder::new();
         if let Any::Const(_) = vec {
             let (typ, body) = superdb_vector::value_at(&mut sb, vec, 0);
@@ -270,6 +273,9 @@ impl Function for NamedTypeFn {
                 types,
             )
             .into();
+        }
+        if names.is_empty() {
+            return TypeValue::new_empty(&self.sctx).into();
         }
         let mut sb = Builder::new();
         let mut b = DynamicValueBuilder::new();
@@ -348,6 +354,9 @@ impl Function for SumType {
                 vec,
             )
             .into();
+        }
+        if vec.is_empty() {
+            return TypeValue::new_empty(&self.sctx).into();
         }
         let mut sb = Builder::new();
         if let Any::Const(_) = vec {

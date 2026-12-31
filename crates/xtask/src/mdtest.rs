@@ -40,7 +40,6 @@ use regex::Regex;
 use crate::runner::Outcome;
 use crate::ztest::shell::{self, Stdin};
 
-/// A Markdown file and the tests it contains.
 #[derive(Debug)]
 pub struct File {
     /// The path relative to the tree (`book/...`), with `/` separators.
@@ -51,7 +50,6 @@ pub struct File {
     pub tests: Result<Vec<Test>, String>,
 }
 
-/// One test in a Markdown file.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Test {
     pub command: String,
@@ -316,7 +314,6 @@ pub fn spq_args(flags: &[String]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// How to run tests.
 pub struct Config {
     /// The tree holding book/, for `dir=` tests.
     pub root: PathBuf,
@@ -326,7 +323,6 @@ pub struct Config {
     /// The `super` binary SPQ tests run.  Its directory is first in
     /// `path`.
     pub super_bin: PathBuf,
-    /// The tests' `PATH`.
     pub path: String,
     pub jobs: usize,
     pub timeout: Duration,

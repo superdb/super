@@ -6853,6 +6853,20 @@ merging duplicate members.
   `compiler/semantic/op.go`.  Checked by
   `ztests/compiler/ztests/body-join-subquery.yaml`.  Not yet fixed in Go.
 
+## functions and operators on an empty array's elements (Go bug, fixed in Rust)
+
+- What: `map` of an empty array applies its function to a
+  `*vector.Empty`, which Go's functions, operators and casts don't expect:
+  `values map([]::[int64], lambda v: -v)` and
+  `values map([]::[string], lambda v: v::int64)` panic, and `v + v` in
+  place of `-v` gives an array of errors.  In Rust, `apply` and
+  `push_view_or_const` replace the vector with one in the usual form of
+  its type, with no values, so the result is an empty array of the
+  function's type.  An empty vector of a union or super type is left as is.
+- Where: `crates/superdb-vector/src/empty.rs` (`fill_empty`); Go's
+  `vector/apply.go` and `vector/view.go`.  Checked by
+  `ztests/runtime/ztests/expr/map-empty.yaml`.  Not yet fixed in Go.
+
 ## compiler: SQL knows the columns of local JSON, CSV, and TSV files
 
 - What: Go types a JSON, CSV, or TSV file only with `-static`, so SQL that

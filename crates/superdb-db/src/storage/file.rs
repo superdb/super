@@ -59,7 +59,6 @@ fn open_existing(opts: &OpenOptions, path: &Path) -> io::Result<File> {
     super::replace::retry_refused(|| opts.open(path))
 }
 
-/// Opens the existing file at `path` for reading (see [`open_existing`]).
 fn open_read(path: &Path) -> io::Result<File> {
     open_existing(OpenOptions::new().read(true), path)
 }

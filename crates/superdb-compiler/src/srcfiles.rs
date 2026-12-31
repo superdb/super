@@ -95,7 +95,6 @@ pub struct List {
 }
 
 impl List {
-    /// The concatenated text of all the inputs.
     pub fn text(&self) -> &str {
         &self.src.text
     }
@@ -135,7 +134,6 @@ impl List {
         pos >= 0 && self.errors.0.iter().any(|e| e.pos >= pos && e.pos <= end)
     }
 
-    /// Returns the errors added to the list, if any.
     pub fn error(&self) -> Result<(), ErrorList> {
         if self.errors.0.is_empty() {
             return Ok(());
@@ -277,12 +275,10 @@ impl Position {
     }
 }
 
-/// A list of [`Error`]s.
 #[derive(Clone, Debug, Default)]
 pub struct ErrorList(pub Vec<Error>);
 
 impl ErrorList {
-    /// Appends an Error to e.
     pub fn append(&mut self, list: &List, msg: &str, pos: i64, end: i64) {
         self.0.push(Error {
             msg: msg.to_string(),

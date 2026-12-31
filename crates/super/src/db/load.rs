@@ -87,7 +87,6 @@ impl Sub for Load {
 }
 
 impl Load {
-    /// The environment the inputs are read in.
     fn env(&self) -> Environment {
         let mut env = Environment::new();
         env.reader_opts = self.input.reader_opts();

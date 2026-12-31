@@ -18,7 +18,6 @@ use crate::root::Root;
 /// Go's `compile.HiddenFlags`.
 pub const HIDDEN_FLAGS: &str = "inputcap,framecap,noheader,rows,split,splitsize,unbuffered";
 
-/// The spec of `super compile`.
 pub fn spec() -> Spec {
     let mut s = Spec::new("compile", Compile::construct);
     s.usage = "compile [ options ] query [file ...]";
@@ -28,7 +27,6 @@ pub fn spec() -> Spec {
     s
 }
 
-/// `super compile`.
 struct Compile {
     parent: CommandRef,
     shared: Shared,

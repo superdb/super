@@ -154,7 +154,6 @@ impl Regexp {
         self.re.is_match(s) || self.empty && self.find_fallback(s)
     }
 
-    /// The fallback of [`Regexp::is_match`].
     fn find_fallback(&self, s: &str) -> bool {
         #[cfg(test)]
         tests::FALLBACKS.with(|n| n.set(n.get() + 1));

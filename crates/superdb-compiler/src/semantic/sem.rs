@@ -270,6 +270,8 @@ pub struct RecordExpr {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegexpMatchExpr {
     pub node: Node,
+    /// The operator as errors show it: `~` or `LIKE`.
+    pub op: &'static str,
     pub pattern: String,
     pub expr: BExpr,
 }
@@ -591,8 +593,6 @@ pub fn new_values(n: Node, exprs: Vec<Expr>) -> Op {
 pub fn new_filter(n: Node, e: Expr) -> Op {
     Op::Filter(FilterOp { node: n, expr: e })
 }
-
-// Ops.
 
 #[allow(clippy::large_enum_variant)]
 pub enum Op {

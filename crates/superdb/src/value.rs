@@ -285,7 +285,6 @@ impl Value {
         })
     }
 
-    /// Returns the primitive type of a value of a primitive type.
     pub(crate) fn primitive(&self) -> Option<Primitive> {
         use Primitive as P;
         Some(match self {

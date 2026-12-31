@@ -143,7 +143,6 @@ impl Udf {
         }
     }
 
-    /// Evaluates the body on `this`.
     fn eval_body(&mut self, this: &Any) -> Any {
         match &mut self.body {
             Body::Compiled(e) => e.eval(this),

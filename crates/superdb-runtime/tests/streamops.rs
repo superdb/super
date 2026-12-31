@@ -404,7 +404,6 @@ fn random_arrays(n: usize, seed: u64) -> String {
     format!("{DECLS}\n{}", out.join("\n"))
 }
 
-/// The queries run over random values.
 const RANDOM_QUERIES: &[&str] = &[
     // uniq
     "uniq",
@@ -572,7 +571,6 @@ fn go_bugs() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Compiles `query` with the Rust compiler.
 fn compile_rust(query: &str) -> dag::Main {
     use superdb_compiler::{compiler, parser};
     let ast = parser::parse_text(query).expect("parsing");

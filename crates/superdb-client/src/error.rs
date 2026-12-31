@@ -27,16 +27,13 @@ pub enum Error {
     /// The errors of a query that didn't compile, placed in its source
     /// files.
     Compile(ErrorList),
-    /// Any other error, by its message.
     Other(String),
 }
 
 /// A response with an error status (Go's `ErrorResponse`).
 #[derive(Clone, Debug)]
 pub struct ErrorResponse {
-    /// The HTTP status code.
     pub status: u16,
-    /// The error in the response's body.
     pub err: ResponseError,
 }
 

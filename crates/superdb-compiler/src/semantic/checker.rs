@@ -111,7 +111,6 @@ pub fn is_missing_type(typ: &Type) -> bool {
     cu(typ) == Type::MISSING
 }
 
-/// isNoneType reports whether typ is the type of a plain none.
 pub fn is_none_type(typ: &Type) -> bool {
     defuse(typ) == Type::NONE
 }
@@ -388,7 +387,6 @@ fn handles_missing(tag: &str) -> bool {
     )
 }
 
-/// castNoneType returns the type of a cast of a plain none to typ.
 fn cast_none_type(sctx: &superdb::Context, typ: &Type) -> Type {
     match typ.under() {
         Type::Option(_) => return typ.clone(),
@@ -683,8 +681,6 @@ impl Translator {
         )
     }
 
-    /// joinType returns the type of the values produced by a join of the given
-    /// style.
     pub fn ck_join_type(
         &mut self,
         style: &str,
@@ -973,10 +969,7 @@ impl Translator {
             Expr::Record(e) => self.ck_record_elems(typ, &e.elems),
             Expr::RegexpMatch(e) => {
                 let t = self.ck_expr(typ, &e.expr);
-                if !has_string(&t) {
-                    self.ck_error(e.expr.node(), "string match must apply to type string");
-                }
-                Type::BOOL
+                self.ck_comparison(e.op, e.node, &t, &Type::STRING)
             }
             Expr::RegexpSearch(e) => {
                 let t = self.ck_expr(typ, &e.expr);
@@ -1952,7 +1945,6 @@ impl Translator {
         }
     }
 
-    /// in checks the operands of the in operator.
     fn ck_in(&mut self, loc: Node, lloc: Node, rloc: Node, lhs: &Type, rhs: &Type) {
         let Some(typ) = self.ck_uncontaining(lhs, rhs) else {
             return;
@@ -2000,10 +1992,10 @@ impl Translator {
         Some(b)
     }
 
-    /// comparison checks the operands of a comparison operator.
     pub fn ck_comparison(&mut self, op: &str, loc: Node, lhs: &Type, rhs: &Type) -> Type {
         let (mut lhs, mut rhs) = (defuse(lhs), defuse(rhs));
-        let equality = op == "==" || op == "!=";
+        // A regexp match tests an option's payload as == does.
+        let equality = matches!(op, "==" | "!=" | "~" | "LIKE");
         let passes = |t: &Type| {
             let t = cu(t);
             t != Type::NONE && passes_comparison(&t)
@@ -2281,7 +2273,6 @@ impl Translator {
         Type::ANY
     }
 
-    /// groupKey checks the type of a grouping expression.
     pub fn ck_group_key(&mut self, loc: Node, typ: &Type) {
         self.ck_not_missing(loc, typ);
     }
@@ -2328,7 +2319,6 @@ impl Translator {
         }
     }
 
-    /// values returns the type of the output of a values operator.
     pub fn ck_values(&mut self, types: &[Type]) -> Type {
         let mut out = Vec::new();
         for typ in types {
@@ -2461,7 +2451,6 @@ impl Translator {
         }
     }
 
-    /// matchType returns the type of a match expression.
     pub fn ck_match_type(
         &mut self,
         input: &Type,

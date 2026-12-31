@@ -184,11 +184,9 @@ pub fn new_reader_with_format(
 /// `bsupio` reader loads column frames and its `jsonio` reader parses
 /// JSON straight into vectors).
 pub enum Opened {
-    /// A reader of the values.
     Values(BoxReader),
     /// A reader of vectors (Parquet and Arrow).
     Vectors(BoxVecReader),
-    /// A BSUP input.
     Bsup(Input),
     /// A JSON input, after any byte order mark (see
     /// [`crate::jsonio::Stream`] and [`crate::jsonio::VectorBuilder`]).
@@ -650,7 +648,6 @@ mod tests {
         assert_eq!(go_quote_rune('"'), "'\"'");
     }
 
-    /// A row header with the given version and sizes.
     fn row_header(version: u16, frame: u64, typedefs: u64) -> Vec<u8> {
         let mut b = b"SUPR".to_vec();
         b.extend(version.to_le_bytes());

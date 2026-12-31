@@ -665,7 +665,6 @@ impl Encoder<'_> {
         put_uvarint(&mut self.loc, 0);
     }
 
-    /// Appends the vector of `col`.
     fn vector(&mut self, col: Column) -> Result<()> {
         crate::stack::grow(|| {
             match col {
@@ -884,7 +883,6 @@ fn body(v: &Value) -> Vec<u8> {
     body
 }
 
-/// Returns the address in `bytes`.
 fn ip(bytes: &[u8]) -> Option<Value> {
     crate::value::decode_ip(bytes).ok().map(Value::Ip)
 }

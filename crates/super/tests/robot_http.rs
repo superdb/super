@@ -356,7 +356,6 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Writes the files of [`files`] and `extra` to `dir`.
 fn write_files(dir: &Path, extra: &[(&str, &str)]) {
     for (name, data) in files().into_iter().chain(extra.iter().copied()) {
         fs::write(dir.join(name), data).unwrap();

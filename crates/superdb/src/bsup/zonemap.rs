@@ -499,7 +499,6 @@ fn covered_primitive(p: Primitive) -> bool {
 mod tests {
     use super::*;
 
-    /// The type `t` (a SUP type).
     fn typ(sctx: &Context, t: &str) -> Type {
         match &crate::sup::parse_value(sctx, &format!("<{t}>")).unwrap() {
             Value::Type(t) => t.clone(),

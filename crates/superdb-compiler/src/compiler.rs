@@ -39,7 +39,6 @@ pub trait FileTyper {
     }
 }
 
-/// A shared [`FileTyper`].
 #[derive(Clone)]
 pub struct FileTyperRef(pub std::rc::Rc<dyn FileTyper>);
 

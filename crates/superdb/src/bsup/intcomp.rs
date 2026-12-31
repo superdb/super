@@ -510,7 +510,6 @@ mod tests {
         );
     }
 
-    /// A sequence of pseudorandom numbers.
     fn random(seed: u64) -> impl FnMut() -> u64 {
         let mut x = seed | 1;
         move || {

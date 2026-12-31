@@ -119,7 +119,6 @@ impl Object {
         })
     }
 
-    /// The object's [`Commit`] action.
     pub fn commit_action(&self) -> Option<&Commit> {
         match self.actions.first() {
             Some(Action::Commit(c)) => Some(c),

@@ -37,7 +37,6 @@ pub const FIRST_COMPLEX_ID: u32 = 48;
 pub struct TypeDefs(pub Vec<u8>);
 
 impl TypeDefs {
-    /// Returns the serialization.
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }

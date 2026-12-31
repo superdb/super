@@ -524,7 +524,6 @@ pub(crate) mod testing {
     use crate::context::Context;
     use crate::expr::function;
 
-    /// A runtime context for tests.
     pub fn rctx() -> Arc<Context> {
         Context::new(superdb::Context::new())
     }
@@ -540,13 +539,11 @@ pub(crate) mod testing {
         b.build(&rctx.sctx)
     }
 
-    /// A constant of the SUP value `val` of length `n`.
     pub fn const_of(rctx: &Arc<Context>, val: &str, n: u32) -> Any {
         let v = superdb::sup::parse_value(&rctx.sctx, val).unwrap();
         Const::from_super_value(&rctx.sctx, &v, n).into()
     }
 
-    /// The values of `vec` in SUP.
     pub fn sup(vec: &Any) -> Vec<String> {
         let mut f = superdb::sup::Formatter::new();
         to_values(vec)

@@ -52,7 +52,6 @@ struct Inner {
 }
 
 impl MockEngine {
-    /// Returns an empty engine.
     pub fn new() -> MockEngine {
         MockEngine::default()
     }

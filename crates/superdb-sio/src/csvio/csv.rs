@@ -234,7 +234,6 @@ fn index_func(b: &[u8], f: impl Fn(char) -> bool) -> Option<usize> {
     None
 }
 
-/// The index of the first occurrence of `pat` in `b`.
 fn find(b: &[u8], pat: &[u8]) -> Option<usize> {
     if pat.len() == 1 {
         return b.iter().position(|&c| c == pat[0]);
@@ -253,12 +252,10 @@ impl<W: Write> Writer<W> {
         Writer { w, comma }
     }
 
-    /// Returns the underlying writer.
     pub fn into_inner(self) -> W {
         self.w
     }
 
-    /// Returns a mutable reference to the underlying writer.
     pub fn get_mut(&mut self) -> &mut W {
         &mut self.w
     }

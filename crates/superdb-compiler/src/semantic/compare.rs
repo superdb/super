@@ -7,7 +7,6 @@
 
 use super::sem::{ArrayElem, Assignment, Expr, Op, RecordElem, Seq, SortExpr};
 
-/// eqSeq performs a deep-equal comparison of a and b.
 pub fn eq_seq(a: &Seq, b: &Seq) -> bool {
     let (a, b) = (super::sem::flat(a), super::sem::flat(b));
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| eq_op(a, b))
@@ -143,7 +142,6 @@ fn eq_box(a: &Option<Box<Expr>>, b: &Option<Box<Expr>>) -> bool {
     eq_opt_expr(a.as_deref(), b.as_deref())
 }
 
-/// eqExpr performs a deep-equal comparison of expressions a and b.
 pub fn eq_expr(a: &Expr, b: &Expr) -> bool {
     super::grow(|| eq_expr_inner(a, b))
 }

@@ -73,7 +73,6 @@ pub struct Spec {
     pub short: &'static str,
     pub long: &'static str,
     pub new: Constructor,
-    /// Hides the command from help.
     pub hidden: bool,
     /// Flags hidden from help unless `-hidden` is given (comma-separated).
     pub hidden_flags: &'static str,

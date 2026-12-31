@@ -198,7 +198,6 @@ impl RelScope {
         }
     }
 
-    /// Reports whether the query names a table with the given name.
     pub fn has_named_table(&self, table: &str) -> bool {
         super::grow(|| match self {
             RelScope::Dynamic(d) => d.named && d.table == table,

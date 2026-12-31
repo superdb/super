@@ -61,7 +61,6 @@ pub struct Error {
 }
 
 impl Error {
-    /// Returns an error with message `msg`.
     pub fn new(msg: impl Into<String>) -> Error {
         Error {
             msg: msg.into(),
@@ -144,7 +143,6 @@ pub struct VecValues<R: VecReader> {
 }
 
 impl<R: VecReader> VecValues<R> {
-    /// Returns a reader of the values of `reader`'s vectors.
     pub fn new(reader: R) -> VecValues<R> {
         VecValues {
             reader,
@@ -195,7 +193,6 @@ pub trait VecReader: Send {
 
 /// A writer of values (Go's `sio.WriteCloser`).
 pub trait Writer {
-    /// Writes a value.
     fn write(&mut self, val: &Value) -> Result<(), Error>;
 
     /// Writes a batch of values, as Go's writers take a vector.  It writes

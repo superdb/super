@@ -15,7 +15,6 @@ use superdb_vector::loader::{FrameLoader, Node, Shadow, unmarshal};
 use superdb_vector::projection::{AssertPath, Path, Projection, TypeNeed, dotted};
 use superdb_vector::{Any, to_value};
 
-/// The values of the SUP text `s`, in `sctx`.
 fn parse(sctx: &Context, s: &str) -> Vec<Value> {
     let mut r = superdb::sup::Reader::new(sctx, s.as_bytes());
     let mut out = Vec::new();

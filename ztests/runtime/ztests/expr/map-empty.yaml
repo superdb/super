@@ -1,0 +1,74 @@
+# map() of an empty array applies its function to a vector of no values, whose
+# type is that of the array's elements.  Many functions and operators used to
+# panic on it or give an array of errors.
+spq: |
+  values
+    map([]::[int64], lambda v: -v),
+    map([]::[int64], lambda v: v::float64),
+    map([]::[int64], lambda v: floor(v::float64)),
+    map([]::[int64], lambda v: v + 1),
+    map([]::[int64], lambda v: v == 1),
+    map([]::[uint8], lambda v: -v),
+    map([]::[duration], lambda v: v + v),
+    map([]::set[int64], lambda v: -v),
+    map([]::[bool], lambda v: v::uint8),
+    map([]::[string], lambda v: v::int64),
+    map([]::[string], lambda v: v == "a"),
+    map([]::[bytes], lambda v: v::string),
+    map([]::[bytes], lambda v: v::uuid),
+    map([]::[type], lambda v: array_type(v)),
+    map([]::[int64], lambda v: array_type(typeof(v))),
+    map([]::[option(int64)], lambda v: v == 1),
+    map([]::[any], lambda v: kind(v))
+
+output: |
+  []::[int64]
+  []::[float64]
+  []::[float64]
+  []::[int64]
+  []::[bool]
+  []::[int8]
+  []::[duration]
+  set[]::set[int64]
+  []::[uint8]
+  []::[int64]
+  []::[bool]
+  []::[string]
+  []::[uuid]
+  []::[type]
+  []::[type]
+  []::[bool]
+  []::[string]
+
+---
+
+# An empty array of arrays or records.
+spq: |
+  values
+    map([]::[[int64]], lambda v: v[0]),
+    map([]::[[int64]], lambda v: v[0:1]),
+    map([]::[[int64]], lambda v: [...v]),
+    map([]::[{a:int64}], lambda v: -v.a),
+    map([]::[{a:int64}], lambda v: {...v})
+
+output: |
+  []::[int64]
+  []::[[int64]]
+  []::[[int64]]
+  []::[int64]
+  []::[{a:int64}]
+
+---
+
+# An empty array of a named type.
+spq: |
+  type port=uint16
+  values
+    map([]::[port], lambda v: -v),
+    map([]::[port], lambda v: v::int64),
+    map([]::[port], lambda v: v + v)
+
+output: |
+  []::[int16]
+  []::[int64]
+  []::[uint16]

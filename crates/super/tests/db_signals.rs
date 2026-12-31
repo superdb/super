@@ -87,7 +87,6 @@ impl Lake {
             .collect()
     }
 
-    /// The ID of table `table`.
     fn table_id(&self, table: &str) -> String {
         self.query(&format!("from :tables | name=='{table}' | values id"))
             .remove(0)
@@ -254,7 +253,6 @@ struct Gated {
 /// (see crates/super/src/signals.rs).
 const SIGNAL_THREAD: &str = "super-signals";
 
-/// Reports whether process `pid` has a thread named `name`.
 #[cfg(target_os = "linux")]
 fn has_thread(pid: u32, name: &str) -> bool {
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
@@ -266,7 +264,6 @@ fn has_thread(pid: u32, name: &str) -> bool {
     })
 }
 
-/// Reports whether process `pid` has a thread named `name`.
 #[cfg(target_os = "macos")]
 fn has_thread(pid: u32, name: &str) -> bool {
     use std::mem::size_of;

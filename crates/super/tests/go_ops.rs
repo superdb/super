@@ -31,7 +31,6 @@ use superdb_runtime::vio::Puller;
 use superdb_sio::Writer as _;
 use superdb_vector::{Any, to_values, unlabel};
 
-/// Rust's `super`.
 const RUST: &str = env!("CARGO_BIN_EXE_super");
 
 fn go_super() -> Option<PathBuf> {
@@ -68,7 +67,6 @@ impl Go {
         self.lake_of(self.bin.clone(), name)
     }
 
-    /// A lake for Rust's `super`.
     fn rust_lake(&self, name: &str) -> Lake<'_> {
         self.lake_of(RUST.into(), name)
     }
@@ -217,7 +215,6 @@ impl Lake<'_> {
         Arc::new(Root::open(engine, Uri::parse(self.path.to_str().unwrap()).unwrap()).unwrap())
     }
 
-    /// Rust runs `query` against the lake at `parallelism`.
     fn rust(&self, query: &str, parallelism: usize) -> Run {
         rust_run(&self.root(), query, parallelism)
     }

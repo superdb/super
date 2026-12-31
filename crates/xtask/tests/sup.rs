@@ -590,12 +590,19 @@ fn go_text(f: &mut sup::Formatter, v: &Value) -> String {
     if !lost {
         return text;
     }
-    // The value is the last line, after any declarations.
-    let start = text.rfind('\n').map_or(0, |k| k + 1);
-    match text[start..].find("::") {
-        Some(k) => text[..start + k].to_string(),
-        None => text,
+    // The value follows any declarations.  Its type takes several lines if
+    // it's pretty printed and has a record in it, as does an empty map.
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        for empty in ["[]", "set[]", "map{}", "map{\n}"] {
+            let rest = text[start..].strip_prefix(empty);
+            if rest.is_some_and(|s| s.starts_with("::")) {
+                return text[..start + empty.len()].to_string();
+            }
+        }
+        start += line.len();
     }
+    text
 }
 
 fn is_negative_zero(v: &Value) -> bool {

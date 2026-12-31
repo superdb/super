@@ -107,7 +107,6 @@ impl MergeSort {
         }
     }
 
-    /// The number of runs written.
     #[cfg(test)]
     pub(crate) fn nruns(&self) -> usize {
         self.files.len() + self.runs.len()

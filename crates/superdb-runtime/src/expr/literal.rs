@@ -20,7 +20,6 @@ impl Literal {
         }
     }
 
-    /// The literal's value.
     pub fn value(&self) -> &Value {
         &self.val
     }

@@ -127,7 +127,6 @@ impl Root {
         tables::Store::open(engine.clone(), path.join(TABLES_TAG))
     }
 
-    /// The lake's storage engine.
     pub fn engine(&self) -> &Arc<dyn Engine> {
         &self.engine
     }
@@ -137,7 +136,6 @@ impl Root {
         &self.path
     }
 
-    /// The store of the lake's table configs.
     pub fn tables(&self) -> &tables::Store {
         &self.tables
     }

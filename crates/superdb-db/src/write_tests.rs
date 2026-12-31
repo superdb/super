@@ -478,7 +478,6 @@ fn data_files(mock: &MockEngine) -> usize {
     mock.keys().iter().filter(|k| k.contains("/data/")).count()
 }
 
-/// The values of data object `o`.
 fn read_object(table: &Table, o: &crate::data::Object) -> Vec<Value> {
     let mut b = Vec::new();
     std::io::Read::read_to_end(&mut table.open_object(o).unwrap(), &mut b).unwrap();

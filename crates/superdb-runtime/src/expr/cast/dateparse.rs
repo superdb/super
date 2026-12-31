@@ -26,7 +26,6 @@
 //! * `Jan 2, 2006` or `Jan 2 2006` (or with a two-digit year), and
 //!   `January 2, 2006` or `January 2 2006`.
 
-/// The result of [`parse_any`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Parsed {
     /// The time in nanoseconds since the Unix epoch.

@@ -12,7 +12,6 @@ pub(crate) mod tests {
     use superdb_vector::types::Context;
     use superdb_vector::{Any, Dynamic, value_at};
 
-    /// A vector of the SUP values `vals`.
     pub(crate) fn vec_of(sctx: &Context, vals: &[&str]) -> Any {
         let vals: Vec<superdb::Value> = vals
             .iter()
@@ -21,14 +20,12 @@ pub(crate) mod tests {
         superdb_vector::from_values(sctx, &vals).unwrap()
     }
 
-    /// The SUP text of the values of `vec`.
     pub(crate) fn sups(vec: &Any) -> Vec<String> {
         (0..vec.len())
             .map(|i| superdb::sup::format_value(&superdb_vector::to_value(vec, i).unwrap()))
             .collect()
     }
 
-    /// The SUP text of the types of the values of `vec`.
     pub(crate) fn types(vec: &Any) -> Vec<String> {
         let mut b = Builder::new();
         (0..vec.len())

@@ -235,12 +235,10 @@ impl Core {
         Ok(core)
     }
 
-    /// The lake.
     pub fn root(&self) -> &Arc<Root> {
         &self.root
     }
 
-    /// The compiler of the lake's queries and writes.
     fn compiler(&self) -> &dyn Compiler {
         &*self.compiler
     }
@@ -279,7 +277,6 @@ impl Core {
         self.shutdown.send_replace(true);
     }
 
-    /// Whether [`Core::shutdown`] was called.
     pub fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::SeqCst)
     }
@@ -296,7 +293,6 @@ impl Core {
         }
     }
 
-    /// The number of lake operations running.
     pub fn running_jobs(&self) -> usize {
         *self.jobs.0.lock().unwrap()
     }

@@ -22,21 +22,16 @@ use crate::charm::{Command, CommandRef, Error, Spec};
 use crate::cli::outputflags;
 use crate::goflag::FlagSet;
 
-/// A subcommand's flags and run method.
 pub trait Sub: 'static {
-    /// Defines the subcommand's flags.
     fn new(fs: &mut FlagSet) -> Self;
-    /// Runs the subcommand with its parent `db`.
     fn run(&self, db: &Db, args: &[String]) -> Result<(), Error>;
 }
 
-/// A subcommand of `super db`.
 pub struct SubCommand<S> {
     parent: CommandRef,
     sub: S,
 }
 
-/// The constructor of subcommand `S`.
 pub fn construct<S: Sub>(
     parent: Option<&CommandRef>,
     fs: &mut FlagSet,
@@ -57,7 +52,6 @@ impl<S: Sub> Command for SubCommand<S> {
     }
 }
 
-/// A spec for subcommand `S`.
 pub fn sub_spec<S: Sub>(
     name: &'static str,
     usage: &'static str,
@@ -75,7 +69,6 @@ fn err(e: impl std::fmt::Display) -> Error {
     Error::Msg(e.to_string())
 }
 
-/// The ID of the table named `name`.
 fn table_id(db: &dyn Database, name: &str) -> Result<superdb_dag::Uuid, Error> {
     db.table_id(&new_context(), name).map_err(err)
 }

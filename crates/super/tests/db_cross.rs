@@ -20,7 +20,6 @@ fn go() -> Option<String> {
     go
 }
 
-/// The output of one command.
 #[derive(Debug, PartialEq, Eq)]
 struct Out {
     ok: bool,

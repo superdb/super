@@ -172,7 +172,6 @@ impl Rustfs {
         std::fs::read_to_string(self.dir.join("rustfs.log")).unwrap_or_default()
     }
 
-    /// The server's port.
     pub fn port(&self) -> u16 {
         self.port
     }

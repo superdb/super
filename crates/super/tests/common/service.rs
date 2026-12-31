@@ -30,7 +30,6 @@ struct Service {
 }
 
 impl Service {
-    /// Starts `bin db serve` on a temporary lake.
     fn start(bin: &Path) -> Service {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -111,7 +110,6 @@ fn ctx() -> Arc<Context> {
     Context::new(superdb::Context::new())
 }
 
-/// A puller of the values in the SUP text `sup`.
 fn values(ctx: &Arc<Context>, sup: &str) -> VecPuller {
     let vals: Vec<Value> = superdb::sup::Reader::new(&ctx.sctx, sup.as_bytes())
         .map(|v| v.unwrap())
@@ -171,7 +169,6 @@ fn query_sup(conn: &Connection, q: &str) -> Vec<String> {
     query(conn, &ctx(), q).sup()
 }
 
-/// Formats the results of `q` in the `db` format.
 fn db_format(conn: &Connection, q: &str, head: &str) -> String {
     let ctx = ctx();
     let mut res = conn.query(&ctx, &srcfiles::plain(q)).unwrap();
@@ -204,7 +201,6 @@ pub fn database_calls(bin: &Path) {
     // Status, version and auth.
     conn.ping().unwrap();
     let version = conn.version().unwrap();
-    // The version of the server's `super`.
     let serve_version = Command::new(bin).arg("-version").output().unwrap();
     let serve_version = String::from_utf8(serve_version.stdout).unwrap();
     assert!(
@@ -428,7 +424,6 @@ pub fn database_calls(bin: &Path) {
     let err = conn.remove_branch(&ctx, t1, "dev").unwrap_err();
     assert!(err.is_not_exist(), "{err}");
 
-    // Revert the merge.
     conn.revert(&ctx, t1, "main", merge, &message("revert"))
         .unwrap();
     assert_eq!(query_sup(&conn, "from t1 | count()"), ["3"]);
@@ -474,7 +469,6 @@ pub fn database_calls(bin: &Path) {
         .unwrap_err();
     assert!(err.to_string().starts_with("status code "), "{err}");
 
-    // Rename.
     conn.rename_table(&ctx, t2, "t2b").unwrap();
     assert_eq!(conn.table_id(&ctx, "t2b").unwrap(), t2);
     assert_eq!(
@@ -555,7 +549,6 @@ pub fn database_calls(bin: &Path) {
     assert_eq!(res.pull(false).err().unwrap().message(), "context canceled");
     assert_eq!(query_sup(&conn, "from t1 | count()"), ["3"]);
 
-    // Drop.
     conn.remove_table(&ctx, t1).unwrap();
     assert!(conn.table_id(&ctx, "t1").is_err());
     let err = conn.remove_table(&ctx, t1).unwrap_err();

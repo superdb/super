@@ -524,7 +524,6 @@ impl Rng {
 
 const NAMES: &[&str] = &["a", "b", "c", "d"];
 
-/// A random type and some values of it.
 fn random_type(r: &mut Rng, depth: usize) -> (String, Vec<String>) {
     let leaf = depth >= 3;
     match r.below(if leaf { 5 } else { 13 }) {
@@ -643,7 +642,6 @@ fn random_test(r: &mut Rng, types: &[String]) -> String {
     }
 }
 
-/// A random condition on the type of a value.
 fn random_cond(r: &mut Rng, types: &[String]) -> String {
     let p = random_path(r);
     let t = &types[r.below(types.len())];

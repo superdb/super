@@ -243,7 +243,6 @@ mod tests {
         assert_eq!(drain(&mut u).unwrap(), vec![4]);
     }
 
-    /// The values of `vec`, in SUP.
     fn sups(vec: &Any) -> Vec<String> {
         let mut f = superdb::sup::Formatter::new();
         superdb_vector::to_values(vec)

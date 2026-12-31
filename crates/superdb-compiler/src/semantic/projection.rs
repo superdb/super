@@ -173,7 +173,6 @@ fn walk_array_elems(elems: &mut [sem::ArrayElem], visit: &mut ExprVisitor) {
     }
 }
 
-/// Calls `visit` on each `this` expression in `e`.
 pub fn walk_this(e: &Expr, visit: &mut dyn FnMut(&sem::ThisExpr)) {
     expr_walk(e.clone(), &mut |e| {
         if let Expr::This(this) = &e {

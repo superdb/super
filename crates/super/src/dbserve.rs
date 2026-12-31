@@ -17,7 +17,6 @@ use superdb_service::{AuthConfig, Config, Core, Logger, Server};
 use crate::charm::{Command, CommandRef, Error, Spec};
 use crate::goflag::{FlagSet, Value as FlagValue};
 
-/// The spec of `super db serve`.
 pub fn spec() -> Spec {
     let mut s = Spec::new("serve", Serve::construct);
     s.usage = "serve [options] <path>";

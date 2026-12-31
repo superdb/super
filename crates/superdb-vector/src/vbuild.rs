@@ -277,7 +277,6 @@ fn push_down(vec: &Any) -> Any {
     }
 }
 
-/// Reports whether `push_view_or_const` pushes a view of `vec` down.
 fn pushes_view(vec: &Any) -> bool {
     matches!(
         vec,

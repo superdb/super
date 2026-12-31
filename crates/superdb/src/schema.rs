@@ -774,7 +774,6 @@ pub(crate) fn cached_type_of<T: de::DeserializeOwned>() -> Result<Option<(Contex
     Ok(t)
 }
 
-/// Bounds the number of tracing passes.
 const MAX_PASSES: usize = 1000;
 
 /// Returns the static super-structured type of `T` (see the [module

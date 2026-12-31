@@ -53,7 +53,6 @@ pub struct VecPuller {
 }
 
 impl VecPuller {
-    /// Returns a puller of `vecs`.
     pub fn new(vecs: Vec<Any>) -> VecPuller {
         VecPuller { vecs: vecs.into() }
     }
@@ -68,7 +67,6 @@ impl Puller for VecPuller {
 
 /// A sink of vectors (Go's `vio.Pusher`), e.g., an output writer.
 pub trait Pusher {
-    /// Writes `vec`.
     fn push(&mut self, vec: &Any) -> Result<()>;
 }
 
