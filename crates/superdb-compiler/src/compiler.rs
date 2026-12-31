@@ -30,6 +30,13 @@ pub trait FileTyper {
         delim: &str,
         sql: bool,
     ) -> Result<FileType, String>;
+
+    /// The path of a BSUP file, which doesn't exist, that the command
+    /// `super -o` can convert the input at `path` to with no options, as
+    /// the query reads it.  None if that's not known to work.
+    fn bsup_path(&self, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A shared [`FileTyper`].

@@ -22,6 +22,9 @@ pub struct ErrLoc {
     pub loc: Node,
     pub err: String,
     pub no_such_field: bool,
+    /// Whether the error is for only some of the types that a value may
+    /// have (see `Reporter::type_error`).
+    pub mixed: bool,
 }
 
 pub type ErrList = Vec<ErrLoc>;
@@ -265,6 +268,20 @@ fn is_number(typ: &Type) -> bool {
     }
 }
 
+/// The types that a value of type `typ` may have, except those whose values
+/// operators take without an error, as null, or never.
+fn value_types(typ: &Type) -> Vec<Type> {
+    let types = match cu(typ) {
+        Type::Union(u) => flat_union_members(u.iter()),
+        Type::Option(o) => vec![o.wrapped().clone()],
+        _ => vec![typ.clone()],
+    };
+    types
+        .into_iter()
+        .filter(|t| !passes_comparison(&cu(t)))
+        .collect()
+}
+
 fn is_timestamp(typ: &Type) -> bool {
     match cu(typ) {
         Type::Union(u) => {
@@ -434,20 +451,28 @@ impl Translator {
 
     pub fn flush_errs(&mut self, errs: ErrList) {
         for e in errs {
-            self.error(e.loc, e.err);
+            self.reporter.type_error(e.loc, &e.err, e.mixed);
         }
     }
 
     fn ck_err(&mut self, loc: Node, err: impl Into<String>, no_such_field: bool) {
-        let e = ErrLoc {
+        self.keep_errs(vec![ErrLoc {
             loc,
             err: err.into(),
             no_such_field,
-        };
-        match self.checker.estack.last_mut() {
-            Some(top) => top.push(e),
-            None => self.error(e.loc, e.err),
-        }
+            mixed: false,
+        }]);
+    }
+
+    /// An error of an operator that's defined for some of the types that its
+    /// operands may have if `mixed`.
+    fn ck_mixed_error(&mut self, loc: Node, err: impl Into<String>, mixed: bool) {
+        self.keep_errs(vec![ErrLoc {
+            loc,
+            err: err.into(),
+            no_such_field: false,
+            mixed,
+        }]);
     }
 
     pub fn ck_error(&mut self, loc: Node, err: impl Into<String>) {
@@ -980,6 +1005,9 @@ impl Translator {
                 }
                 let container = self.ck_expr(typ, &e.expr);
                 self.ck_sliceable(e.expr.node(), &container);
+                if cu(&container) == Type::NULL {
+                    return unknown;
+                }
                 container
             }
             Expr::Subquery(e) => {
@@ -1787,7 +1815,9 @@ impl Translator {
         let ok = is_number(typ);
         if !ok {
             let s = self.ck_format_type(typ);
-            self.ck_error(loc, format!("numeric type required, encountered {s}"));
+            let mixed = value_types(typ).iter().any(is_number);
+            let err = format!("numeric type required, encountered {s}");
+            self.ck_mixed_error(loc, err, mixed);
         }
         ok
     }
@@ -1882,7 +1912,12 @@ impl Translator {
                     let fs = self.ck_format_type(&fu);
                     let s = self.ck_format_type(in_type);
                     let err = format!("no such field {q}: . applied to {fs} in {s}");
-                    self.ck_err(loc, err, !found);
+                    self.keep_errs(vec![ErrLoc {
+                        loc,
+                        err,
+                        no_such_field: !found,
+                        mixed: found,
+                    }]);
                 }
                 let mut out = self.ck_fuse(&types);
                 if none {
@@ -1927,7 +1962,9 @@ impl Translator {
             Type::Primitive(Primitive::Net) => rloc,
             _ => loc,
         };
-        self.ck_error(loc, coerce::in_mismatch(&typ));
+        let mixed = (value_types(lhs).iter())
+            .any(|l| (value_types(rhs).iter()).any(|r| self.ck_uncontaining(l, r).is_none()));
+        self.ck_mixed_error(loc, coerce::in_mismatch(&typ), mixed);
     }
 
     fn ck_uncontaining(&mut self, a: &Type, b: &Type) -> Option<Type> {
@@ -1993,7 +2030,9 @@ impl Translator {
             }
         }
         if !self.ck_compares(&lhs, &rhs, equality) {
-            self.ck_error(loc, coerce::type_mismatch(op, &lhs, &rhs));
+            let mixed = (value_types(&lhs).iter())
+                .any(|l| (value_types(&rhs).iter()).any(|r| self.ck_compares(l, r, equality)));
+            self.ck_mixed_error(loc, coerce::type_mismatch(op, &lhs, &rhs), mixed);
         }
         Type::BOOL
     }
@@ -2048,7 +2087,10 @@ impl Translator {
             return self.ck_fuse(&[lhs.clone(), rhs.clone()]);
         }
         let (l, r) = (self.ck_format_type(lhs), self.ck_format_type(rhs));
-        self.ck_error(loc, format!("type mismatch: {l} + {r}"));
+        let mixed = [lhs, rhs]
+            .iter()
+            .all(|t| value_types(t).iter().any(is_number));
+        self.ck_mixed_error(loc, format!("type mismatch: {l} + {r}"), mixed);
         Type::ANY
     }
 
@@ -2113,10 +2155,17 @@ impl Translator {
         container: &Type,
         index: &Type,
     ) -> (Type, bool) {
-        if has_unknown(container) {
+        // The type of a value that's always null, or of the elements of an
+        // array that's always empty, says nothing of the values it's meant
+        // for.
+        if has_unknown(container) || cu(container) == Type::NULL {
             return (Type::ANY, true);
         }
         match cu(container) {
+            Type::Array(a) | Type::Set(a) if *a.wrapped() == Type::NONE => {
+                let ok = self.ck_integer(iloc, index);
+                (Type::ANY, ok)
+            }
             Type::Array(a) | Type::Set(a) => {
                 self.push_errs();
                 self.ck_integer(iloc, index);
@@ -2151,7 +2200,7 @@ impl Translator {
                 self.push_errs();
                 let mut types = Vec::new();
                 let mut valid = false;
-                for t in u.iter() {
+                for t in u.iter().filter(|t| cu(t) != Type::NULL) {
                     let (typ, ok) = self.ck_index_of(cloc, iloc, t, index);
                     if ok {
                         types.push(typ);
@@ -2195,16 +2244,20 @@ impl Translator {
     }
 
     pub fn ck_sliceable(&mut self, loc: Node, typ: &Type) {
-        if has_unknown(typ) {
-            return;
+        fn sliceable(typ: &Type) -> bool {
+            match cu(typ) {
+                Type::Array(_)
+                | Type::Set(_)
+                | Type::Record(_)
+                | Type::Primitive(Primitive::String | Primitive::Bytes | Primitive::Null) => true,
+                // As with an index, one type that can be sliced is enough,
+                // but null isn't one.
+                Type::Union(u) => u.iter().any(|t| cu(t) != Type::NULL && sliceable(t)),
+                _ => false,
+            }
         }
-        match cu(typ) {
-            Type::Array(_)
-            | Type::Set(_)
-            | Type::Record(_)
-            | Type::Primitive(Primitive::String)
-            | Type::Primitive(Primitive::Bytes) => {}
-            _ => self.ck_error(loc, "sliced entity is not sliceable"),
+        if !has_unknown(typ) && !sliceable(typ) {
+            self.ck_error(loc, "sliced entity is not sliceable");
         }
     }
 

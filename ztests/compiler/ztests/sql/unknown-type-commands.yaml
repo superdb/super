@@ -1,0 +1,131 @@
+# What an error suggests is safe to paste into a shell, converts a file only
+# if that reads it as the query does and writes over nothing, and is left out
+# if it isn't the same as the query.
+script: |
+  first() { grep "$1" err | sed 's/^ *[a-z ]*: *//'; }
+  ! super -c 'SELECT * FROM '"'"'a`touch PWNED`$HOME"\\\'"'"'.json'"'" 2>err
+  first "unnest them once" | tee cmd
+  sh cmd
+  ls | grep PWNED
+  super -s 'a`touch PWNED`$HOME"\'"'"'.bsup'
+  echo // === leading dash
+  super -o - s.sup | gzip > ./-d.bsup.gz
+  ! super -c "SELECT * FROM '-d.bsup.gz'" 2>err
+  cat err
+  first "convert it once" > cmd
+  sh cmd
+  super -s -c "SELECT * FROM '-d.bsup'"
+  echo // === the output is the input or exists
+  cp ./-d.bsup.gz zip.bsup
+  ! super -c "SELECT * FROM zip.bsup" 2>&1
+  cp ./-d.bsup.gz x.bsup.gz
+  echo mine > x.bsup
+  ! super -c "SELECT * FROM x.bsup.gz" 2>&1
+  rm x.bsup
+  echo // === options
+  ! super -csv.delim ';' -c "SELECT * FROM x.bsup.gz" 2>&1
+  echo // === not the whole query
+  ! super -c "SELECT * FROM x.bsup.gz LIMIT 1" 2>&1
+  ! super -c "SELECT DISTINCT * FROM x.bsup.gz" 2>&1
+  ! super -c "WITH t AS (SELECT * FROM x.bsup.gz) SELECT * FROM t" 2>&1
+  echo // === column names
+  ! super -dynamic -c 'SELECT s."my col" FROM s.sup s' 2>&1
+  super -s -dynamic -c 'SELECT "my col" FROM s.sup s'
+  ! super -dynamic -c 'SELECT s."distinct" FROM s.sup s' 2>&1
+  ! super -dynamic -c 'SELECT s.s FROM s.sup s' 2>&1
+  ! super -dynamic -c 'SELECT 1 AS id, s.id FROM s.sup s' 2>&1
+  ! super -dynamic -c 'SELECT s.r.x FROM s.sup s' 2>&1
+
+inputs:
+  - name: "a`touch PWNED`$HOME\"\\'.json"
+    data: |
+      [{"id":1}]
+  - name: s.sup
+    data: |
+      {id:1,"my col":2,r:{x:3}}
+
+outputs:
+  - name: stdout
+    data: |
+      super -o 'a`touch PWNED`$HOME"\'\''.bsup' -c 'from '\''a`touch PWNED`$HOME"\\\'\''.json'\'' | unnest this'
+      a`touch PWNED`$HOME"\'.bsup
+      a`touch PWNED`$HOME"\'.json
+      {id:1}
+      // === leading dash
+      SELECT * needs to know the columns, and -d.bsup.gz is gzipped, which hides its type at line 1, column 8:
+      SELECT * FROM '-d.bsup.gz'
+             ~
+      You can:
+        use a pipe query:   from '-d.bsup.gz'
+        read it anyway:     super -static -c "..."
+        convert it once:    super -o ./-d.bsup ./-d.bsup.gz
+      {id:1,"my col":2,r:{x:3}}
+      // === the output is the input or exists
+      SELECT * needs to know the columns, and zip.bsup is gzipped, which hides its type at line 1, column 8:
+      SELECT * FROM zip.bsup
+             ~
+      You can:
+        use a pipe query:   from zip.bsup
+        read it anyway:     super -static -c "..."
+      SELECT * needs to know the columns, and x.bsup.gz is gzipped, which hides its type at line 1, column 8:
+      SELECT * FROM x.bsup.gz
+             ~
+      You can:
+        use a pipe query:   from x.bsup.gz
+        read it anyway:     super -static -c "..."
+      // === options
+      SELECT * needs to know the columns, and x.bsup.gz is gzipped, which hides its type at line 1, column 8:
+      SELECT * FROM x.bsup.gz
+             ~
+      You can:
+        use a pipe query:   from x.bsup.gz
+        read it anyway:     super -static -c "..."
+      // === not the whole query
+      SELECT * needs to know the columns, and x.bsup.gz is gzipped, which hides its type at line 1, column 8:
+      SELECT * FROM x.bsup.gz LIMIT 1
+             ~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o x.bsup x.bsup.gz
+      SELECT * needs to know the columns, and x.bsup.gz is gzipped, which hides its type at line 1, column 17:
+      SELECT DISTINCT * FROM x.bsup.gz
+                      ~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o x.bsup x.bsup.gz
+      SELECT * needs to know the columns, and x.bsup.gz is gzipped, which hides its type at line 1, column 19:
+      WITH t AS (SELECT * FROM x.bsup.gz) SELECT * FROM t
+                        ~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o x.bsup x.bsup.gz
+      // === column names
+      table-qualified name "s.my col" needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
+      SELECT s."my col" FROM s.sup s
+             ~~~~~~~~~~
+      You can:
+        leave out the table name:          "my col"
+        use -static instead of -dynamic:   super -static -c "..."
+      {"my col":2}
+      table-qualified name "s.distinct" needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
+      SELECT s."distinct" FROM s.sup s
+             ~~~~~~~~~~~~
+      You can:
+        leave out the table name:          "distinct"
+        use -static instead of -dynamic:   super -static -c "..."
+      table-qualified name "s.s" needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
+      SELECT s.s FROM s.sup s
+             ~~~
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      table-qualified name "s.id" needs to know the columns, and -dynamic says not to look for them at line 1, column 17:
+      SELECT 1 AS id, s.id FROM s.sup s
+                      ~~~~
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      table-qualified name "s.r" needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
+      SELECT s.r.x FROM s.sup s
+             ~~~
+      You can:
+        leave out the table name:          r
+        use -static instead of -dynamic:   super -static -c "..."

@@ -1,0 +1,28 @@
+# A small JSON file whose types would take too long to fuse has no known type,
+# so a query that doesn't need its columns runs.
+script: |
+  seq 4000 | sed 's/.*/{"id":1,"k&":1}/' > keys.json
+  super -s -c "SELECT count(*) AS c, sum(id) AS s FROM keys.json"
+  super -s -c "SELECT id FROM keys.json k WHERE k2=1"
+  super -s -c "from keys.json | count()"
+  ! super -c "SELECT * FROM keys.json"
+  ! super -c "SELECT k.id FROM keys.json k"
+
+outputs:
+  - name: stdout
+    data: |
+      {c:4000,s:4000}
+      {id:1}
+      4000
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and the values of keys.json have too many or too complex types at line 1, column 8:
+      SELECT * FROM keys.json
+             ~
+      You can:
+        use a pipe query:   from keys.json
+      table-qualified name "k.id" needs to know the columns, and the values of keys.json have too many or too complex types at line 1, column 8:
+      SELECT k.id FROM keys.json k
+             ~~~~
+      You can:
+        leave out the table name:   id

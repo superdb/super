@@ -21,4 +21,4 @@ outputs:
       select T from a.sup T
              ~
       You can:
-        select the whole value:   SELECT this
+        use the whole value:   this

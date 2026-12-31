@@ -118,6 +118,17 @@ impl List {
         }
     }
 
+    /// Sets what to do about all of the errors, shown after the first.
+    pub fn set_help(&mut self, help: &str) {
+        if let Some(e) = self.errors.0.first_mut() {
+            e.help = help.to_string();
+        }
+    }
+
+    pub fn error_count(&self) -> usize {
+        self.errors.0.len()
+    }
+
     /// Reports whether an error was added at a position from `pos` to
     /// `end`, inclusive.
     pub fn has_error_within(&self, pos: i64, end: i64) -> bool {

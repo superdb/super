@@ -9,6 +9,14 @@ script: |
   ! super -c "SELECT b FROM big.json b"
   ! super -c "SELECT x FROM big.json AS t(x)"
   ! super -c "from big.json | SELECT *"
+  ! super -c "SELECT * FROM big.json WHERE id=1"
+  ! super -c "SELECT * FROM big.json AS t(x)"
+  ! super -c "SELECT *" big.json s.json
+  dd if=/dev/zero of=big2.json bs=1 count=0 seek=200000000 2>/dev/null
+  ! super -c "SELECT b.id FROM big.json a JOIN big2.json b ON true"
+  ! super -c "SELECT b.* FROM big.json a JOIN big2.json b ON true"
+  touch big.bsup
+  ! super -c "SELECT * FROM big.json"
 
 inputs:
   - name: s.json
@@ -55,9 +63,9 @@ outputs:
       SELECT b FROM big.json b
              ~
       You can:
-        select the whole value:   SELECT this
-        read it anyway:           super -static -c "..."
-        convert it once:          super -o big.bsup big.json
+        use the whole value:   this
+        read it anyway:        super -static -c "..."
+        convert it once:       super -o big.bsup big.json
       the column aliases of "t" need to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 27:
       SELECT x FROM big.json AS t(x)
                                 ~~~~
@@ -68,6 +76,40 @@ outputs:
       from big.json | SELECT *
                              ~
       You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big.bsup big.json
+      SELECT * needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT * FROM big.json WHERE id=1
+             ~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big.bsup big.json
+      the column aliases of "t" need to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 27:
+      SELECT * FROM big.json AS t(x)
+                                ~~~~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big.bsup big.json
+      SELECT * needs to know the columns, and super doesn't look for them in file arguments at line 1, column 8:
+      SELECT *
+             ~
+      You can:
+        read it anyway:   super -static -c "..."
+      "b.id" in a join needs to know the columns, and finding them means reading all of big2.json (200 MB) first at line 1, column 8:
+      SELECT b.id FROM big.json a JOIN big2.json b ON true
+             ~~~~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big2.bsup big2.json
+      SELECT b.* needs to know the columns, and finding them means reading all of big2.json (200 MB) first at line 1, column 8:
+      SELECT b.* FROM big.json a JOIN big2.json b ON true
+             ~~~
+      You can:
+        read it anyway:    super -static -c "..."
+        convert it once:   super -o big2.bsup big2.json
+      SELECT * needs to know the columns, and finding them means reading all of big.json (12 GB) first at line 1, column 8:
+      SELECT * FROM big.json
+             ~
+      You can:
         use a pipe query:   from big.json
         read it anyway:     super -static -c "..."
-        convert it once:    super -o big.bsup big.json

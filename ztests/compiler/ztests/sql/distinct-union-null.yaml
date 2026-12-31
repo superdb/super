@@ -1,0 +1,39 @@
+# DISTINCT and UNION compare the values in a union, as GROUP BY does.
+script: |
+  super -s -c "SELECT count(*) AS c FROM (SELECT CAST(b AS string) AS o FROM a.json UNION SELECT c FROM n.json)"
+  super -s -c "SELECT CAST(b AS string) AS o FROM a.json UNION SELECT c FROM n.json" | grep -c null
+  super -s -c "SELECT count(*) AS c FROM (SELECT DISTINCT a FROM u.sup)"
+  super -s -c "SELECT count(*) AS c FROM (SELECT DISTINCT a, b FROM u.sup)"
+  super -s -c "SELECT count(*) AS c FROM (SELECT a FROM u.sup UNION SELECT a FROM u.sup)"
+  super -s -c "SELECT count(*) AS c FROM (SELECT a, count(*) FROM u.sup GROUP BY a)"
+  super -s -c "from u.sup | distinct a | count()"
+  super -s -c "from u.sup | values a | distinct this | count()"
+
+inputs:
+  - name: a.json
+    data: |
+      {"b":1}
+      {"b":null}
+  - name: n.json
+    data: |
+      {"c":null}
+      {"c":1}
+  - name: u.sup
+    data: |
+      {a:1::(int64|string),b:1}
+      {a:1,b:1}
+      {a:null::(null|string),b:1}
+      {a:null::(null|int64),b:1}
+      {a:null,b:1}
+
+outputs:
+  - name: stdout
+    data: |
+      {c:3}
+      1
+      {c:2}
+      {c:2}
+      {c:2}
+      {c:2}
+      2
+      2

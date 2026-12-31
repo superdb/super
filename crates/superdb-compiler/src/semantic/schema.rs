@@ -345,6 +345,20 @@ impl RelScope {
         (path, dyn_, err)
     }
 
+    /// Why the columns of the table `table` aren't known, if they aren't.
+    pub fn table_why(&self, table: &str) -> Option<Rc<Why>> {
+        super::grow(|| match self {
+            RelScope::Dynamic(d) => (d.table == table).then(|| d.why.clone()),
+            RelScope::Join(j) => j.left.table_why(table).or_else(|| j.right.table_why(table)),
+            RelScope::JoinUsing(j) => {
+                (j.join.left.table_why(table)).or_else(|| j.join.right.table_why(table))
+            }
+            RelScope::Select(s) => s.borrow().in_.table_why(table),
+            RelScope::Static(_) => None,
+            RelScope::Subquery(s) => s.inner.table_why(table),
+        })
+    }
+
     /// Why the columns of the table that an unqualified name resolves to
     /// aren't known.
     fn dynamic_why(&self) -> Option<Rc<Why>> {
@@ -584,12 +598,19 @@ impl JoinScope {
         table: &str,
         path: &[String],
     ) -> Result<Vec<sem::ThisExpr>, ScopeError> {
-        let star = |rs: &RelScope, side| {
+        let has = |rs: &RelScope| {
+            let (e, _, err) = rs.resolve_table(n, table, Vec::new());
+            e.is_some() || err.is_some()
+        };
+        let star = |rs: &RelScope, other: &RelScope, side| {
+            if !table.is_empty() && !has(rs) && has(other) {
+                return Ok(Vec::new());
+            }
             rs.star(n, table, &with(path, side))
                 .map_err(ScopeError::in_join)
         };
-        let mut left = star(&self.left, "left")?;
-        let right = star(&self.right, "right")?;
+        let mut left = star(&self.left, &self.right, "left")?;
+        let right = star(&self.right, &self.left, "right")?;
         left.extend(right);
         Ok(left)
     }

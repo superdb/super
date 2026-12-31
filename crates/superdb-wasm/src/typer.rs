@@ -4,17 +4,17 @@
 //!
 //! The inputs a query names are seekable files, typed as `super` types
 //! regular local files: BSUP from the fused types in its super footers,
-//! SUP by reading its values, and Parquet and Arrow from their schemas,
-//! and, with `-static`, any other format by reading its values.  Standard
-//! input (the book playground's input) is typed only with `-static`.
+//! SUP by reading its values, Parquet and Arrow from their schemas, and,
+//! when SQL names them, JSON by reading its values, within limits, and CSV
+//! and TSV from their headers.  With `-static`, any format is typed by
+//! reading its values.  Standard input (the book playground's input) is
+//! typed only with `-static`.
 
 use std::sync::Arc;
 
 use superdb::{Context, Fuser, Type};
 use superdb_compiler::compiler::FileTyper;
-use superdb_compiler::filetype::{
-    FileType, MAX_JSON_SCAN, Untyped, csv_type, fuse_values, json_type,
-};
+use superdb_compiler::filetype::{FileType, ScanLimits, Untyped, csv_type, fuse_values, json_type};
 use superdb_sio::anyio::{self, ReaderOpts};
 
 use crate::files::{Data, Files, Local};
@@ -77,7 +77,7 @@ impl FileTyper for Typer {
                 match bsup_fused_type(sctx, &data)? {
                     // Too deep for the browser: no static type, since
                     // fusing the values' types would give the same type.
-                    None => return Ok(FileType::Unknown(Untyped::Format)),
+                    None => return Ok(FileType::Unknown(Untyped::Complex)),
                     Some(typ) if typ.is_some() || !self.static_ => return Ok(values_type(typ)),
                     Some(_) => {}
                 }
@@ -93,22 +93,30 @@ impl FileTyper for Typer {
             }
             "csv" | "tsv" if sql && !self.static_ => return Ok(csv_type(sctx, &mut reader)),
             "json" if sql && !self.static_ => {
-                return json_type(sctx, &opts, data.size(), gzipped, MAX_JSON_SCAN, || {
-                    anyio::gunzip(data.input()).map_err(sio_err)
-                });
+                return json_type(
+                    sctx,
+                    &opts,
+                    data.size(),
+                    gzipped,
+                    ScanLimits::default(),
+                    || anyio::gunzip(data.input()).map_err(sio_err),
+                );
             }
             "csv" | "tsv" | "json" if !self.static_ => {
                 let size = data.size();
-                if read_format == "json" && !gzipped && size > MAX_JSON_SCAN {
+                if read_format == "json" && !gzipped && size > ScanLimits::default().bytes {
                     return Ok(FileType::Unknown(Untyped::Big { size, gzipped }));
                 }
                 let sql = read_format != "json" || !gzipped;
                 return Ok(FileType::Unknown(Untyped::Pipe { sql }));
             }
+            "bsup" if gzipped && !self.static_ => {
+                return Ok(FileType::Unknown(Untyped::GzippedBsup));
+            }
             _ => {}
         }
         if !self.static_ {
-            return Ok(FileType::Unknown(Untyped::Format));
+            return Ok(FileType::Unknown(Untyped::Format(read_format)));
         }
         Ok(values_type(fuse_values(sctx, &rctx, &mut reader)?))
     }

@@ -19,7 +19,7 @@ outputs:
       "t1" in a join needs to know the columns, and the values of a.sup aren't records at line 1, column 41:
       select * from a.sup t1 join b.sup t2 on t1=t2
                                               ~~
-      "t2" in a join needs to know the columns, and the values of a.sup aren't records at line 1, column 44:
+      "t2" in a join needs to know the columns, and the values of b.sup aren't records at line 1, column 44:
       select * from a.sup t1 join b.sup t2 on t1=t2
                                                  ~~
       SELECT * needs to know the columns, and the values of a.sup aren't records at line 1, column 8:

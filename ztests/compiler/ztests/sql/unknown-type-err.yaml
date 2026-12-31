@@ -13,6 +13,10 @@ script: |
   ! super -c "SELECT * FROM array.json"
   ! super -c "SELECT * FROM numbers.json"
   ! super -c "SELECT * FROM empty.json"
+  ! super -c "SELECT *" empty.sup s.json
+  ! super -static -c "SELECT *" s.json empty.json
+  ! super -static -c "SELECT *" - < array.json
+  ! super -c "SELECT * FROM (from numbers.sup | where this > 1)"
 
 inputs:
   - name: s.json
@@ -31,7 +35,12 @@ inputs:
   - name: numbers.json
     data: |
       1 2
+  - name: numbers.sup
+    data: |
+      1 2
   - name: empty.json
+    data: ""
+  - name: empty.sup
     data: ""
 
 outputs:
@@ -41,13 +50,13 @@ outputs:
       from s.json | SELECT *
                            ~
       You can:
-        name the file in SQL:   SELECT * FROM s.json
+        name the file in SQL:   FROM s.json
         read it anyway:         super -static -c "..."
       SELECT * needs to know the columns, and super doesn't look for them in file arguments at line 1, column 8:
       SELECT *
              ~
       You can:
-        name the file in SQL:   SELECT * FROM s.json
+        name the file in SQL:   FROM s.json
         read it anyway:         super -static -c "..."
       SELECT * needs to know the columns, and super doesn't look for them in file arguments at line 1, column 8:
       SELECT *
@@ -66,19 +75,15 @@ outputs:
       SELECT *
              ~
       You can:
-        read it anyway:    super -static -c "..."
-        convert it once:   super -o input.bsup -
+        read it anyway:   super -static -c "..."
       SELECT * needs to know the columns, and super doesn't look for them in the files that match s*.json at line 1, column 8:
       SELECT * FROM s*.json
              ~
-      You can:
-        use a pipe query:    from s*.json
-        convert them once:   super -o all.bsup -c "from s*.json"
       SELECT * needs to know the columns, and super doesn't look for them in a file that an expression names at line 1, column 8:
       SELECT * FROM f's.json'
              ~
       You can:
-        name the file in SQL:   SELECT * FROM s.json
+        name the file in SQL:   FROM s.json
       SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
       SELECT * FROM s.json
              ~
@@ -94,7 +99,7 @@ outputs:
              ~
       You can:
         use a pipe query:   from array.json | unnest this
-        unnest them once:   super -o array.bsup -c "from array.json | unnest this"
+        unnest them once:   super -o array.bsup -c 'from array.json | unnest this'
       SELECT * needs to know the columns, and the values of numbers.json aren't records at line 1, column 8:
       SELECT * FROM numbers.json
              ~
@@ -102,4 +107,16 @@ outputs:
         select the whole value:   SELECT this FROM numbers.json
       SELECT * needs to know the columns, and empty.json has no values to find them in at line 1, column 8:
       SELECT * FROM empty.json
+             ~
+      SELECT * needs to know the columns, and super doesn't look for them in file arguments at line 1, column 8:
+      SELECT *
+             ~
+      SELECT * needs to know the columns, and one of the inputs has no values to find them in at line 1, column 8:
+      SELECT *
+             ~
+      SELECT * needs to know the columns, and the values of standard input are arrays, not records at line 1, column 8:
+      SELECT *
+             ~
+      SELECT * needs to know the columns, and the input's values aren't records at line 1, column 8:
+      SELECT * FROM (from numbers.sup | where this > 1)
              ~

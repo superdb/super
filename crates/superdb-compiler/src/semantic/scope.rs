@@ -10,7 +10,7 @@ use superdb::Type;
 use super::schema::RelScope;
 use super::sem::{self, Node};
 use super::sql::SqlCte;
-use super::untyped::Need;
+use super::untyped::{Need, ScopeError};
 use super::{OpDecl, Translator, bad_type};
 use crate::ast;
 
@@ -337,7 +337,14 @@ impl Translator {
             }
         }
         let (out, dyn_, err) = scope.resolve_unqualified(&path[0]);
-        if let Some(err) = err {
+        if let Some(mut err) = err {
+            // The name may be a column of any table whose columns aren't
+            // known, but if it's the name of one, that's the one meant.
+            if let ScopeError::Untyped { why, .. } = &mut err
+                && let Some(table_why) = scope.table_why(&path[0])
+            {
+                *why = table_why;
+            }
             self.scope_error(n, Need::Name(path), &err);
             return (sem::Expr::bad(), self.unknown());
         }

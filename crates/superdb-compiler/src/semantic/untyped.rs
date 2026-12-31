@@ -7,8 +7,10 @@ use superdb::Type;
 use superdb_sio::anyio::read_format_from_path;
 
 use super::Translator;
+use super::schema::RelScope;
 use super::sem::{self, Op};
 use crate::filetype::Untyped;
+use crate::{ast, parser};
 
 /// Why the columns of a table aren't known.
 #[derive(Clone, Debug, Default)]
@@ -40,8 +42,6 @@ pub struct Source {
 pub struct File {
     /// None if the scan is of several files.
     source: Option<Source>,
-    /// The format of the first file.
-    format: String,
     untyped: Untyped,
     /// Whether the table is the scan alone.
     alone: bool,
@@ -91,15 +91,6 @@ impl ScopeError {
             err => err,
         }
     }
-
-    /// The error's message for what needs the columns, and what to do about
-    /// it, if there's anything, as lines to show after the message.
-    pub fn text(&self, need: Need) -> (String, String) {
-        match self {
-            ScopeError::Msg(msg) => (msg.clone(), String::new()),
-            ScopeError::Untyped { why, join } => (why.message(need, *join), why.help(need, *join)),
-        }
-    }
 }
 
 impl Why {
@@ -125,13 +116,14 @@ impl Why {
         format!("{what} to know the columns, and {}", self.clause())
     }
 
+    /// Why the columns aren't known, to follow "and".
     fn clause(&self) -> String {
         let f = match self {
             Why::Computed => return "they aren't known until the query runs".into(),
             Why::DynamicTable => return "-dynamic says not to look for them".into(),
             Why::NotRecords { source, typ } => {
                 let values = match source {
-                    Some(s) => format!("the values of {}", s.path),
+                    Some(s) => format!("the values of {}", s.name()),
                     None => "the input's values".into(),
                 };
                 let kind = match typ.under() {
@@ -142,11 +134,7 @@ impl Why {
             }
             Why::File(f) => f,
         };
-        let path = match &f.source {
-            Some(s) if s.is_stdin() => "standard input",
-            Some(s) => &s.path,
-            None => "the input",
-        };
+        let path = f.source.as_ref().map_or("the input", Source::name);
         match &f.untyped {
             Untyped::Big { size, gzipped } => {
                 let size = human_size(*size);
@@ -157,7 +145,10 @@ impl Why {
                 };
                 format!("finding them means reading all of {path} ({size}) first")
             }
-            Untyped::Once => format!("finding them means reading all of {path} first"),
+            Untyped::Once | Untyped::NoTyper => {
+                format!("finding them means reading all of {path} first")
+            }
+            Untyped::Complex => format!("the values of {path} have too many or too complex types"),
             Untyped::Pipe { .. } => "a pipe \"from\" doesn't look for them".into(),
             Untyped::Argument { .. } => "super doesn't look for them in file arguments".into(),
             Untyped::Expr { .. } => {
@@ -166,127 +157,15 @@ impl Why {
             Untyped::Glob(pattern) => {
                 format!("super doesn't look for them in the files that match {pattern}")
             }
-            Untyped::Format => format!("super doesn't look for them in {} files", f.format),
+            Untyped::Format(format) => format!("super doesn't look for them in {format} files"),
+            Untyped::GzippedBsup => format!("{path} is gzipped, which hides its type"),
             Untyped::Dynamic => "-dynamic says not to look for them".into(),
+            Untyped::Empty if f.source.is_none() => {
+                "one of the inputs has no values to find them in".into()
+            }
             Untyped::Empty => format!("{path} has no values to find them in"),
             Untyped::Invalid(err) => err.clone(),
         }
-    }
-
-    /// The remedies that work for this table and need.
-    fn help(&self, need: Need, join: bool) -> String {
-        const STATIC: &str = "super -static -c \"...\"";
-        if let Why::File(File {
-            untyped: Untyped::Invalid(_),
-            ..
-        }) = self
-        {
-            return String::new();
-        }
-        // Whether the query's columns are just those of this table.
-        let star = matches!(need, Need::Star(_)) && !join;
-        let mut fixes: Vec<(&str, String)> = Vec::new();
-        // A name is bound without knowing the columns if it's of a column
-        // of the query's only table and doesn't name the table.
-        if let Need::Name(path) = need
-            && !join
-        {
-            match path {
-                [_] => fixes.push(("select the whole value", "SELECT this".into())),
-                _ => fixes.push(("leave out the table name", path[1..].join("."))),
-            }
-        }
-        match self {
-            Why::Computed => {}
-            Why::DynamicTable => fixes.push(("leave out this flag", "-dynamic".into())),
-            Why::NotRecords { source, typ } => {
-                let Some(source) = source else {
-                    return format_help(&fixes);
-                };
-                match typ.under() {
-                    Type::Array(a) if matches!(a.under(), Type::Record(_)) => {
-                        let from = format!("from {} | unnest this", source.in_query());
-                        if star {
-                            fixes.push(("use a pipe query", from.clone()));
-                        }
-                        let bsup = shell_word(&source.bsup_path());
-                        fixes.push(("unnest them once", format!("super -o {bsup} -c \"{from}\"")));
-                    }
-                    _ if star => fixes.push((
-                        "select the whole value",
-                        format!("SELECT this FROM {}", source.in_query()),
-                    )),
-                    _ => {}
-                }
-            }
-            Why::File(f) => {
-                let big_or_once = matches!(f.untyped, Untyped::Big { .. } | Untyped::Once);
-                if let Untyped::Glob(pattern) = &f.untyped {
-                    if star {
-                        fixes.push(("use a pipe query", format!("from {pattern}")));
-                    }
-                    fixes.push((
-                        "convert them once",
-                        format!("super -o all.bsup -c \"from {pattern}\""),
-                    ));
-                    return format_help(&fixes);
-                }
-                if f.format == "line" {
-                    // The values are strings.
-                    if let Some(source) = f.source.as_ref().filter(|_| star && f.alone) {
-                        fixes.push((
-                            "select the whole value",
-                            format!("SELECT this FROM {}", source.in_query()),
-                        ));
-                    }
-                    return format_help(&fixes);
-                }
-                let source = f.source.as_ref().filter(|_| f.alone);
-                if let Some(source) = source
-                    && star
-                    && big_or_once
-                    && !source.is_stdin()
-                {
-                    fixes.push(("use a pipe query", format!("from {}", source.in_query())));
-                }
-                if let Some(source) = source
-                    && let Untyped::Pipe { sql: true }
-                    | Untyped::Argument { sql: true }
-                    | Untyped::Expr { sql: true } = f.untyped
-                {
-                    let select = if star { "SELECT * " } else { "" };
-                    fixes.push((
-                        "name the file in SQL",
-                        format!("{select}FROM {}", source.in_query()),
-                    ));
-                }
-                match f.untyped {
-                    Untyped::Big { .. }
-                    | Untyped::Once
-                    | Untyped::Pipe { .. }
-                    | Untyped::Argument { .. }
-                    | Untyped::Format => fixes.push(("read it anyway", STATIC.into())),
-                    Untyped::Dynamic => {
-                        fixes.push(("use -static instead of -dynamic", STATIC.into()))
-                    }
-                    _ => {}
-                }
-                if let Some(source) = source
-                    && matches!(
-                        f.untyped,
-                        Untyped::Big { .. }
-                            | Untyped::Once
-                            | Untyped::Format
-                            | Untyped::Pipe { sql: false }
-                            | Untyped::Argument { sql: false }
-                            | Untyped::Expr { sql: false }
-                    )
-                {
-                    fixes.push(("convert it once", source.convert()));
-                }
-            }
-        }
-        format_help(&fixes)
     }
 }
 
@@ -295,16 +174,30 @@ impl Source {
         superdb_sio::uri::input_path(&self.path) == "stdio:stdin"
     }
 
+    /// The input as an error names it.
+    fn name(&self) -> &str {
+        if self.is_stdin() {
+            return "standard input";
+        }
+        &self.path
+    }
+
     /// The format if it isn't the one that the path implies.
     fn explicit_format(&self) -> Option<&str> {
         let implied = read_format_from_path(&self.path);
         Some(self.format.as_str()).filter(|f| !f.is_empty() && *f != implied)
     }
 
-    /// The input as a `from` names it in a query that's a double-quoted
-    /// word of a shell command.
-    fn in_query(&self) -> String {
-        let mut out = query_path(&self.path);
+    /// The input as a `from` names it, if it has a name that can be read
+    /// more than once.
+    fn in_query(&self) -> Option<String> {
+        if self.is_stdin() {
+            return None;
+        }
+        let quoted = self.path.replace('\\', "\\\\").replace('\'', "\\'");
+        let mut out = [self.path.clone(), format!("'{quoted}'")]
+            .into_iter()
+            .find(|text| names_path(text, &self.path))?;
         let mut args = Vec::new();
         if let Some(format) = self.explicit_format() {
             args.push(format!("format {format}"));
@@ -315,44 +208,84 @@ impl Source {
         if !args.is_empty() {
             out.push_str(&format!(" ({})", args.join(" ")));
         }
-        out
+        Some(out)
     }
+}
 
-    /// The command that converts the input to BSUP, which has its type.
-    fn convert(&self) -> String {
-        let mut cmd = format!("super -o {}", shell_word(&self.bsup_path()));
-        if let Some(format) = self.explicit_format() {
-            cmd.push_str(&format!(" -i {format}"));
-        }
-        if !self.delim.is_empty() {
-            cmd.push_str(&format!(" -csv.delim {}", shell_word(&self.delim)));
-        }
-        let path = if self.is_stdin() { "-" } else { &self.path };
-        format!("{cmd} {}", shell_word(path))
+/// Reports whether `from` followed by `text` reads the input at `path`.
+fn names_path(text: &str, path: &str) -> bool {
+    if text.contains(char::is_control) {
+        return false;
     }
+    let Ok(ast) = parser::parse_text(&format!("from {text}")) else {
+        return false;
+    };
+    matches!(ast.parsed().as_slice(), [ast::Op::FromOp(op)]
+        if op.item.args.is_empty()
+            && matches!(&op.item.source, ast::FromSource::Text(t) if t.text == path))
+}
 
-    /// The name of the BSUP file to convert the input to: the input's with
-    /// its extension replaced, in the current directory if it's remote.
-    fn bsup_path(&self) -> String {
-        if self.is_stdin() {
-            return "input.bsup".into();
-        }
-        let path = self.path.as_str();
-        let (dir, name) = match path.split_once("://") {
-            Some((_, rest)) => {
-                let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-                ("", rest.rsplit('/').next().unwrap_or(rest))
-            }
-            None => path.split_at(path.rfind('/').map_or(0, |i| i + 1)),
-        };
-        let stem = name.strip_suffix(".gz").unwrap_or(name);
-        let stem = match stem.rfind('.') {
-            Some(i) if i > 0 => &stem[..i],
-            _ => stem,
-        };
-        let stem = if stem.is_empty() { "input" } else { stem };
-        format!("{dir}{stem}.bsup")
+/// `name` as SQL names a column, or none if it can't be on one line.
+fn sql_name(name: &str) -> Option<String> {
+    if name.contains(char::is_control) {
+        return None;
     }
+    let is_name = |text: &String| {
+        // A keyword is a name in some places and not in others.
+        let query = format!("SELECT {text} FROM t WHERE {text}=1 GROUP BY {text}, {text}");
+        let Ok(ast) = parser::parse_text(&query) else {
+            return false;
+        };
+        let [ast::Op::SQLOp(op)] = ast.parsed().as_slice() else {
+            return false;
+        };
+        let Some([col]) = sql_select(&op.body).map(|s| s.selection.args.as_slice()) else {
+            return false;
+        };
+        match &col.expr {
+            ast::Expr::IDExpr(id) => id.id.name == name && name != "this",
+            ast::Expr::DoubleQuoteExpr(e) => e.text == name,
+            _ => false,
+        }
+    };
+    [name.to_string(), superdb::sup::quoted_string(name)]
+        .into_iter()
+        .find(is_name)
+}
+
+/// The SELECT that is all of `body`.
+fn sql_select(body: &ast::SQLQueryBody) -> Option<&ast::SQLSelect> {
+    match body {
+        ast::SQLQueryBody::SQLSelect(s) => Some(s),
+        ast::SQLQueryBody::SQLQuery(q)
+            if q.with.is_none() && q.order_by.is_none() && q.limit.is_none() =>
+        {
+            sql_select(&q.body)
+        }
+        _ => None,
+    }
+}
+
+/// Reports whether `query` is just `SELECT * FROM t`, so it's the same as
+/// `from t` if the values of `t` are records.
+pub fn is_bare_star(query: &ast::Seq) -> bool {
+    let [ast::Op::SQLOp(op)] = query.as_slice() else {
+        return false;
+    };
+    let Some(s) = sql_select(&op.body) else {
+        return false;
+    };
+    let star = matches!(s.selection.args.as_slice(), [arg]
+        if arg.label.is_none() && matches!(arg.expr, ast::Expr::StarExpr(_)));
+    let table = matches!(&s.from, Some(ast::SQLTableExpr::SQLFromItem(f))
+        if matches!(f.input, ast::SQLTableInput::FromItem(_))
+            && f.ordinality.is_none()
+            && f.alias.as_ref().is_none_or(|a| a.columns.is_empty()));
+    star && table
+        && !s.distinct
+        && s.where_.is_none()
+        && s.group_by.is_empty()
+        && s.having.is_none()
 }
 
 fn format_help(fixes: &[(&str, String)]) -> String {
@@ -386,27 +319,21 @@ fn human_size(n: u64) -> String {
     format!("{size:.0} {unit}")
 }
 
-fn is_plain(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':'))
-}
-
-/// `path` as a query names it.
-fn query_path(path: &str) -> String {
-    let starts = path.starts_with(|c: char| c.is_ascii_alphabetic());
-    if is_plain(path) && starts && path.contains('.') && !path.contains(['-', ':']) {
-        return path.into();
-    }
-    format!("'{}'", path.replace('\\', "\\\\").replace('\'', "\\'"))
-}
-
 /// `s` as a word of a shell command.
 fn shell_word(s: &str) -> String {
-    if is_plain(s) {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
+    if !s.is_empty() && s.chars().all(plain) {
         return s.into();
     }
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// `path` as a file argument of a shell command.
+fn file_arg(path: &str) -> String {
+    if path.starts_with('-') {
+        return shell_word(&format!("./{path}"));
+    }
+    shell_word(path)
 }
 
 impl Translator {
@@ -455,11 +382,11 @@ impl Translator {
         }) {
             return Why::Computed;
         }
-        let (untyped, format) = match scan {
-            Op::FileScan(s) => (&s.untyped, s.formats.first()),
-            Op::HTTPScan(s) => (&s.untyped, Some(&s.format)),
+        let untyped = match scan {
+            Op::FileScan(s) => &s.untyped,
+            Op::HTTPScan(s) => &s.untyped,
             Op::Fork(f) => match f.paths.first().and_then(|p| sem::first_op(p)) {
-                Some(Op::FileScan(s)) => (&s.untyped, s.formats.first()),
+                Some(Op::FileScan(s)) => &s.untyped,
                 Some(Op::TableScan(_)) if self.env.dynamic => return Why::DynamicTable,
                 _ => return Why::Computed,
             },
@@ -471,16 +398,166 @@ impl Translator {
         };
         Why::File(File {
             source,
-            format: format.cloned().unwrap_or_default(),
             untyped: untyped.clone(),
             alone,
         })
     }
 
-    /// Reports an error of a scope for what needs a table's columns.
+    /// Reports an error of a scope for what needs a table's columns, with
+    /// what to do about it if there's something that's sure to work.
     pub fn scope_error(&mut self, n: impl super::Located, need: Need, err: &ScopeError) {
-        let (msg, help) = err.text(need);
+        let (msg, help) = match err {
+            ScopeError::Msg(msg) => (msg.clone(), String::new()),
+            ScopeError::Untyped { why, join } => (
+                why.message(need, *join),
+                format_help(&self.remedies(need, why, *join)),
+            ),
+        };
         self.reporter.error_help(n.loc(), &msg, &help);
+    }
+
+    fn remedies(&self, need: Need, why: &Why, join: bool) -> Vec<(&'static str, String)> {
+        // The queries suggested in place of this one are the same as it only
+        // if it's no more than SELECT * FROM t.
+        let bare = self.bare_star && matches!(need, Need::Star(_));
+        // A database command has no -static flag and no local files.
+        let local = !self.env.is_attached();
+        let mut fixes = Vec::new();
+        if let Need::Name(path) = need
+            && !join
+        {
+            fixes.extend(self.without_table(path, why));
+        }
+        let select_this = |source: &Source| {
+            let from = source.in_query().filter(|_| bare)?;
+            Some(("select the whole value", format!("SELECT this FROM {from}")))
+        };
+        let f = match why {
+            Why::Computed | Why::NotRecords { source: None, .. } => return fixes,
+            Why::DynamicTable => {
+                fixes.push(("leave out this flag", "-dynamic".into()));
+                return fixes;
+            }
+            Why::NotRecords {
+                source: Some(source),
+                typ,
+            } => {
+                match typ.under() {
+                    Type::Array(a) if matches!(a.under(), Type::Record(_)) => {
+                        if let Some(from) = source.in_query() {
+                            let query = format!("from {from} | unnest this");
+                            if bare {
+                                fixes.push(("use a pipe query", query.clone()));
+                            }
+                            if let Some(out) = self.bsup_path(source) {
+                                let (out, query) = (file_arg(&out), shell_word(&query));
+                                fixes.push((
+                                    "unnest them once",
+                                    format!("super -o {out} -c {query}"),
+                                ));
+                            }
+                        }
+                    }
+                    _ => fixes.extend(select_this(source)),
+                }
+                return fixes;
+            }
+            Why::File(f) => f,
+        };
+        // The scan of one input, which is the whole table.
+        let source = f.source.as_ref().filter(|_| f.alone);
+        if matches!(&f.untyped, Untyped::Format(format) if format == "line") {
+            // The values are strings.
+            fixes.extend(source.and_then(select_this));
+            return fixes;
+        }
+        if let Untyped::Big { .. }
+        | Untyped::Once
+        | Untyped::NoTyper
+        | Untyped::Complex
+        | Untyped::GzippedBsup = f.untyped
+            && bare
+            && let Some(from) = source.and_then(Source::in_query)
+        {
+            fixes.push(("use a pipe query", format!("from {from}")));
+        }
+        if let Untyped::Pipe { sql: true }
+        | Untyped::Argument { sql: true, .. }
+        | Untyped::Expr { sql: true } = f.untyped
+            && local
+            && let Some(from) = source.and_then(Source::in_query)
+        {
+            fixes.push(("name the file in SQL", format!("FROM {from}")));
+        }
+        let static_ = "super -static -c \"...\"".to_string();
+        match f.untyped {
+            Untyped::Big { .. }
+            | Untyped::Once
+            | Untyped::Pipe { .. }
+            | Untyped::Argument { static_: true, .. }
+            | Untyped::Format(_)
+            | Untyped::GzippedBsup
+                if local =>
+            {
+                fixes.push(("read it anyway", static_));
+            }
+            Untyped::Dynamic if local => fixes.push(("use -static instead of -dynamic", static_)),
+            _ => {}
+        }
+        if let Untyped::Big { .. }
+        | Untyped::Format(_)
+        | Untyped::GzippedBsup
+        | Untyped::Pipe { sql: false }
+        | Untyped::Argument { sql: false, .. }
+        | Untyped::Expr { sql: false } = f.untyped
+            && let Some(source) = source
+            && let Some(out) = self.bsup_path(source)
+        {
+            let (out, path) = (file_arg(&out), file_arg(&source.path));
+            fixes.push(("convert it once", format!("super -o {out} {path}")));
+        }
+        fixes
+    }
+
+    /// The path of a new BSUP file that `super` can convert the input to
+    /// without options, if it can.
+    fn bsup_path(&self, source: &Source) -> Option<String> {
+        if source.explicit_format().is_some()
+            || !source.delim.is_empty()
+            || source.path.contains(char::is_control)
+        {
+            return None;
+        }
+        self.env.file_typer.as_ref()?.0.bsup_path(&source.path)
+    }
+
+    /// How to name the value or the column that `path` names by its table
+    /// without the table, if that's the same thing here.
+    fn without_table(&self, path: &[String], why: &Why) -> Option<(&'static str, String)> {
+        let scope = self.sql_scope()?;
+        let columns = match &scope {
+            // A grouped query's columns are of its groups, not its input.
+            RelScope::Select(s) if path.len() == 1 && s.borrow().is_grouped() => return None,
+            RelScope::Select(s) => s.borrow().columns.clone(),
+            _ => Vec::new(),
+        };
+        let name = match path {
+            [_] => return Some(("use the whole value", "this".into())),
+            [_, name] => name,
+            _ => return None,
+        };
+        let strings =
+            matches!(why, Why::File(File { untyped: Untyped::Format(f), .. }) if f == "line");
+        if strings || matches!(why, Why::NotRecords { .. }) {
+            return None;
+        }
+        // The name alone could be a table or another of the query's columns.
+        let (table, _, err) = scope.resolve_table(sem::NONE, name, Vec::new());
+        if table.is_some() || err.is_some() || columns.iter().any(|c| c.lateral && c.name == *name)
+        {
+            return None;
+        }
+        Some(("leave out the table name", sql_name(name)?))
     }
 }
 
@@ -514,46 +591,80 @@ mod tests {
     }
 
     #[test]
-    fn names_in_commands() {
-        for (src, query, convert) in [
-            (
-                source("dir/a.json", "json", ""),
-                "dir/a.json",
-                "super -o dir/a.bsup dir/a.json",
-            ),
+    fn names_in_queries() {
+        for (src, query) in [
+            (source("dir/a.json", "json", ""), Some("dir/a.json")),
             (
                 source("it's a.json.gz", "json", ""),
-                r"'it\'s a.json.gz'",
-                r"super -o 'it'\''s a.bsup' 'it'\''s a.json.gz'",
+                Some(r"'it\'s a.json.gz'"),
             ),
+            (source(r"a\b.json", "json", ""), Some(r"'a\\b.json'")),
+            (source("a*.json", "json", ""), Some("'a*.json'")),
             (
-                source("a", "json", ""),
-                "'a' (format json)",
-                "super -o a.bsup -i json a",
+                source("$HOME`x`\".json", "json", ""),
+                Some("'$HOME`x`\".json'"),
             ),
-            (
-                source("a.csv", "csv", ";"),
-                "a.csv (delim ';')",
-                "super -o a.bsup -csv.delim ';' a.csv",
-            ),
+            (source("-a.json", "json", ""), Some("'-a.json'")),
+            (source("a", "json", ""), Some("a (format json)")),
+            (source("a.csv", "csv", ";"), Some("a.csv (delim ';')")),
             (
                 source("https://x.com/d/a.json?q=1", "json", ""),
-                "'https://x.com/d/a.json?q=1'",
-                "super -o a.bsup 'https://x.com/d/a.json?q=1'",
+                Some("'https://x.com/d/a.json?q=1'"),
             ),
-            (
-                source("s3://bucket/a.json", "json", ""),
-                "'s3://bucket/a.json'",
-                "super -o a.bsup s3://bucket/a.json",
-            ),
-            (
-                source("stdio:stdin", "", ""),
-                "'stdio:stdin'",
-                "super -o input.bsup -",
-            ),
+            (source("a\nb.json", "json", ""), None),
+            (source("stdio:stdin", "", ""), None),
         ] {
-            assert_eq!(src.in_query(), query);
-            assert_eq!(src.convert(), convert);
+            assert_eq!(src.in_query().as_deref(), query, "{}", src.path);
+        }
+    }
+
+    #[test]
+    fn column_names() {
+        for (name, want) in [
+            ("x", Some("x")),
+            ("my col", Some("\"my col\"")),
+            ("select", Some("select")),
+            ("distinct", Some("\"distinct\"")),
+            ("this", Some("\"this\"")),
+            ("a\"b", Some(r#""a\"b""#)),
+            ("a\nb", None),
+        ] {
+            assert_eq!(sql_name(name).as_deref(), want);
+        }
+    }
+
+    #[test]
+    fn shell_words() {
+        for (path, want) in [
+            ("dir/a.json", "dir/a.json"),
+            ("-a.json", "./-a.json"),
+            ("a`touch PWNED`.json", "'a`touch PWNED`.json'"),
+            ("it's $HOME\"\\", "'it'\\''s $HOME\"\\'"),
+        ] {
+            assert_eq!(file_arg(path), want);
+        }
+    }
+
+    #[test]
+    fn bare_star() {
+        for (query, want) in [
+            ("SELECT * FROM t.json", true),
+            ("(SELECT t.* FROM t.json t)", true),
+            ("SELECT * FROM t.json WHERE id=1", false),
+            ("SELECT DISTINCT * FROM t.json", false),
+            ("SELECT *, 1 FROM t.json", false),
+            ("SELECT * FROM t.json LIMIT 1", false),
+            ("SELECT * FROM t.json ORDER BY id", false),
+            ("SELECT * FROM t.json t(a)", false),
+            ("SELECT * FROM t.json, u.json", false),
+            ("SELECT * FROM (SELECT * FROM t.json)", false),
+            ("WITH t AS (SELECT * FROM t.json) SELECT * FROM t", false),
+            ("SELECT * FROM t.json | head 1", false),
+            ("from t.json | SELECT *", false),
+            ("SELECT *", false),
+        ] {
+            let ast = parser::parse_text(query).unwrap();
+            assert_eq!(is_bare_star(ast.parsed()), want, "{query}");
         }
     }
 }

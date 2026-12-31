@@ -6859,7 +6859,8 @@ merging duplicate members.
   needs a table's columns (`SELECT *`, a name in a join, a table-qualified
   name, column aliases) is an error over such a file.  Rust types a local
   one that a SQL `FROM` or `JOIN` names: it fuses the values of a JSON file
-  with up to 100 MB of data, and gives each column in the header of a CSV or
+  with up to 100 MB of data, if their types aren't too complex to fuse
+  quickly, and gives each column in the header of a CSV or
   TSV file type `any`.  So a type error in SQL over a small JSON file is a
   compile-time error in Rust and an error value or null in Go.  A pipe
   `from` and file arguments are as in Go.  Where the columns still aren't
@@ -6871,5 +6872,32 @@ merging duplicate members.
   `crates/superdb-compiler/src/semantic/untyped.rs`, and
   `crates/super/src/typer.rs`; `json-file-types.yaml`,
   `csv-file-types.yaml`, `pipe-file-types.yaml`, `big-json-err.yaml`,
-  `unknown-type-err.yaml`, and `unknown-type-fixes.yaml` in
-  `ztests/compiler/ztests/sql`.
+  `unknown-type-err.yaml`, `unknown-type-commands.yaml`,
+  `unknown-type-fixes.yaml`, `complex-json.yaml`, and
+  `mixed-json-hint.yaml` in `ztests/compiler/ztests/sql`.
+
+## distinct: values in unions (Go bug)
+
+- What: Go's `distinct` operator, and so SQL's `SELECT DISTINCT` and `UNION`,
+  takes `null::(string|null)` and `null` as different, and likewise
+  `1::(int64|string)` and `1`, so a `UNION` of columns of different union types
+  can return two nulls.  Rust compares the value in a union, as `GROUP BY`,
+  `count(DISTINCT)`, and hash joins do in both.
+- Where: `rip_unions` in `crates/superdb-runtime/src/op/aggregate.rs`, called
+  from `op/distinct.rs` and `expr/hashkey.rs`; Go's `runtime/op/distinct.go`.
+  Checked by `ztests/compiler/ztests/sql/distinct-union-null.yaml`.  Not yet
+  fixed in Go.
+
+## checker: indexing null and empty arrays (Go bug)
+
+- What: Go's checker rejects an index or slice of a value whose type is
+  `null` ("indexed entity is not indexable"), a slice of a value that may be
+  null, and any use of an element of an array that's always empty, though the
+  same expressions run without a type error.  Rust takes the element, or the
+  slice of a null, as `any`.  A file's column can be always null or always
+  empty just because of what's in the file today.
+- Where: `ck_index_of` and `ck_sliceable` in
+  `crates/superdb-compiler/src/semantic/checker.rs`; Go's
+  `compiler/semantic/checker.go`.  Checked by
+  `ztests/compiler/ztests/sql/json-empty-container.yaml`.  Not yet fixed in
+  Go.

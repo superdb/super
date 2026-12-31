@@ -30,10 +30,17 @@ is equivalent to
 ```
 super -c "SELECT a,b,c" example.json
 ```
-and both are equivalent to the classic SQL
+Naming the file in SQL instead,
 ```
 super -c "SELECT a,b,c FROM example.json"
 ```
+reads the same data, but SQL
+[finds the columns](#json-and-csv-files-in-sql) of a local JSON, CSV, or TSV
+file that it names, so this query can also use `*` and a misspelled column in
+it is an error.  In the first two queries, the columns of `example.json`
+aren't known before the query runs, so `*` is an error and a column that
+isn't there is `null`.
+
 When multiple input files are specified, they are processed in the order given as
 if the data were provided by a single, concatenated `FROM` clause.
 
@@ -201,7 +208,9 @@ table of a join a column is in.  So, when the `FROM` clause or a `JOIN` of a
 columns:
 * a JSON file with up to 100 MB of data (after it's decompressed, if it's
   compressed) is read in full to compute its fused type, so the query reads
-  the file twice, and
+  the file twice, unless the objects in it have so many different sets of
+  keys, e.g., because the keys are IDs, that computing the type would take
+  more than a few seconds, and
 * a CSV or TSV file of any size has the columns in its header, each with type
   [`any`](../super-sql/types/intro.md#the-any-type), and the rest of the file
   isn't read.
@@ -216,7 +225,7 @@ super -s -c "SELECT * FROM names.json JOIN scores.csv USING (name)"
 {name:"foo",id:1,score:95.}
 ```
 
-This means that SQL over a JSON file of up to 100 MB is type checked: a type
+This means that SQL over such a JSON file is type checked: a type
 error, like a misspelled column or adding a number to a string, stops the
 query before it runs.  The same query over a larger file isn't type checked:
 it runs, and its type errors become error values or nulls in the output.  For
@@ -238,6 +247,10 @@ super -s -dynamic -c "SELECT nmae FROM names.json"
 ```mdtest-output
 {nmae:null}
 ```
+Use `-dynamic` likewise when only some of a column's values have the type that
+a query expects, e.g., `WHERE id='x'` when some IDs are numbers and others are
+strings.
+
 For a CSV file, a misspelled column is an error before the query runs
 whatever the file's size, but the types of the columns' values aren't checked.
 
@@ -252,8 +265,7 @@ SELECT * needs to know the columns, and finding them means reading all of standa
 SELECT *
        ~
 You can:
-  read it anyway:    super -static -c "..."
-  convert it once:   super -o input.bsup -
+  read it anyway:   super -static -c "..."
 ```
 If you query a large file more than once, convert it to BSUP, which has its
 type, so its columns are known without reading it first:

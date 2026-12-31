@@ -1,0 +1,15 @@
+# The service gives the same reason as a local database for not knowing the
+# columns of an input that isn't in the database.
+script: |
+  source service.sh
+  ! super db -c "SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1"
+
+inputs:
+  - name: service.sh
+
+outputs:
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and finding them means reading all of http://127.0.0.1:1/s.json first at line 1, column 8:
+      SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1
+             ~

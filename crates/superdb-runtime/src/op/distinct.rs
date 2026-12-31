@@ -6,7 +6,7 @@ use std::sync::Arc;
 use superdb_vector::types::Type;
 use superdb_vector::{Any, pick};
 
-use super::aggregate::unwrap_options;
+use super::aggregate::{rip_unions, unwrap_options};
 use crate::context::Context;
 use crate::error::Result;
 use crate::expr::{BoxEval, Evaluator, SuperDefuse};
@@ -17,10 +17,11 @@ use crate::vio::{BoxPuller, Puller};
 /// earlier in the stream, and drops the rest (Go's `Distinct`).  Values
 /// keep their input order.
 ///
-/// Keys are compared by their encodings after defusing super values and
-/// unwrapping options, so an option matches a value equal to its payload
-/// (as `==` and hash join keys match them).  Keys of different types are
-/// different keys, and the keys of each type are kept in a hash table of
+/// Keys are compared by their encodings after defusing super values,
+/// unwrapping options and taking values out of unions, so an option matches
+/// a value equal to its payload and `null::(string|null)` matches `null`, as
+/// the keys of an aggregate do.  Keys of different types are otherwise
+/// different, and the keys of each type are kept in a hash table of
 /// their own.  As in [`vhash`], every NaN is one key, and -0 and +0 are
 /// different keys.
 pub struct Distinct {
@@ -124,7 +125,7 @@ impl Puller for Distinct {
                     return res;
                 }
             };
-            let key = unwrap_options(&self.defuse.eval(&self.expr.eval(&vec)));
+            let key = rip_unions(&unwrap_options(&self.defuse.eval(&self.expr.eval(&vec))));
             self.index.clear();
             self.insert(&key)?;
             if !self.index.is_empty() {

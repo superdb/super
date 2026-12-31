@@ -546,6 +546,19 @@ pub(crate) fn unwrap_options(vec: &Any) -> Any {
     )
 }
 
+/// `vec` with the values of union vectors taken out of them.
+pub(crate) fn rip_unions(vec: &Any) -> Any {
+    let is_union = |vec: &Any| vec.kind() == Kind::Union;
+    let has_union = match vec {
+        Any::Dynamic(d) => d.values.iter().any(is_union),
+        vec => is_union(vec),
+    };
+    if !has_union {
+        return vec.clone();
+    }
+    apply_all(APPLY_RIP_UNIONS, |vecs| vecs[0].clone(), vec![vec.clone()])
+}
+
 /// Go's `hasOptionValues`.
 fn has_option_values(vec: &Any) -> bool {
     match vec {

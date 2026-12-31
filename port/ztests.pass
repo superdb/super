@@ -529,7 +529,7 @@ compiler/ztests/par-values.yaml  55c3c7d9
 compiler/ztests/path-index-const.yaml  44b12fde
 compiler/ztests/path-index.yaml  90e12e8b
 compiler/ztests/plans/aggregates.yaml  615d140b
-compiler/ztests/plans/constants.yaml  e15d8fbe
+compiler/ztests/plans/constants.yaml  b94dea84
 compiler/ztests/plans/db-from.yaml  96c38dd2
 compiler/ztests/plans/db-query.yaml  74654c97
 compiler/ztests/plans/db-write.yaml  4e77d423
@@ -576,13 +576,14 @@ compiler/ztests/sql/assignees.yaml  5ba6c4df
 compiler/ztests/sql/backtick-id.yaml  871e04a2
 compiler/ztests/sql/bad-file-err.yaml  aee1f868
 compiler/ztests/sql/between.yaml  4c0a5a59
-compiler/ztests/sql/big-json-err.yaml  0a3d0be4
+compiler/ztests/sql/big-json-err.yaml  7dc0634e
 compiler/ztests/sql/case-match-noelse.yaml  96f654db
 compiler/ztests/sql/case-noelse.yaml  2c0cf583
 compiler/ztests/sql/case-with-agg.yaml  f8ef8d66
 compiler/ztests/sql/case.yaml  cd650f3f
 compiler/ztests/sql/cast.yaml  1f3bdb33
 compiler/ztests/sql/comments.yaml  9ad3b211
+compiler/ztests/sql/complex-json.yaml  731396d1
 compiler/ztests/sql/cross-join-comma.yaml  15bc81cb
 compiler/ztests/sql/cross-join-with-parent.yaml  58b91692
 compiler/ztests/sql/cross-join.yaml  4a59e0a4
@@ -602,6 +603,7 @@ compiler/ztests/sql/declared-table-names.yaml/4  88268574
 compiler/ztests/sql/declared-table-names.yaml/5  f3831fbb
 compiler/ztests/sql/deep-star-cross-join.yaml/1  271bb33f
 compiler/ztests/sql/deep-star-cross-join.yaml/2  228bf573
+compiler/ztests/sql/distinct-union-null.yaml  33af81ad
 compiler/ztests/sql/distinct.yaml  e2cfa7cb
 compiler/ztests/sql/double-quote-this.yaml  8a8aa689
 compiler/ztests/sql/drop.yaml  d8314cac
@@ -631,13 +633,14 @@ compiler/ztests/sql/having-no-lateral.yaml  856e03b5
 compiler/ztests/sql/having-this.yaml  740315a7
 compiler/ztests/sql/index-dot.yaml  093e619e
 compiler/ztests/sql/issue-7468.yaml  5c872ddc
-compiler/ztests/sql/join-dynamic-err.yaml  945cb37f
+compiler/ztests/sql/join-dynamic-err.yaml  df3b469e
 compiler/ztests/sql/join-filter-pullup-operand-order.yaml  de9be6d2
 compiler/ztests/sql/join-filter-pullup.yaml  95bda86e
 compiler/ztests/sql/join-nulls.yaml  6e1992e5
 compiler/ztests/sql/join-static.yaml  b286aeb3
 compiler/ztests/sql/join-using-table-star.yaml  63abcdae
 compiler/ztests/sql/join-using.yaml  afca0f0c
+compiler/ztests/sql/json-empty-container.yaml  18c7f768
 compiler/ztests/sql/json-file-types.yaml  6b7eef31
 compiler/ztests/sql/lateral-alias-dot.yaml  18c1d7d0
 compiler/ztests/sql/like-newline.yaml  79cac629
@@ -647,6 +650,7 @@ compiler/ztests/sql/like.yaml/2  c895868d
 compiler/ztests/sql/like.yaml/3  88f7669c
 compiler/ztests/sql/limit-offset.yaml  edbfa445
 compiler/ztests/sql/limit-zero.yaml  4cf784d9
+compiler/ztests/sql/mixed-json-hint.yaml  1d97e1d8
 compiler/ztests/sql/multi-column-subquery.yaml  060edcbf
 compiler/ztests/sql/no-file-cross-join.yaml  010e933d
 compiler/ztests/sql/no-table-join.yaml  1dd67df0
@@ -681,7 +685,7 @@ compiler/ztests/sql/select-star-group-by.yaml/1  55dac9ee
 compiler/ztests/sql/select-star-group-by.yaml/2  a2161d16
 compiler/ztests/sql/select-star-static.yaml  53e53cbd
 compiler/ztests/sql/select-star.yaml  216fc3f6
-compiler/ztests/sql/select-table-name.yaml  e4bd7f8e
+compiler/ztests/sql/select-table-name.yaml  e6476bef
 compiler/ztests/sql/select.yaml  9c164086
 compiler/ztests/sql/semicolon.yaml  2a405ab4
 compiler/ztests/sql/sql-expr-parens.yaml  03f43f53
@@ -709,8 +713,9 @@ compiler/ztests/sql/union-distinct.yaml  69aaa614
 compiler/ztests/sql/union-error.yaml  aa766fd3
 compiler/ztests/sql/union-join.yaml  6fff1dfe
 compiler/ztests/sql/union-limit-precedence.yaml  541e4d53
-compiler/ztests/sql/unknown-type-err.yaml  80574086
-compiler/ztests/sql/unknown-type-fixes.yaml  43022a98
+compiler/ztests/sql/unknown-type-commands.yaml  af1b04cf
+compiler/ztests/sql/unknown-type-err.yaml  bb9e3136
+compiler/ztests/sql/unknown-type-fixes.yaml  891bf9fe
 compiler/ztests/sql/where-column-alias.yaml  736721b5
 compiler/ztests/sql/where-in-out.yaml  91487be2
 compiler/ztests/sql/where.yaml  c8033f27
@@ -816,6 +821,7 @@ db/ztests/sql-create-super.yaml  67e8d58f
 db/ztests/sql-insert-errors.yaml  42596978
 db/ztests/sql-insert-paren.yaml  cf19ba67
 db/ztests/sql-table-types.yaml  58361d4d
+db/ztests/sql-untyped-input.yaml  1a93e902
 db/ztests/table-pushdown.yaml  e2b59443
 db/ztests/table-type.yaml  134dca30
 db/ztests/time-travel.yaml  2bc8c6a6
@@ -1940,6 +1946,7 @@ service/ztests/query-runtime-error.yaml  e31934c2
 service/ztests/revert.yaml  edc648b4
 service/ztests/rootcontentfile.yaml  ec16b0c6
 service/ztests/sql-script.yaml  f06f5154
+service/ztests/sql-untyped-input.yaml  064a2dbd
 service/ztests/stdin-args.yaml  c7484db2
 service/ztests/ts-not-time.yaml  58eaafc0
 service/ztests/url-encoded-pool.yaml  abc27ea0

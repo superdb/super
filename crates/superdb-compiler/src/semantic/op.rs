@@ -807,10 +807,15 @@ impl Translator {
                     typ()?
                 }
             }
-            _ => FileType::Unknown(Untyped::Dynamic),
+            _ if self.env.dynamic => FileType::Unknown(Untyped::Dynamic),
+            _ => FileType::Unknown(Untyped::NoTyper),
         };
         Ok(match typ {
             FileType::Known(typ) => (typ, None),
+            FileType::Scanned(typ) => {
+                self.scanned = true;
+                (typ, None)
+            }
             FileType::Unknown(why) => (self.unknown(), Some(why)),
         })
     }
@@ -1336,6 +1341,7 @@ impl Translator {
                 let mut paths = o.paths.clone();
                 let mut formats = Vec::new();
                 let mut untyped = None;
+                let mut empty = false;
                 for p in paths.iter_mut() {
                     if p == "-" {
                         *p = "stdio:stdin".into();
@@ -1347,7 +1353,12 @@ impl Translator {
                     // leaving the formats of the files after it out.
                     match self.file_type(p, &format, "", false) {
                         Ok((t, why)) => {
-                            untyped = untyped.or(why);
+                            // An empty file is a reason only if no other
+                            // file has one.
+                            empty |= matches!(why, Some(Untyped::Empty));
+                            if matches!(untyped, None | Some(Untyped::Empty)) {
+                                untyped = why.or(untyped);
+                            }
                             if let Some(f) = &mut fuser {
                                 let _ = f.fuse(&t);
                             }
@@ -1362,9 +1373,13 @@ impl Translator {
                 untyped = match untyped {
                     Some(Untyped::Pipe { sql }) => Some(Untyped::Argument {
                         sql: sql && paths.len() == 1,
+                        static_: !empty,
                     }),
                     Some(Untyped::Big { .. } | Untyped::Once) if paths.len() > 1 => {
-                        Some(Untyped::Argument { sql: false })
+                        Some(Untyped::Argument {
+                            sql: false,
+                            static_: !empty,
+                        })
                     }
                     untyped => untyped,
                 };
