@@ -223,7 +223,6 @@ fn nan(bits: u64) -> Vec<u8> {
     scode::encode_float64(f64::from_bits(bits)).to_vec()
 }
 
-/// A vector of type `typ` of values with `bodies`.
 fn vec_of(sctx: &Context, typ: &Type, bodies: &[Vec<u8>]) -> Any {
     let mut b = new_value_builder(typ);
     for body in bodies {
@@ -495,7 +494,6 @@ pub(crate) fn key_types(sctx: &Context) -> Vec<Type> {
     ]
 }
 
-/// A named record type of a float and a null.
 fn named_rec2(sctx: &Context) -> Type {
     let r = sctx
         .lookup_type_record(vec![

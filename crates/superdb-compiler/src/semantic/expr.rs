@@ -729,19 +729,15 @@ impl Translator {
             return Some((sem::Expr::bad(), self.unknown()));
         }
         let (lhs, lhs_type) = self.expr(&b.lhs, in_type);
-        if !has_string(&lhs_type) {
-            self.error(
-                b.lhs.loc(),
-                "left-hand side of ~ expression must be string type",
-            );
-        }
+        let typ = self.ck_comparison("~", b.loc, &lhs_type, &Type::STRING);
         Some((
             sem::Expr::RegexpMatch(sem::RegexpMatchExpr {
                 node: b.loc,
+                op: "~",
                 pattern,
                 expr: Box::new(lhs),
             }),
-            Type::BOOL,
+            typ,
         ))
     }
 
@@ -767,25 +763,19 @@ impl Translator {
                 self.error(e.rhs.loc(), "non-constant pattern for LIKE not supported");
                 return (sem::Expr::bad(), self.unknown());
             };
-            self.stringy(e.lhs.loc(), &lhs_type);
+            let typ = self.ck_comparison("LIKE", e.loc, &lhs_type, &Type::STRING);
             let pattern = functions::like_to_regexp(&s, '\\', false);
             // LIKE tests a string, so it's a match (like ~) and not a search.
             let expr = sem::Expr::RegexpMatch(sem::RegexpMatchExpr {
                 node: e.loc,
+                op: "LIKE",
                 pattern: format!("(?s){pattern}"),
                 expr: Box::new(lhs),
             });
             if op == "not like" {
-                return (
-                    sem::Expr::Unary(sem::UnaryExpr {
-                        node: e.loc,
-                        op: "!".into(),
-                        operand: Box::new(expr),
-                    }),
-                    Type::BOOL,
-                );
+                return (sem::new_unary(e.loc, "!", expr), typ);
             }
-            return (expr, Type::BOOL);
+            return (expr, typ);
         }
         if (op == "in" || op == "not in")
             && let sem::Expr::Subquery(q) = &mut rhs
@@ -980,6 +970,7 @@ impl Translator {
             );
             return (sem::Expr::bad(), self.unknown());
         }
+        self.written_tables.insert(tbl.id);
         let (row, row_type) = self.expr(&call.args[1], in_type);
         self.ck_not_missing(row.node(), &row_type);
         let mut args = self.table_ref_args(call.args[0].loc(), &tbl);
@@ -1069,7 +1060,7 @@ impl Translator {
                 commit,
             });
         }
-        match self.env.commit_object(id, &reference) {
+        match self.commit_object(id, &reference) {
             Ok(commit) => Some(TableRef {
                 id,
                 reference,
@@ -1112,7 +1103,7 @@ impl Translator {
         let mut types = passed;
         for table in refs {
             let table = Uuid(table);
-            let Ok(commit) = self.env.commit_object(table, "main") else {
+            let Ok(commit) = self.commit_object(table, "main") else {
                 // The table may have been removed since the refs were
                 // created, so deref reports an error for each of its refs
                 // when the query runs instead of failing the query.
@@ -1157,7 +1148,7 @@ impl Translator {
         Some(match typ {
             Type::Ref(r) => {
                 let table = Uuid(r.0);
-                let commit = self.env.commit_object(table, "main").ok()?;
+                let commit = self.commit_object(table, "main").ok()?;
                 let table_type = self.table_type(call.loc, table, commit);
                 if super::is_unknown(&table_type) {
                     return None;
@@ -1973,8 +1964,6 @@ impl Translator {
         self.new_subquery_expr(n, array, materialized, body, &out_type)
     }
 
-    /// newSubqueryExpr returns a subquery expression for body, whose output has
-    /// type outType.
     pub fn new_subquery_expr(
         &mut self,
         n: Node,

@@ -100,7 +100,6 @@ fn start() {
     }));
 }
 
-/// The version of the engine.
 #[wasm_bindgen]
 pub fn version() -> String {
     VERSION.to_string()
@@ -705,7 +704,6 @@ async fn load(f: &JsFile, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// How to run a query.
 struct QueryOpts {
     reader_opts: ReaderOpts,
     /// The format the compiler reads every file in, if not empty (Go's

@@ -26,7 +26,6 @@ use crate::srcfiles::{self, ErrorList, Input, List};
 
 pub use peg::{ActionError, DEPTH_ERROR, MAX_DEPTH, MAX_NEST, MAX_SEQ, NEST_ERROR, SEQ_ERROR};
 
-/// A parsed program and the source files it came from.
 #[derive(Clone, Debug)]
 pub struct AST {
     seq: Seq,
@@ -43,8 +42,6 @@ impl AST {
         self.seq.clone()
     }
 
-    /// Returns the Script of a program that is a script and `None`
-    /// otherwise.
     pub fn script(&self) -> Option<&Script> {
         match self.seq.as_slice() {
             [Op::Script(s)] => Some(s),
@@ -183,7 +180,6 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Parses a query text in string form.
 pub fn parse_text(text: &str) -> Result<AST, Error> {
     parse_files(&srcfiles::plain(text))
 }

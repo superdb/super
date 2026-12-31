@@ -142,7 +142,6 @@ pub trait Engine: Send + Sync {
     /// Go's db does: a table's directory, whose name is a fixed-length ID).
     fn delete_by_prefix(&self, uri: &Uri) -> Result<()>;
 
-    /// Whether an object exists at `uri`.
     fn exists(&self, uri: &Uri) -> Result<bool>;
 
     /// The size in bytes of the object at `uri`.  A missing object is
@@ -181,7 +180,6 @@ pub fn changed(uri: &Uri) -> Error {
 /// An entry of [`Engine::list`] (Go's `storage.Info`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
-    /// The entry's name in its directory.
     pub name: String,
     /// The entry's size in bytes.
     pub size: u64,

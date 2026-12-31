@@ -36,6 +36,7 @@ pub fn dag_seq(seq: &dag::Seq) -> String {
         funcs: Vec::new(),
         materialized_defs: Vec::new(),
         body: seq.clone(),
+        ref_commits: Vec::new(),
     })
 }
 
@@ -287,6 +288,13 @@ impl CanonDag {
                 self.write(")");
             }
             E::SearchExpr(e) => self.write(&format!("search({})", e.value)),
+            E::SemiJoinExpr(e) => {
+                self.write("semijoin(");
+                self.expr(e.pred.as_ref());
+                self.write(", ");
+                self.expr(e.join.as_ref());
+                self.write(")");
+            }
             E::StringMatchExpr(e) => {
                 self.write(&format!("{}(", e.op));
                 self.expr(e.expr.as_ref());

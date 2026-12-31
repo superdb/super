@@ -87,6 +87,7 @@ pub enum Expr {
     RegexpMatch(RegexpMatchExpr),
     RegexpSearch(RegexpSearchExpr),
     SearchTerm(SearchTermExpr),
+    SemiJoin(SemiJoinExpr),
     Set(SetExpr),
     Slice(SliceExpr),
     Subquery(SubqueryExpr),
@@ -116,6 +117,7 @@ stack_safe!(Expr {
     RegexpMatch,
     RegexpSearch,
     SearchTerm,
+    SemiJoin,
     Set,
     Slice,
     Subquery,
@@ -267,6 +269,8 @@ pub struct RecordExpr {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegexpMatchExpr {
     pub node: Node,
+    /// The operator as errors show it: `~` or `LIKE`.
+    pub op: &'static str,
     pub pattern: String,
     pub expr: BExpr,
 }
@@ -284,6 +288,20 @@ pub struct SearchTermExpr {
     pub text: String,
     pub value: String,
     pub expr: BExpr,
+}
+
+/// A test of the row of `ref_`, a ref to `table`, in a filter: `pred`, or
+/// the equivalent semi-join `join` (see [`super::Translator::semi_join`]).
+/// The DAG has both unless the query writes rows into `table`, when it has
+/// only `pred`: deref sees those rows and the semi-join's scan of the table
+/// doesn't.  That's known only when the whole query is translated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemiJoinExpr {
+    pub node: Node,
+    pub table: Uuid,
+    pub ref_: BExpr,
+    pub join: BExpr,
+    pub pred: BExpr,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -392,6 +410,7 @@ impl Expr {
             Expr::RegexpMatch(e) => e.node,
             Expr::RegexpSearch(e) => e.node,
             Expr::SearchTerm(e) => e.node,
+            Expr::SemiJoin(e) => e.node,
             Expr::Set(e) => e.node,
             Expr::Slice(e) => e.node,
             Expr::Subquery(e) => e.node,
@@ -573,8 +592,6 @@ pub fn new_values(n: Node, exprs: Vec<Expr>) -> Op {
 pub fn new_filter(n: Node, e: Expr) -> Op {
     Op::Filter(FilterOp { node: n, expr: e })
 }
-
-// Ops.
 
 #[allow(clippy::large_enum_variant)]
 pub enum Op {

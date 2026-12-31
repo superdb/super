@@ -82,7 +82,6 @@ impl Defs {
             .get_or_init(|| DefsBatching::new(self.funcs.values(), &self.materialized_defs))
     }
 
-    /// Whether `tag` names a user-defined function.
     pub(super) fn is_func(&self, tag: &str) -> bool {
         self.funcs.contains_key(tag)
     }

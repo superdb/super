@@ -58,7 +58,6 @@ pub(crate) struct Routes {
 }
 
 impl Routes {
-    /// The number of routes.
     pub(crate) fn len(&self) -> usize {
         self.ends.len()
     }
@@ -229,7 +228,6 @@ impl<F: Forwarder> Router<F> {
         }
     }
 
-    /// Calls `f` on the forwarder.
     pub(crate) fn with_forwarder<R>(&self, f: impl FnOnce(&mut F) -> R) -> R {
         f(&mut self.core.lock().unwrap().forwarder)
     }
@@ -327,7 +325,6 @@ impl<F: Forwarder> RouterCore for Core<F> {
 pub struct Route {
     rctx: Arc<Context>,
     core: Arc<Mutex<dyn RouterCore>>,
-    /// The route's number.
     index: usize,
     /// The last message this route returned was EOS.
     at_eos: bool,

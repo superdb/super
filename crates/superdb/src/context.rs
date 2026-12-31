@@ -1357,7 +1357,6 @@ impl Context {
         Ok(t)
     }
 
-    /// Returns the number of cached translations.
     #[cfg(test)]
     pub(crate) fn n_translated(&self) -> usize {
         self.read().translated.len()

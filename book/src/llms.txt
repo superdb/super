@@ -108,7 +108,7 @@ Avoid outdated syntax from earlier versions (when the project was called Zed):
 ## Optional
 
 - [Database Format](https://superdb.org/database/format.html): The storage layout of a database
-- [Libraries](https://superdb.org/dev/libraries/intro.html): Go, Python, and JavaScript libraries
+- [Libraries](https://superdb.org/dev/libraries/intro.html): Python and JavaScript libraries
 - [Integrations](https://superdb.org/dev/integrations/intro.html): Amazon S3 and Zeek
 - [Blog: The Sum Type Hiding in Your JSON](https://superdb.org/blog/gharchive.html): Querying a day of GitHub Archive events and shaping them into a sum type
 - [Blog: JSON Can't Tell a Map from a Record](https://superdb.org/blog/json-map-or-record.html): What JSON columns cost and how typed data avoids it

@@ -4,6 +4,7 @@
 //! interfaces are the enums [`Expr`], [`RecordElem`], and [`VectorElem`].
 //! Go's helpers (`NewBinaryExpr`, `IsConst`, ...) aren't ported yet.
 
+use crate::Uuid;
 use crate::field::Chain;
 use crate::marshal::{go_interface, go_struct};
 use crate::op::{FuncDef, MaterializedDef, Seq};
@@ -42,6 +43,7 @@ go_interface! {
         RegexpMatchExpr,
         RegexpSearchExpr,
         SearchExpr,
+        SemiJoinExpr,
         SetExpr,
         SliceExpr,
         StringMatchExpr,
@@ -72,7 +74,6 @@ go_interface! {
 // Exprs
 
 go_struct! {
-    /// An aggregate function call.
     pub struct AggExpr [kind] {
         pub name: String => "name",
         pub distinct: bool => "distinct",
@@ -244,6 +245,20 @@ go_struct! {
 }
 
 go_struct! {
+    /// A test, in a filter, of the row of `table` that `ref` refers to.
+    /// `pred`, which calls `deref` or `resolve`, and `join`, which finds
+    /// `ref` among the keys of the table's rows that pass the test, are true
+    /// of the same refs, and the runtime picks one for each batch.  Only
+    /// Rust has it.
+    pub struct SemiJoinExpr [kind] {
+        pub table: Uuid => "table",
+        pub r#ref: Option<Expr> => "ref",
+        pub pred: Option<Expr> => "pred",
+        pub join: Option<Expr> => "join",
+    }
+}
+
+go_struct! {
     pub struct SubqueryExpr [kind] {
         pub materialized: bool => "materialized",
         /// True for a subquery in a SQL expression, whose value is null
@@ -276,7 +291,6 @@ go_struct! {
 }
 
 go_struct! {
-    /// A case of a [`MatchExpr`].
     pub struct MatchCase {
         pub r#type: Option<Expr> => "type",
         pub input: Option<Expr> => "input",
@@ -287,7 +301,6 @@ go_struct! {
 // Various Expr fields.
 
 go_struct! {
-    /// An entry of a [`MapExpr`].
     pub struct Entry {
         pub key: Option<Expr> => "key",
         pub value: Option<Expr> => "value",
@@ -295,7 +308,6 @@ go_struct! {
 }
 
 go_struct! {
-    /// A field of a [`RecordExpr`].
     pub struct Field [kind] {
         pub name: String => "name",
         pub value: Option<Expr> => "value",

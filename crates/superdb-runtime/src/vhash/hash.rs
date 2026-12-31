@@ -99,7 +99,6 @@ pub(super) fn hash_bytes(b: &[u8]) -> u64 {
     mum(P1 ^ len as u64, mum(a ^ P1, c ^ seed))
 }
 
-/// Returns the hash of a 128-bit value.
 #[inline(always)]
 pub(super) fn hash128(lo: u64, hi: u64) -> u64 {
     mum(P1 ^ 16, mum(lo ^ P1, hi ^ SEED))

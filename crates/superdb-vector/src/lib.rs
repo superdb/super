@@ -88,7 +88,7 @@ pub use constant::Const;
 pub use debug::{format, format_values, print_slot};
 pub use dict::Dict;
 pub use dynamic::{Dynamic, is_dynamic};
-pub use empty::{Empty, kind_of};
+pub use empty::{Empty, fill_empty, kind_of};
 pub use enums::Enum;
 pub use equal::equal_values;
 pub use error::{Error, new_combined_error};
@@ -119,4 +119,4 @@ pub use uuid::{Uuid, uuid_value};
 pub use valuebuilder::{
     DynamicValueBuilder, ValueBuilder, defuse_any, new_value_builder, unbuildable,
 };
-pub use view::{View, push_view_or_const, unwrap_view, unwrap_view_or_const};
+pub use view::{View, flatten_view, push_view_or_const, unwrap_view, unwrap_view_or_const};

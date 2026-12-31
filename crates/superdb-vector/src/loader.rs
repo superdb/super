@@ -98,14 +98,12 @@ pub enum Shadow {
         prim: Primitive,
         cache: Cache<Arc<Vec<u64>>>,
     },
-    /// Floats.
     Float {
         node: Node,
         values: Segment,
         prim: Primitive,
         cache: Cache<Arc<Vec<f64>>>,
     },
-    /// Bools.
     Bool {
         node: Node,
         values: Segment,
@@ -118,31 +116,29 @@ pub enum Shadow {
         offsets: Segment,
         cache: Cache<Arc<BytesTable>>,
     },
-    /// IP addresses.
     Ip {
         node: Node,
         bytes: Segment,
         offsets: Segment,
         cache: Cache<Arc<Vec<Addr>>>,
     },
-    /// Networks.
     Net {
         node: Node,
         bytes: Segment,
         offsets: Segment,
         cache: Cache<Arc<Vec<Prefix>>>,
     },
-    /// Nulls.
     Null(Node),
     /// None values (or the values of an option whose values are all none).
     None(Node),
-    /// Missing values.
     Missing(Node),
     /// Type values, whose IDs are in the frame's typedefs table.
     TypeValue(Arc<TypeValueShadow>),
     /// A const vector (of no values if its length is zero).
-    Const { node: Node, value: Option<Vec<u8>> },
-    /// A dictionary vector.
+    Const {
+        node: Node,
+        value: Option<Vec<u8>>,
+    },
     Dict {
         node: Node,
         values: Box<Shadow>,
@@ -150,7 +146,6 @@ pub enum Shadow {
         index: Segment,
         cache: Cache<DictCache>,
     },
-    /// A record vector.
     Record {
         node: Node,
         names: Vec<String>,
@@ -164,7 +159,6 @@ pub enum Shadow {
         values: Box<Shadow>,
         cache: Cache<Arc<Vec<u32>>>,
     },
-    /// A map vector.
     Map {
         node: Node,
         offsets: Segment,
@@ -179,15 +173,15 @@ pub enum Shadow {
         values: Vec<Shadow>,
         cache: Cache<Arc<Vec<u32>>>,
     },
-    /// An enum vector.
     Enum {
         node: Node,
         symbols: Vec<String>,
         values: Box<Shadow>,
     },
-    /// An error vector.
-    Error { node: Node, values: Box<Shadow> },
-    /// A vector of a named type.
+    Error {
+        node: Node,
+        values: Box<Shadow>,
+    },
     Named {
         node: Node,
         /// The type's name, if it's global.
@@ -207,7 +201,6 @@ pub enum Shadow {
         values: Box<Shadow>,
         subtypes: Arc<TypeValueShadow>,
     },
-    /// An option vector.
     Option {
         node: Node,
         tags: Segment,
@@ -1673,7 +1666,6 @@ impl FrameLoader {
         Ok(unwrap_or_clone(offs))
     }
 
-    /// The bytes table of a [`Shadow::Bytes`].
     fn bytes_table(&self, s: &Shadow) -> Result<Arc<BytesTable>> {
         let Shadow::Bytes {
             node,
@@ -1860,7 +1852,6 @@ fn has_super(typ: &Type) -> bool {
     })
 }
 
-/// True if `typ` is a union with missing.
 fn has_missing(typ: &Type) -> bool {
     matches!(view(typ), TypeView::Union(types) if types.contains(&Type::MISSING))
 }
@@ -1981,7 +1972,6 @@ fn merge_pruned(p: &Projection, pruned: &[Projection]) -> Projection {
     })
 }
 
-/// True if the values of `s` are records.
 fn is_record(s: &Shadow) -> bool {
     match s {
         Shadow::Record { .. } => true,

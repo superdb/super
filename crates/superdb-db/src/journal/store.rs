@@ -26,7 +26,6 @@ pub trait Entry: Marshal + Clone + PartialEq + Send + Sync + 'static {
     /// The entry's key in its store (Go's `Key`).
     fn key(&self) -> &str;
 
-    /// Reads an entry from its marshaled value.
     fn decode(v: &Value) -> Result<Self>;
 }
 
@@ -34,7 +33,6 @@ pub trait Entry: Marshal + Clone + PartialEq + Send + Sync + 'static {
 /// `journal.Add`, `journal.Update` and `journal.Delete`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action<E> {
-    /// Adds an entry.
     Add(E),
     /// Replaces the entry of the same key, which must exist.
     Update(E),
@@ -77,7 +75,6 @@ impl Marshal for Deleted<'_> {
 }
 
 impl<E: Entry> Action<E> {
-    /// The key the action changes.
     pub fn key(&self) -> &str {
         match self {
             Action::Add(e) | Action::Update(e) => e.key(),
@@ -245,7 +242,6 @@ impl<E: Entry> Store<E> {
         }
     }
 
-    /// The store's journal.
     pub fn journal(&self) -> &Queue {
         &self.journal
     }

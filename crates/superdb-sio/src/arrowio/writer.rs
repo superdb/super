@@ -21,7 +21,6 @@ const RECORD_BATCH_SIZE: usize = 1024;
 /// `arrowio.WriteCloser`).
 pub(crate) trait Sink {
     fn write(&mut self, batch: &RecordBatch) -> Result<(), Error>;
-    /// Ends the output.
     fn close(&mut self) -> Result<(), Error>;
 }
 

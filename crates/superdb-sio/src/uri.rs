@@ -21,10 +21,10 @@
 //! need: its authority (an S3 bucket) and its path (an S3 key), and it
 //! prints and joins as Go's `url.URL` does (see [`Remote`]).
 //!
-//! Go's Windows forms of `ParseURI` and `URI.Filepath` (drive letters and
-//! UNC paths) are in [`windows`], as functions of plain strings, so their
-//! tests run on every platform.  On Windows, [`go_abs`] (and so a bare
-//! path), a `file:` URI's path and [`Uri::join`] of a local file use them.
+//! The Windows forms of these paths (drive letters and UNC paths) are in
+//! [`windows`], as functions of plain strings, so their tests run on every
+//! platform.  On Windows, [`go_abs`] (and so a bare path), a `file:` URI's
+//! path and [`Uri::join`] of a local file use them.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -218,7 +218,7 @@ pub fn go_string(path: &str) -> String {
 }
 
 /// The file path of a `file:` URI's (decoded) path: the path itself on
-/// Unix, and on Windows Go's `URI.Filepath` of it (`/c:/x` is `c:\x`).
+/// Unix, and on Windows [`windows::filepath`] of it (`/c:/x` is `c:\x`).
 fn file_path(b: Vec<u8>) -> PathBuf {
     #[cfg(windows)]
     {
@@ -275,7 +275,7 @@ fn pwd_if_cwd() -> Option<String> {
     (pwd.starts_with('/') && m.dev() == dot.dev() && m.ino() == dot.ino()).then_some(pwd)
 }
 
-/// Go's `filepath.Abs` on Windows (see [`windows::abs`]).
+/// The absolute path of `path`, cleaned (see [`windows::abs`]).
 #[cfg(windows)]
 pub fn go_abs(path: &str) -> String {
     match go_getwd() {

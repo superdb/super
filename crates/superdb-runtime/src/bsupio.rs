@@ -220,7 +220,6 @@ enum State {
 }
 
 impl Reader {
-    /// A reader of `input` for a scan with `pushdown`.
     pub fn new(rctx: &Arc<Context>, input: Input, pushdown: Pushdown) -> Result<Reader> {
         let frames: Box<dyn FrameIter> = match input.into_source() {
             // A device has no size to read frames by (Go reads one at
@@ -840,7 +839,6 @@ struct Frames {
     /// The number of decodings waiting for their turn (see
     /// [`Shared::decode_in_order`]).
     deferred: usize,
-    /// Whether the reader has been stopped.
     stopped: bool,
     /// Whether the puller is waiting for a frame.
     waiting: bool,
@@ -861,7 +859,6 @@ impl Frames {
         size.saturating_add(vector)
     }
 
-    /// Charges `bytes` more.
     fn charge(&mut self, bytes: u64) {
         self.charged = self.charged.saturating_add(bytes);
         self.peak = self.peak.max(self.charged);
@@ -902,7 +899,6 @@ fn frame_size(frame: &Frame) -> u64 {
 /// (see [`Shared::bail`]).
 #[derive(Clone, Copy)]
 enum Role {
-    /// Nothing.
     Idle,
     /// The frame iterator, reading frame `n`.
     Reading(u64),

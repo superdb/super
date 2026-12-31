@@ -32,9 +32,7 @@ pub(super) enum Batching {
     /// than those of the same numbers in a flat vector.
     #[default]
     Exact,
-    /// The results are the same.
     Same,
-    /// The results may differ.
     Differs,
 }
 
@@ -174,6 +172,7 @@ impl Classifier<'_> {
             Expr::RegexpMatchExpr(e) => self.opt(&e.expr).max(Same),
             Expr::RegexpSearchExpr(e) => self.opt(&e.expr).max(Same),
             Expr::SearchExpr(e) => self.opt(&e.expr).max(Same),
+            Expr::SemiJoinExpr(e) => self.exprs([&e.r#ref, &e.pred, &e.join]).max(Same),
             Expr::StringMatchExpr(e) => self.opt(&e.expr).max(Same),
             Expr::SubqueryExpr(e) => self.seq(&e.body),
             // The type of an array that map returns depends on the results for

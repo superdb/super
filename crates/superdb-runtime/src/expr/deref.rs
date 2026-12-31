@@ -18,6 +18,11 @@ use crate::expr::{BoxEval, Evaluator};
 pub trait Resolve: Send + Sync {
     /// The rows of `table` with primary keys `keys`.
     fn get(&self, table: Uuid, keys: &[Value]) -> Result<Vec<Option<Value>>>;
+
+    /// Whether looking up `keys`, after a filter has looked up the rows of
+    /// `refs` refs in all (these included), costs little next to scanning
+    /// `table`.
+    fn is_cheap(&self, table: Uuid, keys: &[Value], refs: u64) -> Result<bool>;
 }
 
 /// The [`Resolve`] of a query without a database.
@@ -25,6 +30,10 @@ pub struct NoDatabase;
 
 impl Resolve for NoDatabase {
     fn get(&self, _: Uuid, _: &[Value]) -> Result<Vec<Option<Value>>> {
+        Err(Error::new("no database attached"))
+    }
+
+    fn is_cheap(&self, _: Uuid, _: &[Value], _: u64) -> Result<bool> {
         Err(Error::new("no database attached"))
     }
 }
@@ -101,6 +110,14 @@ impl Evaluator for Deref {
             b.write_value(sctx, &v.expect("a value"));
         }
         b.build(sctx)
+    }
+}
+
+/// The key of the ref `v` if `deref` looks it up.
+pub(super) fn ref_key(v: &Value) -> Option<&Value> {
+    match ref_value(v)? {
+        Value::Ref(_, key) if !matches!(**key, Value::Null) => Some(key),
+        _ => None,
     }
 }
 

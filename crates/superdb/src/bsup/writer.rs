@@ -290,7 +290,6 @@ impl<W: Write> Writer<W> {
         self.frame_done()
     }
 
-    /// Writes the values gathered in columns as a column frame.
     fn end_column_frame(&mut self) -> Result<()> {
         let columns = std::mem::take(&mut self.columns);
         if columns.failed {

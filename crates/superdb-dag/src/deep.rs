@@ -28,7 +28,6 @@ pub(crate) fn low() -> bool {
     stacker::remaining_stack().is_none_or(|r| r < RED_ZONE)
 }
 
-/// Drops `v` on a new stack segment.
 pub(crate) fn drop_on_new_stack<T>(v: T) {
     stacker::grow(SEGMENT, move || drop(v));
 }

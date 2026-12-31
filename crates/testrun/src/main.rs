@@ -513,7 +513,6 @@ fn counts(output: &str) -> Counts {
     }
 }
 
-/// The names of the failed tests in a test program's output.
 fn failed_tests(output: &str) -> Vec<&str> {
     output
         .lines()

@@ -49,7 +49,6 @@ pub fn demand_for_seq(seq: &Seq, downstreams: Vec<Demand>) -> Vec<Demand> {
     DemandAnalyzer::default().demand_for_seq(seq, downstreams)
 }
 
-/// Returns the demand of `expr` on its input.
 pub(super) fn demand_for_expr(expr: Option<&Expr>) -> Demand {
     DemandAnalyzer::default().demand_for_expr(expr)
 }
@@ -471,6 +470,12 @@ impl DemandAnalyzer {
             Expr::StringMatchExpr(e) => self.demand_for_expr(e.expr.as_ref()),
             Expr::RegexpSearchExpr(e) => self.demand_for_expr(e.expr.as_ref()),
             Expr::SearchExpr(e) => self.demand_for_expr(e.expr.as_ref()),
+            Expr::SemiJoinExpr(e) => {
+                let d = self.demand_for_expr(e.r#ref.as_ref());
+                let pred = self.demand_for_expr(e.pred.as_ref());
+                let join = self.demand_for_expr(e.join.as_ref());
+                dm::union(vec![d, pred, join])
+            }
             Expr::SetExpr(e) => self.demand_for_array_or_set_expr(&e.elems),
             Expr::SliceExpr(e) => {
                 let d = self.demand_for_expr(e.expr.as_ref());

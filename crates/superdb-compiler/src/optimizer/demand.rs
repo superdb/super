@@ -20,7 +20,6 @@ use super::projection_tree::{Projection, ProjectionNode, new_projection_maybe};
 type Path = Vec<String>;
 
 pub enum Demand {
-    /// All of the value.
     All,
     /// The fields of a record that are in the map, each with its demand.
     /// No value is none.
@@ -294,7 +293,6 @@ pub fn delete(a: Demand, b: &Demand) -> Demand {
     })
 }
 
-/// Returns the union of `demands`.
 pub fn union(demands: Vec<Demand>) -> Demand {
     grow(|| {
         if demands.iter().any(|d| matches!(d, Guarded(..))) {
@@ -354,7 +352,6 @@ pub fn union(demands: Vec<Demand>) -> Demand {
     })
 }
 
-/// The union of two demands.
 pub fn union2(a: Demand, b: Demand) -> Demand {
     union(vec![a, b])
 }
@@ -728,7 +725,6 @@ pub fn map_has(d: Demand, f: impl Fn(&[String]) -> Option<Vec<Path>>) -> Demand 
     )
 }
 
-/// Returns `d` with each guarded demand replaced with all.
 fn without_guards(d: Demand) -> Demand {
     grow(|| match parts(d) {
         Parts::All => All,

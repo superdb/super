@@ -241,7 +241,6 @@ fn tokenize(line: &str) -> Result<Vec<Token>, String> {
     Ok(toks)
 }
 
-/// Parses a script line into a pipeline the simulator runs.
 fn parse_line(line: &str) -> Result<Line, String> {
     let mut toks = tokenize(line)?.into_iter().peekable();
     let mut l = Line {

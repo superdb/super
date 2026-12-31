@@ -21,7 +21,6 @@ const SETS: &str = "\
 {s:set[],e:set[],t:<set[none]>,te:<set[none]>,l:<set[int64]>}
 ";
 
-/// Runs `super` with `args` on `input` and returns its standard output.
 fn run(args: &[&str], input: &[u8]) -> Vec<u8> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_super"))
         .args(args)

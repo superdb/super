@@ -15,7 +15,6 @@ impl<T: Read + Seek + Send + std::any::Any> ReadSeek for T {}
 pub enum Source {
     /// A reader that can seek, from its current position.
     Seek(Box<dyn ReadSeek>),
-    /// A stream.
     Stream(Box<dyn Read + Send>),
 }
 

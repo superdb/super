@@ -75,6 +75,7 @@ pub mod recordexpr;
 pub mod renamer;
 pub mod resolve;
 pub mod search;
+pub mod semijoin;
 pub mod slice;
 pub mod sortcmp;
 pub mod superdefuse;
@@ -104,7 +105,6 @@ pub use unaryminus::UnaryMinus;
 /// state between calls (e.g., caches), so it isn't shared between
 /// threads; it's `Send` so that the operator holding it is.
 pub trait Evaluator: Send {
-    /// Evaluates the expression on `this`.
     fn eval(&mut self, this: &Any) -> Any;
 
     /// The value of a [`Literal`], for rungen to see (Go's type assertion
@@ -114,7 +114,6 @@ pub trait Evaluator: Send {
     }
 }
 
-/// A boxed evaluator.
 pub type BoxEval = Box<dyn Evaluator>;
 
 /// An evaluator whose evaluation and drop, which recurse through the
@@ -125,7 +124,6 @@ pub type BoxEval = Box<dyn Evaluator>;
 pub struct Grow(Option<BoxEval>);
 
 impl Grow {
-    /// Wraps `e`.
     pub fn boxed(e: BoxEval) -> BoxEval {
         Box::new(Grow(Some(e)))
     }

@@ -17,8 +17,6 @@
 //! - `mdtest-spq [fails] [flags]`: three `#`-headed sections, an SPQ
 //!   query, its input, and its expected output, run as
 //!   `super -i=auto <flags> -c <query> [-]`; see [`spq_args`].
-//! - `mdtest-go-example`: a Go program that must pass `go vet` in a Go
-//!   super tree ([`Config::go_tree`]), and isn't run without one.
 //!
 //! The tests of one Markdown file run in order and share its temporary
 //! directory, which is also their home directory.  Files run in
@@ -40,7 +38,6 @@ use regex::Regex;
 use crate::runner::Outcome;
 use crate::ztest::shell::{self, Stdin};
 
-/// A Markdown file and the tests it contains.
 #[derive(Debug)]
 pub struct File {
     /// The path relative to the tree (`book/...`), with `/` separators.
@@ -51,7 +48,6 @@ pub struct File {
     pub tests: Result<Vec<Test>, String>,
 }
 
-/// One test in a Markdown file.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Test {
     pub command: String,
@@ -62,7 +58,6 @@ pub struct Test {
     /// The line of the block's info string (for an `mdtest-command`
     /// test, the command block's).
     pub line: usize,
-    pub go_example: String,
     // SPQ tests.
     pub input: String,
     pub spq: String,
@@ -221,11 +216,6 @@ pub fn parse_markdown(source: &str) -> Result<(BTreeMap<String, String>, Vec<Tes
                 }
                 tests.push(t);
             }
-            "mdtest-go-example" => tests.push(Test {
-                go_example: b.content.clone(),
-                line: b.line,
-                ..Test::default()
-            }),
             "mdtest-spq" => {
                 let mut t = Test {
                     line: b.line,
@@ -316,17 +306,12 @@ pub fn spq_args(flags: &[String]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// How to run tests.
 pub struct Config {
     /// The tree holding book/, for `dir=` tests.
     pub root: PathBuf,
-    /// A Go super tree at the pin, the module `go vet` checks the Go
-    /// examples in.  Without it they aren't run.
-    pub go_tree: Option<PathBuf>,
     /// The `super` binary SPQ tests run.  Its directory is first in
     /// `path`.
     pub super_bin: PathBuf,
-    /// The tests' `PATH`.
     pub path: String,
     pub jobs: usize,
     pub timeout: Duration,
@@ -335,10 +320,6 @@ pub struct Config {
 /// Go's `Test.Run`: runs `t` with `dir` as its home directory and, unless
 /// `t.dir` is set, its working directory.
 pub fn run_test(t: &Test, dir: &Path, cfg: &Config) -> Result<(), String> {
-    if !t.go_example.is_empty() {
-        let tree = cfg.go_tree.as_deref().ok_or(GO_UNAVAILABLE)?;
-        return vet_go_example(&t.go_example, tree, cfg);
-    }
     let mut stdin = None;
     let mut cmd;
     if !t.spq.is_empty() {
@@ -403,28 +384,6 @@ fn check_output(
         return Err(format!("expected and actual output differ:\n{diff}"));
     }
     Ok(())
-}
-
-/// What a Go example reports without a Go tree to vet it in.
-pub const GO_UNAVAILABLE: &str = "the Go examples need a Go super tree to vet in: set SUPER_SRC";
-
-/// Go's `vetGoExample`: runs `go vet` on the example in `go_tree`, the
-/// module its imports name.
-fn vet_go_example(src: &str, go_tree: &Path, cfg: &Config) -> Result<(), String> {
-    let tmp = crate::cleanup::TempDir::new("mdtest-go").map_err(|e| e.to_string())?;
-    let path = tmp.path().join("main.go");
-    fs::write(&path, src).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("go");
-    cmd.arg("vet").arg(&path).current_dir(go_tree);
-    let res = shell::run_command(cmd, None, cfg.timeout)?;
-    match res.error {
-        None => Ok(()),
-        Some(e) if res.stderr.is_empty() => Err(e),
-        Some(_) => Err(format!(
-            "could not vet go example: {}",
-            String::from_utf8_lossy(&res.stderr)
-        )),
-    }
 }
 
 /// A test of a file, or a file that failed to parse, and its id.
@@ -508,11 +467,6 @@ fn run_file<'a>(
     let tmp = setup();
     let mut outcomes = Vec::new();
     for c in cases {
-        if c.test.is_some_and(|t| !t.go_example.is_empty()) && cfg.go_tree.is_none() {
-            outcomes.push(Outcome::Unavailable(GO_UNAVAILABLE.into()));
-            progress();
-            continue;
-        }
         let res = match (&file.tests, c.test, &tmp) {
             (Err(e), _, _) => Err(e.clone()),
             (_, _, Err(e)) => Err(e.clone()),
@@ -691,7 +645,9 @@ pub fn test_hash(c: &Case) -> String {
             put("expected", t.expected.as_bytes());
             put("fails", &[t.fails as u8]);
             put("head", &[t.head as u8]);
-            put("go", t.go_example.as_bytes());
+            // Once a kind of example, still hashed as empty so the hashes in
+            // port/mdtest.pass stay the same.
+            put("go", b"");
             put("input", t.input.as_bytes());
             put("spq", t.spq.as_bytes());
             for f in &t.flags {
@@ -1160,7 +1116,6 @@ hello
         }
         let cfg = Config {
             root: tmp.path().to_path_buf(),
-            go_tree: None,
             super_bin: "super".into(),
             path: std::env::var("PATH").unwrap(),
             jobs: 1,
@@ -1197,34 +1152,5 @@ hello
         let files = load(tmp.path()).unwrap();
         let rels: Vec<&str> = files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(rels, ["book/src/a.md"]);
-    }
-
-    /// Without a Go tree to vet in, a Go example isn't run (and doesn't
-    /// fail), and the file's other examples still run.
-    #[test]
-    fn go_examples_need_a_go_tree() {
-        let src = "```mdtest-go-example\npackage main\n```\n\
-                   ```mdtest-command\necho hi\n```\n```mdtest-output\nhi\n```\n";
-        let (inputs, tests) = parse_markdown(src).unwrap();
-        let file = File {
-            rel: "book/a.md".into(),
-            inputs,
-            tests: Ok(tests),
-        };
-        let files = [file];
-        let tmp = tempfile::tempdir().unwrap();
-        let cfg = Config {
-            root: tmp.path().to_path_buf(),
-            go_tree: None,
-            super_bin: "super".into(),
-            path: std::env::var("PATH").unwrap(),
-            jobs: 1,
-            timeout: Duration::from_secs(60),
-        };
-        let outcomes = run_all(&cases(&files, &|_| true), &cfg, &|| {});
-        assert_eq!(
-            outcomes,
-            [Outcome::Unavailable(GO_UNAVAILABLE.into()), Outcome::Pass]
-        );
     }
 }

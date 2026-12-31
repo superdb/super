@@ -27,7 +27,6 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// The sources of a query read with these options.
     pub fn sources(&self) -> Arc<Sources> {
         Sources::new(self.reader_opts.clone(), self.static_)
     }
@@ -47,7 +46,6 @@ impl Inputs {
         }
     }
 
-    /// The runtime's environment for a query reading `sources`.
     pub fn runtime_env(&self, sources: &Sources) -> Environment {
         let mut env = Environment::new();
         // Inputs that typing reads into memory, now or later as the query

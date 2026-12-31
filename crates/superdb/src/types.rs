@@ -590,7 +590,6 @@ impl NamedType {
         self.inner.get()
     }
 
-    /// Binds the named type to `inner`.
     pub(crate) fn bind(&self, inner: Type) {
         let grounded = match &inner {
             Type::Named(n) => n.is_grounded(),

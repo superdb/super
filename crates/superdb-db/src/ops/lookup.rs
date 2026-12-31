@@ -7,14 +7,16 @@ use std::mem::discriminant;
 use std::sync::{Arc, Mutex, Weak};
 
 use superdb::Value;
-use superdb::bsup::{OffsetsSeekable, ReadAt, Seekable, compare_floats, compare_nets};
+use superdb::bsup::{
+    Frame, FrameIter, OffsetsSeekable, ReadAt, Seekable, compare_floats, compare_nets,
+};
 use superdb_dag::{Nulls, Uuid, Which};
 use superdb_runtime::bsupio::{Pushdown, Reader};
 use superdb_runtime::context::Context;
 use superdb_runtime::expr::sortcmp::{Comparator, SortExpr, SortKeys};
 use superdb_runtime::expr::{BoxEval, Evaluator, SuperChecker, This};
 use superdb_runtime::vio::{BoxPuller, Puller};
-use superdb_vector::loader::FrameLoader;
+use superdb_vector::loader::{FrameLoader, unmarshal};
 use superdb_vector::projection::Projection;
 use superdb_vector::{
     Any, DynamicValueBuilder, Error as ErrorVec, from_values, to_value, to_values,
@@ -28,6 +30,25 @@ use crate::table::Table;
 
 use super::scanner::{StorageReadAt, object_reader};
 
+/// A filter on the row of a ref looks up the rows of its refs until that
+/// would cost more than scanning the table, and then uses a semi-join, which
+/// scans it.  The unit of cost is reading a row in a lookup, which makes a
+/// value of it.  That takes 1 to 2 microseconds, while the time of a scan
+/// depends on the bytes it reads.  This is about how many bytes of stored data
+/// it reads in that time, if it reads every column.
+const SCAN_BYTES: u64 = 200;
+
+/// About how many bytes of uncompressed data a scan reads in that time.  For data
+/// that compresses well, this limits its speed.
+const SCAN_UNCOMPRESSED_BYTES: u64 = 1250;
+
+/// Finding a row that a lookup has read costs about half as much as reading
+/// it, so this many refs cost as much as one row.
+const REFS_PER_ROW: u64 = 2;
+
+/// The frames that a lookup may read whatever the size of the table.
+const MIN_FRAMES: u64 = 2;
+
 /// Go's `Lookup`: the rows of a table at a commit by primary key, loaded
 /// lazily and cached for the life of a query.  The commit's data objects
 /// are listed on first use.  To look up keys that aren't cached, it finds
@@ -36,7 +57,8 @@ use super::scanner::{StorageReadAt, object_reader};
 /// hold them, and reads those frames (once per frame), caching every row
 /// of each frame by its key.  A key is then resolved: it's either cached
 /// or not in the table, so it's never looked up again.  When a key is in
-/// more than one row, the row of the most recently written object wins.
+/// more than one row, which row is returned is undefined; this returns the
+/// row of the most recently written object.
 ///
 /// The cache isn't bounded: a query that looks up keys from many frames
 /// keeps all of their rows in memory until it ends.
@@ -59,6 +81,9 @@ struct State {
     resolved: HashSet<Vec<u8>>,
     /// The number of frames read (for tests).
     frames_read: usize,
+    rows_read: u64,
+    /// See [`Lookup::compression_ratio`].
+    ratio: Option<f64>,
 }
 
 struct Row {
@@ -373,6 +398,87 @@ impl Lookup {
         o.frames.iter().enumerate().filter(unread).map(|(k, _)| k)
     }
 
+    /// Whether looking up the rows of `refs` refs, the last of them to
+    /// `keys`, costs less than scanning the table (see [`SCAN_BYTES`]).
+    pub(crate) fn is_cheap(&self, keys: &[Value], refs: u64) -> Result<bool> {
+        let rctx = self.context()?;
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *st;
+        if st.objects.is_none() {
+            st.objects = Some(self.list_objects()?);
+        }
+        let objects = st.objects.as_mut().expect("objects");
+        let missing = keys
+            .iter()
+            .filter(|k| !st.resolved.contains(&self.key_id(k)));
+        let mut missing = Keys::new(&rctx, missing);
+        let stored: u64 = objects.iter().map(|o| o.object.stored()).sum();
+        let least = (stored / SCAN_BYTES).max(MIN_FRAMES * self.table.config.frame_cap);
+        let read = refs / REFS_PER_ROW + st.rows_read;
+        let mut cost = |objects: &mut [LookupObject], limit| {
+            self.lookup_cost(objects, &mut missing, read, limit)
+        };
+        if cost(objects, least)? <= least {
+            return Ok(true);
+        }
+        // The size of the uncompressed data takes another read to find, so it's
+        // found only when it matters.
+        let ratio = match st.ratio {
+            Some(ratio) => ratio,
+            None => *st.ratio.insert(self.compression_ratio(objects)?),
+        };
+        let limit = (stored as f64 * ratio) as u64 / SCAN_UNCOMPRESSED_BYTES;
+        Ok(limit > least && cost(objects, limit)? <= limit)
+    }
+
+    /// `cost` and the number of rows in the frames of `objects` that aren't
+    /// read yet and may hold a key of `keys`, or, if it's more than `limit`, a
+    /// number that's more than it.
+    fn lookup_cost(
+        &self,
+        objects: &mut [LookupObject],
+        keys: &mut Keys,
+        mut cost: u64,
+        limit: u64,
+    ) -> Result<u64> {
+        for o in objects.iter_mut().filter(|o| !o.read_all) {
+            if cost > limit {
+                break;
+            }
+            let Some(keys) = self.object_keys(&o.object, keys) else {
+                continue;
+            };
+            let frame_rows = self.table.config.frame_cap.min(o.object.count);
+            if !o.stats_ok && cost + frame_rows > limit {
+                return Ok(cost + frame_rows);
+            }
+            self.read_stats(o)?;
+            cost += match o.no_stats {
+                true => o.object.count,
+                false => frame_rows * self.unread_frames(o, &keys).count() as u64,
+            };
+        }
+        Ok(cost)
+    }
+
+    /// How many times larger the table's data is uncompressed, going by one
+    /// frame of the largest object whose zone maps were read, if any were, or
+    /// else of the largest object.
+    fn compression_ratio(&self, objects: &mut [LookupObject]) -> Result<f64> {
+        let Some(o) = objects
+            .iter_mut()
+            .max_by_key(|o| (o.stats_ok, o.object.stored()))
+        else {
+            return Ok(1.0);
+        };
+        self.read_stats(o)?;
+        let (Some(frame), Some(reader)) = (o.frames.get(o.frames.len() / 2), &o.reader) else {
+            return Ok(1.0);
+        };
+        frame_compression_ratio(reader.clone(), frame.offset)
+            .map_err(|e| Error::other(e.to_string()))
+    }
+
     fn context(&self) -> Result<Arc<Context>> {
         self.rctx
             .upgrade()
@@ -455,6 +561,7 @@ impl Lookup {
     /// `age` by their keys.
     fn index(&self, st: &mut State, age: usize, mut puller: BoxPuller) -> Result<()> {
         while let Some(vec) = puller.pull(false)? {
+            st.rows_read += u64::from(vec.len());
             for row in to_values(&vec).map_err(|e| Error::other(e.to_string()))? {
                 let Some(key) = deref_path(&row, &self.key_path) else {
                     continue;
@@ -527,6 +634,18 @@ fn read_frame_stats(
         s.offset = off;
     }
     Ok(Some(stats))
+}
+
+/// The size of the vectors of the column frame at `offset` in `r` once they're
+/// uncompressed, over the frame's size.  It reads only the frame's metadata.
+fn frame_compression_ratio(r: Arc<dyn ReadAt>, offset: u64) -> superdb::Result<f64> {
+    let mut frames = OffsetsSeekable::new(Seekable::new(r), vec![offset]);
+    let Some(Frame::Column(frame)) = frames.next_frame()? else {
+        return Ok(1.0);
+    };
+    let mut locators = frame.locators();
+    unmarshal(frame.vector_type_defs(), &mut locators)?;
+    Ok(locators.mem_length() as f64 / frame.size() as f64)
 }
 
 /// `v` with named types, refs, unions and super types removed.

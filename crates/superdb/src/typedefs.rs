@@ -563,7 +563,6 @@ impl TypeDefsBuilder {
         Some((self.lookup(at), patch))
     }
 
-    /// Returns the ID of the entry for `scope`.
     pub(crate) fn bind_scope(&mut self, scope: &str) -> u32 {
         let at = self.begin(TYPEDEF_SCOPE);
         self.append_name(scope);

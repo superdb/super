@@ -100,7 +100,6 @@ impl InsertShaper {
         Ok(Some(s))
     }
 
-    /// Shapes the vectors `parent` pulls.
     pub(super) fn puller<'a>(self, parent: &'a mut dyn Puller) -> ShaperPuller<'a> {
         ShaperPuller {
             shaper: self,

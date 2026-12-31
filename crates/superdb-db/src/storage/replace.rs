@@ -134,7 +134,6 @@ impl FileReplacer {
         self.file.as_ref().expect("open temporary file")
     }
 
-    /// The path of the file being replaced.
     pub fn path(&self) -> &Path {
         &self.path
     }

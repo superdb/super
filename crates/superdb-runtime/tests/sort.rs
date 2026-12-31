@@ -34,7 +34,6 @@ use superdb_vector::{to_values, unlabel};
 /// Held by tests that change [`MEM_MAX_BYTES`].
 static MEM_MAX_LOCK: Mutex<()> = Mutex::new(());
 
-/// Runs `f` with [`MEM_MAX_BYTES`] set to `n`.
 fn with_mem_max<T>(n: usize, f: impl FnOnce() -> T) -> T {
     let _lock = MEM_MAX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let old = MEM_MAX_BYTES.swap(n, Ordering::Relaxed);
@@ -232,7 +231,6 @@ fn go_zero(line: &str) -> String {
     out
 }
 
-/// Describes the first difference of `got` from `want`.
 fn first_diff(what: &str, ctx: &str, want: &[String], got: &[String]) -> String {
     let i = got
         .iter()
@@ -753,6 +751,7 @@ fn dag_of(op: dag::Op) -> dag::Main {
             }
             .into(),
         ],
+        ref_commits: Vec::new(),
     }
 }
 

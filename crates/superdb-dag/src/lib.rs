@@ -74,7 +74,6 @@ impl Main {
         marshal::marshal(self)
     }
 
-    /// Returns the BSUP encoding of the DAG's value.
     pub fn to_bsup(&self) -> Result<Vec<u8>> {
         let mut w = Writer::new(Vec::new());
         w.write_value(&self.to_value()?)?;
@@ -92,6 +91,7 @@ mod tests {
             funcs: Vec::new(),
             materialized_defs: Vec::new(),
             body: Vec::new(),
+            ref_commits: Vec::new(),
         }
     }
 

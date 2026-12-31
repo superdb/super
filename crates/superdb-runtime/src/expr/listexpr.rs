@@ -21,9 +21,7 @@ use crate::context::Context;
 /// An element of an array or set expression (Go's `ListElem`): a value,
 /// or a spread (`...e`) of the elements of an array or set.
 pub enum ListElem {
-    /// A value.
     Value(BoxEval),
-    /// A spread.
     Spread(BoxEval),
 }
 
@@ -258,9 +256,7 @@ fn drop_empty_nones(
 
 /// An entry of a map expression (Go's `Entry`).
 pub struct Entry {
-    /// The key.
     pub key: BoxEval,
-    /// The value.
     pub val: BoxEval,
 }
 

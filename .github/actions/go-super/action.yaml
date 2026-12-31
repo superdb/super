@@ -1,10 +1,9 @@
 name: Build Go's super
 description: >-
   Builds Go's super, which the tests compare with, in go-super/ and sets SUPER
-  (the binary) and SUPER_SRC (its source) for the steps that follow.  It
-  builds the commit in port/SUPER_PIN, which stays in this repository's
-  history, unless ref names another, with its BSUP version set to this
-  repository's.
+  (the binary) for the steps that follow.  It builds the commit in
+  port/SUPER_PIN, which stays in this repository's history, unless ref names
+  another, with its BSUP version set to this repository's.
 inputs:
   ref:
     description: Commit, tag, or refs/pull/<number>/head of superdb/super
@@ -41,4 +40,3 @@ runs:
       make -C go-super build
       go-super/dist/super -version
       echo "SUPER=$GITHUB_WORKSPACE/go-super/dist/super" >> "$GITHUB_ENV"
-      echo "SUPER_SRC=$GITHUB_WORKSPACE/go-super" >> "$GITHUB_ENV"

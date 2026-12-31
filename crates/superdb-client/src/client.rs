@@ -28,14 +28,12 @@ use crate::auth0::{self, Store};
 use crate::error::{Error, ErrorResponse, ResponseError};
 use crate::queryio::Scanner;
 
-/// The port a service listens on by default.
 pub const DEFAULT_PORT: u16 = 9867;
 
 /// The most bytes of a request body kept to replay it after refreshing
 /// the auth token (Go's 16 MiB).
 const REPLAY_LIMIT: usize = 16 * 1024 * 1024;
 
-/// The client's result type.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// A new HTTP agent that leaves error statuses to the caller.
@@ -209,11 +207,8 @@ impl Response {
     }
 }
 
-/// A request's body.
 pub enum Body<'a> {
-    /// No body.
     Empty,
-    /// The bytes of the body.
     Bytes(Vec<u8>),
     /// A body read as it's sent.  The first 16 MiB are kept to replay it.
     Reader(&'a mut (dyn Read + Send)),
@@ -254,7 +249,6 @@ impl<'a> Request<'a> {
         Ok(self)
     }
 
-    /// The request with the header `name` set to `value`.
     pub fn with_header(mut self, name: &str, value: impl Into<Vec<u8>>) -> Request<'a> {
         self.headers.push((name.to_string(), value.into()));
         self
@@ -348,7 +342,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Sets the `User-Agent` header.
     pub fn set_user_agent(&self, agent: &str) {
         self.set_header("User-Agent", agent);
     }

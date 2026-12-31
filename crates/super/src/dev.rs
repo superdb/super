@@ -13,7 +13,6 @@ use crate::cli::outputflags;
 use crate::goflag::FlagSet;
 use crate::root::{Root, no_run};
 
-/// The spec of `super dev` and its tools.
 pub fn spec() -> Spec {
     let mut s = Spec::new("dev", Dev::construct);
     s.usage = "dev sub-command [arguments...]";
@@ -35,7 +34,6 @@ impl Dev {
         }))
     }
 
-    /// The root command above a `dev` command.
     pub fn root_of(cmd: &CommandRef) -> &Root {
         let dev = cmd.as_any().downcast_ref::<Dev>().expect("parent is dev");
         Root::of(&dev.parent)

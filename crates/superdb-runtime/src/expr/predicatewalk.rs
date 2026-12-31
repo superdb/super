@@ -451,7 +451,7 @@ fn under_vec(vec: &Any) -> Any {
 /// so for floats (e.g., 0.0 == -0.0 but NaN != NaN), nulls, or IP
 /// addresses and networks (e.g., an IPv4 address equals its IPv4-mapped
 /// IPv6 address).
-fn hashable(typ: &Type) -> bool {
+pub fn hashable(typ: &Type) -> bool {
     use Primitive as P;
     matches!(
         typ,

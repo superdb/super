@@ -3,7 +3,6 @@
 //!
 //! Go source: the value and type nodes of `compiler/ast` that `sup` uses.
 
-/// A SUP type expression.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AstType {
     /// A primitive type by name (Go's `TypePrimitive`).
@@ -34,7 +33,6 @@ pub(crate) struct TypeField {
     pub(crate) opt: bool,
 }
 
-/// A SUP value expression.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AstValue {
     /// A primitive literal with the name of its type, which its syntax

@@ -16,7 +16,6 @@ use crate::Core;
 use crate::request::{Request, Writer, writer_opts};
 use crate::srverr::Error;
 
-/// An event: its name and value.
 #[derive(Clone)]
 pub(crate) struct Event {
     name: String,

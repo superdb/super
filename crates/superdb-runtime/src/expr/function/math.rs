@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use superdb_vector::types::Type;
 use superdb_vector::{
-    Any, Const, Dict, Error as ErrorVec, Float, Int, Kind, Named, combine, float_value, int_value,
-    pick, uint_value, under,
+    Any, Const, Dict, Error as ErrorVec, Float, Int, Kind, Named, combine, flatten_view,
+    float_value, int_value, pick, uint_value, under,
 };
 
 use super::{Function, Spec};
@@ -136,27 +136,9 @@ impl Abs {
                 let v = int_abs(&typ, int_value(vec, 0));
                 Const::new_int(typ, v, vec.len()).into()
             }
-            // A view of flat values (an unnested array, a subquery's input)
-            // can look into a vector many times its length: only the viewed
-            // slots.
-            Any::View(v) => match &v.any {
-                Any::Float(f) => {
-                    let floats = v
-                        .index
-                        .iter()
-                        .map(|&i| f.values[i as usize].abs())
-                        .collect();
-                    new_float(&f.typ, floats)
-                }
-                Any::Int(iv) => {
-                    let ints = v
-                        .index
-                        .iter()
-                        .map(|&i| int_abs(&iv.typ, iv.values[i as usize]))
-                        .collect();
-                    Int::new(iv.typ.clone(), ints).into()
-                }
-                _ => pick(&self.abs(&v.any), &v.index),
+            Any::View(v) => match flatten_view(v) {
+                Some(flat) => self.abs(&flat),
+                None => pick(&self.abs(&v.any), &v.index),
             },
             Any::Dict(d) => Dict::new(self.abs(&d.any), d.index.clone(), d.counts.clone()).into(),
             Any::Int(v) => {
@@ -260,17 +242,9 @@ impl Rounder {
                 let v = (self.f)(float_value(vec, 0));
                 new_const_float(&vec.typ(), v, vec.len())
             }
-            // Only the viewed slots of a view of floats (see `Abs::abs`).
-            Any::View(v) => match &v.any {
-                Any::Float(f) => {
-                    let floats = v
-                        .index
-                        .iter()
-                        .map(|&i| (self.f)(f.values[i as usize]))
-                        .collect();
-                    new_float(&f.typ, floats)
-                }
-                _ => pick(&self.round(&v.any), &v.index),
+            Any::View(v) => match flatten_view(v) {
+                Some(flat) => self.round(&flat),
+                None => pick(&self.round(&v.any), &v.index),
             },
             Any::Dict(d) => Dict::new(self.round(&d.any), d.index.clone(), d.counts.clone()).into(),
             Any::Float(v) => {
@@ -550,7 +524,6 @@ pub(crate) mod testing {
     use crate::context::Context;
     use crate::expr::function;
 
-    /// A runtime context for tests.
     pub fn rctx() -> Arc<Context> {
         Context::new(superdb::Context::new())
     }
@@ -566,13 +539,11 @@ pub(crate) mod testing {
         b.build(&rctx.sctx)
     }
 
-    /// A constant of the SUP value `val` of length `n`.
     pub fn const_of(rctx: &Arc<Context>, val: &str, n: u32) -> Any {
         let v = superdb::sup::parse_value(&rctx.sctx, val).unwrap();
         Const::from_super_value(&rctx.sctx, &v, n).into()
     }
 
-    /// The values of `vec` in SUP.
     pub fn sup(vec: &Any) -> Vec<String> {
         let mut f = superdb::sup::Formatter::new();
         to_values(vec)
@@ -593,7 +564,7 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use superdb_vector::types::Type;
-    use superdb_vector::{Any, Dict, Named, View};
+    use superdb_vector::{Any, Dict, Float, Int, Named, Uint, View};
 
     use super::testing::*;
     use crate::expr::function;
@@ -675,6 +646,60 @@ mod tests {
         );
         assert_eq!(call(&r, "ceil", vec![v.clone()]), ["2."]);
         assert_eq!(call(&r, "sqrt", vec![v]), ["1.224744871391589"]);
+    }
+
+    /// Floor, ceil, abs and round on views: out of order with a repeated
+    /// slot, empty, named and of a dict.
+    #[test]
+    fn views() {
+        let r = rctx();
+        let view =
+            |vec: &Any, index: &[u32]| -> Any { View::new(vec.clone(), index.into()).into() };
+        let floats: Any = Float::new(Type::FLOAT32, vec![-1.5, 9.5, 2.25, -0.5]).into();
+        let ints: Any = Int::new(Type::INT8, vec![-128, 5, -3]).into();
+        let index = [3, 0, 0, 2];
+        for (name, want) in [
+            ("floor", ["-1.", "-2.", "-2.", "2."]),
+            ("ceil", ["-0.", "-1.", "-1.", "3."]),
+            ("abs", ["0.5", "1.5", "1.5", "2.25"]),
+            ("round", ["-1.", "-2.", "-2.", "2."]),
+        ] {
+            let want = want.map(|s| format!("{s}::float32"));
+            assert_eq!(call(&r, name, vec![view(&floats, &index)]), want, "{name}");
+            let dict = Dict::new(floats.clone(), vec![2, 0, 3], vec![1, 0, 1, 1]).into();
+            let want_dict = [2, 1, 1, 0].map(|i: usize| [&want[3], &want[1], &want[0]][i].clone());
+            assert_eq!(call(&r, name, vec![view(&dict, &[2, 1, 1, 0])]), want_dict);
+            for vec in [&floats, &ints] {
+                assert!(call(&r, name, vec![view(vec, &[])]).is_empty(), "{name}");
+            }
+        }
+        // Only the viewed slots are computed, not the vector under the view.
+        for name in ["floor", "ceil", "abs"] {
+            let mut f = function::new(&r, name, 1).unwrap();
+            let out = f.call(&[view(&floats, &[1, 1])]);
+            assert!(matches!(&out, Any::Float(v) if v.len() == 2), "{name}");
+        }
+        let out = function::new(&r, "abs", 1)
+            .unwrap()
+            .call(&[view(&ints, &[1])]);
+        assert!(matches!(&out, Any::Int(v) if v.len() == 1));
+        // An int8's least value is its own absolute value.
+        assert_eq!(
+            call(&r, "abs", vec![view(&ints, &[2, 0, 0])]),
+            ["3::int8", "-128::int8", "-128::int8"]
+        );
+        assert_eq!(
+            call(&r, "floor", vec![view(&ints, &[2, 0])]),
+            ["-3::int8", "-128::int8"]
+        );
+        let uints: Any = Uint::new(Type::UINT8, vec![1, 2]).into();
+        assert_eq!(call(&r, "abs", vec![view(&uints, &[1])]), ["2::uint8"]);
+        let foo = r.sctx.lookup_type_named("foo", &Type::FLOAT64).unwrap();
+        let floats: Any = Float::new(Type::FLOAT64, vec![-1.5, 9.5]).into();
+        let named: Any = Named::new(foo, view(&floats, &[0, 0])).into();
+        assert_eq!(call(&r, "floor", vec![named.clone()]), ["-2.", "-2."]);
+        assert_eq!(call(&r, "ceil", vec![named.clone()]), ["-1.", "-1."]);
+        assert_eq!(call(&r, "abs", vec![named]), ["1.5", "1.5"]);
     }
 
     #[test]

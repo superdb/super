@@ -49,7 +49,6 @@ fn values(rctx: &Context, text: &str) -> Vec<superdb::Value> {
         .unwrap()
 }
 
-/// `text`'s values in batches of `size`.
 fn batches(rctx: &Context, text: &str, size: usize) -> Vec<Any> {
     values(rctx, text)
         .chunks(size)
@@ -76,7 +75,6 @@ enum Kind {
     Loop,
 }
 
-/// A join of `kind` and `style` on `left` and `right`.
 fn join(
     rctx: &Arc<Context>,
     kind: Kind,

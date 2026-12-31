@@ -34,7 +34,6 @@ pub struct NestedLoopJoin {
     run: Option<Run>,
 }
 
-/// The state of the loops.
 struct Run {
     /// The outer loop's side, buffered by pull_race.
     outer: BufPuller,

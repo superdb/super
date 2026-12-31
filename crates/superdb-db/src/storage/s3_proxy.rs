@@ -19,7 +19,6 @@ pub(crate) struct Proxies {
 enum Match {
     /// An address, and a port if it has one.
     Ip(IpAddr, Option<String>),
-    /// An address prefix.
     Cidr(IpAddr, u8),
     /// A domain with a leading `.`; `exact` if it also matches without
     /// one (it had no leading `.`).
@@ -104,7 +103,6 @@ impl Proxies {
         self.http.iter().chain(&self.https).map(String::as_str)
     }
 
-    /// The proxy for a request to `uri`, if any.
     pub(crate) fn for_uri(&self, uri: &http::Uri) -> Option<&str> {
         let (proxy, default_port) = match uri.scheme_str() {
             Some("https") => (self.https.as_deref()?, "443"),

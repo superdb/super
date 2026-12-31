@@ -51,14 +51,11 @@ const MAX_UNFLATTEN_ARRAY_LEN: i64 = 1 << 20;
 /// A value: its type and its body (Go's `super.Value`).
 #[derive(Clone, Debug)]
 pub struct Val {
-    /// The type.
     pub typ: Type,
-    /// The body.
     pub bytes: Vec<u8>,
 }
 
 impl Val {
-    /// A value of type `typ` with body `bytes`.
     pub fn new(typ: &Type, bytes: &[u8]) -> Val {
         Val {
             typ: typ.clone(),

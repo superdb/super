@@ -324,6 +324,8 @@ pub struct LocatorReader<'a> {
     off: u64,
     /// The size of the data section, which every segment must be within.
     limit: u64,
+    /// The uncompressed length of the segments read.
+    mem_length: u64,
 }
 
 impl<'a> LocatorReader<'a> {
@@ -334,6 +336,7 @@ impl<'a> LocatorReader<'a> {
             bytes,
             off: 0,
             limit: data_size,
+            mem_length: 0,
         }
     }
 
@@ -402,7 +405,13 @@ impl<'a> LocatorReader<'a> {
             )));
         }
         self.off += s.length;
+        self.mem_length = self.mem_length.saturating_add(s.mem_length);
         Ok(s)
+    }
+
+    /// Returns the length that the segments read so far have uncompressed.
+    pub fn mem_length(&self) -> u64 {
+        self.mem_length
     }
 
     /// Returns true if the segments read so far fill the data section.

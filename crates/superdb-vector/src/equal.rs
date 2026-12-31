@@ -243,7 +243,6 @@ fn part(vec: &Any, tag: u32) -> &Any {
     }
 }
 
-/// Keeps the elements of `v` whose `keep` is true.
 fn retain(v: &mut Vec<u32>, keep: &[bool]) {
     let mut k = 0;
     v.retain(|_| {

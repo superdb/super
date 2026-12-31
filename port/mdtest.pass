@@ -66,8 +66,6 @@ book/src/dev/integrations/zeek/shaping.md:30  c1e42878
 book/src/dev/integrations/zeek/types.md:129  c860cc20
 book/src/dev/integrations/zeek/types.md:255  bb50f0e2
 book/src/dev/integrations/zeek/types.md:87  4f11eb5a
-book/src/dev/libraries/go.md:102  b57e1675
-book/src/dev/libraries/go.md:34  ac89bec8
 book/src/getting-started/playground.md:102  8322459f
 book/src/getting-started/playground.md:114  bc1c020c
 book/src/getting-started/playground.md:13  6ba12a4b
@@ -410,9 +408,9 @@ book/src/super-sql/functions/strings/substring.md:75  e1a1ea56
 book/src/super-sql/functions/strings/trim.md:20  14c4b0cd
 book/src/super-sql/functions/strings/upper.md:22  623bc5ff
 book/src/super-sql/functions/strings/upper.md:35  65c7e95e
-book/src/super-sql/functions/tables/deref.md:42  7e24e68a
-book/src/super-sql/functions/tables/deref.md:62  dce37a84
-book/src/super-sql/functions/tables/deref.md:74  319e3d85
+book/src/super-sql/functions/tables/deref.md:102  319e3d85
+book/src/super-sql/functions/tables/deref.md:70  7e24e68a
+book/src/super-sql/functions/tables/deref.md:90  dce37a84
 book/src/super-sql/functions/tables/get.md:44  b787cd94
 book/src/super-sql/functions/tables/get.md:60  a1bb65bc
 book/src/super-sql/functions/tables/get.md:72  d2cc53aa

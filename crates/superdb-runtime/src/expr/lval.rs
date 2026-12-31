@@ -19,7 +19,6 @@ pub enum LvalElem {
 
 /// A path of fields that may be computed from the value (Go's `Lval`).
 pub struct Lval {
-    /// The elements of the path.
     pub elems: Vec<LvalElem>,
 }
 
