@@ -183,7 +183,7 @@ impl Sources {
             return None;
         }
         let stem = path.strip_suffix(".gz").unwrap_or(path);
-        let name = stem.rfind('/').map_or(0, |i| i + 1);
+        let name = stem.rfind(std::path::is_separator).map_or(0, |i| i + 1);
         let stem = match stem[name..].rfind('.') {
             Some(i) if i > 0 => &stem[..name + i],
             _ => stem,
@@ -534,18 +534,21 @@ mod tests {
         ] {
             write(dir.path(), name, JSON);
         }
-        std::os::unix::fs::symlink("nowhere", path("f.bsup")).unwrap();
-        write(dir.path(), "f.json", JSON);
+        #[cfg(unix)] // Making a symbolic link on Windows takes a privilege.
+        {
+            write(dir.path(), "f.json", JSON);
+            std::os::unix::fs::symlink("nowhere", path("f.bsup")).unwrap();
+            assert_eq!(default(&path("f.json")), None);
+        }
         std::fs::create_dir(path("g.json")).unwrap();
         for (name, want) in [
             ("a.json", Some("a.bsup")),
             ("b.json.gz", Some("b.bsup")),
             ("noext", Some("noext.bsup")),
             (".c", Some(".c.bsup")),
-            // The output is the input, a file, or a symbolic link.
+            // The output is the input or another file.
             ("d.bsup", None),
             ("e.json", None),
-            ("f.json", None),
             // The input is a directory or doesn't exist.
             ("g.json", None),
             ("h.json", None),
