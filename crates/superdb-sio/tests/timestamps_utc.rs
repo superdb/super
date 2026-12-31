@@ -31,7 +31,7 @@ fn write(format: &str) -> Vec<u8> {
     out
 }
 
-fn units(schema: &Schema) -> Vec<(String, DataType)> {
+fn fields(schema: &Schema) -> Vec<(String, DataType)> {
     schema
         .fields()
         .iter()
@@ -48,7 +48,7 @@ fn arrow_timestamps_are_utc() {
     let bytes = write("arrows");
     let r = arrow_ipc::reader::StreamReader::try_new(&bytes[..], None).unwrap();
     assert_eq!(
-        units(&r.schema()),
+        fields(&r.schema()),
         vec![
             ("ns".into(), utc(TimeUnit::Nanosecond)),
             ("s".into(), utc(TimeUnit::Second)),
@@ -64,7 +64,7 @@ fn parquet_timestamps_are_utc() {
     let b = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(bytes).unwrap();
     // Parquet has no seconds: they're written as milliseconds, multiplied.
     assert_eq!(
-        units(b.schema()),
+        fields(b.schema()),
         vec![
             ("ns".into(), utc(TimeUnit::Nanosecond)),
             ("s".into(), utc(TimeUnit::Millisecond)),

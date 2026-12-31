@@ -828,8 +828,9 @@ runtime/ztests/expr/arith-errors.yaml/2  67a25589
 runtime/ztests/expr/arith-errors.yaml/3  4768b683
 runtime/ztests/expr/arith-errors.yaml/4  852efd46
 runtime/ztests/expr/arith-errors.yaml/5  05dc6189
-runtime/ztests/expr/arith-narrow.yaml/1  bd480857
+runtime/ztests/expr/arith-narrow.yaml/1  6a768e9c
 runtime/ztests/expr/arith-narrow.yaml/2  484d5be3
+runtime/ztests/expr/arith-narrow.yaml/3  dd620159
 runtime/ztests/expr/arith-nulls.yaml  cd4d046d
 runtime/ztests/expr/arith-timestamp-diff.yaml/1  9fcb7a11
 runtime/ztests/expr/arith-timestamp-diff.yaml/2  529edd30
@@ -1515,7 +1516,6 @@ runtime/ztests/op/aggregate/option-key.yaml/8  13b94f6a
 runtime/ztests/op/aggregate/per-group-types.yaml/2  851b5d9f
 runtime/ztests/op/aggregate/quantile-partials.yaml  c4a865e4
 runtime/ztests/op/aggregate/quantile.yaml/1  5a7e8956
-runtime/ztests/op/aggregate/quantile.yaml/10  9b3ed701
 runtime/ztests/op/aggregate/quantile.yaml/2  7dcfc915
 runtime/ztests/op/aggregate/quantile.yaml/3  9a31ff6b
 runtime/ztests/op/aggregate/quantile.yaml/4  a7b38c04

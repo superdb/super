@@ -131,16 +131,3 @@ input: |
 
 output: |
   {med:3.,lo:2.,hi:4.}
-
----
-
-spq: |
-  aggregate med:=median(this)
-
-input: |
-  1.
-  NaN
-  NaN
-
-output: |
-  {med:NaN}

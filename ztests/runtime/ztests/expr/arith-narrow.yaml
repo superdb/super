@@ -8,16 +8,20 @@ input: |
   {a:65535::uint16,b:2::uint16}
   {a:0::uint16,b:1::uint16}
   {a:255::uint8,b:1::uint8}
+  {a:127::int8,b:1::int8}
   {a:32767::int16,b:1::int16}
   {a:-2147483648::int32,b:-1::int32}
+  {a:4294967295::uint32,b:1::uint32}
 
 output: |
   {sum:0::uint16,diff:65534::uint16,prod:65535::uint16}
   {sum:1::uint16,diff:65533::uint16,prod:65534::uint16}
   {sum:1::uint16,diff:65535::uint16,prod:0::uint16}
   {sum:0::uint8,diff:254::uint8,prod:255::uint8}
+  {sum:-128::int8,diff:126::int8,prod:127::int8}
   {sum:-32768::int16,diff:32766::int16,prod:32767::int16}
   {sum:2147483647::int32,diff:-2147483647::int32,prod:-2147483648::int32}
+  {sum:0::uint32,diff:4294967294::uint32,prod:4294967295::uint32}
 
 ---
 
@@ -33,3 +37,14 @@ output: |
   {sum:16777216.::float32,quo:16777216.::float32,prod:16777216.::float32,back:0.::float32}
   {sum:4.::float32,quo:0.33333334::float32,prod:3.::float32,back:3.::float32}
   {sum:0.3::float32,quo:0.5::float32,prod:0.020000001::float32,back:0.20000002::float32}
+
+---
+
+# The same with constants, which are evaluated apart from vectors.
+spq: values {back:16777216::float32 + 1::float32 - 16777216::float32}
+
+input: |
+  {}
+
+output: |
+  {back:0.::float32}

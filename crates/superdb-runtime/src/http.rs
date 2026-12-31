@@ -761,7 +761,8 @@ mod tests {
 
     /// Serves `listener` until the test ends: each request's lines go to
     /// `tx`; `/same` redirects to `/end` on this host, `/other` to `/end`
-    /// on `localhost` (another host to the client), anything else is 200.
+    /// on `localhost` (another host to the client), `/chain` to `/other`,
+    /// anything else is 200.
     fn redirecting_server(
         listener: std::net::TcpListener,
         port: u16,
@@ -787,12 +788,14 @@ mod tests {
                     .to_string();
                 let _ = tx.send(lines);
                 let resp = match path.as_str() {
-                    "/same" => "HTTP/1.1 302 Found\r\nLocation: /end\r\nContent-Length: 0\r\n\r\n"
+                    "/chain" => "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n"
+                        .to_string(),
+                    "/same" => "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: /end\r\nContent-Length: 0\r\n\r\n"
                         .to_string(),
                     "/other" => format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/end\r\nContent-Length: 0\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: http://localhost:{port}/end\r\nContent-Length: 0\r\n\r\n"
                     ),
-                    _ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_string(),
+                    _ => "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok".to_string(),
                 };
                 let _ = conn.write_all(resp.as_bytes());
             }
@@ -807,7 +810,8 @@ mod tests {
     }
 
     /// A redirect keeps `Authorization` on the same host and drops it on
-    /// another, and the request after a redirect has a `Referer`.
+    /// another, and each request after a redirect has the previous URL as
+    /// its `Referer`.
     #[test]
     fn redirects_drop_credentials_for_another_host() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -820,8 +824,13 @@ mod tests {
         redirecting_server(listener, port, tx);
         let mut headers = Headers::new();
         headers.insert("Authorization".into(), vec!["Bearer secret".into()]);
-        for (path, keeps) in [("/same", true), ("/other", false)] {
-            let url = format!("http://127.0.0.1:{port}{path}");
+        let hops = |p: &str| format!("http://127.0.0.1:{port}{p}");
+        for (path, auth) in [
+            ("/same", [true, true].as_slice()),
+            ("/other", &[true, false]),
+            ("/chain", &[true, true, false]),
+        ] {
+            let url = hops(path);
             let req = Request {
                 url: &url,
                 method: "",
@@ -835,16 +844,22 @@ mod tests {
                 .read_to_string(&mut body)
                 .unwrap();
             assert_eq!(body, "ok", "{path}");
-            let first = rx.recv().unwrap();
-            let second = rx.recv().unwrap();
-            assert_eq!(header(&first, "Authorization"), Some("Bearer secret"));
-            assert_eq!(header(&first, "Referer"), None, "{path}");
-            assert_eq!(
-                header(&second, "Authorization"),
-                keeps.then_some("Bearer secret"),
-                "{path}"
-            );
-            assert_eq!(header(&second, "Referer"), Some(url.as_str()), "{path}");
+            let mut referer = None;
+            for (i, &keeps) in auth.iter().enumerate() {
+                let lines = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                assert_eq!(
+                    header(&lines, "Authorization"),
+                    keeps.then_some("Bearer secret"),
+                    "{path} hop {i}"
+                );
+                assert_eq!(
+                    header(&lines, "Referer"),
+                    referer.as_deref(),
+                    "{path} hop {i}"
+                );
+                // Every hop but the last is on 127.0.0.1.
+                referer = Some(hops(lines[0].split(' ').nth(1).unwrap()));
+            }
         }
     }
 
