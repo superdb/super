@@ -8,6 +8,7 @@ use superdb_vector::Any;
 
 use crate::context::{Context, canceled};
 use crate::error::{Error, Result};
+use crate::op::mux::catch_panic;
 use crate::op::router::DeepDrop;
 use crate::vio::{BoxPuller, Puller};
 
@@ -188,7 +189,8 @@ struct CombineParent {
 
 impl CombineParent {
     /// Go's `combineParent.run`.  The thread ends when the query is
-    /// canceled or the combine is dropped.
+    /// canceled or the combine is dropped.  A panic in the parent becomes an
+    /// error, since the combine would wait forever for a thread that ended.
     fn run(mut self) {
         loop {
             // Check for done before pulling, and again before sending,
@@ -204,7 +206,7 @@ impl CombineParent {
                 }
                 continue;
             }
-            let msg = self.parent.pull(false);
+            let msg = catch_panic(|| self.parent.pull(false));
             let got_done = match self.done_rx.try_recv() {
                 Ok(()) => true,
                 Err(TryRecvError::Empty) => false,
@@ -246,7 +248,7 @@ impl CombineParent {
     /// Passes done upstream even if the stream has ended, since the done
     /// may skip the next stream (see [`StreamCount`](crate::op::StreamCount)).
     fn pass_done(&mut self) -> bool {
-        if let Err(err) = self.parent.pull(true)
+        if let Err(err) = catch_panic(|| self.parent.pull(true))
             && !self.send(Msg::DoneErr(err))
         {
             return false;
@@ -361,6 +363,20 @@ mod tests {
             assert_eq!(log.dones.load(Ordering::SeqCst), 1);
             count.advance();
             assert_eq!(drain(&mut c).unwrap(), [3, 3]);
+        });
+    }
+
+    /// A panic in a parent is the combine's error, and done still reaches
+    /// the other parents, which a fork may be waiting for.
+    #[test]
+    fn panic() {
+        within(10, || {
+            let rctx = rctx();
+            let (b, log) = Streams::new(vec![vec![]]);
+            let mut c = combine(&rctx, vec![Box::new(Panicker), Box::new(b)]);
+            assert_eq!(c.pull(false).unwrap_err().message(), "panic: boom");
+            let _ = c.pull(true);
+            assert_eq!(log.dones.load(Ordering::SeqCst), 1);
         });
     }
 

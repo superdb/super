@@ -14,6 +14,7 @@ use superdb_vector::Any;
 
 use crate::context::Context;
 use crate::error::{Error, Result};
+use crate::op::mux::catch_panic;
 use crate::op::router::DeepDrop;
 use crate::vio::{BoxPuller, Puller};
 
@@ -51,7 +52,7 @@ impl Puller for Combine {
             // As in combine.rs, a parent gets done even if its stream has
             // ended.
             for i in 0..n {
-                if let Err(err) = self.parents[i].pull(true) {
+                if let Err(err) = catch_panic(|| self.parents[i].pull(true)) {
                     self.pending_err.get_or_insert(err);
                 }
                 self.eos[i] = false;
@@ -68,7 +69,7 @@ impl Puller for Combine {
                 return Ok(None);
             };
             self.next = (i + 1) % n;
-            match self.parents[i].pull(false)? {
+            match catch_panic(|| self.parents[i].pull(false))? {
                 Some(vec) => return Ok(Some(vec)),
                 None => self.eos[i] = true,
             }
