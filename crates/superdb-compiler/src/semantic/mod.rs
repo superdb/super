@@ -292,6 +292,9 @@ pub struct Translator {
     row_types: HashMap<(Uuid, Uuid), Option<Type>>,
     /// The type of each file that SQL names, by path, format and delimiter.
     file_types: HashMap<(String, String, String), Result<FileType, String>>,
+    /// The files and the type of each glob that SQL names, by pattern,
+    /// format and delimiter.
+    globs: HashMap<(String, String, String), op::GlobFiles>,
     /// Whether `-json.maps` gives a file's columns, by path, format and
     /// delimiter (see `FileTyper::typed_with_json_maps`).
     json_maps: std::cell::RefCell<HashMap<(String, String, String), bool>>,
@@ -354,6 +357,7 @@ impl Translator {
             commits: HashMap::new(),
             row_types: HashMap::new(),
             file_types: HashMap::new(),
+            globs: HashMap::new(),
             json_maps: Default::default(),
             scanned: false,
             bare_star: false,

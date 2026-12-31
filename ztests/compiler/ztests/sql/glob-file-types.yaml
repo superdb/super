@@ -1,0 +1,202 @@
+# SQL knows the columns of the files that a glob matches: those of all of them.
+script: |
+  for f in bsup parquet; do
+    super -f $f -o a_1.$f a_1.json
+    super -f $f -o a_2.$f a_2.json
+  done
+  for f in json csv parquet bsup; do
+    echo "// === $f"
+    super -s -c "SELECT * FROM a_*.$f ORDER BY id"
+    super -s -c "SELECT t.city FROM a_*.$f t WHERE t.id>=3 ORDER BY id"
+    super -s -c "SELECT city, count(*) AS n FROM a_*.$f GROUP BY city ORDER BY n, city"
+    super -s -c "SELECT l.name, r.city FROM a_*.$f l JOIN a_*.$f r ON l.id=r.id-2 ORDER BY l.id"
+    super -s -c "SELECT id, name FROM a_*.$f UNION SELECT id, city FROM a_*.$f ORDER BY id, name"
+  done
+  echo "// === mixed formats"
+  super -s -c "SELECT * FROM m_* ORDER BY id"
+  echo "// === conflicting types"
+  super -s -c "SELECT * FROM c_*.json ORDER BY name"
+  echo "// === one match acts like the file"
+  super -s -c "SELECT * FROM a_1*.json"
+  super -s -c "SELECT a_1.name FROM a_1*.json"
+  echo "// === empty files are skipped"
+  : > e_2.csv
+  : > e_4.txt
+  super -s -c "SELECT * FROM e_* ORDER BY id"
+  super -s -static -c "SELECT * FROM e_* ORDER BY id"
+  super -s -c "SELECT count(*) AS n FROM e_*.csv"
+  echo "// === the same files with -static"
+  super -s -static -c "SELECT * FROM a_*.csv ORDER BY id"
+  super -s -static -c "SELECT * ORDER BY id" a_*.csv
+  ! super -s -c "SELECT nope FROM a_*.json"
+  ! super -s -c "SELECT id+1 AS x FROM c_*.json"
+  ! super -s -c "SELECT * FROM none*.json"
+
+inputs:
+  - name: a_1.json
+    data: |
+      {"id":1,"name":"ann"}
+      {"id":2,"name":"bob"}
+  - name: a_2.json
+    data: |
+      {"id":3,"city":"NYC"}
+      {"id":4,"city":"SF"}
+  - name: a_1.csv
+    data: |
+      id,name
+      1,ann
+      2,bob
+  - name: a_2.csv
+    data: |
+      id,city
+      3,NYC
+      4,SF
+  - name: m_1.json
+    data: |
+      {"id":1,"name":"ann"}
+  - name: m_2.csv
+    data: |
+      id,city
+      2,NYC
+  - name: m_3.sup
+    data: |
+      {id:3,tags:["x"]}
+  - name: e_1.csv
+    data: |
+      id,name
+      1,ann
+  - name: e_3.json
+    data: "\n"
+  - name: e_5.json
+    data: |
+      {"id":5,"city":"NYC"}
+  - name: c_1.json
+    data: |
+      {"id":1,"name":"ann"}
+  - name: c_2.json
+    data: |
+      {"id":"x","name":"bob"}
+
+outputs:
+  - name: stdout
+    data: |
+      // === json
+      {id:1,city:null,name:"ann"}
+      {id:2,city:null,name:"bob"}
+      {id:3,city:"NYC",name:null}
+      {id:4,city:"SF",name:null}
+      {city:"NYC"}
+      {city:"SF"}
+      {city:"NYC",n:1}
+      {city:"SF",n:1}
+      {city:null,n:2}
+      {name:"ann",city:"NYC"}
+      {name:"bob",city:"SF"}
+      {id:1,name:"ann"}
+      {id:1,name:null}
+      {id:2,name:"bob"}
+      {id:2,name:null}
+      {id:3,name:"NYC"}
+      {id:3,name:null}
+      {id:4,name:"SF"}
+      {id:4,name:null}
+      // === csv
+      {id:1.,city:null,name:"ann"}
+      {id:2.,city:null,name:"bob"}
+      {id:3.,city:"NYC",name:null}
+      {id:4.,city:"SF",name:null}
+      {city:"NYC"}
+      {city:"SF"}
+      {city:"NYC",n:1}
+      {city:"SF",n:1}
+      {city:null,n:2}
+      {name:"ann",city:"NYC"}
+      {name:"bob",city:"SF"}
+      {id:1.,name:"ann"}
+      {id:1.,name:null}
+      {id:2.,name:"bob"}
+      {id:2.,name:null}
+      {id:3.,name:"NYC"}
+      {id:3.,name:null}
+      {id:4.,name:"SF"}
+      {id:4.,name:null}
+      // === parquet
+      {id:1,city:null,name:"ann"}
+      {id:2,city:null,name:"bob"}
+      {id:3,city:"NYC",name:null}
+      {id:4,city:"SF",name:null}
+      {city:"NYC"}
+      {city:"SF"}
+      {city:"NYC",n:1}
+      {city:"SF",n:1}
+      {city:null,n:2}
+      {name:"ann",city:"NYC"}
+      {name:"bob",city:"SF"}
+      {id:1,name:"ann"}
+      {id:1,name:null}
+      {id:2,name:"bob"}
+      {id:2,name:null}
+      {id:3,name:"NYC"}
+      {id:3,name:null}
+      {id:4,name:"SF"}
+      {id:4,name:null}
+      // === bsup
+      {id:1,city:null,name:"ann"}
+      {id:2,city:null,name:"bob"}
+      {id:3,city:"NYC",name:null}
+      {id:4,city:"SF",name:null}
+      {city:"NYC"}
+      {city:"SF"}
+      {city:"NYC",n:1}
+      {city:"SF",n:1}
+      {city:null,n:2}
+      {name:"ann",city:"NYC"}
+      {name:"bob",city:"SF"}
+      {id:1,name:"ann"}
+      {id:1,name:null}
+      {id:2,name:"bob"}
+      {id:2,name:null}
+      {id:3,name:"NYC"}
+      {id:3,name:null}
+      {id:4,name:"SF"}
+      {id:4,name:null}
+      // === mixed formats
+      {id:1,city:null,name:"ann",tags:null}
+      {id:2.,city:"NYC",name:null,tags:null}
+      {id:3,city:null,name:null,tags:["x"]}
+      // === conflicting types
+      {id:1,name:"ann"}
+      {id:"x",name:"bob"}
+      // === one match acts like the file
+      {id:1,name:"ann"}
+      {id:2,name:"bob"}
+      {name:"ann"}
+      {name:"bob"}
+      // === empty files are skipped
+      {id:1.,city:null,name:"ann"}
+      {id:5,city:"NYC",name:null}
+      {id:1.,city:null,name:"ann"}
+      {id:5,city:"NYC",name:null}
+      {n:1}
+      // === the same files with -static
+      {id:1.,city:null,name:"ann"}
+      {id:2.,city:null,name:"bob"}
+      {id:3.,city:"NYC",name:null}
+      {id:4.,city:"SF",name:null}
+      {id:1.,city:null,name:"ann"}
+      {id:2.,city:null,name:"bob"}
+      {id:3.,city:"NYC",name:null}
+      {id:4.,city:"SF",name:null}
+  - name: stderr
+    data: |
+      "nope" is not a column or table at line 1, column 8:
+      SELECT nope FROM a_*.json
+             ~~~~
+      type mismatch: int64|string + int64 at line 1, column 8:
+      SELECT id+1 AS x FROM c_*.json
+             ~~~~
+      You can:
+        check the type of each value instead:   super -dynamic -c "..."
+      no file names match glob pattern at line 1, column 15:
+      SELECT * FROM none*.json
+                    ~~~~~~~~~~

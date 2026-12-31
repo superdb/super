@@ -153,6 +153,8 @@ By default,
   statically typed when it's
   [named in SQL](#json-and-csv-files-in-sql), i.e., in the `FROM` clause or
   a `JOIN` of a `SELECT`,
+* a glob of local files in SQL is statically typed when all of the files are,
+  while one in a pipe `from` is dynamically typed whatever the files' formats,
 * a JSON, CSV, or TSV file named in a pipe
   [`from`](../super-sql/operators/from.md) or on the command line, other
   formats, other compressed files, and inputs that can't be read twice (e.g.,
@@ -254,6 +256,26 @@ strings.
 
 For a CSV file, a misspelled column is an error before the query runs
 whatever the file's size, but the types of the columns' values aren't checked.
+
+A [glob](../super-sql/queries.md#glob) in a `FROM` or `JOIN` is a table of
+all the files it matches, with the columns of all of them, i.e., its type is the
+fused type of the files' types.  A column that a file doesn't have is `null` in
+that file's rows.  For example,
+```mdtest-command
+printf 'id,name\n1,foo\n' > day_1.csv
+printf 'id,city\n2,NYC\n' > day_2.csv
+super -s -c "SELECT * FROM day_*.csv ORDER BY id"
+```
+```mdtest-output
+{id:1.,city:null,name:"foo"}
+{id:2.,city:"NYC",name:null}
+```
+The files can have different formats, and a glob that matches one file is the
+same as that file's name.  The limits on reading JSON files apply to all of the
+JSON files that a glob matches as if they were one file, so they may have up to
+100 MB of data together.  Files with no values are skipped.  If the type of any
+other file isn't known, neither is the glob's, and an error that says so names
+the file.
 
 A query that needs the columns of an input whose type isn't known, like a
 larger JSON file or standard input, is an error that says why they aren't

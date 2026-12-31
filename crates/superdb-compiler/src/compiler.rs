@@ -8,7 +8,7 @@ use std::sync::Arc;
 use superdb_dag as dag;
 use superdb_dag::Uuid;
 
-use crate::filetype::FileType;
+use crate::filetype::{Budget, FileType};
 use crate::optimizer::sortkey::{self, SortKeys};
 use crate::parser::AST;
 use crate::srcfiles::ErrorList;
@@ -19,16 +19,16 @@ use crate::{optimizer, semantic};
 pub trait FileTyper {
     /// Returns the fused type of the input at `path` read as `format`
     /// (with CSV delimiter `delim`, if not empty), with its types in
-    /// `sctx`, or why it isn't known.  `sql` is whether SQL names the
-    /// input, which is then typed if it's a CSV file or a JSON file that
-    /// isn't too large (see [`crate::filetype`]).
+    /// `sctx`, or why it isn't known.  `sql` is given if SQL names the
+    /// input, which is then typed if it's a CSV file or a JSON file whose
+    /// type can be found within the budget (see [`crate::filetype`]).
     fn file_type(
         &self,
         sctx: &superdb::Context,
         path: &str,
         format: &str,
         delim: &str,
-        sql: bool,
+        sql: Option<&mut Budget>,
     ) -> Result<FileType, String>;
 
     /// The path of a BSUP file, which doesn't exist, that the command

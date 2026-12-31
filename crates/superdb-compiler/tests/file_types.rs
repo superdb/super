@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use superdb::{Context, Field, Type};
 use superdb_compiler::compiler::{self, FileTyper, FileTyperRef};
-use superdb_compiler::filetype::{FileType, Untyped};
+use superdb_compiler::filetype::{Budget, FileType, Untyped};
 use superdb_compiler::parser;
 
 /// Records the path and `sql` of each call.
@@ -20,8 +20,9 @@ impl FileTyper for Typer {
         path: &str,
         _format: &str,
         _delim: &str,
-        sql: bool,
+        sql: Option<&mut Budget>,
     ) -> Result<FileType, String> {
+        let sql = sql.is_some();
         self.0.borrow_mut().push((path.into(), sql));
         if !sql {
             return Ok(FileType::Unknown(Untyped::Pipe { sql: true }));
@@ -70,6 +71,36 @@ fn sql_types_each_file_once() {
     ] {
         assert_eq!(calls(query, &[]), want, "{query}");
     }
+}
+
+/// A glob asks for the type that SQL needs of each file it matches once,
+/// however often it's in the query.
+#[test]
+fn globs() {
+    let dir = std::env::temp_dir().join(format!("globtypes{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["x1.json", "x2.json", "y1.json"] {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    // The pattern's separators are slashes on Windows, too.
+    let dir_name = dir.to_str().unwrap().replace('\\', "/");
+    let path = |name: &str| format!("{dir_name}/{name}");
+    let (x, y) = (path("x*.json"), path("y*.json"));
+    let xs = [path("x1.json"), path("x2.json")];
+    for (query, sql, want) in [
+        (format!("SELECT * FROM {x}"), true, xs.to_vec()),
+        (
+            format!("SELECT l.a FROM {x} l JOIN {x} r ON l.a=r.b"),
+            true,
+            xs.to_vec(),
+        ),
+        (format!("SELECT y1.a FROM {y}"), true, vec![path("y1.json")]),
+        (format!("from {x}"), false, xs.to_vec()),
+    ] {
+        let want: Vec<_> = want.into_iter().map(|p| (p, sql)).collect();
+        assert_eq!(calls(&query, &[]), want, "{query}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

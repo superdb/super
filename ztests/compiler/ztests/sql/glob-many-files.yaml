@@ -1,0 +1,20 @@
+# A glob in SQL can match more files than can be open, or read by a thread
+# each, at once.
+script: |
+  ulimit -n 100
+  i=0
+  while [ $i -lt 300 ]; do
+    echo "{\"id\":$i,\"c$((i%3))\":1}" > f_$i.json
+    i=$((i+1))
+  done
+  super -s -c "SELECT count(*) AS n, sum(id) AS ids, count(c0) AS c0 FROM f_*.json"
+  super -s -c "SELECT * FROM f_*.json ORDER BY id LIMIT 2"
+  super -s -c "SELECT count(*) AS n FROM f_*.json l JOIN f_*.json r USING (id)"
+
+outputs:
+  - name: stdout
+    data: |
+      {n:300,ids:44850,c0:100}
+      {id:0,c0:1,c1:null,c2:null}
+      {id:1,c0:null,c1:1,c2:null}
+      {n:300}

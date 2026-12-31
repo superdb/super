@@ -9,7 +9,7 @@ use superdb_sio::anyio::read_format_from_path;
 use super::Translator;
 use super::schema::RelScope;
 use super::sem::{self, Op};
-use crate::filetype::Untyped;
+use crate::filetype::{MAX_JSON_SCAN, Untyped};
 use crate::{ast, parser};
 
 /// Why the columns of a table aren't known.
@@ -42,6 +42,9 @@ pub struct Source {
 pub struct File {
     /// None if the scan is of several files.
     source: Option<Source>,
+    /// What `untyped` is about if the scan is of the files that match a glob
+    /// in SQL (see [`Untyped::InGlob`]), and those files.
+    glob: Option<(String, Vec<String>)>,
     untyped: Untyped,
     /// Whether the table is the scan alone.
     alone: bool,
@@ -99,9 +102,10 @@ impl Why {
             && let Untyped::Invalid(err) = &f.untyped
         {
             // As the query reports it when it reads the file.
-            return match &f.source {
-                Some(s) => format!("{}: {err}", s.path),
-                None => err.clone(),
+            return match (&f.glob, &f.source) {
+                (Some((name, _)), _) => format!("{name}: {err}"),
+                (None, Some(s)) => format!("{}: {err}", s.path),
+                (None, None) => err.clone(),
             };
         }
         let what = match need {
@@ -134,7 +138,10 @@ impl Why {
             }
             Why::File(f) => f,
         };
-        let path = f.source.as_ref().map_or("the input", Source::name);
+        let path = match &f.glob {
+            Some((name, _)) => name,
+            None => f.source.as_ref().map_or("the input", Source::name),
+        };
         match &f.untyped {
             Untyped::Big { size, gzipped } => {
                 let size = human_size(*size);
@@ -155,13 +162,31 @@ impl Why {
                 "super doesn't look for them in a file that an expression names".into()
             }
             Untyped::Glob(pattern) => {
-                format!("super doesn't look for them in the files that match {pattern}")
+                format!("a pipe \"from\" doesn't look for them in the files that match {pattern}")
             }
+            Untyped::BigTogether(size) => {
+                let size = match size {
+                    Some(size) => human_size(*size),
+                    None => format!("over {} uncompressed", human_size(MAX_JSON_SCAN)),
+                };
+                format!(
+                    "finding them means reading all of the files that match {path} ({size}) first"
+                )
+            }
+            Untyped::ComplexTogether => {
+                format!(
+                    "the values of the files that match {path} have too many or too complex types"
+                )
+            }
+            Untyped::InGlob { .. } => unreachable!("why_untyped takes it apart"),
             Untyped::Format(format) => format!("super doesn't look for them in {format} files"),
             Untyped::GzippedBsup => format!("{path} is gzipped, which hides its type"),
             Untyped::Dynamic => "-dynamic says not to look for them".into(),
-            Untyped::Empty if f.source.is_none() => {
+            Untyped::Empty if f.source.is_none() && f.glob.is_none() => {
                 "one of the inputs has no values to find them in".into()
+            }
+            Untyped::Empty if f.glob.is_some() => {
+                format!("the files that match {path} have no values to find them in")
             }
             Untyped::Empty => format!("{path} has no values to find them in"),
             Untyped::Invalid(err) => err.clone(),
@@ -336,6 +361,19 @@ fn file_arg(path: &str) -> String {
     shell_word(path)
 }
 
+/// Whether `paths` are regular files that aren't all empty, as `-static` needs
+/// to find their type.
+fn have_data(paths: &[String]) -> bool {
+    let size = |p| {
+        std::fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let sizes: Option<Vec<u64>> = paths.iter().map(size).collect();
+    sizes.is_some_and(|s| s.iter().any(|&n| n > 0))
+}
+
 impl Translator {
     /// Why the type `typ` of the table that `seq` produces has no columns
     /// that are known.
@@ -366,6 +404,11 @@ impl Translator {
                 typ: typ.clone(),
             };
         }
+        // A glob's scans are followed by a merge that combines them.
+        let rest = match rest {
+            [Op::Merge(m), rest @ ..] if m.exprs.is_empty() => rest,
+            _ => rest,
+        };
         // These ops output values of their input's type, so it's their
         // input whose type matters.
         if !rest.iter().all(|op| {
@@ -396,8 +439,19 @@ impl Translator {
         let Some(untyped) = untyped else {
             return Why::Computed;
         };
+        let (glob, untyped) = match (scan, untyped) {
+            (Op::Fork(f), Untyped::InGlob { name, why }) => {
+                let paths = f.paths.iter().filter_map(|p| match sem::first_op(p) {
+                    Some(Op::FileScan(s)) => Some(s.paths.clone()),
+                    _ => None,
+                });
+                (Some((name.clone(), paths.flatten().collect())), &**why)
+            }
+            _ => (None, untyped),
+        };
         Why::File(File {
             source,
+            glob,
             untyped: untyped.clone(),
             alone,
         })
@@ -499,12 +553,13 @@ impl Translator {
         let static_ = "super -static -c \"...\"".to_string();
         match f.untyped {
             Untyped::Big { .. }
+            | Untyped::BigTogether(_)
             | Untyped::Once
             | Untyped::Pipe { .. }
             | Untyped::Argument { static_: true, .. }
             | Untyped::Format(_)
             | Untyped::GzippedBsup
-                if local =>
+                if local && f.glob.as_ref().is_none_or(|(_, paths)| have_data(paths)) =>
             {
                 fixes.push(("read it anyway", static_));
             }

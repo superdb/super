@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use superdb::{Context, Field, Fuser, Type};
 use superdb_sio::anyio::{self, BoxReader, Input, ReaderOpts, Source};
@@ -22,7 +22,8 @@ pub const MAX_JSON_SCAN: u64 = 100_000_000;
 pub const MAX_TYPE_WORK: u64 = 10_000_000;
 
 /// How much of a JSON file is read, and how complex its type may be, to find
-/// the type when SQL names it.
+/// the type when SQL names it.  The files that a glob matches share the limits
+/// (see [`Budget`]).
 #[derive(Clone, Copy, Debug)]
 pub struct ScanLimits {
     pub bytes: u64,
@@ -36,6 +37,59 @@ impl Default for ScanLimits {
             type_work: MAX_TYPE_WORK,
         }
     }
+}
+
+/// What finding the types of the files that one SQL FROM names may take, and
+/// has taken so far.  The JSON files that a glob matches are limited as one
+/// file with all of their values would be.
+#[derive(Default)]
+pub struct Budget {
+    pub limits: ScanLimits,
+    /// The bytes of JSON read.
+    bytes: u64,
+    /// The context of the types below.
+    rctx: Context,
+    seen: HashSet<Type>,
+    /// The work of fusing the types in `seen`.
+    work: FuseWork,
+    /// The work of fusing them again for files that share some of them.
+    again: u64,
+    /// The type of a file by the types of its values.
+    fused: HashMap<Vec<Type>, FileType>,
+}
+
+impl Budget {
+    pub fn new(limits: ScanLimits) -> Budget {
+        Budget {
+            limits,
+            ..Budget::default()
+        }
+    }
+
+    fn over_work(&self) -> bool {
+        self.work.total + self.again > self.limits.type_work
+    }
+}
+
+/// The fused type of files of types `types`, or none if it's too complex.
+#[allow(clippy::mutable_key_type)]
+pub fn fuse_files(sctx: &Context, types: &[Type], limited: bool) -> Result<Option<Type>, String> {
+    let mut fuser = Fuser::new(sctx);
+    let mut work = FuseWork::default();
+    let mut seen = HashSet::new();
+    for t in types {
+        if !seen.insert(t) {
+            continue;
+        }
+        work.add(t);
+        if limited && seen.len() > 1 && work.total > MAX_TYPE_WORK {
+            return Ok(None);
+        }
+    }
+    for t in types {
+        fuser.fuse(t).map_err(|e| e.to_string())?;
+    }
+    Ok(fuser.fused_type())
 }
 
 /// What a file typer knows of the type of an input's values.
@@ -64,8 +118,17 @@ pub enum Untyped {
     Argument { sql: bool, static_: bool },
     /// As `Pipe`, for a file named by an expression.
     Expr { sql: bool },
-    /// One of the files that match the glob pattern.
+    /// The files that match the glob pattern of a pipe `from`.
     Glob(String),
+    /// The files that match a glob in SQL, because of what `name` says: one
+    /// of them or, if it's the glob pattern, all of them together.
+    InGlob { name: String, why: Box<Untyped> },
+    /// JSON files that share a [`Budget`] have more data than its limit:
+    /// their size, if they weren't read to find out.
+    BigTogether(Option<u64>),
+    /// Files that share a [`Budget`] have types that together are too
+    /// complex.
+    ComplexTogether,
     /// A file in this format, whose type isn't looked for.
     Format(String),
     /// A gzipped BSUP file, whose type can't be read from its end.
@@ -102,20 +165,22 @@ pub fn csv_type(sctx: &Context, reader: &mut BoxReader) -> FileType {
     }
 }
 
-/// The fused type of the values of a JSON file if it's within `limits`.
-/// `size` is the file's size, and `open` opens it, decompressed.
+/// The fused type of the values of a JSON file if finding it is within
+/// what's left of `budget`.  `size` is the file's size, and `open` opens it,
+/// decompressed.
 pub fn json_type(
     sctx: &Context,
     opts: &ReaderOpts,
     size: u64,
     gzipped: bool,
-    limits: ScanLimits,
+    budget: &mut Budget,
     open: impl FnOnce() -> Result<Input, String>,
 ) -> Result<FileType, String> {
-    let limit = limits.bytes;
+    let limit = budget.limits.bytes;
     if !gzipped && size > limit {
         return Ok(FileType::Unknown(Untyped::Big { size, gzipped }));
     }
+    let left = Arc::new(AtomicU64::new(limit - budget.bytes));
     let over = Arc::new(AtomicBool::new(false));
     let r: Box<dyn Read + Send> = match open()?.into_source() {
         Source::Seek(r) => Box::new(r),
@@ -123,56 +188,81 @@ pub fn json_type(
     };
     let input = Input::from_reader(Limited {
         r,
-        left: limit,
+        left: left.clone(),
         over: over.clone(),
     });
     let mut opts = opts.clone();
     opts.format = "json".into();
-    let rctx = Context::new();
+    let rctx = budget.rctx.clone();
     let typ = anyio::new_reader(&rctx, input, &opts)
         .map_err(|e| e.to_string())
-        .and_then(|mut r| fuse_scan(sctx, &rctx, &mut r, limits.type_work));
+        .and_then(|mut r| fuse_scan(sctx, &mut r, budget));
+    let shared = budget.bytes > 0;
+    budget.bytes = limit - left.load(Ordering::Relaxed);
     if over.load(Ordering::Relaxed) {
+        if shared {
+            return Ok(FileType::Unknown(Untyped::BigTogether(None)));
+        }
         let size = if gzipped { limit } else { size };
         return Ok(FileType::Unknown(Untyped::Big { size, gzipped }));
     }
     Ok(typ.unwrap_or_else(|e| FileType::Unknown(Untyped::Invalid(e))))
 }
 
-/// The type of the values of `reader` (created in `rctx`) if fusing their
-/// types takes no more than `max_work`.
+/// The type of the values of `reader` (created in the budget's context) if
+/// fusing their types is within the budget.
 #[allow(clippy::mutable_key_type)]
 fn fuse_scan(
     sctx: &Context,
-    rctx: &Context,
     reader: &mut BoxReader,
-    max_work: u64,
+    budget: &mut Budget,
 ) -> Result<FileType, String> {
+    // The work for this file alone.
     let mut work = FuseWork::default();
     let mut seen = HashSet::new();
+    let mut again = false;
     let mut types = Vec::new();
     while let Some(v) = reader
         .read()
         .map_err(|e| superdb_runtime::exec::sio_error(e).to_string())?
     {
-        let t = v.try_typ(rctx).map_err(|e| e.to_string())?;
+        let t = v.try_typ(&budget.rctx).map_err(|e| e.to_string())?;
         if !seen.insert(t.clone()) {
             continue;
         }
         work.add(&t);
-        if work.total > max_work {
+        if work.total > budget.limits.type_work {
             return Ok(FileType::Unknown(Untyped::Complex));
         }
+        if budget.seen.insert(t.clone()) {
+            budget.work.add(&t);
+            if budget.over_work() {
+                return Ok(FileType::Unknown(Untyped::ComplexTogether));
+            }
+        } else {
+            again = true;
+        }
         types.push(t);
+    }
+    if let Some(typ) = budget.fused.get(&types) {
+        return Ok(typ.clone());
+    }
+    if again {
+        budget.again += work.fusing();
+        if budget.over_work() {
+            return Ok(FileType::Unknown(Untyped::ComplexTogether));
+        }
     }
     let mut fuser = Fuser::new(sctx);
     for t in &types {
         fuser.fuse(t).map_err(|e| e.to_string())?;
     }
-    Ok(match fuser.fused_type() {
+    let typ = match fuser.fused_type() {
         Some(typ) => FileType::Scanned(typ),
         None => FileType::Unknown(Untyped::Empty),
-    })
+    };
+    budget.fused.insert(types, typ.clone());
+    Ok(typ)
 }
 
 /// An estimate, made before fusing them, of the work and the memory that a
@@ -263,6 +353,12 @@ impl FuseWork {
         }
     }
 
+    /// The part of the total that's for fusing, not for the query.
+    fn fusing(&self) -> u64 {
+        let query = |p: &PathWork| p.cost(true) - p.cost(false);
+        self.total - self.paths.first().map_or(0, query)
+    }
+
     fn new_path(&mut self) -> usize {
         self.paths.push(PathWork::default());
         self.paths.len() - 1
@@ -298,19 +394,21 @@ pub fn fuse_values(
     }
 }
 
-/// A reader that fails, and sets `over`, after more than `left` bytes.
+/// A reader that fails, and sets `over`, after more than `left` bytes, which
+/// it counts down.
 struct Limited<R> {
     r: R,
-    left: u64,
+    left: Arc<AtomicU64>,
     over: Arc<AtomicBool>,
 }
 
 impl<R: Read> Read for Limited<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.r.read(buf)?;
-        match self.left.checked_sub(n as u64) {
-            Some(left) => self.left = left,
+        match self.left.load(Ordering::Relaxed).checked_sub(n as u64) {
+            Some(left) => self.left.store(left, Ordering::Relaxed),
             None => {
+                self.left.store(0, Ordering::Relaxed);
                 self.over.store(true, Ordering::Relaxed);
                 return Err(std::io::Error::other("over the limit"));
             }
@@ -337,7 +435,8 @@ mod tests {
     fn typ(text: &str, gzipped: bool, limits: ScanLimits) -> FileType {
         let sctx = Context::new();
         let opts = ReaderOpts::default();
-        json_type(&sctx, &opts, text.len() as u64, gzipped, limits, || {
+        let budget = &mut Budget::new(limits);
+        json_type(&sctx, &opts, text.len() as u64, gzipped, budget, || {
             Ok(Input::from_bytes(text.as_bytes().to_vec()))
         })
         .unwrap()
@@ -454,10 +553,67 @@ mod tests {
         }
     }
 
+    /// The types of files whose text is `texts`, typed with one budget.
+    fn typ_together(texts: &[&str], limits: ScanLimits) -> Vec<FileType> {
+        let sctx = Context::new();
+        let mut budget = Budget::new(limits);
+        let typ = |text: &&str| {
+            let input = || Ok(Input::from_bytes(text.as_bytes().to_vec()));
+            let (opts, size) = (ReaderOpts::default(), text.len() as u64);
+            json_type(&sctx, &opts, size, false, &mut budget, input).unwrap()
+        };
+        texts.iter().map(typ).collect()
+    }
+
+    #[test]
+    fn files_share_bytes() {
+        let size = JSON.len() as u64;
+        let known = |t: &FileType| matches!(t, FileType::Scanned(_));
+        let types = typ_together(&[JSON, JSON, JSON], bytes(3 * size));
+        assert!(types.iter().all(known));
+        let types = typ_together(&[JSON, JSON, JSON], bytes(3 * size - 1));
+        assert!(types[..2].iter().all(known));
+        let over = FileType::Unknown(Untyped::BigTogether(None));
+        assert_eq!(types[2], over);
+        // A file that's too big by itself says so.
+        let big = Untyped::Big {
+            size: 2 * size,
+            gzipped: false,
+        };
+        let types = typ_together(&[JSON, &JSON.repeat(2)], bytes(2 * size - 1));
+        assert_eq!(types[1], FileType::Unknown(big));
+    }
+
+    /// Files of the same types cost no more than one, those of new types what
+    /// one file of them all would, and those that share some types their own
+    /// work besides.
+    #[test]
+    fn files_share_type_work() {
+        let (a, b, ab) = ("{\"a\":1}\n", "{\"b\":1}\n", "{\"a\":1}\n{\"b\":1}\n");
+        let limit = |type_work| ScanLimits {
+            type_work,
+            ..ScanLimits::default()
+        };
+        let over = FileType::Unknown(Untyped::ComplexTogether);
+        let typed = |texts: &[&str], type_work| {
+            let types = typ_together(texts, limit(type_work));
+            let n = types.iter().filter(|t| **t == over).count();
+            assert!(n == 0 || *types.last().unwrap() == over);
+            n == 0
+        };
+        assert!(typed(&[a; 100], work(a)));
+        assert!(typed(&[a, b], work(ab)));
+        assert!(!typed(&[a, b], work(ab) - 1));
+        assert!(typed(&[ab, ab], work(ab)));
+        assert!(!typed(&[a, ab], work(ab)));
+        assert!(typed(&[a, ab], 2 * work(ab)));
+    }
+
     #[test]
     fn big_file_isnt_opened() {
         let opts = ReaderOpts::default();
-        let t = json_type(&Context::new(), &opts, 11, false, bytes(10), || {
+        let budget = &mut Budget::new(bytes(10));
+        let t = json_type(&Context::new(), &opts, 11, false, budget, || {
             panic!("opened a file over the limit")
         });
         let want = Untyped::Big {
@@ -475,7 +631,7 @@ mod tests {
             &ReaderOpts::default(),
             5,
             false,
-            bytes(10),
+            &mut Budget::new(bytes(10)),
             || Ok(Input::from_bytes(JSON.as_bytes().to_vec())),
         );
         assert!(matches!(t.unwrap(), FileType::Unknown(Untyped::Big { .. })));
