@@ -118,6 +118,7 @@ impl<'a> Optimizer<'a> {
         let mut seq = merge_values_ops(seq, &self.volatile);
         inline_record_expr_spreads(&mut seq);
         outerjoin::convert_outer_joins(&mut seq);
+        self.split_join_conditions(&mut seq);
         let mut seq = join::lift_filters_into_joins(seq);
         join::replace_join_with_hash_join(&mut seq);
         let seq = self.join_filter_pullup(seq, true);

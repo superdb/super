@@ -1,0 +1,62 @@
+# A null never equals a null, so rows with a null in any of the keys of a join
+# on more than one equality are unmatched.
+script: |
+  for style in "" left right full; do
+    echo "// $style"
+    super -s -c "
+      select l.a la, l.b lb, r.a ra, r.b rb
+      from l.sup l $style join r.sup r on l.a=r.a and l.b=r.b
+      order by la, lb, ra, rb"
+  done
+
+inputs:
+  - name: l.sup
+    data: |
+      {a:1,b:1}
+      {a:null,b:1}
+      {a:2,b:null}
+  - name: r.sup
+    data: |
+      {a:1,b:1}
+      {a:null,b:1}
+      {a:2,b:null}
+
+outputs:
+  - name: stdout
+    data: |
+      // 
+      {la:1,lb:1,ra:1,rb:1}
+      // left
+      {la:1,lb:1,ra:1,rb:1}
+      {la:2,lb:null,ra:null,rb:null}
+      {la:null,lb:1,ra:null,rb:null}
+      // right
+      {la:1,lb:1,ra:1,rb:1}
+      {la:null,lb:null,ra:2,rb:null}
+      {la:null,lb:null,ra:null,rb:1}
+      // full
+      {la:1,lb:1,ra:1,rb:1}
+      {la:2,lb:null,ra:null,rb:null}
+      {la:null,lb:1,ra:null,rb:null}
+      {la:null,lb:null,ra:2,rb:null}
+      {la:null,lb:null,ra:null,rb:1}
+
+---
+
+# A key from a nullable column matches one from a column that isn't.
+script: |
+  super -s -c "select c,d from l.sup l join r.sup r on l.a=r.a and l.b=r.b"
+
+inputs:
+  - name: l.sup
+    data: |
+      {a:1::(int64|null),b:1,c:"x"}
+      {a:null::(int64|null),b:1,c:"y"}
+  - name: r.sup
+    data: |
+      {a:1,b:1,d:"X"}
+
+outputs:
+  - name: stdout
+    data: |
+      {c:"x",d:"X"}

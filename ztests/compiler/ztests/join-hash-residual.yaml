@@ -1,0 +1,119 @@
+# A join on an equality and other conditions is a hash join.  For an inner join,
+# the other conditions run in a filter after it, or before it if they refer to
+# only one side.
+script: |
+  super compile -O -C "
+    values {a:1,b:1}
+    | join (values {a:1,c:1}) on left.a==right.a and left.b<right.c and right.c>0
+  "
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | fork
+        (
+          values {a:1,b:1}
+        )
+        (
+          values {a:1,c:1}
+          | where c>0
+        )
+      | inner hashjoin as {left,right} on a==a
+      | where left.b<right.c
+      | output main
+
+---
+
+# For an outer or anti join, a condition on only the side whose unmatched rows
+# are dropped filters that side's input.
+script: |
+  for style in left anti right; do
+    super compile -O -C "
+      values {a:1,b:1}
+      | $style join (values {a:1,b:1}) on left.a==right.a and $([ $style = right ] && echo left || echo right).b>0
+    "
+  done
+
+outputs:
+  - name: stdout
+    data: |
+      null
+      | fork
+        (
+          values {a:1,b:1}
+        )
+        (
+          values {a:1,b:1}
+          | where b>0
+        )
+      | left hashjoin as {left,right} on a==a
+      | output main
+      null
+      | fork
+        (
+          values {a:1,b:1}
+        )
+        (
+          values {a:1,b:1}
+          | where b>0
+        )
+      | anti hashjoin as {left,right} on a==a
+      | output main
+      null
+      | fork
+        (
+          values {a:1,b:1}
+          | where b>0
+        )
+        (
+          values {a:1,b:1}
+        )
+      | right hashjoin as {left,right} on a==a
+      | output main
+
+---
+
+# Any other condition of an outer join stays, since a row it rejects is
+# unmatched rather than dropped, as does a condition that calls a volatile
+# function.
+script: |
+  super compile -O -C "values {a:1,b:1} | left join (values {a:1,b:1}) on left.a==right.a and left.b>0" | grep join
+  super compile -O -C "values {a:1,b:1} | join (values {a:1,b:1}) on left.a==right.a and uuid()!=uuid()" | grep join
+
+outputs:
+  - name: stdout
+    data: |
+      | left join as {left,right} on left.b>0 and left.a==right.a
+      | inner join as {left,right} on left.a==right.a and uuid()!=uuid()
+
+---
+
+script: |
+  for style in inner left right anti; do
+    echo "// $style"
+    super -s -c "
+      values {a:1,b:1},{a:1,b:5},{a:2,b:1},{a:null,b:1}
+      | $style join (values {a:1,c:3},{a:2,c:0},{a:3,c:3},{a:null,c:3}) on left.a==right.a and left.b<right.c and right.c>0 and left.b>0
+      | sort this"
+  done
+
+outputs:
+  - name: stdout
+    data: |
+      // inner
+      {left:{a:1,b:1},right:{a:1,c:3}}
+      // left
+      {left:{a:1,b:5}}
+      {left:{a:2,b:1}}
+      {left:{a:null,b:1}}
+      {left:{a:1,b:1},right:{a:1,c:3}}
+      // right
+      {right:{a:2,c:0}}
+      {right:{a:3,c:3}}
+      {right:{a:null,c:3}}
+      {left:{a:1,b:1},right:{a:1,c:3}}
+      // anti
+      {left:{a:1,b:5}}
+      {left:{a:2,b:1}}
+      {left:{a:null,b:1}}

@@ -1,0 +1,67 @@
+# A hash join matches keys as == does: numbers of different types match, and
+# missing fields don't.
+script: |
+  for on in "l.k==r.k" "l.k==r.k and l.v<r.v" "l.k==r.k and l.s==r.s"; do
+    for style in inner left anti; do
+      echo "// $style on $on"
+      super -s -c "
+        values {k:1::int32,v:1,s:1},{k:2.,v:1,s:1.},{k:-0.,v:1,s:1},{k:4,v:1,s:1},{v:1,s:1}
+        | $style join (values {k:1,v:2,s:1},{k:2,v:2,s:1},{k:0,v:2,s:1::uint8},{v:2,s:1}) as {l,r} on $on
+        | sort this"
+    done
+  done
+
+outputs:
+  - name: stdout
+    data: |
+      // inner on l.k==r.k
+      {l:{k:1::int32,v:1,s:1},r:{k:1,v:2,s:1}}
+      {l:{k:-0.,v:1,s:1},r:{k:0,v:2,s:1::uint8}}
+      {l:{k:2.,v:1,s:1.},r:{k:2,v:2,s:1}}
+      // left on l.k==r.k
+      {l:{v:1,s:1}}
+      {l:{k:4,v:1,s:1}}
+      {l:{k:1::int32,v:1,s:1},r:{k:1,v:2,s:1}}
+      {l:{k:-0.,v:1,s:1},r:{k:0,v:2,s:1::uint8}}
+      {l:{k:2.,v:1,s:1.},r:{k:2,v:2,s:1}}
+      // anti on l.k==r.k
+      {l:{v:1,s:1}}
+      {l:{k:4,v:1,s:1}}
+      // inner on l.k==r.k and l.v<r.v
+      {l:{k:1::int32,v:1,s:1},r:{k:1,v:2,s:1}}
+      {l:{k:-0.,v:1,s:1},r:{k:0,v:2,s:1::uint8}}
+      {l:{k:2.,v:1,s:1.},r:{k:2,v:2,s:1}}
+      // left on l.k==r.k and l.v<r.v
+      {l:{v:1,s:1}}
+      {l:{k:4,v:1,s:1}}
+      {l:{k:1::int32,v:1,s:1},r:{k:1,v:2,s:1}}
+      {l:{k:-0.,v:1,s:1},r:{k:0,v:2,s:1::uint8}}
+      {l:{k:2.,v:1,s:1.},r:{k:2,v:2,s:1}}
+      // anti on l.k==r.k and l.v<r.v
+      {l:{v:1,s:1}}
+      {l:{k:4,v:1,s:1}}
+      // inner on l.k==r.k and l.s==r.s
+      {l:{k:1::int32,v:1,s:1},r:{k:1,v:2,s:1}}
+      {l:{k:-0.,v:1,s:1},r:{k:0,v:2,s:1::uint8}}
+      {l:{k:2.,v:1,s:1.},r:{k:2,v:2,s:1}}
+      // left on l.k==r.k and l.s==r.s
+      {l:{v:1,s:1}}
+      {l:{k:4,v:1,s:1}}
+      {l:{k:1::int32,v:1,s:1},r:{k:1,v:2,s:1}}
+      {l:{k:-0.,v:1,s:1},r:{k:0,v:2,s:1::uint8}}
+      {l:{k:2.,v:1,s:1.},r:{k:2,v:2,s:1}}
+      // anti on l.k==r.k and l.s==r.s
+      {l:{v:1,s:1}}
+      {l:{k:4,v:1,s:1}}
+
+---
+
+script: |
+  super -s -c "
+    with a(k,v) as (values (1::int32,1)), b(k,v) as (values (1::int64,2))
+    select a.k ak, b.k bk from a join b on a.k=b.k and a.v<b.v"
+
+outputs:
+  - name: stdout
+    data: |
+      {ak:1::int32,bk:1}
