@@ -1,6 +1,7 @@
 //! Tests of identities against the test vectors in
 //! `tests/data/scoped-types.json`, which other implementations share.
 
+use crate::Value;
 use std::sync::Arc;
 
 use super::*;
@@ -696,4 +697,35 @@ fn options_of_options() {
             "{inner}"
         );
     }
+}
+
+#[test]
+fn types_in_scope() {
+    let types = |sctx: &Context, text: &str| {
+        let Value::Type(Type::Record(ref fields)) = crate::sup::parse_value(sctx, text).unwrap()
+        else {
+            panic!("{text}");
+        };
+        fields.iter().map(|f| f.ty.clone()).collect::<Vec<_>>()
+    };
+    let globals = types(
+        &Context::new(),
+        "scope b=\"b.com\" type b.X=string
+        type Tree={v:Point,kids:[Tree],up?:Leaf,x:b.X} type Leaf=map{int64:Tree|string}
+        type Point={x:int64} <{t:Tree,l:Leaf,p:Point}>",
+    );
+    let sctx = Context::new();
+    let scoped = sctx.lookup_types_in_scope("a.com/m", &globals).unwrap();
+    // They're the types that SUP declares.
+    let want = types(
+        &sctx,
+        "scope b=\"b.com\" type b.X=string scope m=\"a.com/m\"
+        type m.Tree={v:m.Point,kids:[m.Tree],up?:m.Leaf,x:b.X}
+        type m.Leaf=map{int64:m.Tree|string}
+        type m.Point={x:int64} <{t:m.Tree,l:m.Leaf,p:m.Point}>",
+    );
+    assert_eq!(scoped, want);
+    assert!(sctx.lookup_types_in_scope("m", &globals).is_err());
+    let int = [Type::INT64];
+    assert!(sctx.lookup_types_in_scope("a.com", &int).is_err());
 }

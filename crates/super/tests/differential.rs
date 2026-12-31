@@ -35,6 +35,9 @@ struct Case {
     /// Standard output is Go's without its " unordered"s, which it must
     /// have: Rust keeps the scans in order (see [`UNORDERED`]).
     rust_drops_unordered: bool,
+    /// Lines of standard output that only Rust's has, for a difference
+    /// port/DIVERGENCES.md lists.
+    rust_adds: &'static str,
     /// Standard output is BSUP, compared as the values it holds (decoded
     /// by Go's `super -s`) rather than byte for byte (see "BSUP of
     /// constant vectors" in port/DIVERGENCES.md).
@@ -54,6 +57,12 @@ const UNORDERED: &str = "optimizer: an unordered scan changes the results of hea
 const ORDERED_SCAN: &str =
     "optimizer: a parallel file scan loses the order of its values (Go bug, fixed in Rust)";
 
+/// The commands that only Rust has (see "Packages and imports (new in Rust)" in
+/// port/DIVERGENCES.md), as help lists them.
+const PACKAGE_COMMANDS: &str = "    get - install a SuperSQL package
+    pkg - manage installed SuperSQL packages
+";
+
 const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
     Case {
         name,
@@ -62,6 +71,7 @@ const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
         outputs: &[],
         expected_stdout_diff: None,
         rust_drops_unordered: false,
+        rust_adds: "",
         bsup_stdout: false,
         rust_stderr: None,
     }
@@ -69,14 +79,8 @@ const fn case(name: &'static str, args: &'static [&'static str]) -> Case {
 
 const fn stdin(name: &'static str, args: &'static [&'static str], input: &'static str) -> Case {
     Case {
-        name,
-        args,
         stdin: Some(input),
-        outputs: &[],
-        expected_stdout_diff: None,
-        rust_drops_unordered: false,
-        bsup_stdout: false,
-        rust_stderr: None,
+        ..case(name, args)
     }
 }
 
@@ -86,14 +90,8 @@ const fn writes(
     outputs: &'static [&'static str],
 ) -> Case {
     Case {
-        name,
-        args,
-        stdin: None,
         outputs,
-        expected_stdout_diff: None,
-        rust_drops_unordered: false,
-        bsup_stdout: false,
-        rust_stderr: None,
+        ..case(name, args)
     }
 }
 
@@ -104,6 +102,13 @@ const fn unsupported(name: &'static str, args: &'static [&'static str]) -> Case 
 
 /// A case whose standard error differs from Go's: Rust's must contain
 /// `rust`.
+const fn root_help(name: &'static str, args: &'static [&'static str]) -> Case {
+    Case {
+        rust_adds: PACKAGE_COMMANDS,
+        ..case(name, args)
+    }
+}
+
 const fn stderr_differs(
     name: &'static str,
     args: &'static [&'static str],
@@ -139,10 +144,10 @@ const FILES: &[(&str, &str)] = &[
 
 const CASES: &[Case] = &[
     // Help, usage, and version.
-    case("help", &["-h"]),
-    case("help-long", &["-help"]),
-    case("no-args", &[]),
-    case("hidden-help", &["-hidden", "-h"]),
+    root_help("help", &["-h"]),
+    root_help("help-long", &["-help"]),
+    root_help("no-args", &[]),
+    root_help("hidden-help", &["-hidden", "-h"]),
     case("compile-help", &["compile", "-h"]),
     case("dev", &["dev"]),
     case("dev-help", &["dev", "-h"]),
@@ -179,14 +184,8 @@ const CASES: &[Case] = &[
     case("bad-flag-syntax", &["---x"]),
     // Queries and output formats.
     Case {
-        name: "values-bsup-default",
-        args: &["-c", "values 1,{a:2}"],
-        stdin: None,
-        outputs: &[],
-        expected_stdout_diff: None,
-        rust_drops_unordered: false,
         bsup_stdout: true,
-        rust_stderr: None,
+        ..case("values-bsup-default", &["-c", "values 1,{a:2}"])
     },
     case("values-s", &["-s", "-c", "values 1,\"a\",{x:[1,2]}"]),
     case("values-S", &["-S", "-c", "values {x:{y:1}}"]),
@@ -490,14 +489,8 @@ const CASES: &[Case] = &[
     case("I-nosuch-parent", &["-s", "-I", "nosuch/../q.spq"]),
     case("I-link-parent", &["-s", "-I", "lnk/../q.spq"]),
     Case {
-        name: "version",
-        args: &["-version"],
-        stdin: None,
-        outputs: &[],
         expected_stdout_diff: Some("each build's own version"),
-        rust_drops_unordered: false,
-        bsup_stdout: false,
-        rust_stderr: None,
+        ..case("version", &["-version"])
     },
 ];
 
@@ -611,6 +604,12 @@ fn super_matches_go() {
             r.stdout = decode_bsup(Path::new(&go), &r.stdout_bytes);
         }
         let mut diffs = Vec::new();
+        if !c.rust_adds.is_empty() {
+            if !r.stdout.contains(c.rust_adds) {
+                diffs.push(format!("stdout: rust doesn't have {:?}", c.rust_adds));
+            }
+            r.stdout_bytes = r.stdout.replacen(c.rust_adds, "", 1).into_bytes();
+        }
         let stdout_differs = if c.bsup_stdout {
             g.stdout != r.stdout
         } else {

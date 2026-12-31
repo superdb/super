@@ -87,6 +87,11 @@ cmd/super/db/ztests/query-stats.yaml  6a724500
 cmd/super/db/ztests/stdin-args.yaml  e825faa8
 cmd/super/db/ztests/super-head-env.yaml  0129018e
 cmd/super/db/ztests/version.yaml  8c0734e6
+cmd/super/get/ztests/invalid.yaml  391cb179
+cmd/super/get/ztests/link.yaml  8db938cd
+cmd/super/get/ztests/local.yaml  80b531b3
+cmd/super/get/ztests/update-by-name.yaml  0f3a45eb
+cmd/super/pkg/ztests/rm.yaml  12ef341f
 cmd/super/ztests/ast.yaml  0913697b
 cmd/super/ztests/call-user-op-with-src.yaml  6d428a4b
 cmd/super/ztests/cflag-multiple.yaml  a0e1dc18
@@ -107,6 +112,11 @@ cmd/super/ztests/http-multiple.yaml  0124c192
 cmd/super/ztests/http-notexist.yaml  24e0f691
 cmd/super/ztests/http-simple.yaml  2bf134da
 cmd/super/ztests/i-flag.yaml  861d26e4
+cmd/super/ztests/import-errors.yaml  16539450
+cmd/super/ztests/import-path.yaml  e409cf6f
+cmd/super/ztests/import-versions.yaml  a09c86f4
+cmd/super/ztests/import.yaml  48b3c69a
+cmd/super/ztests/include-error-position.yaml  a3d4012b
 cmd/super/ztests/j-flag.yaml  83f04d49
 cmd/super/ztests/multi-query-text.yaml  7ada1bfb
 cmd/super/ztests/no-files.yaml  824941a0
@@ -177,7 +187,7 @@ compiler/parser/ztests/syntax-error-empty.yaml  cf572527
 compiler/parser/ztests/syntax-error-eof.yaml  6f7046c1
 compiler/parser/ztests/syntax-error.yaml  518ee6f2
 compiler/parser/ztests/time-dur.yaml  0f9ea759
-compiler/parser/ztests/token-edges.yaml  884764b3
+compiler/parser/ztests/token-edges.yaml  bd9760c7
 compiler/parser/ztests/type-guard.yaml  eb815c23
 compiler/parser/ztests/unicode-1.yaml  97b6592e
 compiler/parser/ztests/unicode-2.yaml  16b2b239
@@ -296,6 +306,7 @@ compiler/semantic/ztests/const-to-func.yaml/1  aadec6e2
 compiler/semantic/ztests/const-to-func.yaml/2  53293692
 compiler/semantic/ztests/csv-delim.yaml  77e5e200
 compiler/semantic/ztests/deep-cross-join.yaml  8b11994b
+compiler/semantic/ztests/drop-not-field.yaml  30134448
 compiler/semantic/ztests/drop-this.yaml  2ca7fd3a
 compiler/semantic/ztests/field-expr.yaml  04bc0ad3
 compiler/semantic/ztests/fn-lambda-arg.yaml  be8f7194
@@ -325,6 +336,7 @@ compiler/semantic/ztests/issue-7261.yaml  640a3311
 compiler/semantic/ztests/issue-7479.yaml  a5830f4d
 compiler/semantic/ztests/lval-not-func.yaml  e7ef585f
 compiler/semantic/ztests/lval-not-user-op.yaml  a8391a82
+compiler/semantic/ztests/method-derived-name.yaml  0a34df5e
 compiler/semantic/ztests/missing-result.yaml/1  f7b3e49a
 compiler/semantic/ztests/missing-result.yaml/2  39dcd402
 compiler/semantic/ztests/missing-result.yaml/3  88facd0a
@@ -413,6 +425,7 @@ compiler/sfmt/ztests/from-sql-pipe.yaml  32ffdeb6
 compiler/sfmt/ztests/from.yaml  52e6e941
 compiler/sfmt/ztests/get.yaml  3936cece
 compiler/sfmt/ztests/implied-assignment.yaml  5bf7e643
+compiler/sfmt/ztests/import.yaml  7a97c54a
 compiler/sfmt/ztests/input-files.yaml  52314173
 compiler/sfmt/ztests/join.yaml  c671a943
 compiler/sfmt/ztests/lambdas.yaml  59bc0da0
@@ -476,6 +489,7 @@ compiler/ztests/from-unused-input.yaml/1  7b201818
 compiler/ztests/from-unused-input.yaml/2  0f1b3b9d
 compiler/ztests/head.yaml  993dd25e
 compiler/ztests/implied-values-function.yaml  a144acc0
+compiler/ztests/implied-where-dotted.yaml  e0c38be8
 compiler/ztests/inline-record-expr-spreads.yaml  c0a9b0d7
 compiler/ztests/is-field.yaml  da664080
 compiler/ztests/is.yaml  b26f0206
@@ -1909,6 +1923,7 @@ service/ztests/folders.yaml  feace1c1
 service/ztests/from-pattern.yaml  1c5be256
 service/ztests/get-empty-pool.yaml  583cf55a
 service/ztests/ignore-trailing-slash.yaml  c5a8b2a0
+service/ztests/import.yaml  00489e1f
 service/ztests/issue-2784.yaml  b15da570
 service/ztests/load-empty.yaml  2fe08805
 service/ztests/load-garbage.yaml  d373af9e
@@ -1918,6 +1933,7 @@ service/ztests/ls-pools.yaml  8109711b
 service/ztests/ls-segments.yaml  7664d7ab
 service/ztests/mcp-auth.yaml  51f62300
 service/ztests/mcp-disabled.yaml  14fccb89
+service/ztests/mcp-import.yaml  a7b2e837
 service/ztests/mcp-include.yaml  02f67ac4
 service/ztests/mcp-readonly.yaml  b7b5712c
 service/ztests/mcp.yaml  8744164b

@@ -177,6 +177,7 @@ loc_of!(
     QueryDecl,
     TypeDecl,
     TypeQueryDecl,
+    ImportDecl,
 );
 
 loc_of!(

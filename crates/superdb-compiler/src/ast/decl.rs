@@ -13,6 +13,7 @@ node_enum! {
         QueryDecl,
         TypeDecl,
         TypeQueryDecl,
+        ImportDecl,
     }
 }
 
@@ -73,6 +74,21 @@ node! {
     kind struct TypeQueryDecl {
         pub name: ID,
         pub body: Seq,
+        pub loc: Loc,
+    }
+}
+
+node! {
+    /// Imports a package, whose members a query refers to as
+    /// `alias.member`, where the alias defaults to the package's name.  The
+    /// package is named by `name` with an optional `version` constraint
+    /// (e.g., "1" or "1.2") or located by `path`, a directory relative to
+    /// the importing file.
+    kind struct ImportDecl {
+        pub name: String,
+        pub version: String,
+        pub path: String,
+        pub alias: Option<ID>,
         pub loc: Loc,
     }
 }

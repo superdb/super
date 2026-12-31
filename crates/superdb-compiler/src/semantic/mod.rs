@@ -17,6 +17,7 @@ mod literal;
 mod narrow;
 mod nonempty;
 mod op;
+mod package;
 mod projection;
 mod resolver;
 mod schema;
@@ -58,7 +59,7 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
     } else {
         p
     };
-    let mut t = Translator::new(Reporter::new(p.files().clone()), env.clone());
+    let mut t = Translator::new(p.clone(), env.clone());
     t.push_errs();
     let parsed = p.parsed().clone();
     let (mut seq, _) = t.seq(&parsed, Type::NULL);
@@ -231,6 +232,12 @@ pub struct OpDecl {
 /// Go's translator, with the checker's state.
 pub struct Translator {
     pub reporter: Reporter,
+    /// The query, for the packages linked into it.
+    pub ast: AST,
+    /// The scopes of the packages' declarations, by index in the AST's
+    /// packages.
+    pub package_scopes: HashMap<usize, ScopeRef>,
+    pub has_imports: bool,
     pub resolver: Resolver,
     pub checker: CheckerState,
     /// Go's `opCnt`, keyed by the address of the op declaration.
@@ -260,6 +267,9 @@ pub struct Translator {
     /// them (see port/DIVERGENCES.md), so the translator remembers them to
     /// resolve such a reference without another error.
     pub failed_type_names: std::collections::HashSet<String>,
+    /// The types declared in packages, by their names in the query (see
+    /// [`Translator::type_name`]).
+    pub package_types: HashMap<String, superdb::Type>,
     /// Refusals of compile-time evaluation that needs a part of the
     /// runtime that isn't ported (see evaluator.rs), held back
     /// because the checker holds an error within the expression.  The
@@ -289,9 +299,12 @@ pub const MAX_OPS: usize = usize::MAX;
 pub const MAX_OPS: usize = 1_000;
 
 impl Translator {
-    pub fn new(reporter: Reporter, env: Environment) -> Translator {
+    pub fn new(ast: AST, env: Environment) -> Translator {
         Translator {
-            reporter,
+            reporter: Reporter::new(ast.files().clone()),
+            ast,
+            package_scopes: HashMap::new(),
+            has_imports: false,
             resolver: Resolver::new(),
             checker: CheckerState::new(),
             op_cnt: HashMap::new(),
@@ -309,6 +322,7 @@ impl Translator {
             row_types: HashMap::new(),
             semi_join_commits: BTreeMap::new(),
             failed_type_names: std::collections::HashSet::new(),
+            package_types: HashMap::new(),
             pending_refusals: Vec::new(),
             must_eval_failed: false,
             ops: 0,

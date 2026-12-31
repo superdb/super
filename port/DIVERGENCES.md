@@ -452,6 +452,20 @@ lists them as expected differences.
 - Where: `crates/superdb/src/{scope,identity}.rs`, `sup/text.rs`,
   `sup/decls.rs`.  The specification is `book/src/formats`.
 
+## Packages and imports (new in Rust)
+
+- What: Rust has packages of declarations, which the pinned Go doesn't:
+  `import` declarations, references to the members of an imported package
+  like `geo.R`, and the commands `super get` and `super pkg`, which
+  `super -h` lists.  The AST of a query that calls a package's function or
+  operator, or calls a function with the method syntax, has the fields
+  `package` and `method`, which are left out of other queries' ASTs so that
+  they're Go's.
+- Where: `crates/superdb-packages`,
+  `crates/superdb-compiler/src/parser/link.rs`,
+  `crates/superdb-compiler/src/semantic/package.rs`.  The documentation is
+  `book/src/command/get.md` and `book/src/super-sql/declarations/imports.md`.
+
 ## SUP: types only in type values aren't always declared (Go bug, fixed in Rust)
 
 - What: Go writes SUP that can't be read back when the only references to

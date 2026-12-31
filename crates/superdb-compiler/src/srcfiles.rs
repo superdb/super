@@ -82,13 +82,13 @@ pub fn plain(src: &str) -> Vec<Input> {
 }
 
 /// The text and files of a [`List`], which its errors share.
-#[derive(Debug)]
+#[derive(Clone, Debug, Default)]
 struct Source {
     text: String,
     files: Vec<File>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct List {
     src: Arc<Source>,
     errors: ErrorList,
@@ -101,6 +101,28 @@ impl List {
 
     pub fn files(&self) -> &[File] {
         &self.src.files
+    }
+
+    /// Appends `text`, the source of the file `name`, separating it from the
+    /// preceding text with a newline if needed, and returns its offset in
+    /// [`List::text`].  Empty text is skipped.
+    pub fn append(&mut self, name: &str, text: &str) -> usize {
+        if text.is_empty() {
+            return self.src.text.len();
+        }
+        let src = Arc::make_mut(&mut self.src);
+        // Go's unicode.IsSpace(rune(last byte)).
+        if let Some(&b) = src.text.as_bytes().last()
+            && !is_space(b as char)
+        {
+            // Go once recorded the file's start before the newline, so
+            // positions in it were off by one (see port/DIVERGENCES.md).
+            src.text.push('\n');
+        }
+        let start = src.text.len();
+        src.files.push(File::new(name, start, text.as_bytes()));
+        src.text.push_str(text);
+        start
     }
 
     pub fn add_error(&mut self, msg: &str, pos: i64, end: i64) {
@@ -130,31 +152,13 @@ impl List {
 /// Reads in the indicated files and concatenates their content with
 /// newlines appending the final query text.
 pub fn concat(inputs: &[Input]) -> std::io::Result<List> {
-    let mut b = String::new();
-    let mut files = Vec::new();
-    let mut need_sep = false;
+    let mut list = List::default();
     for input in inputs {
         // Empty string is the unnamed query text while the included files
         // all have names.
-        let bytes = input.load()?;
-        // Skip over any empties.
-        if !bytes.is_empty() {
-            // Separate file content with a newline but only when needed.
-            // Go records the file's start before the newline, so positions
-            // in it are off by one (see port/DIVERGENCES.md).
-            if need_sep {
-                b.push('\n');
-            }
-            files.push(File::new(input.name(), b.len(), bytes.as_bytes()));
-            b.push_str(&bytes);
-            // Go's unicode.IsSpace(rune(last byte)).
-            need_sep = !is_space(*bytes.as_bytes().last().unwrap() as char);
-        }
+        list.append(input.name(), &input.load()?);
     }
-    Ok(List {
-        src: Arc::new(Source { text: b, files }),
-        errors: ErrorList::default(),
-    })
+    Ok(list)
 }
 
 /// Go's `unicode.IsSpace` for a rune converted from a byte.

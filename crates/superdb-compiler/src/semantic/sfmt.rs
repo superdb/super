@@ -27,6 +27,7 @@ pub fn ast(seq: &ast::Seq) -> String {
 /// Go's `sfmt.ASTExpr`.
 pub fn ast_expr(e: &ast::Expr) -> String {
     let mut c = Canon::new(false);
+    c.call_form = true;
     c.expr(Some(e));
     c.flush();
     c.s
@@ -38,6 +39,7 @@ pub fn ast_expr(e: &ast::Expr) -> String {
 /// it would be typed: `(select 1)`, `[values 1]`, `exists (select 1)`.
 pub fn ast_expr_one_line(e: &ast::Expr) -> String {
     let mut c = Canon::new(true);
+    c.call_form = true;
     c.expr(Some(e));
     c.flush();
     c.s
@@ -54,6 +56,9 @@ struct Canon {
     first: bool,
     /// Writing on one line (see [`ast_expr_one_line`]).
     one_line: bool,
+    /// Writing a method call, `a.f(b)`, as a function call, `f(a, b)`, as
+    /// the names of derived columns do.
+    call_form: bool,
     /// On one line, a space is due before the next text.
     pending_space: bool,
 }
@@ -82,6 +87,7 @@ impl Canon {
             head: true,
             first: true,
             one_line,
+            call_form: false,
             pending_space: false,
         }
     }
@@ -251,9 +257,18 @@ impl Canon {
                 self.expr(Some(&e.else_));
             }
             E::CallExpr(e) => {
+                let mut args = &e.args[..];
+                // A method call on an identifier may call a package's function
+                // (e.g., geo.f(x)), which the function-call form would change.
+                if !self.call_form
+                    && let Some(id) = package_of_call(e)
+                {
+                    self.write(&format!("{}.", quoted_id(&id.name)));
+                    args = &args[1..];
+                }
                 self.func_ref_as_call(&e.func);
                 self.write("(");
-                self.exprs(&e.args);
+                self.exprs(args);
                 self.write(")");
             }
             E::CaseExpr(e) => {
@@ -471,7 +486,10 @@ impl Canon {
                 self.exprs(&e.elems);
                 self.write(")");
             }
-            E::FuncNameExpr(_) => self.write("(unknown expr *ast.FuncNameExpr)"),
+            E::FuncNameExpr(f) => {
+                self.write("&");
+                self.write(&qualified_func_name(f));
+            }
             E::LambdaExpr(_) => self.write("(unknown expr *ast.LambdaExpr)"),
         }
     }
@@ -569,6 +587,19 @@ impl Canon {
                 self.write(&format!("type {} = ", quoted_name(&d.name.name)));
                 self.decl_body(&d.body);
             }
+            D::ImportDecl(d) => {
+                if d.path.is_empty() {
+                    self.write(&format!("import {}", quoted_id(&d.name)));
+                    if !d.version.is_empty() {
+                        self.write(&format!("@{}", d.version));
+                    }
+                } else {
+                    self.write(&format!("import {}", superdb::sup::quoted_string(&d.path)));
+                }
+                if let Some(alias) = &d.alias {
+                    self.write(&format!(" as {}", quoted_id(&alias.name)));
+                }
+            }
             D::PragmaDecl(_) => {
                 self.open("unknown decl: *ast.PragmaDecl");
                 self.close();
@@ -661,7 +692,14 @@ impl Canon {
             }
             O::CallOp(o) => {
                 self.next();
-                self.write(&format!("call {} ", quoted_name(&o.name.name)));
+                match &o.package {
+                    Some(package) => self.write(&format!(
+                        "call {}.{} ",
+                        quoted_id(&package.name),
+                        quoted_id(&o.name.name)
+                    )),
+                    None => self.write(&format!("call {} ", quoted_name(&o.name.name))),
+                }
                 self.func_or_exprs(&o.args);
             }
             O::CountOp(o) => {
@@ -826,7 +864,16 @@ impl Canon {
             O::AssignmentOp(o) => {
                 self.next();
                 let all_aggs = o.assignments.iter().all(|a| is_agg_func(&a.rhs));
-                self.open(if all_aggs { "aggregate " } else { "put " });
+                // Only the semantic pass can tell whether a call of a package's
+                // function aggregates.
+                let ambiguous = o.assignments.iter().any(|a| may_call_package(&a.rhs));
+                self.open(if all_aggs {
+                    "aggregate "
+                } else if ambiguous {
+                    ""
+                } else {
+                    "put "
+                });
                 self.assignments(&o.assignments);
                 self.close();
             }
@@ -1037,7 +1084,6 @@ impl Canon {
             }
             match a {
                 ast::Expr::LambdaExpr(l) => self.lambda(l),
-                ast::Expr::FuncNameExpr(f) => self.write(&format!("&{}", f.name)),
                 _ => self.expr(Some(a)),
             }
         }
@@ -1264,7 +1310,7 @@ impl Canon {
 
     fn func_ref_as_call(&mut self, f: &ast::Expr) {
         match f {
-            ast::Expr::FuncNameExpr(f) => self.write(&f.name),
+            ast::Expr::FuncNameExpr(f) => self.write(&qualified_func_name(f)),
             ast::Expr::LambdaExpr(l) => self.lambda(l),
             _ => self.expr(Some(f)),
         }
@@ -1401,10 +1447,40 @@ impl Canon {
 fn is_agg_func(e: &ast::Expr) -> bool {
     match e {
         ast::Expr::CallExpr(call) => {
-            matches!(&call.func, ast::Expr::FuncNameExpr(f) if super::functions::is_agg_func(&f.name))
+            package_of_call(call).is_none()
+                && matches!(&call.func, ast::Expr::FuncNameExpr(f) if super::functions::is_agg_func(&f.name))
         }
         _ => false,
     }
+}
+
+/// The identifier that `call` is a method call on, if any.  It may be a package,
+/// whose function is called (e.g., `geo.count(x)`) rather than a built-in
+/// function of the same name.
+fn package_of_call(call: &ast::CallExpr) -> Option<&ast::ID> {
+    match call.args.first() {
+        Some(ast::Expr::IDExpr(id)) if call.method => Some(&id.id),
+        _ => None,
+    }
+}
+
+fn may_call_package(e: &ast::Expr) -> bool {
+    matches!(e, ast::Expr::CallExpr(call) if package_of_call(call).is_some())
+}
+
+fn qualified_func_name(f: &ast::FuncNameExpr) -> String {
+    if f.package.is_empty() {
+        return f.name.clone();
+    }
+    format!("{}.{}", quoted_id(&f.package), quoted_id(&f.name))
+}
+
+fn quoted_id(name: &str) -> String {
+    if superdb::sup::is_identifier(name) {
+        return name.to_string();
+    }
+    let s = superdb::sup::quoted_string(name);
+    format!("`{}`", s[1..s.len() - 1].replace('`', "\\u0060"))
 }
 
 /// Go's `sfmt.IsBool`.
@@ -1430,7 +1506,8 @@ fn is_bool(e: &ast::Expr) -> bool {
         ),
         E::CondExpr(e) => is_bool(&e.then) && is_bool(&e.else_),
         E::CallExpr(e) => {
-            matches!(&e.func, E::FuncNameExpr(f) if super::functions::has_bool_result(&f.name))
+            package_of_call(e).is_none()
+                && matches!(&e.func, E::FuncNameExpr(f) if super::functions::has_bool_result(&f.name))
         }
         E::RegexpExpr(_) | E::GlobExpr(_) => true,
         _ => false,

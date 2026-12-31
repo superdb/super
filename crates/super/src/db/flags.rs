@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use superdb_client::Connection;
 use superdb_client::auth0::Store;
+use superdb_compiler::parser::SharedResolver;
 use superdb_db::api::{self, is_remote};
 use superdb_db::database::{CommitMessage, Database};
 use superdb_db::dbid::Committish;
@@ -90,12 +91,30 @@ impl DbFlags {
 
     /// Go's `Open`: the attached database, local or remote.
     pub fn open(&self) -> Result<Box<dyn Database>, String> {
+        self.open_with_resolver(None)
+    }
+
+    /// Opens the attached database so that its queries may import packages
+    /// located by `resolver`, if any.
+    pub fn open_with_resolver(
+        &self,
+        resolver: Option<SharedResolver>,
+    ) -> Result<Box<dyn Database>, String> {
         let uri = self.uri()?.to_string();
         if is_remote(&uri) {
-            return Ok(Box::new(self.connection()?));
+            let mut conn = self.connection()?;
+            if let Some(r) = resolver {
+                conn.set_resolver(r);
+            }
+            return Ok(Box::new(conn));
         }
         match api::open_local_db(&uri, &superdb_db::exec::new_compiler_for_db) {
-            Ok(db) => Ok(Box::new(db)),
+            Ok(mut db) => {
+                if let Some(r) = resolver {
+                    db.set_resolver(r);
+                }
+                Ok(Box::new(db))
+            }
             Err(e) => Err(init_hint(e, &uri)),
         }
     }

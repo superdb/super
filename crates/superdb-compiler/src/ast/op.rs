@@ -86,6 +86,8 @@ node! {
 
 node! {
     kind struct CallOp {
+        #[serde(default, skip_serializing_if = "is_default")]
+        pub package: Option<ID>,
         pub name: ID,
         pub args: Vec<Expr>,
         pub loc: Loc,

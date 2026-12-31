@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use superdb::Type;
 
+use super::package::PackageRef;
 use super::schema::RelScope;
 use super::sem::{self, Node};
 use super::sql::SqlCte;
@@ -28,6 +29,9 @@ pub struct Scope {
     pub symbols: HashMap<String, Entry>,
     pub ctes: HashMap<String, Rc<RefCell<SqlCte>>>,
     pub sql: Option<RelScope>,
+    /// The package whose declarations are in this scope (an index in the AST's
+    /// packages).
+    pub package: Option<usize>,
 }
 
 /// Drops the chain of parents iteratively: a scope per level of nesting
@@ -60,6 +64,7 @@ pub enum Entry {
     ConstDecl(Rc<RefCell<ConstDecl>>),
     Thunk(Thunk),
     Expr(sem::Expr),
+    Package(PackageRef),
 }
 
 /// Go's `constDecl`.
@@ -95,6 +100,7 @@ impl Scope {
             symbols: HashMap::new(),
             ctes: HashMap::new(),
             sql: None,
+            package: None,
         }))
     }
 
@@ -271,6 +277,16 @@ impl Translator {
             Entry::Expr(e) => {
                 let typ = self.ck_expr(in_type, &e);
                 Some((e, typ))
+            }
+            Entry::Package(_) => {
+                if self.is_named_table(name) {
+                    return None;
+                }
+                self.error(
+                    loc,
+                    format!("package {} cannot be used as a value", quote(name)),
+                );
+                Some((sem::Expr::bad(), self.unknown()))
             }
         }
     }

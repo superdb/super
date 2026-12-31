@@ -88,6 +88,7 @@ located_structs!(
     QueryDecl,
     TypeDecl,
     TypeQueryDecl,
+    ImportDecl,
     Script,
     AggregateOp,
     AssertOp,
@@ -271,7 +272,8 @@ located_enum!(Decl {
     PragmaDecl,
     QueryDecl,
     TypeDecl,
-    TypeQueryDecl
+    TypeQueryDecl,
+    ImportDecl,
 });
 located_enum!(ArrayElem {
     ExprElem,

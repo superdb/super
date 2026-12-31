@@ -1,0 +1,172 @@
+# ztests set HOME to the test directory, so packages install in
+# .super/packages there.
+script: |
+  mkdir -p util/src geo/src
+  mv util.sup util/package.sup
+  mv util.spq util/src
+  mv geo.sup geo/package.sup
+  mv geo.spq queries.spq geo/src
+  mkdir -p tree/src
+  mv tree.sup tree/package.sup
+  mv tree.spq tree/src
+  super get -q ./util
+  super get -q ./geo
+  super -s -c 'import geo
+    values geo.R, geo.dist({x:0.,y:0.}, {x:3.,y:4.}), <geo.Point>'
+  echo === op shortcut, call, and named query
+  echo '{x:1.,y:2.}' | super -s -c 'import geo as g
+    g.scale 3 | call g.scale 2 | values this, (g.cities)' -
+  echo === bare op
+  super -s -c 'import geo
+    geo.origin'
+  echo === function value and method syntax
+  super -s -c 'import geo
+    values map([{x:3.,y:4.}], &geo.norm), geo.norm({x:6.,y:8.})'
+  echo === this.geo is a field
+  echo '{geo:{R:1}}' | super -s -c 'import geo
+    values this.geo.R, geo.R' -
+  echo === a SQL table alias hides a package
+  super -s -c 'import geo
+    select geo.R, geo.s.upper() as u from (values {R:1,s:"a"}) as geo'
+  super -s -c 'import geo
+    select geo.R as m from (values {R:1}) as t'
+  echo === package scope is isolated
+  echo '{Q:"field"}' | super -s -c 'const Q = "const"
+    import geo
+    geo.q | values [this, Q]' -
+  echo === types
+  super -s -c 'import geo
+    type Point = {lat:float64,lon:float64}
+    values {a:{x:1.,y:2.},b:{x:3.,y:4.}}::geo.Line, {lat:1.,lon:2.}::Point'
+  echo === a package named like a primitive type
+  super -s -c 'import geo as time
+    values <time.Point>, {x:1.,y:2.}::time.Point, time.R, <time>'
+  super -s -c 'import geo as int
+    select CAST({x:1.,y:2.} AS int.Point) as p, CAST(1 AS int) as i'
+
+  echo === recursive types and types of another package
+  super get -q ./tree
+  super -s -c 'import tree
+    values {v:{x:1.,y:2.},kids:[{v:{x:3.,y:4.},kids:[]::[tree.Tree]}]}::tree.Tree, is({n:"a"}::tree.A, <tree.A>)'
+  echo === join with a subquery in an operator
+  super -s -c 'import tree unnest [{k:1},{k:2},{k:3}] | tree.j'
+  super -s -c 'import tree unnest [{k:1},{k:2},{k:3}] | call tree.j'
+  echo === a type declared by the query and a package
+  super -s -c 'import geo
+    type Point={x:float64,y:float64}
+    values is({x:1.,y:2.}::geo.Point, <Point>), is({x:1.,y:2.}::Point, <Point>)'
+  echo === a package installed under another name has the same types
+  super get -q -as geo2 ./geo
+  super -s -c 'import geo2 import geo values {x:1.,y:2.}::geo2.Point, is({x:1.,y:2.}::geo2.Point, <geo.Point>)'
+
+inputs:
+  - name: util.sup
+    data: |
+      {name:"acme.com/util",version:"1.0.0",scripts:["src/util.spq"]}
+  - name: util.spq
+    data: |
+      fn hypot(a, b): sqrt(a*a + b*b)
+  - name: geo.sup
+    data: |
+      {name:"acme.com/geo",version:"1.0.0",scripts:["src/geo.spq","src/queries.spq"]}
+  - name: geo.spq
+    data: |
+      import util
+      const R = 6371
+      type Point = {x:float64,y:float64}
+      type Line = {a:Point,b:Point}
+      fn dist(p, q): util.hypot(p.x-q.x, p.y-q.y)
+      fn norm(p): dist(p, {x:0.,y:0.})
+      op q: (
+        values Q
+      )
+      op scale k: (
+        values {x:x*k, y:y*k}::Point
+      )
+      op origin: (
+        values {x:0.,y:0.}::Point
+      )
+  - name: queries.spq
+    data: |
+      let cities = (values "paris", "tokyo" | collect(this))
+
+  - name: tree.sup
+    data: |
+      {name:"acme.com/tree",version:"1.0.0",scripts:["src/tree.spq"]}
+  - name: tree.spq
+    data: |
+      import geo
+      type Tree = {v:geo.Point,kids:[Tree]}
+      type A = {n:string,b?:B}
+      type B = {a:A}
+      op j: (
+        join (values {k:1}, {k:3}) as {a, b} on a.k == b.k
+        | values b
+        | sort k
+      )
+
+outputs:
+  - name: stdout
+    data: |
+      6371
+      5.
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      <geo.Point>
+      === op shortcut, call, and named query
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      {x:6.,y:12.}::geo.Point
+      ["paris","tokyo"]
+      === bare op
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      {x:0.,y:0.}::geo.Point
+      === function value and method syntax
+      [5.]
+      10.
+      === this.geo is a field
+      1
+      6371
+      === a SQL table alias hides a package
+      {R:1,u:"A"}
+      {m:6371}
+      === package scope is isolated
+      ["field","const"]
+      === types
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      type geo.Line={a:geo.Point,b:geo.Point}
+      {a:{x:1.,y:2.},b:{x:3.,y:4.}}::geo.Line
+      type Point={lat:float64,lon:float64}
+      {lat:1.,lon:2.}::Point
+      === a package named like a primitive type
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      <geo.Point>
+      {x:1.,y:2.}::geo.Point
+      6371
+      <time>
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      {p:{x:1.,y:2.}::geo.Point,i:1::int32}
+      === recursive types and types of another package
+      scope geo="acme.com/geo"
+      scope tree="acme.com/tree"
+      type geo.Point={x:float64,y:float64}
+      type tree.Tree={v:geo.Point,kids:[tree.Tree]}
+      {v:{x:1.,y:2.},kids:[{v:{x:3.,y:4.},kids:[]}]}::tree.Tree
+      true
+      === join with a subquery in an operator
+      {k:1}
+      {k:3}
+      {k:1}
+      {k:3}
+      === a type declared by the query and a package
+      false
+      true
+      === a package installed under another name has the same types
+      scope geo="acme.com/geo"
+      type geo.Point={x:float64,y:float64}
+      {x:1.,y:2.}::geo.Point
+      true

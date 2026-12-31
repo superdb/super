@@ -38,11 +38,29 @@ macro_rules! name_or {
     };
 }
 
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// Whether [`Marshal`] leaves out a field: if its `skip_serializing_if` is
+/// "is_default" and it has its type's default value.
+macro_rules! skip_field {
+    ($field:expr) => {
+        false
+    };
+    ($field:expr, "is_default") => {
+        $crate::ast::is_default(&$field)
+    };
+}
+
 /// Defines an AST struct, its serde `Deserialize` impl and its [`Marshal`]
 /// impl, which writes the struct as a record with a field for each Rust
 /// field in order, named by its `#[serde(rename)]` if it has one.  The
 /// `Deserialize` impl rejects a record with a field the struct doesn't
 /// have, so a field missing from a port is an error when the AST is read.
+/// A field that Go's struct lacks is marked `#[serde(default,
+/// skip_serializing_if = "is_default")]`, which leaves it out of the record
+/// when it isn't set.
 ///
 /// `node! { kind struct X {...} }` is for a Go struct whose first field is
 /// `Kind string` (holding the struct's name, which `as "..."` overrides),
@@ -57,13 +75,14 @@ macro_rules! node {
             $(
                 $(#[doc = $doc:literal])*
                 $(#[serde(rename = $rename:literal)])?
+                $(#[serde(default, skip_serializing_if = $skip:tt)])?
                 pub $field:ident : $ty:ty
             ),* $(,)?
         }
     ) => {
         node!(@define [$(#[$attr])*] $name
             [("kind", name_or!($name $(, $kind)?))]
-            $( [$(#[doc = $doc])*] [$($rename)?] $field $ty )*);
+            $( [$(#[doc = $doc])*] [$($rename)?] [$($skip)?] $field $ty )*);
     };
     (
         $(#[$attr:meta])*
@@ -71,15 +90,16 @@ macro_rules! node {
             $(
                 $(#[doc = $doc:literal])*
                 $(#[serde(rename = $rename:literal)])?
+                $(#[serde(default, skip_serializing_if = $skip:tt)])?
                 pub $field:ident : $ty:ty
             ),* $(,)?
         }
     ) => {
         node!(@define [$(#[$attr])*] $name []
-            $( [$(#[doc = $doc])*] [$($rename)?] $field $ty )*);
+            $( [$(#[doc = $doc])*] [$($rename)?] [$($skip)?] $field $ty )*);
     };
     (@define [$($attr:tt)*] $name:ident [$(($kname:literal, $kval:expr))?]
-        $( [$($doc:tt)*] [$($rename:literal)?] $field:ident $ty:ty )*
+        $( [$($doc:tt)*] [$($rename:literal)?] [$($skip:tt)?] $field:ident $ty:ty )*
     ) => {
         $($attr)*
         #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +124,7 @@ macro_rules! node {
                     )?
                     $(
                         $(#[serde(rename = $rename)])?
+                        $(#[serde(default, skip_serializing_if = $skip)])?
                         $field: $ty,
                     )*
                 }
@@ -124,11 +145,16 @@ macro_rules! node {
 
         impl $crate::ast::Marshal for $name {
             fn marshal(&self) -> ::superdb::Value {
-                ::superdb::Value::Record(vec![
+                let mut fields = vec![
                     $(($kname.to_string(), ::superdb::Value::String($kval.to_string())),)?
-                    $((name_or!($field $(, $rename)?).to_string(),
-                       $crate::ast::Marshal::marshal(&self.$field)),)*
-                ])
+                ];
+                $(
+                    if !skip_field!(self.$field $(, $skip)?) {
+                        fields.push((name_or!($field $(, $rename)?).to_string(),
+                                     $crate::ast::Marshal::marshal(&self.$field)));
+                    }
+                )*
+                ::superdb::Value::Record(fields)
             }
             fn static_type() -> ::superdb::Type {
                 $crate::ast::marshal::record_type(vec![

@@ -25,7 +25,7 @@ use superdb_vector::{Any, unlabel};
 
 use crate::Core;
 use crate::body::ChanWriter;
-use crate::handlers::{parse, tri};
+use crate::handlers::{parse_query, tri};
 use crate::request::{Request, Writer};
 use crate::srverr::{Error, Kind};
 
@@ -272,7 +272,7 @@ fn prepare(
     ctrl: bool,
     body: tokio::sync::mpsc::Sender<Bytes>,
 ) -> Result<(Box<dyn Query>, bool, queryio::Writer<'static>), Error> {
-    let mut ast = parse(&req.query)?;
+    let mut ast = parse_query(&req)?;
     if let Some(args) = &req.args {
         ast.bind_args(args);
     }
@@ -389,7 +389,7 @@ mod tests {
             .unwrap();
         let rctx = Context::new(superdb::Context::new());
         let writes = |q: &str| {
-            let ast = parse(q).unwrap();
+            let ast = crate::handlers::parse(q).unwrap();
             match compile(&c, &rctx, &ast) {
                 Ok((_, w)) => w,
                 Err(e) => panic!("{q}: {e}"),

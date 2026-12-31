@@ -19,6 +19,7 @@ mod emitter;
 mod goerr;
 mod goflag;
 mod gotime;
+mod packages;
 mod query;
 mod rlimit;
 mod root;

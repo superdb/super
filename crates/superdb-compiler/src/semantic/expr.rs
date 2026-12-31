@@ -2,7 +2,9 @@
 //!
 //! Go: `compiler/semantic/expr.go`.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use superdb::{Field, Type, Value};
 
@@ -13,7 +15,7 @@ use super::resolver::is_builtin;
 use super::schema::RelScope;
 use super::scope::{Entry, quote};
 use super::sem::{self, Node};
-use super::{Translator, bad_type, functions};
+use super::{OpDecl, Translator, bad_type, functions};
 use crate::ast::{self, Loc};
 use superdb_dag::Uuid;
 
@@ -157,6 +159,9 @@ impl Translator {
             ast::Expr::FStringExpr(e) => self.fstring_expr(e, in_type),
             ast::Expr::FuncNameExpr(e) => {
                 // We get here for &refs that are in a call expression.
+                if !e.package.is_empty() {
+                    return self.package_func_ref(e);
+                }
                 let mut id = e.name.clone();
                 if let Ok(bound) = self.lookup_func_decl_or_param(&id)
                     && !bound.is_empty()
@@ -574,6 +579,9 @@ impl Translator {
             if lhs.id.name == "this" && self.sql_scope().is_some() {
                 let (this, typ) = self.resolve_this(lhs.id.loc, in_type);
                 return self.deref(e.loc, this, id, nullish, &typ);
+            }
+            if let Some(package) = self.lookup_value_package(&lhs.id.name) {
+                return self.package_expr(e.loc, &package, &id.id.name, in_type);
             }
             return self.dotted_base_case(e.loc, lhs, id, nullish, in_type);
         }
@@ -1204,6 +1212,9 @@ impl Translator {
     }
 
     pub fn sem_call(&mut self, call: &ast::CallExpr, in_type: &Type) -> (sem::Expr, Type) {
+        if let Some((package, f)) = self.package_of_call(call) {
+            return self.package_call(call, &package, f, in_type);
+        }
         if let Some(out) = self.maybe_convert_agg(call, in_type) {
             return out;
         }
@@ -1352,7 +1363,7 @@ impl Translator {
                 Entry::FuncDecl(id) => {
                     return self.must_resolve_call(call.loc, &id, args, &arg_types);
                 }
-                Entry::ConstDecl(_) | Entry::QueryDecl(_) | Entry::Expr(_) => {
+                Entry::ConstDecl(_) | Entry::QueryDecl(_) | Entry::Expr(_) | Entry::Package(_) => {
                     self.error(call.loc, format!("{} is not a function", quote(name)));
                     return (sem::Expr::bad(), self.unknown());
                 }
@@ -1443,12 +1454,23 @@ impl Translator {
         in_type: &Type,
     ) -> Option<(sem::SubqueryExpr, Type)> {
         let decl = self.lookup_op(name).ok().flatten()?;
+        self.op_subquery(call.loc, &decl, &call.args, in_type)
+    }
+
+    /// The subquery that a call of an operator in an expression is or, if its
+    /// declaration is bad, `None`.
+    pub fn op_subquery(
+        &mut self,
+        loc: Loc,
+        decl: &Rc<RefCell<OpDecl>>,
+        args: &[ast::Expr],
+        in_type: &Type,
+    ) -> Option<(sem::SubqueryExpr, Type)> {
         if decl.borrow().bad {
             return None;
         }
-        let (user_op, typ) =
-            self.with_in_body(false, |t| t.user_op(call.loc, &decl, &call.args, in_type));
-        Some(self.new_subquery_expr(call.loc, false, false, user_op, &typ))
+        let (user_op, typ) = self.with_in_body(false, |t| t.user_op(loc, decl, args, in_type));
+        Some(self.new_subquery_expr(loc, false, false, user_op, &typ))
     }
 
     fn sem_map_call(
@@ -1459,6 +1481,9 @@ impl Translator {
     ) -> (sem::Expr, Type) {
         if args.len() != 2 {
             self.error(call.loc, "map requires two arguments");
+            return (sem::Expr::bad(), self.unknown());
+        }
+        if let sem::Expr::Bad(_) = &args[1] {
             return (sem::Expr::bad(), self.unknown());
         }
         let sem::Expr::FuncRef(r) = &args[1] else {
@@ -1842,6 +1867,9 @@ impl Translator {
     }
 
     pub fn sem_type(&mut self, typ: &ast::Type) -> (sem::Expr, Type) {
+        let Some(typ) = &self.qualify_type(typ, &HashSet::new()) else {
+            return (sem::Expr::bad(), self.unknown());
+        };
         match self.lookup_ast_type(typ) {
             Ok(id) => (
                 sem::Expr::Type(sem::TypeExpr {
