@@ -944,10 +944,7 @@ impl Translator {
             Expr::Record(e) => self.ck_record_elems(typ, &e.elems),
             Expr::RegexpMatch(e) => {
                 let t = self.ck_expr(typ, &e.expr);
-                if !has_string(&t) {
-                    self.ck_error(e.expr.node(), "string match must apply to type string");
-                }
-                Type::BOOL
+                self.ck_comparison(e.op, e.node, &t, &Type::STRING)
             }
             Expr::RegexpSearch(e) => {
                 let t = self.ck_expr(typ, &e.expr);
@@ -1960,7 +1957,8 @@ impl Translator {
 
     pub fn ck_comparison(&mut self, op: &str, loc: Node, lhs: &Type, rhs: &Type) -> Type {
         let (mut lhs, mut rhs) = (defuse(lhs), defuse(rhs));
-        let equality = op == "==" || op == "!=";
+        // A regexp match tests an option's payload as == does.
+        let equality = matches!(op, "==" | "!=" | "~" | "LIKE");
         let passes = |t: &Type| {
             let t = cu(t);
             t != Type::NONE && passes_comparison(&t)
