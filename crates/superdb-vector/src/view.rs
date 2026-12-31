@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{Any, Array, Empty, Map, Record, Set, Super, pick};
+use crate::{Any, Array, Empty, Float, Int, Map, Record, Set, Super, Uint, pick};
 
 /// The values of `any` at the slots in `index` (Go's `View`, which embeds
 /// `any`).
@@ -42,6 +42,23 @@ pub fn unwrap_view_or_const(vec: &Any) -> (&Any, Option<Cow<'_, [u32]>>) {
         Any::View(v) => (&v.any, Some(Cow::Borrowed(&v.index))),
         _ => (vec, None),
     }
+}
+
+/// The viewed values of a view of an [`Int`], [`Uint`] or [`Float`], copied
+/// into a flat vector of the same type, or `None` for a view of anything
+/// else.  A function that computes the whole vector under a view uses this
+/// to compute only the viewed slots: a view can look into a vector many
+/// times its length (what's left after a filter, an unnested array).
+pub fn flatten_view(view: &View) -> Option<Any> {
+    fn copy<T: Copy>(values: &[T], index: &[u32]) -> Vec<T> {
+        index.iter().map(|&i| values[i as usize]).collect()
+    }
+    Some(match &view.any {
+        Any::Int(v) => Int::new(v.typ.clone(), copy(&v.values, &view.index)).into(),
+        Any::Uint(v) => Uint::new(v.typ.clone(), copy(&v.values, &view.index)).into(),
+        Any::Float(v) => Float::new(v.typ.clone(), copy(&v.values, &view.index)).into(),
+        _ => return None,
+    })
 }
 
 /// Go's `PushViewOrConst`: pushes a view (or a constant of a container or
@@ -121,5 +138,79 @@ impl Drop for View {
     /// Drops a deeply nested vector without overflowing the stack.
     fn drop(&mut self) {
         crate::stack::drop_parts(|| std::mem::replace(&mut self.any, crate::stack::placeholder()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Type;
+    use crate::{Bool, Const, Dict, Named, StringVec};
+
+    fn flatten(any: impl Into<Any>, index: &[u32]) -> Option<Any> {
+        flatten_view(&View::new(any.into(), index.to_vec()))
+    }
+
+    #[test]
+    fn flatten_view_copies_flat_numbers() {
+        // Out of order, with a repeated slot and an unviewed one.
+        let index = [3, 0, 3];
+        for typ in [Type::INT8, Type::INT64, Type::DURATION, Type::TIMESTAMP] {
+            let ints = Int::new(typ.clone(), vec![1, 2, 3, -4]);
+            let Some(Any::Int(v)) = flatten(ints, &index) else {
+                panic!("not a flat {typ}");
+            };
+            assert_eq!((&v.typ, &v.values[..]), (&typ, &[-4, 1, -4][..]));
+        }
+        for typ in [Type::UINT8, Type::UINT64] {
+            let uints = Uint::new(typ.clone(), vec![1, 2, 3, u64::MAX]);
+            let Some(Any::Uint(v)) = flatten(uints, &index) else {
+                panic!("not a flat {typ}");
+            };
+            assert_eq!(
+                (&v.typ, &v.values[..]),
+                (&typ, &[u64::MAX, 1, u64::MAX][..])
+            );
+        }
+        for typ in [Type::FLOAT16, Type::FLOAT32, Type::FLOAT64] {
+            let floats = Float::new(typ.clone(), vec![-0.0, 2.0, 3.0, f64::INFINITY]);
+            let Some(Any::Float(v)) = flatten(floats, &index) else {
+                panic!("not a flat {typ}");
+            };
+            assert_eq!(v.typ, typ);
+            assert_eq!(v.values, [f64::INFINITY, 0.0, f64::INFINITY]);
+            assert!(v.values[1].is_sign_negative());
+        }
+    }
+
+    #[test]
+    fn flatten_view_empty() {
+        let v = flatten(Int::new(Type::INT16, vec![1, 2]), &[]).unwrap();
+        assert!(matches!(v, Any::Int(_)));
+        assert_eq!((v.len(), v.typ()), (0, Type::INT16));
+        let v = flatten(Float::new(Type::FLOAT64, vec![]), &[]).unwrap();
+        assert!(matches!(v, Any::Float(_)));
+        assert_eq!((v.len(), v.typ()), (0, Type::FLOAT64));
+    }
+
+    #[test]
+    fn flatten_view_of_anything_else() {
+        let ints: Any = Int::new(Type::INT64, vec![1, 2]).into();
+        let named = superdb::Context::new()
+            .lookup_type_named("foo", &Type::INT64)
+            .unwrap();
+        let mut strings = StringVec::new_empty(1);
+        strings.append("a");
+        let others: [Any; 6] = [
+            View::new(ints.clone(), vec![1, 0]).into(),
+            Dict::new(ints.clone(), vec![0, 1], vec![1, 1]).into(),
+            Const::new_int(Type::INT64, 1, 2).into(),
+            Named::new(named, ints).into(),
+            Bool::new_true(1).into(),
+            strings.into(),
+        ];
+        for vec in others {
+            assert!(flatten(vec.clone(), &[0]).is_none(), "{}", vec.go_type());
+        }
     }
 }

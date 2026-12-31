@@ -119,4 +119,4 @@ pub use uuid::{Uuid, uuid_value};
 pub use valuebuilder::{
     DynamicValueBuilder, ValueBuilder, defuse_any, new_value_builder, unbuildable,
 };
-pub use view::{View, push_view_or_const, unwrap_view, unwrap_view_or_const};
+pub use view::{View, flatten_view, push_view_or_const, unwrap_view, unwrap_view_or_const};
