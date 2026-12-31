@@ -210,7 +210,8 @@ columns:
   compressed) is read in full to compute its fused type, so the query reads
   the file twice, unless the objects in it have so many different sets of
   keys, e.g., because the keys are IDs, that computing the type would take
-  more than a few seconds, and
+  more than a few seconds (reading them as [maps](#json-maps) with
+  `-json.maps` often avoids this), and
 * a CSV or TSV file of any size has the columns in its header, each with type
   [`any`](../super-sql/types/intro.md#the-any-type), and the rest of the file
   isn't read.

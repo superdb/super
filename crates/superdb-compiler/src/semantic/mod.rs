@@ -292,6 +292,9 @@ pub struct Translator {
     row_types: HashMap<(Uuid, Uuid), Option<Type>>,
     /// The type of each file that SQL names, by path, format and delimiter.
     file_types: HashMap<(String, String, String), Result<FileType, String>>,
+    /// Whether `-json.maps` gives a file's columns, by path, format and
+    /// delimiter (see `FileTyper::typed_with_json_maps`).
+    json_maps: std::cell::RefCell<HashMap<(String, String, String), bool>>,
     /// Whether a JSON file was scanned for its type because SQL names it.
     pub scanned: bool,
     /// Whether the query is just `SELECT * FROM t`.
@@ -351,6 +354,7 @@ impl Translator {
             commits: HashMap::new(),
             row_types: HashMap::new(),
             file_types: HashMap::new(),
+            json_maps: Default::default(),
             scanned: false,
             bare_star: false,
             semi_join_commits: BTreeMap::new(),

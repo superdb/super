@@ -194,6 +194,25 @@ impl Sources {
         (new && is_file(&out)).then_some(out)
     }
 
+    /// See [`FileTyper::typed_with_json_maps`].
+    fn typed_with_json_maps(&self, path: &str, format: &str, delim: &str) -> bool {
+        if self.reader_opts.json.maps {
+            return false;
+        }
+        let mut reader_opts = self.reader_opts.clone();
+        reader_opts.json.maps = true;
+        let sources = Sources {
+            reader_opts,
+            static_: self.static_,
+            scan_limits: self.scan_limits,
+            buffers: self.buffers.clone(),
+        };
+        matches!(
+            sources.source_type(&Context::new(), path, format, delim, true),
+            Ok(FileType::Scanned(t)) if matches!(t.under(), Type::Record(_))
+        )
+    }
+
     /// Opens the input at `path` (which `uri` resolves), from memory if
     /// it was read into memory.  Also returns whether it's gzipped (so
     /// not seekable as BSUP).
@@ -395,6 +414,10 @@ impl FileTyper for Typer {
 
     fn bsup_path(&self, path: &str) -> Option<String> {
         self.0.bsup_path(path)
+    }
+
+    fn typed_with_json_maps(&self, path: &str, format: &str, delim: &str) -> bool {
+        self.0.typed_with_json_maps(path, format, delim)
     }
 }
 

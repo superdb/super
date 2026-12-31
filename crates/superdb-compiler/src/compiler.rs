@@ -37,6 +37,12 @@ pub trait FileTyper {
     fn bsup_path(&self, _path: &str) -> Option<String> {
         None
     }
+
+    /// Whether the values of the JSON file at `path`, whose types are too
+    /// complex to fuse, are records of a known type with `-json.maps`.
+    fn typed_with_json_maps(&self, _path: &str, _format: &str, _delim: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]

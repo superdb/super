@@ -489,6 +489,13 @@ impl Translator {
         {
             fixes.push(("name the file in SQL", format!("FROM {from}")));
         }
+        if let Untyped::Complex = f.untyped
+            && local
+            && source.is_some_and(|s| self.typed_with_json_maps(s))
+        {
+            let how = "super -json.maps -c \"...\"".to_string();
+            fixes.push(("read objects with many keys as maps", how));
+        }
         let static_ = "super -static -c \"...\"".to_string();
         match f.untyped {
             Untyped::Big { .. }
@@ -517,6 +524,24 @@ impl Translator {
             fixes.push(("convert it once", format!("super -o {out} {path}")));
         }
         fixes
+    }
+
+    /// Whether the input's columns are known with `-json.maps`, which takes
+    /// a scan of the input to find out.
+    fn typed_with_json_maps(&self, source: &Source) -> bool {
+        let Some(typer) = &self.env.file_typer else {
+            return false;
+        };
+        let Source {
+            path,
+            format,
+            delim,
+        } = source;
+        *self
+            .json_maps
+            .borrow_mut()
+            .entry((path.clone(), format.clone(), delim.clone()))
+            .or_insert_with(|| typer.0.typed_with_json_maps(path, format, delim))
     }
 
     /// The path of a new BSUP file that `super` can convert the input to

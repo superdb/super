@@ -585,7 +585,8 @@ compiler/ztests/sql/case-with-agg.yaml  f8ef8d66
 compiler/ztests/sql/case.yaml  cd650f3f
 compiler/ztests/sql/cast.yaml  1f3bdb33
 compiler/ztests/sql/comments.yaml  9ad3b211
-compiler/ztests/sql/complex-json.yaml  731396d1
+compiler/ztests/sql/complex-json.yaml/1  731396d1
+compiler/ztests/sql/complex-json.yaml/2  3347c34a
 compiler/ztests/sql/cross-join-comma.yaml  15bc81cb
 compiler/ztests/sql/cross-join-with-parent.yaml  58b91692
 compiler/ztests/sql/cross-join.yaml  4a59e0a4
