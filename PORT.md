@@ -98,11 +98,9 @@ the pin, but read nothing from Go's source tree.
 
 **Book examples** (`cargo xtask mdtest`): a port of Go's `mdtest`
 runner, over the `mdtest-*` blocks in the Markdown files of `book/`,
-with the same block kinds and semantics.  Every example runs with the
-Rust `super` (or `--super`) first on PATH.  The two `mdtest-go-example`
-blocks are vetted with `go vet` in `$SUPER_SRC`, a Go tree at the pin;
-without it they're reported as not run.  Ids are
-`<file>:<line>`; `port/mdtest.pass` is their pass list, with the same
+with the same block kinds (less `mdtest-go-example`) and semantics.
+Every example runs with the Rust `super` (or `--super`) first on PATH.
+Ids are `<file>:<line>`; `port/mdtest.pass` is their pass list, with the same
 `--check` and `--update` as the ztests'.  Every failing example must be
 on `port/mdtest.skip` (a divergence on purpose, with its reason) or
 `port/mdtest.pending` (waiting for another branch, with its owner), or

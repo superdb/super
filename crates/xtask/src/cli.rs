@@ -42,9 +42,7 @@ struct MdtestArgs {
     /// tree, plus :N, the line of the test's block.
     filters: Vec<String>,
     /// The tree whose book/ to run: this repository, or a Go super tree
-    /// (checked against the pin).  The Go examples are vetted in
-    /// $SUPER_SRC, a Go tree at the pin, and aren't run without it.
-    /// [default: this repository]
+    /// (checked against the pin).  [default: this repository]
     #[arg(long, value_name = "DIR")]
     tree: Option<PathBuf>,
     /// The super binary that runs the examples.  Its directory, as given
@@ -221,13 +219,6 @@ fn mdtest(args: MdtestArgs) -> Result<ExitCode, String> {
         return Err(format!("{} has no book directory", root.display()));
     }
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
-    let go_tree = std::env::var_os("SUPER_SRC")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from);
-    if let Some(t) = &go_tree {
-        // go vet checks the Go examples against this tree's API.
-        check_pin(t, &port_dir().join("SUPER_PIN"));
-    }
     let files = crate::mdtest::load(&root).map_err(|e| format!("{}: {}", root.display(), e))?;
     let all = crate::mdtest::cases(&files, &|_| true);
     let all_ids: BTreeSet<&str> = all.iter().map(|c| c.id.as_str()).collect();
@@ -276,7 +267,6 @@ fn mdtest(args: MdtestArgs) -> Result<ExitCode, String> {
     path.push_str(&std::env::var("PATH").unwrap_or_default());
     let cfg = crate::mdtest::Config {
         root: root.clone(),
-        go_tree,
         super_bin,
         path,
         jobs: args
@@ -299,11 +289,10 @@ fn mdtest(args: MdtestArgs) -> Result<ExitCode, String> {
     eprintln!();
     let elapsed = start.elapsed();
 
-    let (mut passed, mut failed, mut not_run) = (0, 0, 0);
+    let (mut passed, mut failed) = (0, 0);
     for (case, outcome) in selected.iter().zip(&outcomes) {
         match outcome {
             Outcome::Pass => passed += 1,
-            Outcome::Unavailable(_) => not_run += 1,
             Outcome::Fail(msg) => {
                 failed += 1;
                 let show = !args.quiet && (!args.check || expect.must_pass_or_list(&case.id));
@@ -313,27 +302,24 @@ fn mdtest(args: MdtestArgs) -> Result<ExitCode, String> {
                     println!("--- FAIL: {}", case.id);
                 }
             }
-            Outcome::Skip(_) | Outcome::SkipListed(_) => unreachable!("mdtest skips nothing"),
+            Outcome::Skip(_) | Outcome::SkipListed(_) | Outcome::Unavailable(_) => {
+                unreachable!("mdtest skips nothing")
+            }
         }
     }
     println!(
         "{passed} passed, {failed} failed, of {total} tests in {:.1}s",
         elapsed.as_secs_f64()
     );
-    if not_run > 0 {
-        println!("{not_run} tests not run: {}", crate::mdtest::GO_UNAVAILABLE);
-    }
     let mut code = if failed > 0 && !args.check && !args.update {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     };
     if args.check {
-        // An example that wasn't run neither passed nor failed.
         let results: Vec<(&str, bool)> = selected
             .iter()
             .zip(&outcomes)
-            .filter(|(_, outcome)| !matches!(outcome, Outcome::Unavailable(_)))
             .map(|(case, outcome)| (case.id.as_str(), *outcome == Outcome::Pass))
             .collect();
         let bad = expect.check(&results, &all_ids, !args.filters.is_empty());

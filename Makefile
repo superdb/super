@@ -143,8 +143,7 @@ test-ci: fmt-check lint
 # Half of the release's gate (.github/workflows/release.yaml): test-ci's
 # fmt, lint and tests without Go's super, so with SUPER unset the
 # comparisons with Go don't run.  The gate's other half runs `make ztest`
-# and `make mdtest`, which needs the Go tree at port/SUPER_PIN to go-vet
-# the book's Go examples (SUPER_SRC).
+# and `make mdtest`.
 test-release: fmt-check lint
 	$(MAKE) $(RUN_ALL) test-workspace test-patches test-single-thread SUPER=
 
