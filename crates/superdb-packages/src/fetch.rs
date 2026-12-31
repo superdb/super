@@ -16,7 +16,6 @@ const GITHUB_API: &str = "https://api.github.com";
 const MAX_FILES: usize = 10_000;
 /// Bounds the size of a download and of the files extracted from it.
 const MAX_BYTES: u64 = 64 << 20;
-
 /// Bounds the decompressed size of a repository archive, as a multiple of the
 /// limit on its download, since all of it is decompressed to find a package.
 const MAX_EXPANSION: u64 = 16;

@@ -413,22 +413,22 @@ mod tests {
     fn install_name_differing_in_case() {
         let (_dir, inst) = installer();
         let geo = temp_geo("1.0.0", "const A = 1");
-        let e = inst
-            .get(&ctx(), str(geo.path()), &opts(false, false, ""))
-            .unwrap();
+        let get = |src: &TempDir, update, link, install_as| {
+            inst.get(&ctx(), str(src.path()), &opts(update, link, install_as))
+        };
+        let e = get(&geo, false, false, "").unwrap();
         let other = temp_package(&[
             ("package.sup", &manifest("Geo", "1.0.0")),
             ("src/Geo.spq", "const A = 2"),
         ]);
         for (update, link) in [(false, false), (true, false), (false, true)] {
             assert_eq!(
-                inst.get(&ctx(), str(other.path()), &opts(update, link, "")),
+                get(&other, update, link, ""),
                 Err("package name Geo differs only in case from installed package geo@1.0.0 (use -as to install under another name)".into())
             );
         }
         assert_eq!(read(Path::new(&e.path).join("src/geo.spq")), "const A = 1");
-        inst.get(&ctx(), str(other.path()), &opts(false, false, "geo2"))
-            .unwrap();
+        get(&other, false, false, "geo2").unwrap();
     }
 
     #[test]

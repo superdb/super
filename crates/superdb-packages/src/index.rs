@@ -53,8 +53,8 @@ impl Cache {
     }
 
     /// Locks the cache's index, which a process changes only while holding
-    /// the lock, waiting for another holder unless `ctx` is canceled.  Dropping the
-    /// result unlocks it.
+    /// the lock, waiting for another holder until `ctx` is canceled.
+    /// Dropping the result unlocks it.
     pub(crate) fn lock(&self, ctx: &Context) -> Result<File> {
         mkdir_all(&self.dir)?;
         let path = self.dir.join("index.lock");

@@ -78,7 +78,6 @@ pub fn link(a: &mut AST, r: &dyn Resolver) -> Result<(), Error> {
         return Ok(());
     }
     let mut known = HashMap::new();
-    let mut err = None;
     for _ in 0..MAX_LINK_PASSES {
         let mut l = Linker {
             resolver: r,
@@ -90,11 +89,9 @@ pub fn link(a: &mut AST, r: &dyn Resolver) -> Result<(), Error> {
             changed: Vec::new(),
             roots: Vec::new(),
         };
-        err = l.link(&imports).err();
+        let result = l.link(&imports);
         if l.changed.is_empty() {
-            if let Some(err) = err {
-                return Err(err);
-            }
+            result?;
             l.check_cycles()?;
             a.files = l.files;
             a.packages = Arc::new(l.packages.into_iter().map(|p| p.linked).collect());
@@ -104,13 +101,14 @@ pub fn link(a: &mut AST, r: &dyn Resolver) -> Result<(), Error> {
         // this pass.  Any error may be due to one of those versions.
         let next = l.remaining_constraints();
         if next == known {
+            result?;
             break;
         }
         known = next;
     }
-    Err(err.unwrap_or_else(|| {
-        Error::Link("cannot select package versions that satisfy every import".into())
-    }))
+    Err(Error::Link(
+        "cannot select package versions that satisfy every import".into(),
+    ))
 }
 
 /// Reports whether `text` contains the keyword import, without which a query
@@ -185,8 +183,7 @@ impl Linker<'_> {
     /// Returns the constraints seen in this pass except those that apply only
     /// if a version that must change is selected.
     fn remaining_constraints(&self) -> HashMap<String, Vec<String>> {
-        let mut out = HashMap::new();
-        for (name, constraints) in &self.constraints {
+        let remaining = |(name, constraints): (&String, &Vec<(String, Option<usize>)>)| {
             // A changed package's own dependencies may be why it must change.
             let this = self.by_name.get(name);
             let mut stays = vec![false; self.packages.len()];
@@ -198,17 +195,12 @@ impl Linker<'_> {
                 stays[i] = true;
                 stack.extend(&self.packages[i].deps);
             }
-            let mut kept = Vec::new();
-            for (c, from) in constraints {
-                if from.is_none_or(|i| stays[i]) && !kept.contains(c) {
-                    kept.push(c.clone());
-                }
-            }
-            if !kept.is_empty() {
-                out.insert(name.clone(), kept);
-            }
-        }
-        out
+            let kept = constraints
+                .iter()
+                .filter(|(_, from)| from.is_none_or(|i| stays[i]));
+            (name.clone(), distinct(kept.map(|(c, _)| c)))
+        };
+        self.constraints.iter().map(remaining).collect()
     }
 
     /// Returns the package that `imp` imports, which is the last if it's new.
@@ -255,26 +247,14 @@ impl Linker<'_> {
             }
         }
         let constraints = self.constraints.entry(name.clone()).or_default();
-        let resolved = constraints.iter().any(|(c, _)| *c == imp.version);
+        let resolved = i.filter(|_| constraints.iter().any(|(c, _)| *c == imp.version));
         constraints.push((imp.version.clone(), from));
-        if let Some(i) = i
-            && resolved
-        {
+        if let Some(i) = resolved {
             return Ok(i);
         }
-        let mut seen: Vec<String> = Vec::new();
-        for (c, _) in constraints {
-            if !seen.contains(c) {
-                seen.push(c.clone());
-            }
-        }
-        let mut all = self.known.get(name).cloned().unwrap_or_default();
-        all.extend(
-            seen.iter()
-                .filter(|c| !all.contains(c))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
+        let seen = distinct(constraints.iter().map(|(c, _)| c));
+        let known = self.known.get(name).into_iter().flatten();
+        let all = distinct(known.chain(&seen));
         // A known constraint may be from a version that's not selected in this
         // pass, so it can't cause an error.
         let pkg = self
@@ -377,6 +357,16 @@ impl Linker<'_> {
         }
         Ok(())
     }
+}
+
+fn distinct<'a>(constraints: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in constraints {
+        if !out.contains(c) {
+            out.push(c.clone());
+        }
+    }
+    out
 }
 
 fn find_imports(nodes: &impl Marshal) -> Result<Vec<ImportDecl>, Error> {
