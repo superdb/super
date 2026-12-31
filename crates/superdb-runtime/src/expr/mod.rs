@@ -46,6 +46,7 @@ pub mod aggregator;
 pub mod arith;
 pub mod call;
 pub mod cast;
+pub mod chunked;
 pub mod coerce;
 pub mod compare;
 pub mod conditional;

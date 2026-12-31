@@ -101,11 +101,15 @@ impl Subquery {
     }
 }
 
+/// The number of rows' values a subquery merges at a time.
+const MERGE_ROWS: usize = 256;
+
 impl Evaluator for Subquery {
     fn eval(&mut self, this: &Any) -> Any {
         let rctx = self.rctx.clone();
         let sctx = &rctx.sctx;
-        let mut vecs = Vec::with_capacity(this.len() as usize);
+        let mut vecs = Vec::with_capacity((this.len() as usize).min(MERGE_ROWS));
+        let mut merged = Vec::new();
         for i in 0..this.len() {
             if let Err(err) = self.rctx.err() {
                 return ErrorVec::new_string(sctx, err.message(), this.len()).into();
@@ -128,8 +132,21 @@ impl Evaluator for Subquery {
                 Err(err) => self.body_err(err.message()),
             };
             vecs.push(vec);
+            // Merge the rows' values as they come, so a long vector's
+            // one-row vectors aren't all held until the end.
+            if vecs.len() == MERGE_ROWS && (i as usize + 1) < this.len() as usize {
+                let n = vecs.len() as u32;
+                merged.push(build_dynamic(std::mem::take(&mut vecs), n));
+            }
         }
-        build_dynamic(vecs, this.len())
+        if merged.is_empty() {
+            return build_dynamic(vecs, this.len());
+        }
+        if !vecs.is_empty() {
+            let n = vecs.len() as u32;
+            merged.push(build_dynamic(vecs, n));
+        }
+        crate::expr::chunked::concat(merged)
     }
 }
 
