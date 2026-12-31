@@ -125,11 +125,6 @@ jobs:
         rustup toolchain install stable --profile minimal
         echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
 
-    - uses: Swatinem/rust-cache@v2
-      with:
-        key: ztest
-        save-if: false
-
     - name: Run the ztests
       run: make ztest
 
