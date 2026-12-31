@@ -327,11 +327,11 @@ impl Builder {
         Ok(Box::new(JoinTupleKey::new(&self.rctx, elems)))
     }
 
-    /// Go's `compileTupleKey`: compiles the key of a hash join.  If
-    /// `tuple` is true, the key is a record that stands for several keys
-    /// (the optimizer has combined the keys of a join on several equality
-    /// conditions), so each of its fields is compiled as a hash key, e.g.,
-    /// so an option in it matches its payload as it does in a single key.
+    /// Go's `compileTupleKey`: compiles the key of a distinct.  If `tuple`
+    /// is true, the key is a record that stands for several keys (the
+    /// columns of a SQL DISTINCT), so each of its fields is compiled as a
+    /// hash key, e.g., so an option in it matches its payload as it does in
+    /// a single key.  Unlike in a join's key, a null in it equals a null.
     fn compile_tuple_key(&mut self, e: &Option<dag::Expr>, tuple: bool) -> Result<BoxEval> {
         let Some(e) = e else {
             return Err(Error::new("null expression not allowed"));
