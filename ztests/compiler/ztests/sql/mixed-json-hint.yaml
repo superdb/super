@@ -1,0 +1,79 @@
+# A type error that only some of a JSON column's values would have says that
+# -dynamic runs the query, if it does.
+script: |
+  super -s -dynamic -c "SELECT id FROM m.json WHERE id='x'"
+  ! super -c "SELECT id FROM m.json WHERE id='x'"
+  ! super -c "SELECT id+1 AS y, id*2 AS z FROM m.json"
+  ! super -c "SELECT o.x FROM m.json"
+  ! super -c "SELECT id FROM m.json WHERE id IN ('x','y')"
+  echo // === no hint: -dynamic fails too >&2
+  ! super -c "SELECT * FROM m.json WHERE id='x'"
+  echo // === no hint: another error >&2
+  ! super -c "SELECT id FROM m.json WHERE id='x' AND nope=1"
+  echo // === no hint: no value is of the right type >&2
+  ! super -c "SELECT n FROM m.json WHERE n='x'"
+  echo // === no hint: not a scanned file >&2
+  ! super -c "SELECT id FROM m.sup WHERE id='x'"
+  ! super -static -c "SELECT id FROM m.json WHERE id='x'"
+
+inputs:
+  - name: m.json
+    data: |
+      {"id":1,"n":1,"o":{"x":1}}
+      {"id":"x","n":2,"o":"none"}
+  - name: m.sup
+    data: |
+      {id:1}
+      {id:"x"}
+
+outputs:
+  - name: stdout
+    data: |
+      {id:"x"}
+  - name: stderr
+    data: |
+      type mismatch: int64|string == string at line 1, column 29:
+      SELECT id FROM m.json WHERE id='x'
+                                  ~~~~~~
+      You can:
+        check the type of each value instead:   super -dynamic -c "..."
+      type mismatch: int64|string + int64 at line 1, column 8:
+      SELECT id+1 AS y, id*2 AS z FROM m.json
+             ~~~~
+      You can:
+        check the type of each value instead:   super -dynamic -c "..."
+      numeric type required, encountered int64|string at line 1, column 19:
+      SELECT id+1 AS y, id*2 AS z FROM m.json
+                        ~~
+      no such field "x": . applied to string in string|{x:int64} at line 1, column 8:
+      SELECT o.x FROM m.json
+             ~~~
+      You can:
+        check the type of each value instead:   super -dynamic -c "..."
+      left-hand side of in operator not compatible with any fields of record on right-hand side at line 1, column 29:
+      SELECT id FROM m.json WHERE id IN ('x','y')
+                                  ~~
+      You can:
+        check the type of each value instead:   super -dynamic -c "..."
+      // === no hint: -dynamic fails too
+      type mismatch: int64|string == string at line 1, column 28:
+      SELECT * FROM m.json WHERE id='x'
+                                 ~~~~~~
+      // === no hint: another error
+      "nope" is not a column or table at line 1, column 40:
+      SELECT id FROM m.json WHERE id='x' AND nope=1
+                                             ~~~~
+      type mismatch: int64|string == string at line 1, column 29:
+      SELECT id FROM m.json WHERE id='x' AND nope=1
+                                  ~~~~~~
+      // === no hint: no value is of the right type
+      type mismatch: int64 == string at line 1, column 28:
+      SELECT n FROM m.json WHERE n='x'
+                                 ~~~~~
+      // === no hint: not a scanned file
+      type mismatch: int64|string == string at line 1, column 28:
+      SELECT id FROM m.sup WHERE id='x'
+                                 ~~~~~~
+      type mismatch: int64|string == string at line 1, column 29:
+      SELECT id FROM m.json WHERE id='x'
+                                  ~~~~~~

@@ -3,12 +3,18 @@
 //! [`FileTyper`] hook.
 //!
 //! Without `-static`, an input has a type only if it's a regular local
-//! file in a format that knows its type: BSUP, from the fused types in
-//! its super footers, SUP, by reading its values, and Parquet and Arrow,
-//! from their schemas.  Other inputs are dynamically typed.  With `-static`, every input is typed, if
-//! necessary by reading all of its values, and an input that can be read
-//! only once (standard input, a pipe) is first read into memory, which
-//! the runtime then reads instead (see [`Sources::buffers`]).
+//! file and either its format knows its type or SQL names it.  The formats
+//! that do are BSUP, from the fused types in its super footers, SUP, by
+//! reading its values, and Parquet and Arrow, from their schemas.  In SQL, a
+//! JSON file has the fused type of its values, unless it's too big or their
+//! types are too complex (see [`ScanLimits`]), and a CSV or TSV file has the
+//! columns in its header.  Any other input is dynamically typed, with an
+//! [`Untyped`] that says why.
+//!
+//! With `-static`, every input is typed, if necessary by reading all of its
+//! values, and an input that can be read only once (standard input, a pipe)
+//! is first read into memory, which the runtime then reads instead (see
+//! [`Sources::buffers`]).
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -17,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::path::Path;
 use superdb::{Context, Fuser, Type};
 use superdb_compiler::compiler::FileTyper;
+use superdb_compiler::filetype::{FileType, ScanLimits, Untyped, csv_type, fuse_values, json_type};
 use superdb_runtime::exec::{Buffer, Buffers};
 use superdb_sio::anyio::{self, Input, ReaderOpts};
 use superdb_sio::uri::Uri;
@@ -26,6 +33,8 @@ use superdb_sio::uri::Uri;
 pub struct Sources {
     reader_opts: ReaderOpts,
     static_: bool,
+    /// The limits on the scan of a JSON file that SQL names.
+    scan_limits: ScanLimits,
     /// Inputs read into memory to type them, by path, which the
     /// runtime's environments read in their place.
     buffers: Buffers,
@@ -38,6 +47,7 @@ impl Sources {
         Arc::new(Sources {
             reader_opts,
             static_,
+            scan_limits: ScanLimits::default(),
             buffers: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -82,7 +92,8 @@ impl Sources {
         path: &str,
         format: &str,
         delim: &str,
-    ) -> Result<Option<Type>, String> {
+        sql: bool,
+    ) -> Result<FileType, String> {
         // The runtime looks inputs up by their paths as given (with "-"
         // as "stdio:stdin"), so buffers are keyed by them.
         let path = superdb_sio::uri::input_path(path);
@@ -90,7 +101,7 @@ impl Sources {
         let seekable = is_seekable(&uri);
         if !seekable {
             if !self.static_ {
-                return Ok(None);
+                return Ok(FileType::Unknown(Untyped::Once));
             }
             self.buffer(path, &uri)?;
         }
@@ -112,22 +123,94 @@ impl Sources {
                 };
                 let typ = bsup_fused_type(sctx, file)?;
                 if typ.is_some() || !self.static_ {
-                    return Ok(typ);
+                    return Ok(values_type(typ));
                 }
             }
-            "sup" => return fuse_values(sctx, &rctx, &mut reader),
+            "sup" => return Ok(values_type(fuse_values(sctx, &rctx, &mut reader)?)),
             // Parquet and Arrow know their type from their schemas.
             "parquet" | "arrows" => {
                 if let Some(t) = reader.schema_type() {
-                    return sctx.translate_type(&t).map(Some).map_err(|e| e.to_string());
+                    return sctx
+                        .translate_type(&t)
+                        .map(FileType::Known)
+                        .map_err(|e| e.to_string());
                 }
+            }
+            "csv" | "tsv" if sql && !self.static_ => return Ok(csv_type(sctx, &mut reader)),
+            "json" if sql && !self.static_ => {
+                return json_type(
+                    sctx,
+                    &opts,
+                    file_size(&uri),
+                    gzipped,
+                    self.scan_limits,
+                    || self.open(path, &uri).map(|(input, _)| input),
+                );
+            }
+            "csv" | "tsv" | "json" if !self.static_ => {
+                let size = file_size(&uri);
+                if read_format == "json" && !gzipped && size > self.scan_limits.bytes {
+                    return Ok(FileType::Unknown(Untyped::Big { size, gzipped }));
+                }
+                let sql = read_format != "json" || !gzipped;
+                return Ok(FileType::Unknown(Untyped::Pipe { sql }));
+            }
+            "bsup" if gzipped && !self.static_ => {
+                return Ok(FileType::Unknown(Untyped::GzippedBsup));
             }
             _ => {}
         }
         if !self.static_ {
-            return Ok(None);
+            return Ok(FileType::Unknown(Untyped::Format(read_format)));
         }
-        fuse_values(sctx, &rctx, &mut reader)
+        Ok(values_type(fuse_values(sctx, &rctx, &mut reader)?))
+    }
+
+    /// See [`FileTyper::bsup_path`].
+    fn bsup_path(&self, path: &str) -> Option<String> {
+        let opts = &self.reader_opts;
+        let default = matches!(opts.format.as_str(), "" | "auto")
+            && opts.csv.delim == ReaderOpts::default().csv.delim
+            && !opts.json.maps;
+        let is_file =
+            |path: &str| matches!(Uri::parse(path), Ok(Uri::File(_))) && !path.starts_with("file:");
+        let special = path.starts_with("/dev/") || path.starts_with("/proc/");
+        if !default
+            || !is_file(path)
+            || special
+            || !std::fs::metadata(path).is_ok_and(|m| m.is_file())
+        {
+            return None;
+        }
+        let stem = path.strip_suffix(".gz").unwrap_or(path);
+        let name = stem.rfind(std::path::is_separator).map_or(0, |i| i + 1);
+        let stem = match stem[name..].rfind('.') {
+            Some(i) if i > 0 => &stem[..name + i],
+            _ => stem,
+        };
+        let out = format!("{stem}.bsup");
+        let new = std::fs::symlink_metadata(&out)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        (new && is_file(&out)).then_some(out)
+    }
+
+    /// See [`FileTyper::typed_with_json_maps`].
+    fn typed_with_json_maps(&self, path: &str, format: &str, delim: &str) -> bool {
+        if self.reader_opts.json.maps {
+            return false;
+        }
+        let mut reader_opts = self.reader_opts.clone();
+        reader_opts.json.maps = true;
+        let sources = Sources {
+            reader_opts,
+            static_: self.static_,
+            scan_limits: self.scan_limits,
+            buffers: self.buffers.clone(),
+        };
+        matches!(
+            sources.source_type(&Context::new(), path, format, delim, true),
+            Ok(FileType::Scanned(t)) if matches!(t.under(), Type::Record(_))
+        )
     }
 
     /// Opens the input at `path` (which `uri` resolves), from memory if
@@ -190,24 +273,19 @@ fn open_file(file: &Path) -> Result<std::fs::File, String> {
     std::fs::File::open(file).map_err(|e| crate::goerr::file_error("open", file, &e))
 }
 
-/// Fuses the types of the values of `reader` (created in `rctx`) into a
-/// type of `sctx`.
-fn fuse_values(
-    sctx: &Context,
-    rctx: &Context,
-    reader: &mut anyio::BoxReader,
-) -> Result<Option<Type>, String> {
-    let mut fuser = Fuser::new(sctx);
-    loop {
-        match reader.read() {
-            Ok(Some(v)) => {
-                let t = v.try_typ(rctx).map_err(|e| e.to_string())?;
-                fuser.fuse(&t).map_err(|e| e.to_string())?;
-            }
-            Ok(None) => return Ok(fuser.fused_type()),
-            Err(e) => return Err(sio_err(e)),
-        }
+/// The size of the file at `uri`, or zero if it can't be read, whose
+/// error comes when it's read.
+fn file_size(uri: &Uri) -> u64 {
+    match uri {
+        Uri::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
+        _ => 0,
     }
+}
+
+/// The file type of an input whose values have the fused type `typ`, or
+/// none if it has no values.
+fn values_type(typ: Option<Type>) -> FileType {
+    typ.map_or(FileType::Unknown(Untyped::Empty), FileType::Known)
 }
 
 /// The most bytes of BSUP metadata (Go's `bsup.MaxMetaSize`).
@@ -329,7 +407,186 @@ impl FileTyper for Typer {
         path: &str,
         format: &str,
         delim: &str,
-    ) -> Result<Option<Type>, String> {
-        self.0.source_type(sctx, path, format, delim)
+        sql: bool,
+    ) -> Result<FileType, String> {
+        self.0.source_type(sctx, path, format, delim, sql)
+    }
+
+    fn bsup_path(&self, path: &str) -> Option<String> {
+        self.0.bsup_path(path)
+    }
+
+    fn typed_with_json_maps(&self, path: &str, format: &str, delim: &str) -> bool {
+        self.0.typed_with_json_maps(path, format, delim)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    const JSON: &str = "{\"a\":1}\n{\"b\":\"x\"}\n";
+
+    fn typ(path: &Path, limit: u64, sql: bool) -> FileType {
+        let sources = Sources {
+            reader_opts: ReaderOpts::default(),
+            static_: false,
+            scan_limits: ScanLimits {
+                bytes: limit,
+                ..ScanLimits::default()
+            },
+            buffers: Buffers::default(),
+        };
+        let path = path.to_str().unwrap();
+        let format = anyio::read_format_from_path(path);
+        sources
+            .source_type(&Context::new(), path, format, "", sql)
+            .unwrap()
+    }
+
+    fn write(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn write_gz(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        let mut w = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        w.write_all(text.as_bytes()).unwrap();
+        w.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn json_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = JSON.len() as u64;
+        let plain = write(dir.path(), "a.json", JSON);
+        let gz = write_gz(dir.path(), "b.json.gz", JSON);
+        for path in [&plain, &gz] {
+            let FileType::Scanned(t) = typ(path, size, true) else {
+                panic!("{path:?} at the limit has no type");
+            };
+            assert_eq!(
+                superdb::sup::format_type(&t),
+                "{a:super(int64|missing),b:super(string|missing)}"
+            );
+        }
+        let big = |size, gzipped| FileType::Unknown(Untyped::Big { size, gzipped });
+        assert_eq!(typ(&plain, size - 1, true), big(size, false));
+        assert_eq!(typ(&gz, size - 1, true), big(size - 1, true));
+    }
+
+    /// The limit is on decompressed bytes, whatever the file's size.
+    #[test]
+    fn gzipped_file_smaller_than_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = JSON.repeat(10_000);
+        let gz = write_gz(dir.path(), "a.json.gz", &text);
+        let limit = text.len() as u64 / 2;
+        assert!(std::fs::metadata(&gz).unwrap().len() < limit);
+        assert!(matches!(
+            typ(&gz, limit, true),
+            FileType::Unknown(Untyped::Big { gzipped: true, .. })
+        ));
+    }
+
+    /// A file that has an error past what format detection reads isn't
+    /// scanned if a pipe names it, or the typer would find the error.
+    #[test]
+    fn pipe_doesnt_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = JSON.repeat(100) + "{";
+        let plain = write(dir.path(), "a.json", &bad);
+        let gz = write_gz(dir.path(), "b.json.gz", &bad);
+        let pipe = |sql| FileType::Unknown(Untyped::Pipe { sql });
+        for (path, want) in [(&plain, pipe(true)), (&gz, pipe(false))] {
+            assert_eq!(typ(path, u64::MAX, false), want);
+            assert!(matches!(
+                typ(path, u64::MAX, true),
+                FileType::Unknown(Untyped::Invalid(_))
+            ));
+        }
+        let csv = write(dir.path(), "a.csv", "a,b\n1,2\n");
+        assert_eq!(typ(&csv, 0, false), pipe(true));
+    }
+
+    /// A conversion is suggested only if it reads the file as the query does
+    /// and writes over nothing.
+    #[test]
+    fn conversions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        let out = |opts: ReaderOpts, path: &str| Sources::new(opts, false).bsup_path(path);
+        let default = |path: &str| out(ReaderOpts::default(), path);
+        for name in [
+            "a.json",
+            "b.json.gz",
+            "noext",
+            ".c",
+            "d.bsup",
+            "e.json",
+            "e.bsup",
+        ] {
+            write(dir.path(), name, JSON);
+        }
+        #[cfg(unix)] // Making a symbolic link on Windows takes a privilege.
+        {
+            write(dir.path(), "f.json", JSON);
+            std::os::unix::fs::symlink("nowhere", path("f.bsup")).unwrap();
+            assert_eq!(default(&path("f.json")), None);
+        }
+        std::fs::create_dir(path("g.json")).unwrap();
+        for (name, want) in [
+            ("a.json", Some("a.bsup")),
+            ("b.json.gz", Some("b.bsup")),
+            ("noext", Some("noext.bsup")),
+            (".c", Some(".c.bsup")),
+            // The output is the input or another file.
+            ("d.bsup", None),
+            ("e.json", None),
+            // The input is a directory or doesn't exist.
+            ("g.json", None),
+            ("h.json", None),
+        ] {
+            assert_eq!(default(&path(name)), want.map(path), "{name}");
+        }
+        for path in [
+            "/dev/stdin",
+            "/dev/null",
+            "-",
+            "stdio:stdin",
+            "http://x.com/a.json",
+        ] {
+            assert_eq!(default(path), None, "{path}");
+        }
+        assert_eq!(default(&format!("file://{}", path("a.json"))), None);
+        let mut opts = [(); 3].map(|_| ReaderOpts::default());
+        opts[0].format = "json".into();
+        opts[1].csv.delim = ';';
+        opts[2].json.maps = true;
+        for opts in opts {
+            assert_eq!(out(opts.clone(), &path("a.json")), None, "{opts:?}");
+        }
+    }
+
+    /// Only a CSV file's header is read, so its type has no size limit.
+    #[test]
+    fn csv_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "a,\"b c\"\n1,2\n1\n";
+        for path in [
+            write(dir.path(), "a.csv", text),
+            write_gz(dir.path(), "b.csv.gz", text),
+        ] {
+            let FileType::Known(t) = typ(&path, 0, true) else {
+                panic!("{path:?} has no type");
+            };
+            assert_eq!(superdb::sup::format_type(&t), "{a:any,\"b c\":any}");
+        }
     }
 }

@@ -14,32 +14,38 @@ outputs:
       select * from (select 1 as a, 2 as b) t1 join (select 2 as b) on a=b
                                                                          ~
       ===
-      join on dynamic column "a" requires table-qualified reference at line 1, column 37:
+      "a" in a join needs to know the columns, and -dynamic says not to look for them at line 1, column 37:
       select * from a.json join b.json on a=b
                                           ~
-      join on dynamic column "b" requires table-qualified reference at line 1, column 39:
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      "b" in a join needs to know the columns, and -dynamic says not to look for them at line 1, column 39:
       select * from a.json join b.json on a=b
                                             ~
-      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
       select * from a.json join b.json on a=b
              ~
       ===
-      join on dynamic column "x" requires table-qualified reference at line 1, column 51:
+      "x" in a join needs to know the columns, and -dynamic says not to look for them at line 1, column 51:
       select * from (select 2 as x) as a join b.json on x=b.c
                                                         ~
-      join on dynamic column "b" requires table-qualified reference at line 1, column 53:
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      "b.c" in a join needs to know the columns, and -dynamic says not to look for them at line 1, column 53:
       select * from (select 2 as x) as a join b.json on x=b.c
                                                           ~~~
-      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
       select * from (select 2 as x) as a join b.json on x=b.c
              ~
       ===
-      join on dynamic column "a" requires table-qualified reference at line 1, column 50:
+      "a.x" in a join needs to know the columns, and -dynamic says not to look for them at line 1, column 50:
       select * from (select 2 as x) a join b.json a on a.x=a.y
                                                        ~~~
-      join on dynamic column "a" requires table-qualified reference at line 1, column 54:
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
+      "a.y" in a join needs to know the columns, and -dynamic says not to look for them at line 1, column 54:
       select * from (select 2 as x) a join b.json a on a.x=a.y
                                                            ~~~
-      the all-columns (*) pattern cannot be used for dynamic inputs at line 1, column 8:
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
       select * from (select 2 as x) a join b.json a on a.x=a.y
              ~

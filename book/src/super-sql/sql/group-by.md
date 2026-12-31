@@ -26,7 +26,8 @@ Grouping expressions are compared as in the
 group of a value equal to its payload, except that since SQL has no `none`,
 a `none` (such as an option's `none`) is in the group of `null`, and its
 grouping column is `null`.  `SELECT DISTINCT` and `UNION DISTINCT` likewise
-compare an option in a column as its payload and a `none` as `null`.
+compare an option in a column as its payload, a value of a union type as the
+value alone, and a `none` as `null`.
 
 ## Examples
 

@@ -77,6 +77,11 @@ SELECT table2.* FROM table1 CROSS JOIN table2
 ```
 which matches only the columns from the specified table.
 
+A column pattern requires that the columns of its tables are known when the
+query is compiled, so it can't be used with a
+[dynamic table](intro.md#table-structure), e.g., standard input or a JSON file
+over 100 MB.
+
 ## The Projection
 
 The output of the `SELECT` query, called the projection,

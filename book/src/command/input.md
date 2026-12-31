@@ -30,10 +30,17 @@ is equivalent to
 ```
 super -c "SELECT a,b,c" example.json
 ```
-and both are equivalent to the classic SQL
+Naming the file in SQL instead,
 ```
 super -c "SELECT a,b,c FROM example.json"
 ```
+reads the same data, but SQL
+[finds the columns](#json-and-csv-files-in-sql) of a local JSON, CSV, or TSV
+file that it names, so this query can also use `*` and a misspelled column in
+it is an error.  In the first two queries, the columns of `example.json`
+aren't known before the query runs, so `*` is an error and a column that
+isn't there is `null`.
+
 When multiple input files are specified, they are processed in the order given as
 if the data were provided by a single, concatenated `FROM` clause.
 
@@ -142,10 +149,16 @@ By default,
 * a local file is statically typed when its reader can determine its type,
   i.e., BSUP, Parquet, and Arrow, whose types are obtained from their
   metadata, and SUP, whose type is computed by scanning the file,
-* other formats (e.g., JSON and CSV), compressed files, and inputs that can't
-  be read twice (e.g., standard input, URLs, and cloud objects) are
-  dynamically typed, since computing their fused type would require reading
-  all of their data before the query runs, and
+* a local JSON, CSV, or TSV file, which may be compressed with gzip, is
+  statically typed when it's
+  [named in SQL](#json-and-csv-files-in-sql), i.e., in the `FROM` clause or
+  a `JOIN` of a `SELECT`,
+* a JSON, CSV, or TSV file named in a pipe
+  [`from`](../super-sql/operators/from.md) or on the command line, other
+  formats, other compressed files, and inputs that can't be read twice (e.g.,
+  standard input, URLs, and cloud objects) are dynamically typed, since
+  computing their fused type would require reading all of their data before
+  the query runs, and
 * database tables are statically typed since the database keeps the fused
   type of each table.
 
@@ -153,9 +166,9 @@ The `-static` flag causes all inputs to be statically typed.  For formats
 that don't carry types, the compiler reads each input to compute its fused
 type before the query runs.  An input that can be read only once (e.g.,
 standard input or an HTTP response) is read into memory and the query then
-scans it from memory.  Use `-static` to catch errors in a query over JSON or
-CSV, e.g., a misspelled field name, before it runs, at the cost of reading the
-input twice.
+scans it from memory.  Use `-static` to catch errors in a pipe query over JSON
+or CSV, e.g., a misspelled field name, before it runs, at the cost of reading
+the input twice.
 
 The `-dynamic` flag causes all inputs to be dynamically typed, so a query
 runs even when it has type errors and those errors become
@@ -167,7 +180,8 @@ an input isn't warranted.
 The two flags may not be used together.
 
 For example, the misspelled field `nmae` here is reported only as a runtime
-error by default since the input is JSON, which is dynamically typed:
+error by default since the input is JSON on the command line, which is
+dynamically typed:
 ```mdtest-command
 echo '{"name":"foo"}' > in.json
 super -s -c "values nmae" in.json
@@ -184,4 +198,78 @@ super -s -static -c "values nmae" in.json
 no such field "nmae" at line 1, column 8:
 values nmae
        ~~~~
+```
+
+### JSON and CSV Files in SQL
+
+SQL needs to know the columns of a table to expand `*` or to tell which
+table of a join a column is in.  So, when the `FROM` clause or a `JOIN` of a
+`SELECT` names a local JSON, CSV, or TSV file, the compiler finds the file's
+columns:
+* a JSON file with up to 100 MB of data (after it's decompressed, if it's
+  compressed) is read in full to compute its fused type, so the query reads
+  the file twice, unless the objects in it have so many different sets of
+  keys, e.g., because the keys are IDs, that computing the type would take
+  more than a few seconds (reading them as [maps](#json-maps) with
+  `-json.maps` often avoids this), and
+* a CSV or TSV file of any size has the columns in its header, each with type
+  [`any`](../super-sql/types/intro.md#the-any-type), and the rest of the file
+  isn't read.
+
+For example,
+```mdtest-command
+echo '{"id":1,"name":"foo"}' > names.json
+printf 'name,score\nfoo,95\n' > scores.csv
+super -s -c "SELECT * FROM names.json JOIN scores.csv USING (name)"
+```
+```mdtest-output
+{name:"foo",id:1,score:95.}
+```
+
+This means that SQL over such a JSON file is type checked: a type
+error, like a misspelled column or adding a number to a string, stops the
+query before it runs.  The same query over a larger file isn't type checked:
+it runs, and its type errors become error values or nulls in the output.  For
+example, this is an error because the file is small,
+```mdtest-command fails
+echo '{"id":1,"name":"foo"}' > names.json
+super -s -c "SELECT nmae FROM names.json"
+```
+```mdtest-output
+"nmae" is not a column or table at line 1, column 8:
+SELECT nmae FROM names.json
+       ~~~~
+```
+while over a larger file, or with `-dynamic`, it runs:
+```mdtest-command
+echo '{"id":1,"name":"foo"}' > names.json
+super -s -dynamic -c "SELECT nmae FROM names.json"
+```
+```mdtest-output
+{nmae:null}
+```
+Use `-dynamic` likewise when only some of a column's values have the type that
+a query expects, e.g., `WHERE id='x'` when some IDs are numbers and others are
+strings.
+
+For a CSV file, a misspelled column is an error before the query runs
+whatever the file's size, but the types of the columns' values aren't checked.
+
+A query that needs the columns of an input whose type isn't known, like a
+larger JSON file or standard input, is an error that says why they aren't
+known and what to do.  For example,
+```mdtest-command fails
+echo '{"id":1,"name":"foo"}' | super -s -c "SELECT *" -
+```
+```mdtest-output
+SELECT * needs to know the columns, and finding them means reading all of standard input first at line 1, column 8:
+SELECT *
+       ~
+You can:
+  read it anyway:   super -static -c "..."
+```
+If you query a large file more than once, convert it to BSUP, which has its
+type, so its columns are known without reading it first:
+```
+super -o events.bsup events.json
 ```

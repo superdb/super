@@ -1,6 +1,6 @@
 
 script: |
-  super -s -c "select val[1].r r from demo.json where kind='list'"
+  super -s -dynamic -c "select val[1].r r from demo.json where kind='list'"
 
 inputs:
   - name: demo.json

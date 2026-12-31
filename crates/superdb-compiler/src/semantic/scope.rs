@@ -10,6 +10,7 @@ use superdb::Type;
 use super::schema::RelScope;
 use super::sem::{self, Node};
 use super::sql::SqlCte;
+use super::untyped::{Need, ScopeError};
 use super::{OpDecl, Translator, bad_type};
 use crate::ast;
 
@@ -336,22 +337,25 @@ impl Translator {
             }
         }
         let (out, dyn_, err) = scope.resolve_unqualified(&path[0]);
-        if let Some(err) = err {
-            self.error(n, err);
+        if let Some(mut err) = err {
+            // The name may be a column of any table whose columns aren't
+            // known, but if it's the name of one, that's the one meant.
+            if let ScopeError::Untyped { why, .. } = &mut err
+                && let Some(table_why) = scope.table_why(&path[0])
+            {
+                *why = table_why;
+            }
+            self.scope_error(n, Need::Name(path), &err);
             return (sem::Expr::bad(), self.unknown());
         }
         if let Some(out) = out {
             if dyn_ {
                 // Make sure there's not a table with the same name as the column name.
                 let (_, tdyn, err) = scope.resolve_table(n, &path[0], Vec::new());
-                if err.is_some() && tdyn {
-                    self.error(
-                        n,
-                        format!(
-                            "cannot use unqualified reference {} when table of same name is in scope (consider qualified reference)",
-                            quote(&path[0])
-                        ),
-                    );
+                if let Some(err) = err
+                    && tdyn
+                {
+                    self.scope_error(n, Need::Name(path), &err);
                     return (sem::Expr::bad(), self.unknown());
                 }
             }
@@ -378,7 +382,7 @@ impl Translator {
             // rows as single-column records.
             let (out, _, err) = scope.resolve_table(n, &path[0], Vec::new());
             if let Some(err) = err {
-                self.error(n, err);
+                self.scope_error(n, Need::Name(path), &err);
                 return (sem::Expr::bad(), self.unknown());
             }
             if let Some(out) = out {
@@ -403,7 +407,7 @@ impl Translator {
     ) -> Option<(sem::Expr, Type)> {
         let (out, err) = scope.resolve_qualified(&path[0], &path[1]);
         if let Some(err) = err {
-            self.error(n, err);
+            self.scope_error(n, Need::Name(path), &err);
             return Some((sem::Expr::bad(), self.unknown()));
         }
         if let Some(out) = out {

@@ -1,0 +1,78 @@
+# A small JSON file whose types would take too long to fuse has no known type,
+# so a query that doesn't need its columns runs.
+script: |
+  seq 4000 | sed 's/.*/{"id":1,"k&":1}/' > keys.json
+  super -s -c "SELECT count(*) AS c, sum(id) AS s FROM keys.json"
+  super -s -c "SELECT id FROM keys.json k WHERE k2=1"
+  super -s -c "from keys.json | count()"
+  ! super -c "SELECT * FROM keys.json"
+  ! super -c "SELECT k.id FROM keys.json k"
+
+outputs:
+  - name: stdout
+    data: |
+      {c:4000,s:4000}
+      {id:1}
+      4000
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and the values of keys.json have too many or too complex types at line 1, column 8:
+      SELECT * FROM keys.json
+             ~
+      You can:
+        use a pipe query:   from keys.json
+      table-qualified name "k.id" needs to know the columns, and the values of keys.json have too many or too complex types at line 1, column 8:
+      SELECT k.id FROM keys.json k
+             ~~~~
+      You can:
+        leave out the table name:   id
+
+---
+
+# If the types are too complex because objects are keyed by ID, -json.maps
+# gives the columns, unless the values are themselves such objects or a lone
+# object is.
+script: |
+  seq 4000 | sed 's/.*/{"id":&,"m":{"u&":1}}/' > maps.json
+  seq 4000 | sed 's/.*/{"u&":1}/' > values.json
+  seq 12000 | sed 's/.*/"u&":1/' | paste -sd, - | sed 's/.*/{"m":{&}}/' > lone.json
+  ! super -c "SELECT * FROM maps.json"
+  ! super -c "SELECT t.id, t.m FROM maps.json t"
+  super -s -json.maps -c "SELECT t.id, t.m FROM maps.json t LIMIT 1"
+  ! super -c "SELECT * FROM values.json"
+  ! super -c "SELECT * FROM lone.json"
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1,m:map{"u1":1}}
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and the values of maps.json have too many or too complex types at line 1, column 8:
+      SELECT * FROM maps.json
+             ~
+      You can:
+        use a pipe query:                      from maps.json
+        read objects with many keys as maps:   super -json.maps -c "..."
+      table-qualified name "t.id" needs to know the columns, and the values of maps.json have too many or too complex types at line 1, column 8:
+      SELECT t.id, t.m FROM maps.json t
+             ~~~~
+      You can:
+        leave out the table name:              id
+        read objects with many keys as maps:   super -json.maps -c "..."
+      table-qualified name "t.m" needs to know the columns, and the values of maps.json have too many or too complex types at line 1, column 14:
+      SELECT t.id, t.m FROM maps.json t
+                   ~~~
+      You can:
+        leave out the table name:              m
+        read objects with many keys as maps:   super -json.maps -c "..."
+      SELECT * needs to know the columns, and the values of values.json have too many or too complex types at line 1, column 8:
+      SELECT * FROM values.json
+             ~
+      You can:
+        use a pipe query:   from values.json
+      SELECT * needs to know the columns, and the values of lone.json have too many or too complex types at line 1, column 8:
+      SELECT * FROM lone.json
+             ~
+      You can:
+        use a pipe query:   from lone.json

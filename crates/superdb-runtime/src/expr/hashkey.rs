@@ -6,7 +6,7 @@ use superdb_vector::Any;
 
 use crate::context::Context;
 use crate::expr::{BoxEval, Evaluator, SuperDefuse};
-use crate::op::aggregate::unwrap_options;
+use crate::op::aggregate::{rip_unions, unwrap_options};
 
 /// Evaluates an expression for values used as keys compared by their
 /// encodings (e.g., in a hash join).  The values are defused, so a super
@@ -16,6 +16,7 @@ use crate::op::aggregate::unwrap_options;
 pub struct HashKey {
     defuse: SuperDefuse,
     expr: BoxEval,
+    rip_unions: bool,
 }
 
 impl HashKey {
@@ -24,6 +25,16 @@ impl HashKey {
         HashKey {
             defuse: SuperDefuse::new(rctx),
             expr,
+            rip_unions: false,
+        }
+    }
+
+    /// A key that also takes values out of unions, for one of several keys
+    /// that the operator sees as the fields of a record.
+    pub fn new_distinct(rctx: &Arc<Context>, expr: BoxEval) -> HashKey {
+        HashKey {
+            rip_unions: true,
+            ..HashKey::new(rctx, expr)
         }
     }
 }
@@ -31,6 +42,10 @@ impl HashKey {
 impl Evaluator for HashKey {
     fn eval(&mut self, this: &Any) -> Any {
         let vec = self.expr.eval(this);
-        unwrap_options(&self.defuse.eval(&vec))
+        let vec = unwrap_options(&self.defuse.eval(&vec));
+        if self.rip_unions {
+            return rip_unions(&vec);
+        }
+        vec
     }
 }

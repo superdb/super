@@ -64,48 +64,65 @@ impl<R: BufRead> Reader<R> {
 
 impl<R: BufRead> crate::Reader for Reader<R> {
     fn read(&mut self) -> Result<Option<Value>, Error> {
+        self.read_header()?;
+        let Some(rec) = self.reader.read()? else {
+            if !self.valid {
+                return Err(Error::new(EMPTY));
+            }
+            return Ok(None);
+        };
+        let hdr = self.hdr.as_ref().expect("a header");
+        let mut fields = Vec::with_capacity(rec.len());
+        for f in &rec {
+            let Ok(s) = std::str::from_utf8(f) else {
+                return Err(Error::new("input is not UTF-8 input"));
+            };
+            fields.push(s);
+        }
+        if fields.len() != hdr.len() {
+            return Err(Error::new("length of record doesn't match heading"));
+        }
+        let val = Value::Record(
+            hdr.iter()
+                .zip(fields)
+                .map(|(name, s)| (name.clone(), convert_string(s)))
+                .collect(),
+        );
+        // Check the record's type (e.g., for duplicate fields) as Go's
+        // marshaler does.
+        val.try_typ(&self.sctx)?;
+        self.valid = true;
+        Ok(Some(val))
+    }
+
+    fn header(&mut self) -> Result<Option<Vec<String>>, Error> {
+        self.read_header()?;
+        Ok(self.hdr.clone())
+    }
+}
+
+/// Go's error for an input without records.
+const EMPTY: &str = "empty csv file";
+
+impl<R: BufRead> Reader<R> {
+    /// Reads the header if it hasn't been read.
+    fn read_header(&mut self) -> Result<(), Error> {
         if !csv::valid_delim(self.reader_delim()) {
             return Err(Error::new("csv: invalid field or comment delimiter"));
         }
-        loop {
+        if self.hdr.is_none() {
             let Some(rec) = self.reader.read()? else {
-                if !self.valid {
-                    return Err(Error::new("empty csv file"));
-                }
-                return Ok(None);
+                return Err(Error::new(EMPTY));
             };
-            let Some(hdr) = &self.hdr else {
-                // Go keeps the header's bytes; a field name must be UTF-8
-                // here.
-                self.hdr = Some(
-                    rec.iter()
-                        .map(|f| String::from_utf8_lossy(f).into_owned())
-                        .collect(),
-                );
-                continue;
-            };
-            let mut fields = Vec::with_capacity(rec.len());
-            for f in &rec {
-                let Ok(s) = std::str::from_utf8(f) else {
-                    return Err(Error::new("input is not UTF-8 input"));
-                };
-                fields.push(s);
-            }
-            if fields.len() != hdr.len() {
-                return Err(Error::new("length of record doesn't match heading"));
-            }
-            let val = Value::Record(
-                hdr.iter()
-                    .zip(fields)
-                    .map(|(name, s)| (name.clone(), convert_string(s)))
+            // Go keeps the header's bytes; a field name must be UTF-8
+            // here.
+            self.hdr = Some(
+                rec.iter()
+                    .map(|f| String::from_utf8_lossy(f).into_owned())
                     .collect(),
             );
-            // Check the record's type (e.g., for duplicate fields) as Go's
-            // marshaler does.
-            val.try_typ(&self.sctx)?;
-            self.valid = true;
-            return Ok(Some(val));
         }
+        Ok(())
     }
 }
 

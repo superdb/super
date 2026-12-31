@@ -20,12 +20,12 @@ outputs:
       {x:1}
   - name: stderr
     data: |
-      join on dynamic column "x" requires table-qualified reference at line 1, column 39:
+      "x" in a join needs to know the columns, and z.sup has no values to find them in at line 1, column 39:
       select x from x.parquet join z.sup on x=y
                                             ~
-      join on dynamic column "y" requires table-qualified reference at line 1, column 41:
+      "y" in a join needs to know the columns, and z.sup has no values to find them in at line 1, column 41:
       select x from x.parquet join z.sup on x=y
                                               ~
-      join on dynamic column "x" requires table-qualified reference at line 1, column 8:
+      "x" in a join needs to know the columns, and z.sup has no values to find them in at line 1, column 8:
       select x from x.parquet join z.sup on x=y
              ~

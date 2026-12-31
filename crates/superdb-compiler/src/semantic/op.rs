@@ -20,8 +20,10 @@ use super::schema::{RelScope, StaticTable, bad_rel};
 use super::scope::{ConstDecl, Entry, Pragma, QueryDecl, Scope, Thunk, quote};
 use super::sem::{self, Node, Seq};
 use super::sql::{SqlCte, agg_tmp, and_using_exprs, apply_alias, is_ordinal};
+use super::untyped::{Need, ScopeError};
 use super::{MaterializedDef, OpDecl, Translator, bad_type, has_source, is_url};
 use crate::ast::{self, Loc};
+use crate::filetype::{FileType, Untyped};
 
 /// An operator argument (Go's `opArgs` values).
 #[derive(Clone)]
@@ -136,11 +138,14 @@ impl Translator {
         }
     }
 
+    /// Translates a `from` of `entity`.  `sql` is whether it's in a SQL
+    /// FROM or JOIN, which needs the columns, rather than a pipe `from`.
     pub fn from_source(
         &mut self,
         entity: &ast::FromSource,
         args: &[ast::OpArg],
         seq: Seq,
+        sql: bool,
     ) -> (Seq, Option<Type>, String) {
         match entity {
             ast::FromSource::GlobExpr(entity) => {
@@ -197,7 +202,7 @@ impl Translator {
                 if let Some(bad) = self.has_from_parent(entity.loc, &seq) {
                     return (bad, Some(bad_type()), String::new());
                 }
-                let (op, def) = self.from_name(entity.loc, &entity.text, args);
+                let (op, def) = self.from_name(entity.loc, &entity.text, args, sql);
                 if let sem::Op::FileScan(f) = &op {
                     let typ = f.typ.clone().unwrap_or_else(|| self.unknown());
                     return (push(seq, op), Some(typ), def);
@@ -261,9 +266,10 @@ impl Translator {
                             {
                                 return (bad, bad_rel());
                             }
-                            let (s, typ, name) = self.from_source(&input.source, &input.args, seq);
+                            let (s, typ, name) =
+                                self.from_source(&input.source, &input.args, seq, true);
                             seq = s;
-                            table = self.new_table_from_type(typ.as_ref());
+                            table = self.new_table_from_type(typ.as_ref(), &seq);
                             named |= self.is_declared_table(&input.source, &name);
                             if (!table.is_dynamic() || named) && alias.is_none() {
                                 alias = Some(ast::TableAlias {
@@ -278,8 +284,7 @@ impl Translator {
                         }
                         let (seq, table, err) = apply_alias(&self.sctx, alias.as_ref(), table, seq);
                         if let Some(err) = err {
-                            let loc = alias.as_ref().map(|a| a.loc).unwrap_or(sem::NONE);
-                            self.error(loc, err);
+                            self.alias_error(alias.as_ref(), &err);
                         }
                         if named {
                             return (seq, table.with_named());
@@ -290,8 +295,7 @@ impl Translator {
                         let (seq, sch) = self.sql_from_pipe(input, seq);
                         let (seq, sch, err) = apply_alias(&self.sctx, alias.as_ref(), sch, seq);
                         if let Some(err) = err {
-                            let loc = alias.as_ref().map(|a| a.loc).unwrap_or(sem::NONE);
-                            self.error(loc, err);
+                            self.alias_error(alias.as_ref(), &err);
                         }
                         if alias.is_some() {
                             return (seq, sch.with_named());
@@ -303,6 +307,11 @@ impl Translator {
             ast::SQLTableExpr::SQLJoin(e) => self.sql_join(e, seq),
             ast::SQLTableExpr::SQLCrossJoin(e) => self.sql_cross_join(e, seq),
         }
+    }
+
+    fn alias_error(&mut self, alias: Option<&ast::TableAlias>, err: &ScopeError) {
+        let (name, loc) = alias.map_or(("", sem::NONE), |a| (&a.name, a.loc));
+        self.scope_error(loc, Need::Aliases(name), err);
     }
 
     fn maybe_cte(&self, source: &ast::FromSource) -> Option<Rc<RefCell<SqlCte>>> {
@@ -526,7 +535,7 @@ impl Translator {
         args: &[ast::OpArg],
     ) -> (Seq, String) {
         if *val.typ.under() == Type::STRING {
-            let (op, name) = self.from_name(entity.loc, &val.as_string(), args);
+            let (op, name) = self.from_named(entity.loc, &val.as_string(), args);
             return (vec![op], name);
         }
         let Some(vals) = val.elements(&self.sctx) else {
@@ -554,12 +563,12 @@ impl Translator {
             names.push(v.as_string());
         }
         if names.len() == 1 {
-            let (op, _) = self.from_name(entity.loc, &names[0], args);
+            let (op, _) = self.from_named(entity.loc, &names[0], args);
             return (vec![op], names[0].clone());
         }
         let mut paths = Vec::new();
         for name in &names {
-            let (op, _) = self.from_name(entity.loc, name, args);
+            let (op, _) = self.from_named(entity.loc, name, args);
             paths.push(vec![op]);
         }
         (
@@ -571,7 +580,26 @@ impl Translator {
         )
     }
 
-    fn from_name(&mut self, node: Node, name: &str, args: &[ast::OpArg]) -> (sem::Op, String) {
+    /// [`Translator::from_name`] for a name that an expression gives.
+    fn from_named(&mut self, node: Node, name: &str, args: &[ast::OpArg]) -> (sem::Op, String) {
+        let (mut op, name) = self.from_name(node, name, args, false);
+        if let sem::Op::FileScan(f) = &mut op {
+            f.untyped = match f.untyped.take() {
+                None => Some(Untyped::Expr { sql: true }),
+                Some(Untyped::Pipe { sql }) => Some(Untyped::Expr { sql }),
+                untyped => untyped,
+            };
+        }
+        (op, name)
+    }
+
+    fn from_name(
+        &mut self,
+        node: Node,
+        name: &str,
+        args: &[ast::OpArg],
+        sql: bool,
+    ) -> (sem::Op, String) {
         if is_url(name) {
             return (self.from_url(node, name, args), String::new());
         }
@@ -580,7 +608,7 @@ impl Translator {
         if self.env.is_attached() {
             return (self.table(node, name, args), prefix);
         }
-        (self.file(node, name, args), prefix)
+        (self.file(node, name, args, sql), prefix)
     }
 
     /// Go's `fromTableRegexp`: a fork of scans of the tables whose names
@@ -721,7 +749,7 @@ impl Translator {
         }
     }
 
-    fn file(&mut self, n: Node, name: &str, args: &[ast::OpArg]) -> sem::Op {
+    fn file(&mut self, n: Node, name: &str, args: &[ast::OpArg], sql: bool) -> sem::Op {
         let op_args = self.op_args(args, &["delim", "format"]);
         let (mut format, _) = self.text_arg(&op_args, "format");
         if format.is_empty() {
@@ -731,11 +759,11 @@ impl Translator {
         if !ok {
             return sem::Op::bad();
         }
-        let typ = match self.file_type(name, &format, &delim) {
+        let (typ, untyped) = match self.file_type(name, &format, &delim, sql) {
             Ok(t) => t,
             Err(err) => {
                 self.error(n, err);
-                super::bad_type()
+                (super::bad_type(), None)
             }
         };
         sem::Op::FileScan(sem::FileScan {
@@ -744,6 +772,7 @@ impl Translator {
             paths: vec![name.to_string()],
             formats: vec![format],
             delim,
+            untyped,
         })
     }
 
@@ -759,16 +788,36 @@ impl Translator {
     }
 
     /// Go's `fileType` and `Environment.FileType`: the fused type of a
-    /// file, or the unknown type if it's dynamically typed (as every file
-    /// is with `dynamic` or without a file typer).
-    fn file_type(&self, path: &str, format: &str, delim: &str) -> Result<Type, String> {
+    /// file, or the unknown type and why it's unknown if it's dynamically
+    /// typed (as every file is with `dynamic` or without a file typer).
+    fn file_type(
+        &mut self,
+        path: &str,
+        format: &str,
+        delim: &str,
+        sql: bool,
+    ) -> Result<(Type, Option<Untyped>), String> {
         let typ = match &self.env.file_typer {
             Some(typer) if !self.env.dynamic => {
-                typer.0.file_type(&self.sctx, path, format, delim)?
+                let typ = || typer.0.file_type(&self.sctx, path, format, delim, sql);
+                if sql {
+                    let key = (path.to_string(), format.to_string(), delim.to_string());
+                    self.file_types.entry(key).or_insert_with(typ).clone()?
+                } else {
+                    typ()?
+                }
             }
-            _ => None,
+            _ if self.env.dynamic => FileType::Unknown(Untyped::Dynamic),
+            _ => FileType::Unknown(Untyped::NoTyper),
         };
-        Ok(typ.unwrap_or_else(|| self.unknown()))
+        Ok(match typ {
+            FileType::Known(typ) => (typ, None),
+            FileType::Scanned(typ) => {
+                self.scanned = true;
+                (typ, None)
+            }
+            FileType::Unknown(why) => (self.unknown(), Some(why)),
+        })
     }
 
     fn from_file_glob(&mut self, glob_loc: Loc, pattern: &str, args: &[ast::OpArg]) -> sem::Op {
@@ -784,16 +833,24 @@ impl Translator {
             return sem::Op::bad();
         }
         if names.len() == 1 {
-            return self.file(glob_loc, &names[0], args);
+            return self.glob_file(glob_loc, pattern, &names[0], args);
         }
         let mut paths = Vec::new();
         for name in &names {
-            paths.push(vec![self.file(glob_loc, name, args)]);
+            paths.push(vec![self.glob_file(glob_loc, pattern, name, args)]);
         }
         sem::Op::Fork(sem::ForkOp {
             node: sem::NONE,
             paths,
         })
+    }
+
+    fn glob_file(&mut self, n: Node, pattern: &str, name: &str, args: &[ast::OpArg]) -> sem::Op {
+        let mut op = self.file(n, name, args, false);
+        if let sem::Op::FileScan(f) = &mut op {
+            f.untyped = Some(Untyped::Glob(pattern.to_string()));
+        }
+        op
     }
 
     /// httpArgs resolves the HTTP options (format, method, body, headers) in
@@ -902,17 +959,20 @@ impl Translator {
             method,
             headers,
             body,
+            untyped: None,
         };
         if scan.is_plain_get() {
             // A plain GET is read like any other input, so it can be
             // statically typed (see anyio.Source).
-            scan.typ = Some(match self.file_type(u, &scan.format, &scan.delim) {
+            let (typ, untyped) = match self.file_type(u, &scan.format, &scan.delim, false) {
                 Ok(t) => t,
                 Err(err) => {
                     self.error(url_loc, err);
-                    super::bad_type()
+                    (super::bad_type(), None)
                 }
-            });
+            };
+            scan.typ = Some(typ);
+            scan.untyped = untyped;
         }
         sem::Op::HTTPScan(scan)
     }
@@ -1280,6 +1340,8 @@ impl Translator {
                 let mut fuser = Some(superdb::Fuser::new(&self.sctx));
                 let mut paths = o.paths.clone();
                 let mut formats = Vec::new();
+                let mut untyped = None;
+                let mut empty = false;
                 for p in paths.iter_mut() {
                     if p == "-" {
                         *p = "stdio:stdin".into();
@@ -1289,8 +1351,14 @@ impl Translator {
                     // An untyped file fuses as unknown (any).  Go stops
                     // at the first file it can't type because of an error,
                     // leaving the formats of the files after it out.
-                    match self.file_type(p, &format, "") {
-                        Ok(t) => {
+                    match self.file_type(p, &format, "", false) {
+                        Ok((t, why)) => {
+                            // An empty file is a reason only if no other
+                            // file has one.
+                            empty |= matches!(why, Some(Untyped::Empty));
+                            if matches!(untyped, None | Some(Untyped::Empty)) {
+                                untyped = why.or(untyped);
+                            }
                             if let Some(f) = &mut fuser {
                                 let _ = f.fuse(&t);
                             }
@@ -1302,6 +1370,19 @@ impl Translator {
                         }
                     }
                 }
+                untyped = match untyped {
+                    Some(Untyped::Pipe { sql }) => Some(Untyped::Argument {
+                        sql: sql && paths.len() == 1,
+                        static_: !empty,
+                    }),
+                    Some(Untyped::Big { .. } | Untyped::Once) if paths.len() > 1 => {
+                        Some(Untyped::Argument {
+                            sql: false,
+                            static_: !empty,
+                        })
+                    }
+                    untyped => untyped,
+                };
                 let typ = match fuser.as_mut().and_then(|f| f.fused_type()) {
                     Some(t) => t,
                     None if fuser.is_some() => Type::NULL,
@@ -1316,13 +1397,14 @@ impl Translator {
                             paths,
                             formats,
                             delim: String::new(),
+                            untyped,
                         }),
                     ),
                     typ,
                 )
             }
             ast::Op::FromOp(o) => {
-                let (seq, typ, _) = self.from_source(&o.item.source, &o.item.args, seq);
+                let (seq, typ, _) = self.from_source(&o.item.source, &o.item.args, seq, false);
                 (seq, typ.unwrap_or_else(|| self.unknown()))
             }
             ast::Op::Delete(o) => {

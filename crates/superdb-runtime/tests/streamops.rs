@@ -205,21 +205,45 @@ const DIVERGENT: &[(&str, &str, &[&str], &[&str])] = &[
         &["{x?:0}", "type rec={x:int64}", "{x:1}::rec"],
         &[],
     ),
+    // distinct: Go takes a value in a union as different from the value.
+    (
+        "distinct this",
+        "1 1 1::(int64|null) {x:1} {x?:1} {x?:1} NaN NaN -0. 0.",
+        &["1", "{x:1}", "{x?:1}", "NaN", "0.", "0."],
+        &[],
+    ),
 ];
 
 /// Queries whose output is checked not against Go but against the Rust
 /// runtime reading one value a vector, since Go gives the wrong rows
 /// (see the distinct cases of [`DIVERGENT`]): with one value a vector,
 /// each key is inserted in row order, so the rows that pass are the first
-/// with each key whatever the implementation.  Their random input has no
-/// union values: whether a union key equals a key of its member type
-/// depends on the other keys in the vector, in Go and Rust alike (a bug
-/// of its own), so it would depend on the vector size.
+/// with each key whatever the implementation.
 const FIRST_ROWS: &[&str] = &["distinct x", "distinct this?.x", "distinct {a:x}"];
+
+/// Queries whose keys may be unions, which Go takes as different from
+/// their values, so they're checked against Go only on input with no unions
+/// and otherwise as [`FIRST_ROWS`] are.
+const UNION_KEYS: &[&str] = &[
+    "distinct this",
+    "skip 1 | distinct this",
+    "skip 61 | distinct this",
+    "where this!=1 | distinct this",
+    "distinct this | distinct typeof(this)",
+    "distinct this | head 7",
+];
+
+/// What the output of a query is checked against.
+#[derive(Clone, Copy, PartialEq)]
+enum Oracle {
+    Go,
+    /// The Rust runtime reading one value a vector.
+    OneAVector,
+}
 
 /// Checks `query` on `input` against Go, or against [`DIVERGENT`], and
 /// returns a description of the difference, if any.
-fn check(sup: &Path, query: &str, input: &str) -> Option<String> {
+fn check(sup: &Path, query: &str, input: &str, oracle: Oracle) -> Option<String> {
     let want = match DIVERGENT
         .iter()
         .find(|(q, i, _, _)| *q == query && *i == input)
@@ -228,7 +252,7 @@ fn check(sup: &Path, query: &str, input: &str) -> Option<String> {
             main: main.iter().map(|s| s.to_string()).collect(),
             debug: debug.iter().map(|s| s.to_string()).collect(),
         },
-        None if FIRST_ROWS.contains(&query) => {
+        None if oracle == Oracle::OneAVector || FIRST_ROWS.contains(&query) => {
             match compile_as(sup, query, "auto").and_then(|main| run_rust_cap(&main, input, 1)) {
                 Ok(out) => out,
                 Err(err) => return Some(format!("{query:?}: one a vector fails: {err}")),
@@ -280,13 +304,17 @@ fn check(sup: &Path, query: &str, input: &str) -> Option<String> {
 
 /// Checks each of `queries` on `input` and fails with every difference.
 fn check_all(queries: &[&str], input: &str) {
+    check_all_with(queries, input, Oracle::Go);
+}
+
+fn check_all_with(queries: &[&str], input: &str, oracle: Oracle) {
     let Some(sup) = go_super() else {
         return;
     };
     let failures: Vec<String> = std::thread::scope(|s| {
         let handles: Vec<_> = queries
             .iter()
-            .map(|q| s.spawn(|| check(&sup, q, input)))
+            .map(|q| s.spawn(|| check(&sup, q, input, oracle)))
             .collect();
         handles
             .into_iter()
@@ -449,13 +477,20 @@ fn random_values() {
     check_random(&random_input(n, 0x5eed));
 }
 
-/// Checks [`RANDOM_QUERIES`] on `input` (see [`FIRST_ROWS`]).
+/// Checks [`RANDOM_QUERIES`] on `input`.
 fn check_random(input: &str) {
-    let (first, others): (Vec<&str>, Vec<&str>) =
-        RANDOM_QUERIES.iter().partition(|q| FIRST_ROWS.contains(q));
-    check_all(&others, input);
+    let of = |keep: &dyn Fn(&str) -> bool| -> Vec<&str> {
+        RANDOM_QUERIES.iter().copied().filter(|q| keep(q)).collect()
+    };
     let no_unions: Vec<&str> = input.lines().filter(|l| !l.contains("::(")).collect();
-    check_all(&first, &no_unions.join("\n"));
+    let no_unions = no_unions.join("\n");
+    // The key is a record that a union is in, not a union, so whether it
+    // equals another still depends on the other keys in its vector.
+    let in_record = |q: &str| q == "distinct {a:x}";
+    let unions = |q: &str| UNION_KEYS.contains(&q);
+    check_all(&of(&|q| !unions(q) && !in_record(q)), input);
+    check_all(&of(&|q| unions(q) || in_record(q)), &no_unions);
+    check_all_with(&of(&unions), input, Oracle::OneAVector);
 }
 
 /// A second seed, at full scale only (see `superdb_testutil::SCALE_VAR`).
@@ -531,7 +566,7 @@ fn go_bugs() {
     };
     let failures: Vec<String> = DIVERGENT
         .iter()
-        .filter_map(|(q, i, _, _)| check(&sup, q, i))
+        .filter_map(|(q, i, _, _)| check(&sup, q, i, Oracle::Go))
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

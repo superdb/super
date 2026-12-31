@@ -1,0 +1,41 @@
+# A value that's always null and an array that's always empty are taken as
+# values of any type.
+script: |
+  super -s -c "SELECT items[1].sku AS a, items[1]+1 AS b, items[1:2] AS c FROM e.json"
+  super -s -c "SELECT n[1] AS a, n[1:2] AS b, n[1]+1 AS c FROM e.json"
+  super -s -c "SELECT a[1] AS a, a[1:2] AS b FROM m.json"
+  ! super -s -c "SELECT id[1] FROM e.json"
+  ! super -s -c "SELECT id[1:2] FROM e.json"
+  ! super -s -c "SELECT items['x'] FROM e.json"
+  ! super -s -c "SELECT x[1:2] FROM m.json"
+
+inputs:
+  - name: e.json
+    data: |
+      {"id":1,"items":[],"n":null}
+  - name: m.json
+    data: |
+      {"a":[7],"x":1}
+      {"a":null,"x":null}
+
+outputs:
+  - name: stdout
+    data: |
+      {a:error({message:"index out of range",on:1}),b:error({message:"+: error value encountered",on:error({message:"index out of range",on:1})}),c:[]}
+      {a:null,b:null,c:null}
+      {a:error({message:"index out of range",on:1}),b:[]::[int64]}
+      {a:null,b:null}
+  - name: stderr
+    data: |
+      indexed entity is not indexable at line 1, column 8:
+      SELECT id[1] FROM e.json
+             ~~
+      sliced entity is not sliceable at line 1, column 8:
+      SELECT id[1:2] FROM e.json
+             ~~
+      no such field "x": . applied to [none] at line 1, column 8:
+      SELECT items['x'] FROM e.json
+             ~~~~~~~~~~
+      sliced entity is not sliceable at line 1, column 8:
+      SELECT x[1:2] FROM m.json
+             ~

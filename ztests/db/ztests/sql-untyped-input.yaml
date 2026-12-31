@@ -1,0 +1,31 @@
+# A database query over an input that isn't in the database says why its
+# columns aren't known and doesn't suggest what only the super command has.
+script: |
+  super db init -q test
+  super db attach -q test
+  ! super db -c "SELECT * FROM 'http://127.0.0.1:1/s.json'"
+  ! super db -c "SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1"
+  ! super db -c "from 'http://127.0.0.1:1/s.json' | SELECT * WHERE a=1"
+  ! super db compile -dag "SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1"
+  ! super db compile -dynamic -dag "SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1"
+
+outputs:
+  - name: stderr
+    data: |
+      SELECT * needs to know the columns, and finding them means reading all of http://127.0.0.1:1/s.json first at line 1, column 8:
+      SELECT * FROM 'http://127.0.0.1:1/s.json'
+             ~
+      You can:
+        use a pipe query:   from 'http://127.0.0.1:1/s.json'
+      SELECT * needs to know the columns, and finding them means reading all of http://127.0.0.1:1/s.json first at line 1, column 8:
+      SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1
+             ~
+      SELECT * needs to know the columns, and finding them means reading all of http://127.0.0.1:1/s.json first at line 1, column 43:
+      from 'http://127.0.0.1:1/s.json' | SELECT * WHERE a=1
+                                                ~
+      SELECT * needs to know the columns, and finding them means reading all of http://127.0.0.1:1/s.json first at line 1, column 8:
+      SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1
+             ~
+      SELECT * needs to know the columns, and -dynamic says not to look for them at line 1, column 8:
+      SELECT * FROM 'http://127.0.0.1:1/s.json' WHERE a=1
+             ~

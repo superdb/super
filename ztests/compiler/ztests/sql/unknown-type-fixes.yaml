@@ -1,0 +1,81 @@
+# What the errors in unknown-type-err.yaml suggest works.
+script: |
+  super -s -static -c "from s.json | SELECT *"
+  super -s -static -c "SELECT *" s.json s.csv
+  super -s -static -c "SELECT * FROM (from s.csv | where id==1)"
+  super -s -static -c "SELECT *" - < s.json
+  echo // ===
+  super -o - l.sup | gzip > b.bsup.gz
+  super -s -c "from b.bsup.gz"
+  super -o b.bsup b.bsup.gz
+  super -s -c "SELECT * FROM b.bsup"
+  echo // ===
+  super -s -c "from array.json | unnest this"
+  super -o array.bsup -c "from array.json | unnest this"
+  super -s -c "SELECT * FROM array.bsup"
+  echo // ===
+  super -s -c "SELECT this FROM numbers.json"
+  super -s -c "SELECT this FROM l.txt"
+  echo // ===
+  super -s -c "SELECT * FROM 'noext' (format json)"
+  super -s -c "SELECT * FROM semi.csv (delim ';')"
+  echo // ===
+  super -s -dynamic -c "SELECT name FROM s.json s"
+  super -s -dynamic -c "SELECT this FROM s.json s"
+  super -s -c "SELECT count(*) AS c FROM s.json WHERE this.id=1"
+
+inputs:
+  - name: s.json
+    data: |
+      {"id":1,"name":"ann"}
+  - name: l.sup
+    data: |
+      {id:1,name:"ann"}
+  - name: s.csv
+    data: |
+      id,name
+      1,ann
+  - name: l.txt
+    data: |
+      hello
+  - name: array.json
+    data: |
+      [{"id":1},{"id":2}]
+  - name: noext
+    data: |
+      {"id":3}
+  - name: semi.csv
+    data: |
+      id;name
+      4;dee
+  - name: numbers.json
+    data: |
+      1 2
+
+outputs:
+  - name: stdout
+    data: |
+      {id:1,name:"ann"}
+      {id:1,name:"ann"}
+      {id:1.,name:"ann"}
+      {id:1.,name:"ann"}
+      {id:1,name:"ann"}
+      // ===
+      {id:1,name:"ann"}
+      {id:1,name:"ann"}
+      // ===
+      {id:1}
+      {id:2}
+      {id:1}
+      {id:2}
+      // ===
+      {that:1}
+      {that:2}
+      {that:"hello"}
+      // ===
+      {id:3}
+      {id:4.,name:"dee"}
+      // ===
+      {name:"ann"}
+      {that:{id:1,name:"ann"}}
+      {c:1}

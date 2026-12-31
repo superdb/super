@@ -14,6 +14,7 @@ use super::coerce::Wrapped;
 use super::scope::quote;
 use super::sem::{self, Node};
 use super::sql::{Column, ExprLoc, agg_tmp, group_tmp};
+use super::untyped::{ScopeError, Why};
 use super::{Translator, is_bad_type};
 
 pub type Path = Vec<String>;
@@ -46,6 +47,7 @@ pub struct DynamicTable {
     /// For a database table without an alias, it's set only if the name is also that
     /// of a declaration.
     pub named: bool,
+    pub why: Rc<Why>,
 }
 
 pub struct JoinScope {
@@ -162,6 +164,16 @@ impl SelectScope {
     }
 }
 
+impl DynamicTable {
+    /// The error of what needs the table's columns.
+    pub fn untyped(&self) -> ScopeError {
+        ScopeError::Untyped {
+            why: self.why.clone(),
+            join: false,
+        }
+    }
+}
+
 impl RelScope {
     pub fn is_bad(&self) -> bool {
         matches!(self, RelScope::Static(s) if s.bad)
@@ -201,7 +213,7 @@ impl RelScope {
         })
     }
 
-    pub fn resolve_qualified(&self, table: &str, col: &str) -> (Option<Path>, Option<String>) {
+    pub fn resolve_qualified(&self, table: &str, col: &str) -> (Option<Path>, Option<ScopeError>) {
         super::grow(|| match self {
             RelScope::Dynamic(d) => {
                 if d.table == table {
@@ -251,7 +263,7 @@ impl RelScope {
         })
     }
 
-    pub fn resolve_unqualified(&self, col: &str) -> (Option<Path>, bool, Option<String>) {
+    pub fn resolve_unqualified(&self, col: &str) -> (Option<Path>, bool, Option<ScopeError>) {
         super::grow(|| {
             match self {
                 RelScope::Dynamic(_) => (Some(vec![col.to_string()]), true, None),
@@ -321,16 +333,56 @@ impl RelScope {
         })
     }
 
+    /// [`RelScope::resolve_unqualified`] for one side of a join, where a
+    /// name that may or may not be a column of the table is an error.
+    fn resolve_in_join(&self, col: &str) -> (Option<Path>, bool, Option<ScopeError>) {
+        let (path, dyn_, err) = self.resolve_unqualified(col);
+        if dyn_ && err.is_none() {
+            let why = self.dynamic_why().unwrap_or_default();
+            return (None, true, Some(ScopeError::Untyped { why, join: true }));
+        }
+        (path, dyn_, err)
+    }
+
+    /// Why the columns of the table `table` aren't known, if they aren't.
+    pub fn table_why(&self, table: &str) -> Option<Rc<Why>> {
+        super::grow(|| match self {
+            RelScope::Dynamic(d) => (d.table == table).then(|| d.why.clone()),
+            RelScope::Join(j) => j.left.table_why(table).or_else(|| j.right.table_why(table)),
+            RelScope::JoinUsing(j) => {
+                (j.join.left.table_why(table)).or_else(|| j.join.right.table_why(table))
+            }
+            RelScope::Select(s) => s.borrow().in_.table_why(table),
+            RelScope::Static(_) => None,
+            RelScope::Subquery(s) => s.inner.table_why(table),
+        })
+    }
+
+    /// Why the columns of the table that an unqualified name resolves to
+    /// aren't known.
+    fn dynamic_why(&self) -> Option<Rc<Why>> {
+        super::grow(|| match self {
+            RelScope::Dynamic(d) => Some(d.why.clone()),
+            RelScope::Join(j) => j.left.dynamic_why().or_else(|| j.right.dynamic_why()),
+            RelScope::JoinUsing(j) => j
+                .join
+                .left
+                .dynamic_why()
+                .or_else(|| j.join.right.dynamic_why()),
+            RelScope::Select(s) => s.borrow().in_.dynamic_why(),
+            RelScope::Static(_) => None,
+            RelScope::Subquery(s) => s.inner.dynamic_why().or_else(|| s.outer.dynamic_why()),
+        })
+    }
+
     pub fn star(
         &self,
         n: Node,
         table: &str,
         path: &[String],
-    ) -> Result<Vec<sem::ThisExpr>, String> {
+    ) -> Result<Vec<sem::ThisExpr>, ScopeError> {
         super::grow(|| match self {
-            RelScope::Dynamic(_) => {
-                Err("the all-columns (*) pattern cannot be used for dynamic inputs".into())
-            }
+            RelScope::Dynamic(d) => Err(d.untyped()),
             RelScope::Join(j) => j.star(n, table, path),
             RelScope::JoinUsing(j) => {
                 if !table.is_empty() {
@@ -395,21 +447,14 @@ impl RelScope {
         n: Node,
         table: &str,
         path: Path,
-    ) -> (Option<sem::Expr>, bool, Option<String>) {
+    ) -> (Option<sem::Expr>, bool, Option<ScopeError>) {
         super::grow(|| match self {
             RelScope::Dynamic(d) => {
                 if d.table == table {
-                    // Can't refer to dynamic inputs by the table name because of the
+                    // Can't refer to dynamic inputs by the table name because if the
                     // table changes to static and has a column of that name, the query
-                    // semantics change.  Instead, consider "this".
-                    return (
-                        None,
-                        true,
-                        Some(format!(
-                            "illegal reference to table {} in dynamic input (consider using 'this')",
-                            quote(table)
-                        )),
-                    );
+                    // semantics change.
+                    return (None, true, Some(d.untyped()));
                 }
                 (None, false, None)
             }
@@ -482,7 +527,7 @@ fn this_expr(n: Node, chain: superdb_dag::Chain) -> sem::ThisExpr {
 }
 
 impl JoinScope {
-    fn resolve_qualified(&self, table: &str, col: &str) -> (Option<Path>, Option<String>) {
+    fn resolve_qualified(&self, table: &str, col: &str) -> (Option<Path>, Option<ScopeError>) {
         let (left, err) = self.left.resolve_qualified(table, col);
         if err.is_some() {
             return (None, err);
@@ -495,11 +540,14 @@ impl JoinScope {
             if chk.is_some() {
                 return (
                     None,
-                    Some(format!(
-                        "ambiguous qualified reference {}.{}",
-                        quote(table),
-                        quote(col)
-                    )),
+                    Some(
+                        format!(
+                            "ambiguous qualified reference {}.{}",
+                            quote(table),
+                            quote(col)
+                        )
+                        .into(),
+                    ),
                 );
             }
             return (Some(prepend("left", left)), None);
@@ -514,25 +562,13 @@ impl JoinScope {
         (None, None)
     }
 
-    fn resolve_unqualified(&self, col: &str) -> (Option<Path>, bool, Option<String>) {
-        let dyn_err = || {
-            format!(
-                "join on dynamic column {} requires table-qualified reference",
-                quote(col)
-            )
-        };
-        let (left, ldyn, mut err) = self.left.resolve_unqualified(col);
-        if ldyn && err.is_none() {
-            err = Some(dyn_err());
-        }
+    fn resolve_unqualified(&self, col: &str) -> (Option<Path>, bool, Option<ScopeError>) {
+        let (left, ldyn, err) = self.left.resolve_in_join(col);
         if err.is_some() {
             return (None, ldyn, err);
         }
         if let Some(left) = left {
-            let (chk, rdyn, mut err) = self.right.resolve_unqualified(col);
-            if rdyn && err.is_none() {
-                err = Some(dyn_err());
-            }
+            let (chk, rdyn, err) = self.right.resolve_in_join(col);
             if err.is_some() {
                 return (None, rdyn, err);
             }
@@ -540,15 +576,12 @@ impl JoinScope {
                 return (
                     None,
                     false,
-                    Some(format!("ambiguous unqualified column {}", quote(col))),
+                    Some(format!("ambiguous unqualified column {}", quote(col)).into()),
                 );
             }
             return (Some(prepend("left", left)), false, None);
         }
-        let (right, rdyn, mut err) = self.right.resolve_unqualified(col);
-        if rdyn && err.is_none() {
-            err = Some(dyn_err());
-        }
+        let (right, rdyn, err) = self.right.resolve_in_join(col);
         if err.is_some() {
             return (None, rdyn, err);
         }
@@ -558,9 +591,25 @@ impl JoinScope {
         (None, false, None)
     }
 
-    fn star(&self, n: Node, table: &str, path: &[String]) -> Result<Vec<sem::ThisExpr>, String> {
-        let mut left = self.left.star(n, table, &with(path, "left"))?;
-        let right = self.right.star(n, table, &with(path, "right"))?;
+    fn star(
+        &self,
+        n: Node,
+        table: &str,
+        path: &[String],
+    ) -> Result<Vec<sem::ThisExpr>, ScopeError> {
+        let has = |rs: &RelScope| {
+            let (e, _, err) = rs.resolve_table(n, table, Vec::new());
+            e.is_some() || err.is_some()
+        };
+        let star = |rs: &RelScope, other: &RelScope, side| {
+            if !table.is_empty() && !has(rs) && has(other) {
+                return Ok(Vec::new());
+            }
+            rs.star(n, table, &with(path, side))
+                .map_err(ScopeError::in_join)
+        };
+        let mut left = star(&self.left, &self.right, "left")?;
+        let right = star(&self.right, &self.left, "right")?;
         left.extend(right);
         Ok(left)
     }
@@ -576,7 +625,7 @@ impl JoinScope {
         n: Node,
         name: &str,
         path: Path,
-    ) -> (Option<sem::Expr>, bool, Option<String>) {
+    ) -> (Option<sem::Expr>, bool, Option<ScopeError>) {
         let (e, dyn_, err) = self.left.resolve_table(n, name, with(&path, "left"));
         if err.is_some() {
             return (None, dyn_, err);
@@ -587,7 +636,7 @@ impl JoinScope {
                 return (
                     None,
                     dyn_,
-                    Some(format!("ambiguous table reference {}", quote(name))),
+                    Some(format!("ambiguous table reference {}", quote(name)).into()),
                 );
             }
             return (Some(e), dyn_, None);
@@ -614,8 +663,8 @@ impl JoinUsingScope {
         rs: &RelScope,
         n: Node,
         path: &[String],
-    ) -> Result<Vec<sem::ThisExpr>, String> {
-        let exprs = rs.star(n, "", path)?;
+    ) -> Result<Vec<sem::ThisExpr>, ScopeError> {
+        let exprs = rs.star(n, "", path).map_err(ScopeError::in_join)?;
         for this in exprs {
             let last = &this.chain[this.chain.len() - 1].id;
             if !self.columns.iter().any(|c| c == last) {
@@ -646,7 +695,8 @@ pub fn join_spread(n: Node, left: Option<sem::Expr>, right: Option<sem::Expr>) -
 }
 
 impl Translator {
-    pub fn new_table_from_type(&mut self, typ: Option<&Type>) -> RelScope {
+    /// The table that `seq` produces, whose rows are of type `typ`.
+    pub fn new_table_from_type(&mut self, typ: Option<&Type>, seq: &sem::Seq) -> RelScope {
         if let Some(typ) = typ {
             if is_bad_type(typ) {
                 return bad_rel();
@@ -658,7 +708,10 @@ impl Translator {
                 }));
             }
         }
-        RelScope::Dynamic(Rc::new(DynamicTable::default()))
+        RelScope::Dynamic(Rc::new(DynamicTable {
+            why: Rc::new(self.why_untyped(typ, seq)),
+            ..DynamicTable::default()
+        }))
     }
 
     pub fn record_of(&mut self, typ: &Type) -> Option<Type> {

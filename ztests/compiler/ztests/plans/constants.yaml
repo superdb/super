@@ -185,9 +185,6 @@ outputs:
       type mismatch: string + string at line 1, column 13:
       values this["a"+"b"]
                   ~~~~~~~
-      indexed entity is not indexable at line 1, column 8:
-      values this["a"+"b"]
-             ~~~~
       ## values -0.0
       null
       | values -0.
@@ -211,9 +208,9 @@ outputs:
       | values this[(is_error(this)) ? "a" : "b"]
       | output main
       ## values this[is_error(this) ? 'a' : 'b']
-      indexed entity is not indexable at line 1, column 8:
-      values this[is_error(this) ? 'a' : 'b']
-             ~~~~
+      null
+      | values this[(is_error(this)) ? "a" : "b"]
+      | output main
       ## values 1 | from f"{is_error(this) ? 'a.json' : 'b.json'}"
       null
       | values 1

@@ -26,6 +26,7 @@ mod semijoin;
 pub(crate) mod sfmt;
 mod sql;
 mod typeconv;
+mod untyped;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -36,6 +37,7 @@ use superdb_dag as dag;
 use superdb_dag::Uuid;
 
 use crate::compiler::Environment;
+use crate::filetype::FileType;
 use crate::parser::AST;
 use crate::srcfiles::{ErrorList, List};
 
@@ -47,6 +49,9 @@ use resolver::Resolver;
 use scope::{Scope, ScopeRef};
 use sem::Node;
 use sql::SqlCte;
+
+const DYNAMIC_HELP: &str = "You can:\n  check the type of each value instead:   \
+     super -dynamic -c \"...\"";
 
 /// Go's `semantic.Analyze`.
 pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main, ErrorList> {
@@ -61,6 +66,7 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
     let mut t = Translator::new(Reporter::new(p.files().clone()), env.clone());
     t.push_errs();
     let parsed = p.parsed().clone();
+    t.bare_star = untyped::is_bare_star(&parsed);
     let (mut seq, _) = t.seq(&parsed, Type::NULL);
     let errs = t.pop_errs();
     t.flush_errs(errs);
@@ -71,6 +77,17 @@ pub fn analyze(p: &AST, env: &Environment, ext_input: bool) -> Result<dag::Main,
         !t.must_eval_failed || t.reporter.check().is_err(),
         "mustEval failed without an error"
     );
+    if t.reporter.only_mixed() && t.scanned && !env.is_attached() {
+        // The error is only that some of a JSON column's values are of
+        // another type, so the query may be wanted for those that aren't.
+        let dynamic = Environment {
+            dynamic: true,
+            ..env.clone()
+        };
+        if analyze(p, &dynamic, false).is_ok() {
+            t.reporter.files.set_help(DYNAMIC_HELP);
+        }
+    }
     t.reporter.check()?;
     if !has_source(&seq) {
         if env.is_attached() && seq.is_empty() {
@@ -181,15 +198,35 @@ pub fn reads_input(seq: &sem::Seq) -> bool {
 /// Go's `reporter`: collects errors in the source files' error list.
 pub struct Reporter {
     files: List,
+    /// The number of errors that are type mismatches for only some of the
+    /// types that a value may have.
+    mixed: usize,
 }
 
 impl Reporter {
     pub fn new(files: List) -> Reporter {
-        Reporter { files }
+        Reporter { files, mixed: 0 }
     }
 
     pub fn error(&mut self, n: Node, msg: &str) {
         self.files.add_error(msg, n.pos(), n.end());
+    }
+
+    /// A type error, which `mixed` says is one for only some of the types
+    /// that a value may have.
+    pub fn type_error(&mut self, n: Node, msg: &str, mixed: bool) {
+        self.error(n, msg);
+        self.mixed += usize::from(mixed);
+    }
+
+    /// Whether there are errors and all of them are mixed type errors.
+    fn only_mixed(&self) -> bool {
+        self.mixed > 0 && self.mixed == self.files.error_count()
+    }
+
+    /// An error with what to do about it.
+    pub fn error_help(&mut self, n: Node, msg: &str, help: &str) {
+        self.files.add_error_help(msg, help, n.pos(), n.end());
     }
 
     /// Go's `AddError`: an error at a position (-1 for none).
@@ -253,6 +290,15 @@ pub struct Translator {
     commits: HashMap<(Uuid, String), Uuid>,
     /// The type of each table looked up so far, by table and commit.
     row_types: HashMap<(Uuid, Uuid), Option<Type>>,
+    /// The type of each file that SQL names, by path, format and delimiter.
+    file_types: HashMap<(String, String, String), Result<FileType, String>>,
+    /// Whether `-json.maps` gives a file's columns, by path, format and
+    /// delimiter (see `FileTyper::typed_with_json_maps`).
+    json_maps: std::cell::RefCell<HashMap<(String, String, String), bool>>,
+    /// Whether a JSON file was scanned for its type because SQL names it.
+    pub scanned: bool,
+    /// Whether the query is just `SELECT * FROM t`.
+    pub bare_star: bool,
     /// The tables that semi-joins scan and the commit they're scanned at.
     semi_join_commits: BTreeMap<Uuid, Uuid>,
     /// The names of type declarations that failed.  Go binds them to
@@ -307,6 +353,10 @@ impl Translator {
             written_tables: HashSet::new(),
             commits: HashMap::new(),
             row_types: HashMap::new(),
+            file_types: HashMap::new(),
+            json_maps: Default::default(),
+            scanned: false,
+            bare_star: false,
             semi_join_commits: BTreeMap::new(),
             failed_type_names: std::collections::HashSet::new(),
             pending_refusals: Vec::new(),

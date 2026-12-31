@@ -9,6 +9,7 @@
 pub mod ast;
 pub mod compiler;
 pub mod describe;
+pub mod filetype;
 pub mod optimizer;
 pub mod parser;
 pub mod semantic;

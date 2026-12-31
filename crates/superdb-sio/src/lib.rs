@@ -128,6 +128,12 @@ pub trait Reader {
     fn schema_type(&self) -> Option<superdb::Type> {
         None
     }
+
+    /// The names of the input's columns, if its format begins with a
+    /// header (CSV and TSV), which this reads if it hasn't been read.
+    fn header(&mut self) -> Result<Option<Vec<String>>, Error> {
+        Ok(None)
+    }
 }
 
 /// A [`Reader`] of the values of a [`VecReader`]'s vectors.
@@ -233,6 +239,10 @@ impl<R: Reader + ?Sized> Reader for Box<R> {
 
     fn schema_type(&self) -> Option<superdb::Type> {
         (**self).schema_type()
+    }
+
+    fn header(&mut self) -> Result<Option<Vec<String>>, Error> {
+        (**self).header()
     }
 }
 

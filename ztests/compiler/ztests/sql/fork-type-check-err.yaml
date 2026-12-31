@@ -16,6 +16,8 @@ inputs:
 outputs:
   - name: stderr
     data: |
-      the all-columns (*) pattern cannot be used for dynamic inputs in query.spq at line 1, column 8:
+      SELECT * needs to know the columns, and -dynamic says not to look for them in query.spq at line 1, column 8:
       SELECT *
              ~
+      You can:
+        use -static instead of -dynamic:   super -static -c "..."
