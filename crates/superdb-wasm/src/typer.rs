@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use superdb::{Context, Fuser, Type};
 use superdb_compiler::compiler::FileTyper;
-use superdb_compiler::filetype::{FileType, ScanLimits, Untyped, csv_type, fuse_values, json_type};
+use superdb_compiler::filetype::{
+    Budget, FileType, ScanLimits, Untyped, csv_type, fuse_values, json_type,
+};
 use superdb_sio::anyio::{self, ReaderOpts};
 
 use crate::files::{Data, Files, Local};
@@ -37,7 +39,7 @@ impl FileTyper for Typer {
         path: &str,
         format: &str,
         delim: &str,
-        sql: bool,
+        sql: Option<&mut Budget>,
     ) -> Result<FileType, String> {
         let path = superdb_sio::uri::input_path(path);
         let files = &self.files.0;
@@ -72,6 +74,7 @@ impl FileTyper for Typer {
         let rctx = Context::new();
         let (mut reader, read_format) =
             anyio::new_reader_with_format(&rctx, input, &opts).map_err(sio_err)?;
+        let budget = sql.filter(|_| !self.static_);
         match read_format.as_str() {
             "bsup" if seekable && !gzipped => {
                 match bsup_fused_type(sctx, &data)? {
@@ -91,14 +94,14 @@ impl FileTyper for Typer {
                         .map_err(|e| e.to_string());
                 }
             }
-            "csv" | "tsv" if sql && !self.static_ => return Ok(csv_type(sctx, &mut reader)),
-            "json" if sql && !self.static_ => {
+            "csv" | "tsv" if budget.is_some() => return Ok(csv_type(sctx, &mut reader)),
+            "json" if budget.is_some() => {
                 return json_type(
                     sctx,
                     &opts,
                     data.size(),
                     gzipped,
-                    ScanLimits::default(),
+                    budget.expect("a budget"),
                     || anyio::gunzip(data.input()).map_err(sio_err),
                 );
             }

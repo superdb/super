@@ -23,7 +23,9 @@ use std::sync::{Arc, Mutex};
 use std::path::Path;
 use superdb::{Context, Fuser, Type};
 use superdb_compiler::compiler::FileTyper;
-use superdb_compiler::filetype::{FileType, ScanLimits, Untyped, csv_type, fuse_values, json_type};
+use superdb_compiler::filetype::{
+    Budget, FileType, ScanLimits, Untyped, csv_type, fuse_values, json_type,
+};
 use superdb_runtime::exec::{Buffer, Buffers};
 use superdb_sio::anyio::{self, Input, ReaderOpts};
 use superdb_sio::uri::Uri;
@@ -92,7 +94,7 @@ impl Sources {
         path: &str,
         format: &str,
         delim: &str,
-        sql: bool,
+        sql: Option<&mut Budget>,
     ) -> Result<FileType, String> {
         // The runtime looks inputs up by their paths as given (with "-"
         // as "stdio:stdin"), so buffers are keyed by them.
@@ -116,6 +118,7 @@ impl Sources {
             anyio::new_reader_with_format(&rctx, input, &opts).map_err(sio_err)?;
         // Go's sio.Typer: BSUP from a seekable, uncompressed file knows
         // its type from its super footers, and SUP reads its values.
+        let budget = sql.filter(|_| !self.static_);
         match read_format.as_str() {
             "bsup" if seekable && !gzipped => {
                 let Uri::File(file) = &uri else {
@@ -136,14 +139,14 @@ impl Sources {
                         .map_err(|e| e.to_string());
                 }
             }
-            "csv" | "tsv" if sql && !self.static_ => return Ok(csv_type(sctx, &mut reader)),
-            "json" if sql && !self.static_ => {
+            "csv" | "tsv" if budget.is_some() => return Ok(csv_type(sctx, &mut reader)),
+            "json" if budget.is_some() => {
                 return json_type(
                     sctx,
                     &opts,
                     file_size(&uri),
                     gzipped,
-                    self.scan_limits,
+                    budget.expect("a budget"),
                     || self.open(path, &uri).map(|(input, _)| input),
                 );
             }
@@ -208,7 +211,7 @@ impl Sources {
             buffers: self.buffers.clone(),
         };
         matches!(
-            sources.source_type(&Context::new(), path, format, delim, true),
+            sources.source_type(&Context::new(), path, format, delim, Some(&mut Budget::new(self.scan_limits))),
             Ok(FileType::Scanned(t)) if matches!(t.under(), Type::Record(_))
         )
     }
@@ -407,7 +410,7 @@ impl FileTyper for Typer {
         path: &str,
         format: &str,
         delim: &str,
-        sql: bool,
+        sql: Option<&mut Budget>,
     ) -> Result<FileType, String> {
         self.0.source_type(sctx, path, format, delim, sql)
     }
@@ -439,10 +442,11 @@ mod tests {
             },
             buffers: Buffers::default(),
         };
+        let mut budget = sql.then(|| Budget::new(sources.scan_limits));
         let path = path.to_str().unwrap();
         let format = anyio::read_format_from_path(path);
         sources
-            .source_type(&Context::new(), path, format, "", sql)
+            .source_type(&Context::new(), path, format, "", budget.as_mut())
             .unwrap()
     }
 

@@ -23,7 +23,7 @@ use super::sql::{SqlCte, agg_tmp, and_using_exprs, apply_alias, is_ordinal};
 use super::untyped::{Need, ScopeError};
 use super::{MaterializedDef, OpDecl, Translator, bad_type, has_source, is_url};
 use crate::ast::{self, Loc};
-use crate::filetype::{FileType, Untyped};
+use crate::filetype::{self, Budget, FileType, Untyped};
 
 /// An operator argument (Go's `opArgs` values).
 #[derive(Clone)]
@@ -44,6 +44,18 @@ fn bad_seq() -> Seq {
 fn push(mut seq: Seq, op: sem::Op) -> Seq {
     seq.push(op);
     seq
+}
+
+/// The most scans that the files of a glob in SQL are divided among.  They
+/// run at once, each with one of its files open at a time.
+const MAX_GLOB_SCANS: usize = 16;
+
+/// The files that match a glob in SQL, each a path and its format, and their
+/// fused type or why it isn't known.
+pub struct GlobFiles {
+    files: Vec<(String, String)>,
+    typ: Type,
+    untyped: Option<Untyped>,
 }
 
 /// The error for a `from` that has input but would ignore it.
@@ -158,7 +170,9 @@ impl Translator {
                     let typ = self.scan_type(&s);
                     return (s, Some(typ), String::new());
                 }
-                // XXX should fuse the types across the glob instead of unknown
+                if sql {
+                    return self.sql_file_glob(entity.loc, &entity.pattern, args);
+                }
                 let op = self.from_file_glob(entity.loc, &entity.pattern, args);
                 (push(seq, op), Some(self.unknown()), String::new())
             }
@@ -603,8 +617,7 @@ impl Translator {
         if is_url(name) {
             return (self.from_url(node, name, args), String::new());
         }
-        let base = go_base(name);
-        let prefix = base.split('.').next().unwrap_or("").to_string();
+        let prefix = table_name(name);
         if self.env.is_attached() {
             return (self.table(node, name, args), prefix);
         }
@@ -759,7 +772,8 @@ impl Translator {
         if !ok {
             return sem::Op::bad();
         }
-        let (typ, untyped) = match self.file_type(name, &format, &delim, sql) {
+        let mut budget = sql.then(Budget::default);
+        let (typ, untyped) = match self.file_type(name, &format, &delim, budget.as_mut()) {
             Ok(t) => t,
             Err(err) => {
                 self.error(n, err);
@@ -795,16 +809,28 @@ impl Translator {
         path: &str,
         format: &str,
         delim: &str,
-        sql: bool,
+        sql: Option<&mut Budget>,
     ) -> Result<(Type, Option<Untyped>), String> {
         let typ = match &self.env.file_typer {
             Some(typer) if !self.env.dynamic => {
-                let typ = || typer.0.file_type(&self.sctx, path, format, delim, sql);
-                if sql {
-                    let key = (path.to_string(), format.to_string(), delim.to_string());
-                    self.file_types.entry(key).or_insert_with(typ).clone()?
-                } else {
-                    typ()?
+                let key = (path.to_string(), format.to_string(), delim.to_string());
+                match self.file_types.get(&key).filter(|_| sql.is_some()) {
+                    Some(typ) => typ.clone()?,
+                    None => {
+                        let cache = sql.is_some();
+                        let typ = typer.0.file_type(&self.sctx, path, format, delim, sql);
+                        // These say nothing of the file by itself.
+                        let together = matches!(
+                            typ,
+                            Ok(FileType::Unknown(
+                                Untyped::BigTogether(_) | Untyped::ComplexTogether
+                            ))
+                        );
+                        if cache && !together {
+                            self.file_types.insert(key, typ.clone());
+                        }
+                        typ?
+                    }
                 }
             }
             _ if self.env.dynamic => FileType::Unknown(Untyped::Dynamic),
@@ -820,18 +846,159 @@ impl Translator {
         })
     }
 
-    fn from_file_glob(&mut self, glob_loc: Loc, pattern: &str, args: &[ast::OpArg]) -> sem::Op {
-        let names = match go_glob(pattern) {
-            Ok(n) => n,
+    /// The files that match `pattern`, or none after an error.
+    fn glob_names(&mut self, glob_loc: Loc, pattern: &str) -> Option<Vec<String>> {
+        match go_glob(pattern) {
+            Ok(names) if names.is_empty() => {
+                self.error(glob_loc, "no file names match glob pattern");
+                None
+            }
+            Ok(names) => Some(names),
             Err(err) => {
                 self.error(glob_loc, err);
-                return sem::Op::bad();
+                None
             }
-        };
-        if names.is_empty() {
-            self.error(glob_loc, "no file names match glob pattern");
-            return sem::Op::bad();
         }
+    }
+
+    /// A scan of the files that a glob in a SQL FROM matches, as one table,
+    /// with the table's type and default alias.
+    fn sql_file_glob(
+        &mut self,
+        n: Node,
+        pattern: &str,
+        args: &[ast::OpArg],
+    ) -> (Seq, Option<Type>, String) {
+        let bad = || (bad_seq(), Some(bad_type()), String::new());
+        let op_args = self.op_args(args, &["delim", "format"]);
+        let (format, _) = self.text_arg(&op_args, "format");
+        let (delim, ok) = self.delim_arg(&op_args, &format);
+        if !ok {
+            return bad();
+        }
+        let key = (pattern.to_string(), format.clone(), delim.clone());
+        if !self.globs.contains_key(&key) {
+            let Some(names) = self.glob_names(n, pattern) else {
+                return bad();
+            };
+            if let [name] = names.as_slice() {
+                let op = self.file(n, name, args, true);
+                let sem::Op::FileScan(f) = &op else {
+                    return bad();
+                };
+                let typ = f.typ.clone();
+                return (vec![op], typ, table_name(name));
+            }
+            let mut files = Vec::new();
+            for name in names {
+                let format = match format.as_str() {
+                    "" => self.file_format(&name),
+                    _ => format.clone(),
+                };
+                if !self.delim_arg(&op_args, &format).1 {
+                    return bad();
+                }
+                files.push((name, format));
+            }
+            let (typ, untyped) = match self.glob_type(pattern, &files, &delim) {
+                Ok(t) => t,
+                Err(err) => {
+                    self.error(n, err);
+                    return bad();
+                }
+            };
+            let glob = GlobFiles {
+                files,
+                typ,
+                untyped,
+            };
+            self.globs.insert(key.clone(), glob);
+        }
+        let glob = &self.globs[&key];
+        let scans = glob.files.len().min(MAX_GLOB_SCANS);
+        let paths = (0..scans).map(|i| {
+            let files = glob.files.iter().skip(i).step_by(scans).cloned();
+            let (paths, formats) = files.unzip();
+            vec![sem::Op::FileScan(sem::FileScan {
+                node: n,
+                typ: Some(glob.typ.clone()),
+                paths,
+                formats,
+                delim: delim.clone(),
+                untyped: glob.untyped.clone(),
+            })]
+        });
+        let fork = sem::ForkOp {
+            node: sem::NONE,
+            paths: paths.collect(),
+        };
+        // A merge without expressions combines the scans, or a join would take
+        // each of them for one of its inputs.
+        let merge = sem::MergeOp {
+            node: sem::NONE,
+            exprs: Vec::new(),
+        };
+        let seq = vec![sem::Op::Fork(fork), sem::Op::Merge(merge)];
+        (seq, Some(glob.typ.clone()), String::new())
+    }
+
+    /// The fused type of `files`, each a path and its format, that match
+    /// `pattern`, or the unknown type and why it isn't known.
+    fn glob_type(
+        &mut self,
+        pattern: &str,
+        files: &[(String, String)],
+        delim: &str,
+    ) -> Result<(Type, Option<Untyped>), String> {
+        let limited = !self.env.static_;
+        let mut budget = Budget::default();
+        let limit = budget.limits.bytes;
+        let in_glob = |name: &str, why| {
+            let (name, why) = (name.to_string(), Box::new(why));
+            Ok((Type::ANY, Some(Untyped::InGlob { name, why })))
+        };
+        if limited && self.env.file_typer.is_some() && !self.env.dynamic {
+            // Don't read any of the files if they're too big together.
+            let mut total = 0;
+            for (path, format) in files {
+                if format == "json" && !path.ends_with(".gz") {
+                    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+                    if size > limit {
+                        let gzipped = false;
+                        return in_glob(path, Untyped::Big { size, gzipped });
+                    }
+                    total += size;
+                }
+            }
+            if total > limit {
+                return in_glob(pattern, Untyped::BigTogether(Some(total)));
+            }
+        }
+        let mut types = Vec::new();
+        for (path, format) in files {
+            match self.file_type(path, format, delim, Some(&mut budget)) {
+                Ok((typ, None)) => types.push(typ),
+                Ok((typ, Some(why @ (Untyped::Dynamic | Untyped::NoTyper)))) => {
+                    return Ok((typ, Some(why)));
+                }
+                Ok((_, Some(why @ (Untyped::BigTogether(_) | Untyped::ComplexTogether)))) => {
+                    return in_glob(pattern, why);
+                }
+                Ok((_, Some(why))) => return in_glob(path, why),
+                Err(err) if err.contains(path) => return Err(err),
+                Err(err) => return Err(format!("{path}: {err}")),
+            }
+        }
+        match filetype::fuse_files(&self.sctx, &types, limited)? {
+            Some(typ) => Ok((typ, None)),
+            None => in_glob(pattern, Untyped::ComplexTogether),
+        }
+    }
+
+    fn from_file_glob(&mut self, glob_loc: Loc, pattern: &str, args: &[ast::OpArg]) -> sem::Op {
+        let Some(names) = self.glob_names(glob_loc, pattern) else {
+            return sem::Op::bad();
+        };
         if names.len() == 1 {
             return self.glob_file(glob_loc, pattern, &names[0], args);
         }
@@ -964,7 +1131,7 @@ impl Translator {
         if scan.is_plain_get() {
             // A plain GET is read like any other input, so it can be
             // statically typed (see anyio.Source).
-            let (typ, untyped) = match self.file_type(u, &scan.format, &scan.delim, false) {
+            let (typ, untyped) = match self.file_type(u, &scan.format, &scan.delim, None) {
                 Ok(t) => t,
                 Err(err) => {
                     self.error(url_loc, err);
@@ -1115,6 +1282,11 @@ pub fn go_base(path: &str) -> String {
         return "/".into();
     }
     p.rsplit('/').next().unwrap_or(p).to_string()
+}
+
+/// The default alias of the table or file `name`.
+fn table_name(name: &str) -> String {
+    go_base(name).split('.').next().unwrap_or("").to_string()
 }
 
 /// Go's `anyio.ReadFormatFromPath` (see `superdb_sio::anyio`).
@@ -1351,7 +1523,7 @@ impl Translator {
                     // An untyped file fuses as unknown (any).  Go stops
                     // at the first file it can't type because of an error,
                     // leaving the formats of the files after it out.
-                    match self.file_type(p, &format, "", false) {
+                    match self.file_type(p, &format, "", None) {
                         Ok((t, why)) => {
                             // An empty file is a reason only if no other
                             // file has one.

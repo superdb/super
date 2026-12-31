@@ -6,7 +6,7 @@ script: |
   ! super -c "SELECT * FROM (from s.csv | where id==1)"
   ! super -c "SELECT * FROM (from s.json | values this.id)"
   ! super -c "SELECT *" - < s.json
-  ! super -c "SELECT * FROM s*.json"
+  ! super -c "from s*.json | SELECT *"
   ! super -c "SELECT * FROM f's.json'"
   ! super -dynamic -c "SELECT * FROM s.json"
   ! super -c "SELECT * FROM l.txt"
@@ -76,9 +76,9 @@ outputs:
              ~
       You can:
         read it anyway:   super -static -c "..."
-      SELECT * needs to know the columns, and super doesn't look for them in the files that match s*.json at line 1, column 8:
-      SELECT * FROM s*.json
-             ~
+      SELECT * needs to know the columns, and a pipe "from" doesn't look for them in the files that match s*.json at line 1, column 23:
+      from s*.json | SELECT *
+                            ~
       SELECT * needs to know the columns, and super doesn't look for them in a file that an expression names at line 1, column 8:
       SELECT * FROM f's.json'
              ~

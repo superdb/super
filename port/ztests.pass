@@ -615,6 +615,9 @@ compiler/ztests/sql/exists-empty.yaml  7f43f8b5
 compiler/ztests/sql/filter-where.yaml  919d7732
 compiler/ztests/sql/fork-type-check-err.yaml  ed1179b4
 compiler/ztests/sql/from-first.yaml  896f1028
+compiler/ztests/sql/glob-file-types.yaml  e3d28a98
+compiler/ztests/sql/glob-many-files.yaml  90cfc786
+compiler/ztests/sql/glob-unknown-type-err.yaml  31387f8e
 compiler/ztests/sql/group-by-expr.yaml  3e58cd6b
 compiler/ztests/sql/group-by-key-expr.yaml  eb2af2d1
 compiler/ztests/sql/group-by-not-ordinal.yaml  f66b0a4c
@@ -717,7 +720,7 @@ compiler/ztests/sql/union-error.yaml  aa766fd3
 compiler/ztests/sql/union-join.yaml  6fff1dfe
 compiler/ztests/sql/union-limit-precedence.yaml  541e4d53
 compiler/ztests/sql/unknown-type-commands.yaml  af1b04cf
-compiler/ztests/sql/unknown-type-err.yaml  bb9e3136
+compiler/ztests/sql/unknown-type-err.yaml  59352cfe
 compiler/ztests/sql/unknown-type-fixes.yaml  891bf9fe
 compiler/ztests/sql/where-column-alias.yaml  736721b5
 compiler/ztests/sql/where-in-out.yaml  91487be2

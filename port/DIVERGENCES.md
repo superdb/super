@@ -6890,6 +6890,23 @@ merging duplicate members.
   `unknown-type-fixes.yaml`, `complex-json.yaml`, and
   `mixed-json-hint.yaml` in `ztests/compiler/ztests/sql`.
 
+## compiler: SQL knows the columns of the files that a glob matches
+
+- What: a glob of local files is untyped in Go, whatever the files' formats
+  and even with `-static`.  In Rust, one that a SQL `FROM` or `JOIN` names has
+  the fused type of its files, each typed as SQL types it by name, unless one
+  isn't typed; the JSON files share the limits on one.  A glob that matches one
+  file is the same as the file's name.  Go scans each file in a path of a fork,
+  which a join then takes for its inputs ("join requires two upstream parallel
+  query paths").  In SQL, Rust divides the files among at most 16 paths, or
+  thousands of files would take as many threads, and combines the paths.  A
+  glob in a pipe `from` is as in Go.
+- Why: https://github.com/superdb/super/issues/7509
+- Where: `sql_file_glob` in `crates/superdb-compiler/src/semantic/op.rs` and
+  `Budget` in `crates/superdb-compiler/src/filetype.rs`;
+  `glob-file-types.yaml`, `glob-many-files.yaml`, and
+  `glob-unknown-type-err.yaml` in `ztests/compiler/ztests/sql`.
+
 ## distinct: values in unions (Go bug)
 
 - What: Go's `distinct` operator, and so SQL's `SELECT DISTINCT` and `UNION`,
