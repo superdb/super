@@ -273,8 +273,9 @@ super -s -c "SELECT * FROM day_*.csv ORDER BY id"
 The files can have different formats, and a glob that matches one file is the
 same as that file's name.  The limits on reading JSON files apply to all of the
 JSON files that a glob matches as if they were one file, so they may have up to
-100 MB of data together.  If the type of any of the files isn't known, neither
-is the glob's, and an error that says so names the file.
+100 MB of data together.  Files with no values are skipped.  If the type of any
+other file isn't known, neither is the glob's, and an error that says so names
+the file.
 
 A query that needs the columns of an input whose type isn't known, like a
 larger JSON file or standard input, is an error that says why they aren't

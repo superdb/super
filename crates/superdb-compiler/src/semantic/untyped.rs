@@ -185,6 +185,9 @@ impl Why {
             Untyped::Empty if f.source.is_none() && f.glob.is_none() => {
                 "one of the inputs has no values to find them in".into()
             }
+            Untyped::Empty if f.glob.is_some() => {
+                format!("the files that match {path} have no values to find them in")
+            }
             Untyped::Empty => format!("{path} has no values to find them in"),
             Untyped::Invalid(err) => err.clone(),
         }
@@ -358,11 +361,17 @@ fn file_arg(path: &str) -> String {
     shell_word(path)
 }
 
-/// Whether each of `paths` is a regular file that isn't empty.  With
-/// `-static`, others leave the type of all of them unknown.
-fn all_have_data(paths: &[String]) -> bool {
-    let has_data = |p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0);
-    paths.iter().all(has_data)
+/// Whether `paths` are regular files that aren't all empty, as `-static` needs
+/// to find their type.
+fn have_data(paths: &[String]) -> bool {
+    let size = |p| {
+        std::fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let sizes: Option<Vec<u64>> = paths.iter().map(size).collect();
+    sizes.is_some_and(|s| s.iter().any(|&n| n > 0))
 }
 
 impl Translator {
@@ -550,10 +559,7 @@ impl Translator {
             | Untyped::Argument { static_: true, .. }
             | Untyped::Format(_)
             | Untyped::GzippedBsup
-                if local
-                    && f.glob
-                        .as_ref()
-                        .is_none_or(|(_, paths)| all_have_data(paths)) =>
+                if local && f.glob.as_ref().is_none_or(|(_, paths)| have_data(paths)) =>
             {
                 fixes.push(("read it anyway", static_));
             }

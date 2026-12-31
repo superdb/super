@@ -900,6 +900,9 @@ impl Translator {
                 }
                 files.push((name, format));
             }
+            if !files.iter().all(is_empty_file) {
+                files.retain(|f| !is_empty_file(f));
+            }
             let (typ, untyped) = match self.glob_type(pattern, &files, &delim) {
                 Ok(t) => t,
                 Err(err) => {
@@ -984,10 +987,14 @@ impl Translator {
                 Ok((_, Some(why @ (Untyped::BigTogether(_) | Untyped::ComplexTogether)))) => {
                     return in_glob(pattern, why);
                 }
+                Ok((_, Some(Untyped::Empty))) => {}
                 Ok((_, Some(why))) => return in_glob(path, why),
                 Err(err) if err.contains(path) => return Err(err),
                 Err(err) => return Err(format!("{path}: {err}")),
             }
+        }
+        if types.is_empty() {
+            return in_glob(pattern, Untyped::Empty);
         }
         match filetype::fuse_files(&self.sctx, &types, limited)? {
             Some(typ) => Ok((typ, None)),
@@ -1282,6 +1289,14 @@ pub fn go_base(path: &str) -> String {
         return "/".into();
     }
     p.rsplit('/').next().unwrap_or(p).to_string()
+}
+
+/// Whether a file, a path and its format, is of no bytes and so has no values.
+/// A Parquet or Arrow file always has some bytes, so an empty one is damaged,
+/// and reading it is an error.
+fn is_empty_file((path, format): &(String, String)) -> bool {
+    !matches!(format.as_str(), "parquet" | "arrows")
+        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0)
 }
 
 /// The default alias of the table or file `name`.

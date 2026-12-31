@@ -6895,7 +6895,9 @@ merging duplicate members.
 - What: a glob of local files is untyped in Go, whatever the files' formats
   and even with `-static`.  In Rust, one that a SQL `FROM` or `JOIN` names has
   the fused type of its files, each typed as SQL types it by name, unless one
-  isn't typed; the JSON files share the limits on one.  A glob that matches one
+  isn't typed; the JSON files share the limits on one, and files with no values
+  are skipped, including an empty CSV file, which is otherwise an error.  A
+  glob that matches one
   file is the same as the file's name.  Go scans each file in a path of a fork,
   which a join then takes for its inputs ("join requires two upstream parallel
   query paths").  In SQL, Rust divides the files among at most 16 paths, or

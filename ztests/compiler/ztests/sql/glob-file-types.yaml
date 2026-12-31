@@ -19,6 +19,12 @@ script: |
   echo "// === one match acts like the file"
   super -s -c "SELECT * FROM a_1*.json"
   super -s -c "SELECT a_1.name FROM a_1*.json"
+  echo "// === empty files are skipped"
+  : > e_2.csv
+  : > e_4.txt
+  super -s -c "SELECT * FROM e_* ORDER BY id"
+  super -s -static -c "SELECT * FROM e_* ORDER BY id"
+  super -s -c "SELECT count(*) AS n FROM e_*.csv"
   echo "// === the same files with -static"
   super -s -static -c "SELECT * FROM a_*.csv ORDER BY id"
   super -s -static -c "SELECT * ORDER BY id" a_*.csv
@@ -55,6 +61,15 @@ inputs:
   - name: m_3.sup
     data: |
       {id:3,tags:["x"]}
+  - name: e_1.csv
+    data: |
+      id,name
+      1,ann
+  - name: e_3.json
+    data: "\n"
+  - name: e_5.json
+    data: |
+      {"id":5,"city":"NYC"}
   - name: c_1.json
     data: |
       {"id":1,"name":"ann"}
@@ -157,6 +172,12 @@ outputs:
       {id:2,name:"bob"}
       {name:"ann"}
       {name:"bob"}
+      // === empty files are skipped
+      {id:1.,city:null,name:"ann"}
+      {id:5,city:"NYC",name:null}
+      {id:1.,city:null,name:"ann"}
+      {id:5,city:"NYC",name:null}
+      {n:1}
       // === the same files with -static
       {id:1.,city:null,name:"ann"}
       {id:2.,city:null,name:"bob"}

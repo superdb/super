@@ -23,9 +23,17 @@ script: |
   ! super -dynamic -c "SELECT * FROM t_*"
   ! super -c "from r_*.json | SELECT *"
   ! super -c "SELECT * FROM big_*"
-  # An empty file would leave the columns unknown with -static, too.
+  # Skipping the empty file, -static still works.
   : > big_3.json
   ! super -c "SELECT * FROM big_*"
+  # An empty Parquet file is damaged, not one with no values.
+  super -f parquet -o q_1.parquet t_1.sup
+  : > q_2.parquet
+  ! super -c "SELECT * FROM q_*.parquet"
+  # All of the files are empty.
+  : > v_1.csv
+  : > v_2.csv
+  ! super -c "SELECT * FROM v_*.csv"
   # One of the files is too big by itself.
   sparse one_2.json 104
   echo '{"id":1}' > one_1.json
@@ -36,8 +44,7 @@ inputs:
     data: |
       {id:1}
   - name: e_1.json
-    data: |
-      {"id":1}
+    data: "\n"
   - name: e_2.json
     data: ""
   - name: l_1.json
@@ -68,7 +75,7 @@ inputs:
 outputs:
   - name: stdout
     data: |
-      {n:1}
+      {n:0}
       {n:1800}
       {id:1}
       {id:1}
@@ -79,7 +86,7 @@ outputs:
              ~
       You can:
         read it anyway:   super -static -c "..."
-      SELECT * needs to know the columns, and e_2.json has no values to find them in at line 1, column 8:
+      SELECT * needs to know the columns, and the files that match e_*.json have no values to find them in at line 1, column 8:
       SELECT * FROM e_*.json
              ~
       SELECT * needs to know the columns, and super doesn't look for them in line files at line 1, column 8:
@@ -112,6 +119,14 @@ outputs:
         read it anyway:   super -static -c "..."
       SELECT * needs to know the columns, and finding them means reading all of the files that match big_* (116 MB) first at line 1, column 8:
       SELECT * FROM big_*
+             ~
+      You can:
+        read it anyway:   super -static -c "..."
+      q_2.parquet: EOF: Parquet file too small. Size is 0 but need 8 at line 1, column 15:
+      SELECT * FROM q_*.parquet
+                    ~~~~~~~~~~~
+      v_1.csv: empty csv file at line 1, column 8:
+      SELECT * FROM v_*.csv
              ~
       SELECT * needs to know the columns, and finding them means reading all of one_2.json (104 MB) first at line 1, column 8:
       SELECT * FROM one_*
