@@ -549,22 +549,26 @@ fn head_after_join_of_fork() {
     }
 }
 
-/// A join of the branches of one fork returns the error of one branch,
-/// though the fork is waiting to send to that branch.  (Go hangs.)
+/// A join of the branches of one fork returns the error, or panic,
+/// of one branch, though the fork is waiting to send to that branch.  (Go hangs.)
 #[test]
 fn error_in_join_of_fork() {
-    /// Fails instead of returning a vector.
-    struct Fails(BoxPuller);
+    /// Fails, or panics, instead of returning a vector.
+    struct Fails {
+        parent: BoxPuller,
+        panics: bool,
+    }
     impl Puller for Fails {
         fn pull(&mut self, done: bool) -> Result<Option<Any>> {
-            match self.0.pull(done)? {
+            match self.parent.pull(done)? {
+                Some(_) if self.panics => panic!("boom"),
                 Some(_) => Err(crate::error::Error::new("failed")),
                 None => Ok(None),
             }
         }
     }
     for kind in [Kind::Hash, Kind::Loop] {
-        for i in 0..40 {
+        for i in 0..80 {
             within(10, move || {
                 let rctx = rctx();
                 let fork = Fork::new(&rctx, &StreamCount::new(), fork_rows(&rctx));
@@ -572,12 +576,16 @@ fn error_in_join_of_fork() {
                 // returns a vector.
                 let n = if i % 4 < 2 { 1 } else { 2 };
                 let branches = (0..n).map(|_| Box::new(fork.add_branch()) as BoxPuller);
-                let bad = Box::new(Fails(Box::new(Combine::new(&rctx, branches.collect()))));
+                let bad = Box::new(Fails {
+                    parent: Box::new(Combine::new(&rctx, branches.collect())),
+                    panics: i % 8 >= 4,
+                });
                 let good = Box::new(fork.add_branch());
                 let (left, right): (BoxPuller, BoxPuller) =
                     if i % 2 == 0 { (good, bad) } else { (bad, good) };
                 let mut j = join(&rctx, kind, Style::Inner, left, right);
-                assert_eq!(j.pull(false).unwrap_err().message(), "failed");
+                let want = if i % 8 >= 4 { "panic: boom" } else { "failed" };
+                assert_eq!(j.pull(false).unwrap_err().message(), want);
             });
         }
     }

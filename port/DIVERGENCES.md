@@ -2849,7 +2849,8 @@ lists them as expected differences.
   send to one of them, and a route ignores done for a stream it has
   already ended.  When one side of the race fails, both sides are passed
   done, so the router doesn't wait for either.  Likewise a merge passes
-  done to a parent that failed.
+  done to a parent that failed.  A panic in a parent of a join, a merge
+  or a combine counts as its error.
 - Where: `crates/superdb-runtime/src/op/router.rs`,
   `op/hashjoin.rs` (`pull_race`),
   `op/nestedloopjoin.rs` and `op/merge.rs`; tests

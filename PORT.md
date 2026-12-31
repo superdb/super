@@ -367,12 +367,6 @@ off until then, so the port can match Go exactly:
   detached and never joined, because it can be blocked pulling a parent
   that doesn't watch for cancellation.  Have `Mux::drop` join it, and put
   the fork case back in tests/udf_leak.rs.
-* **Done handling in the merge.**  The unit test
-  `op::merge::tests::done_then_next_stream` is ignored because it
-  flakes: a parent sometimes gets no done at all, though the query
-  stops reading long before that parent's stream could end.  Find out
-  whether the merge drops a done on its way upstream; fix the merge,
-  or the test if its reasoning is wrong, and turn the test back on.
 * **Cast to a union: what counts as a fit.**  A cast to a union picks
   the one member a value fits or, of several, one of the value's own
   kind (port/DIVERGENCES.md, "cast: best fit in a union").  Two

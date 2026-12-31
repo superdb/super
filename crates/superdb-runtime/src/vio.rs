@@ -19,8 +19,10 @@ use crate::error::Result;
 ///
 /// An operator that stops pulling a parent before EOS, even because of an
 /// error, must pass it `done`, or a fork or switch upstream may wait for it
-/// forever.  An operator may pass `done` to a parent whose stream has
-/// already ended.  What drives a pipeline through several streams must
+/// forever.  An operator pulled with `done` before its first pull of a
+/// stream must pass it on too, to skip that stream.  If it can't tell which
+/// stream the `done` is for, it passes it on, since the branches of a fork
+/// or switch ignore `done` for a stream that has already ended.  What drives a pipeline through several streams must
 /// count them (see [`StreamCount`](crate::op::StreamCount)) if it has a fork
 /// or switch, whose branches return EOS until the count advances.
 ///

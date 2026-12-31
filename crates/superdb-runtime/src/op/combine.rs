@@ -193,31 +193,18 @@ impl CombineParent {
     /// error, since the combine would wait forever for a thread that ended.
     fn run(mut self) {
         loop {
-            // Check for done before pulling, and again before sending,
-            // so as not to pull or send needlessly.
-            let got_done = match self.done_rx.try_recv() {
-                Ok(()) => true,
-                Err(TryRecvError::Empty) => false,
-                Err(TryRecvError::Disconnected) => return,
-            };
-            if got_done {
-                if !self.on_done() {
-                    return;
+            // Check for done before pulling, so as not to pull needlessly.
+            match self.done_rx.try_recv() {
+                Ok(()) => {
+                    if !self.on_done() {
+                        return;
+                    }
+                    continue;
                 }
-                continue;
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return,
             }
             let msg = catch_panic(|| self.parent.pull(false));
-            let got_done = match self.done_rx.try_recv() {
-                Ok(()) => true,
-                Err(TryRecvError::Empty) => false,
-                Err(TryRecvError::Disconnected) => return,
-            };
-            if got_done {
-                if !self.on_done() {
-                    return;
-                }
-                continue;
-            }
             let eos = matches!(msg, Ok(None));
             select! {
                 send(self.result_tx, Msg::Data(msg)) -> res => {
@@ -316,8 +303,8 @@ mod tests {
         assert!(c.pull(true).unwrap().is_none());
     }
 
-    /// Done, then the next stream: every parent passes done upstream
-    /// (unless already at EOS), and nothing of the old stream leaks into
+    /// Done, then the next stream: every parent passes done upstream,
+    /// and nothing of the old stream leaks into
     /// the new one.  Go's combine hangs or leaks here.
     #[test]
     fn done_then_next_stream() {
@@ -375,7 +362,7 @@ mod tests {
             let (b, log) = Streams::new(vec![vec![]]);
             let mut c = combine(&rctx, vec![Box::new(Panicker), Box::new(b)]);
             assert_eq!(c.pull(false).unwrap_err().message(), "panic: boom");
-            let _ = c.pull(true);
+            assert!(c.pull(true).unwrap().is_none());
             assert_eq!(log.dones.load(Ordering::SeqCst), 1);
         });
     }

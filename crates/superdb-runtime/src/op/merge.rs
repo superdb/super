@@ -19,7 +19,6 @@
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Select, Sender, TryRecvError, select};
@@ -28,9 +27,7 @@ use superdb_vector::{Any, Dynamic, pick, stitch_vec};
 use crate::context::{Context, canceled};
 use crate::error::{Error, Result};
 use crate::expr::sortcmp::{Comparator, SortKeys};
-#[cfg(feature = "single-thread")]
 use crate::op::mux::catch_panic;
-use crate::op::mux::panic_message;
 use crate::op::router::DeepDrop;
 use crate::vio::{BoxPuller, Puller};
 
@@ -143,25 +140,16 @@ impl Merge {
         Ok(())
     }
 
-    /// The error when a parent's thread is gone: the query was canceled,
-    /// or else the thread panicked (and said so first).
-    fn gone(&self) -> Error {
-        self.rctx
-            .err()
-            .err()
-            .unwrap_or_else(|| Error::new("internal error: merge parent has ended"))
-    }
-
     /// Go's `wakeAndReplenishParents`: starts a stream on every parent and
     /// puts those with a vector in the heap.
     fn wake_and_replenish(&mut self) -> Result<()> {
         for i in 0..self.parents.len() {
             #[cfg(not(feature = "single-thread"))]
-            if self.parents[i].cmd_tx.send(Cmd::Wake).is_err() {
-                return Err(self.gone());
-            }
-            let p = &mut self.parents[i];
-            p.sending = true;
+            self.parents[i]
+                .cmd_tx
+                .send(Cmd::Wake)
+                .map_err(|_| canceled())?;
+            self.parents[i].sending = true;
         }
         for i in 0..self.parents.len() {
             if self.replenish(i)? {
@@ -172,10 +160,10 @@ impl Merge {
     }
 
     /// Receives the next message from any of the parents in `from`,
-    /// returning its index in `from`.  The message is `None` if the
-    /// parent's thread is gone.
+    /// returning its index in `from`.  A parent's thread ends
+    /// before the merge does only if the query is canceled.
     #[cfg(not(feature = "single-thread"))]
-    fn recv_any(&self, from: &[usize]) -> Result<(usize, Option<Msg>)> {
+    fn recv_any(&self, from: &[usize]) -> Result<(usize, Msg)> {
         let mut sel = Select::new();
         for &j in from {
             sel.recv(&self.parents[j].data_rx);
@@ -187,20 +175,17 @@ impl Merge {
             let _ = op.recv(self.rctx.done());
             return Err(canceled());
         }
-        Ok((k, op.recv(&self.parents[from[k]].data_rx).ok()))
+        let msg = op
+            .recv(&self.parents[from[k]].data_rx)
+            .map_err(|_| canceled())?;
+        Ok((k, msg))
     }
 
     /// Returns parent `i`'s next message, pulled from it on this thread.
-    /// A panic becomes an error, as on the parent's thread.
     #[cfg(feature = "single-thread")]
     fn next_msg(&mut self, i: usize) -> Result<Msg> {
         let p = &mut self.parents[i];
-        let msg = match catch_unwind(AssertUnwindSafe(|| p.parent.pull(false))) {
-            Ok(Ok(Some(vec))) => Msg::Vec(vec),
-            Ok(Ok(None)) => Msg::Eos,
-            Ok(Err(err)) => Msg::Err(err),
-            Err(panic) => Msg::Err(Error::new(format!("panic: {}", panic_message(&panic)))),
-        };
+        let msg = pull_msg(&mut p.parent);
         if matches!(msg, Msg::Eos | Msg::Err(_)) {
             p.sending = false;
         }
@@ -220,7 +205,6 @@ impl Merge {
                 .filter(|&j| j == i || self.parents[j].sending)
                 .collect();
             let (k, msg) = self.recv_any(&from)?;
-            let msg = msg.ok_or_else(|| self.gone())?;
             let j = from[k];
             if matches!(msg, Msg::Eos | Msg::Err(_)) {
                 self.parents[j].sending = false;
@@ -235,6 +219,8 @@ impl Merge {
     /// Go's `replenish`: takes parent `i`'s next vector.  Returns false at
     /// the end of its stream.
     fn replenish(&mut self, i: usize) -> Result<bool> {
+        self.parents[i].vec = None;
+        self.parents[i].keys = None;
         loop {
             match self.next_msg(i)? {
                 // Go would take an empty vector as one with a value.
@@ -248,15 +234,10 @@ impl Merge {
                     p.last_off = 0;
                     return Ok(true);
                 }
-                msg => {
-                    let p = &mut self.parents[i];
-                    p.vec = None;
-                    p.keys = None;
-                    return match msg {
-                        Msg::Eos => Ok(false),
-                        Msg::Err(err) => Err(err),
-                        _ => Err(Error::new("internal error: merge out of step")),
-                    };
+                Msg::Eos => return Ok(false),
+                Msg::Err(err) => return Err(err),
+                Msg::DoneErr(_) | Msg::Flushed => {
+                    return Err(Error::new("internal error: merge out of step"));
                 }
             }
         }
@@ -406,29 +387,23 @@ impl Merge {
 
     #[cfg(not(feature = "single-thread"))]
     fn pass_done(&mut self) -> Result<()> {
-        // A parent whose thread is gone must not keep done from the
-        // others, which a fork upstream may be waiting for.
-        let mut waiting: Vec<usize> = (0..self.parents.len())
-            .filter(|&i| self.parents[i].cmd_tx.send(Cmd::Done).is_ok())
-            .collect();
-        let mut any_gone = waiting.len() < self.parents.len();
+        for p in &self.parents {
+            p.cmd_tx.send(Cmd::Done).map_err(|_| canceled())?;
+        }
+        let mut waiting: Vec<usize> = (0..self.parents.len()).collect();
         while !waiting.is_empty() {
             let (k, msg) = self.recv_any(&waiting)?;
             match msg {
-                Some(Msg::Flushed) => {
+                Msg::Flushed => {
                     waiting.swap_remove(k);
                 }
-                Some(Msg::DoneErr(err)) => {
+                Msg::DoneErr(err) => {
                     self.pending_err.get_or_insert(err);
                 }
-                Some(Msg::Vec(_) | Msg::Eos | Msg::Err(_)) => {}
-                None => {
-                    waiting.swap_remove(k);
-                    any_gone = true;
-                }
+                Msg::Vec(_) | Msg::Eos | Msg::Err(_) => {}
             }
         }
-        if any_gone { Err(self.gone()) } else { Ok(()) }
+        Ok(())
     }
 }
 
@@ -488,20 +463,13 @@ enum Msg {
     Flushed,
 }
 
-/// Go's `mergeParent.run`.  The thread ends when the query is canceled or
-/// the merge is dropped.  A panic becomes an error.
-fn run_parent(
-    rctx: &Context,
-    mut parent: BoxPuller,
-    cmd_rx: &Receiver<Cmd>,
-    data_tx: &Sender<Msg>,
-) {
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        run_parent_loop(rctx, &mut parent, cmd_rx, data_tx)
-    }));
-    if let Err(panic) = res {
-        let err = Error::new(format!("panic: {}", panic_message(&panic)));
-        send(rctx, data_tx, Msg::Err(err));
+/// Pulls `parent`.  A panic becomes an error, since the merge would wait
+/// forever for a thread that ended.
+fn pull_msg(parent: &mut BoxPuller) -> Msg {
+    match catch_panic(|| parent.pull(false)) {
+        Ok(Some(vec)) => Msg::Vec(vec),
+        Ok(None) => Msg::Eos,
+        Err(err) => Msg::Err(err),
     }
 }
 
@@ -513,15 +481,17 @@ fn send(rctx: &Context, data_tx: &Sender<Msg>, msg: Msg) -> bool {
     }
 }
 
-fn run_parent_loop(
+/// Go's `mergeParent.run`.  The thread ends when the query is canceled or
+/// the merge is dropped.
+fn run_parent(
     rctx: &Context,
-    parent: &mut BoxPuller,
+    mut parent: BoxPuller,
     cmd_rx: &Receiver<Cmd>,
     data_tx: &Sender<Msg>,
 ) {
     // Passes done upstream, sends any error from that, and replies.
     let on_done = |parent: &mut BoxPuller| -> bool {
-        if let Err(err) = parent.pull(true)
+        if let Err(err) = catch_panic(|| parent.pull(true))
             && !send(rctx, data_tx, Msg::DoneErr(err))
         {
             return false;
@@ -538,7 +508,7 @@ fn run_parent_loop(
             recv(rctx.done()) -> _ => return,
         };
         if let Cmd::Done = cmd {
-            if !on_done(parent) {
+            if !on_done(&mut parent) {
                 return;
             }
             continue;
@@ -547,7 +517,7 @@ fn run_parent_loop(
             // Done may come while the parent is pulled.
             match cmd_rx.try_recv() {
                 Ok(Cmd::Done) => {
-                    if !on_done(parent) {
+                    if !on_done(&mut parent) {
                         return;
                     }
                     break;
@@ -556,11 +526,7 @@ fn run_parent_loop(
                 Ok(Cmd::Wake) | Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => return,
             }
-            let msg = match parent.pull(false) {
-                Ok(Some(vec)) => Msg::Vec(vec),
-                Ok(None) => Msg::Eos,
-                Err(err) => Msg::Err(err),
-            };
+            let msg = pull_msg(&mut parent);
             let end = !matches!(msg, Msg::Vec(_));
             select! {
                 send(data_tx, msg) -> res => {
@@ -573,7 +539,7 @@ fn run_parent_loop(
                 }
                 recv(cmd_rx) -> cmd => match cmd {
                     Ok(Cmd::Done) => {
-                        if !on_done(parent) {
+                        if !on_done(&mut parent) {
                             return;
                         }
                         break;
@@ -725,33 +691,27 @@ mod tests {
         });
     }
 
-    /// Done ends the stream on every parent whose stream hasn't ended,
-    /// discards what they read ahead, and the next stream starts afresh.
-    ///
-    /// Ignored: it flakes in CI with `b` getting no done at all, which
-    /// may mean the merge sometimes doesn't pass done upstream.  To be
-    /// investigated after parity (see PORT.md, "After parity").
+    /// Done ends the stream, though one parent's has already ended,
+    /// discards what the parents read ahead, and the next stream starts
+    /// afresh.
     #[test]
-    #[ignore = "flaky: b sometimes gets no done; investigate after parity"]
     fn done_then_next_stream() {
         within(10, || {
             let rctx = rctx();
+            let count = StreamCount::new();
             let stream = |k: i64| (0..20).map(|i| ints(&[k * 100 + i])).collect::<Vec<_>>();
-            let (a, alog) = Streams::new(vec![stream(1), stream(3)]);
-            let (b, blog) = Streams::new(vec![vec![ints(&[150])], stream(4)]);
-            let mut h = Head::new(Box::new(asc(&rctx, vec![Box::new(a), Box::new(b)])), 3);
-            assert_eq!(drain(&mut h).unwrap(), [100, 101, 102]);
-            assert_eq!(drain(&mut h).unwrap(), [300, 301, 302]);
-            assert_eq!(drain(&mut h).unwrap(), Vec::<i64>::new());
-            // Each parent's streams end by done unless the parent had
-            // already sent the stream's end when done reached it, which
-            // isn't passed upstream.  b's first stream has likely ended
-            // before done; a's stream can too, if b's thread is slow
-            // enough that a reads all of it ahead.
-            let adones = alog.dones.load(AtomicOrdering::SeqCst);
-            assert!((1..=2).contains(&adones), "{adones}");
-            let bdones = blog.dones.load(AtomicOrdering::SeqCst);
-            assert!((1..=2).contains(&bdones), "{bdones}");
+            // A fork's branch, unlike its source, ignores done for a stream
+            // that the merge has already read to its end.
+            let branch = |streams| -> BoxPuller {
+                Box::new(Fork::new(&rctx, &count, Streams::boxed(streams)).add_branch())
+            };
+            let a = branch(vec![stream(1), stream(3)]);
+            let b = branch(vec![vec![ints(&[150])], stream(4)]);
+            let mut h = Head::new(Box::new(asc(&rctx, vec![a, b])), 3);
+            for want in [vec![100, 101, 102], vec![300, 301, 302], vec![]] {
+                assert_eq!(drain(&mut h).unwrap(), want);
+                count.advance();
+            }
         });
     }
 
@@ -818,14 +778,9 @@ mod tests {
         within(10, || {
             let rctx = rctx();
             let (b, log) = Streams::new(vec![vec![ints(&[1]), ints(&[2])]]);
-            let mut m = merge(
-                &rctx,
-                vec![Box::new(Panicker), Box::new(b)],
-                Which::Asc,
-                Nulls::Last,
-            );
+            let mut m = asc(&rctx, vec![Box::new(Panicker), Box::new(b)]);
             assert_eq!(m.pull(false).unwrap_err().message(), "panic: boom");
-            let _ = m.pull(true);
+            assert!(m.pull(true).unwrap().is_none());
             assert_eq!(log.dones.load(AtomicOrdering::SeqCst), 1);
         });
     }

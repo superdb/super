@@ -29,6 +29,7 @@ use crate::error::{Error, Result};
 use crate::expr::BoxEval;
 use crate::expr::hashkey::HashKey;
 use crate::op::jointable::JoinTables;
+use crate::op::mux::catch_panic;
 use crate::vhash::MISS;
 use crate::vio::{BoxPuller, Puller};
 
@@ -437,7 +438,7 @@ pub(crate) fn pull_race(
     let (mut ba, mut bb) = (BufPuller::default(), BufPuller::default());
     loop {
         rctx.err()?;
-        match a.pull(false)? {
+        match catch_panic(|| a.pull(false))? {
             Some(vec) => ba.vecs.push_back(vec),
             None => {
                 ba.eos = true;
@@ -445,7 +446,7 @@ pub(crate) fn pull_race(
             }
         }
         rctx.err()?;
-        match b.pull(false)? {
+        match catch_panic(|| b.pull(false))? {
             Some(vec) => bb.vecs.push_back(vec),
             None => {
                 bb.eos = true;
@@ -500,7 +501,9 @@ thread_local! {
 /// Passes done to `a` and `b`, the parents of a join, even if `a` fails, and
 /// returns the first error.
 pub(crate) fn pass_done(a: &mut BoxPuller, b: &mut BoxPuller) -> Result<()> {
-    a.pull(true).and(b.pull(true)).map(|_| ())
+    let ra = catch_panic(|| a.pull(true));
+    let rb = catch_panic(|| b.pull(true));
+    ra.and(rb).map(|_| ())
 }
 
 /// What the threads of [`pull_race`] share.
@@ -521,7 +524,8 @@ fn pull_until_eos_or_done(
     let mut b = BufPuller::default();
     while !race.over.load(Ordering::SeqCst) {
         rctx.err()?;
-        match parent.pull(false) {
+        // A panic must stop the other puller too.
+        match catch_panic(|| parent.pull(false)) {
             Ok(Some(vec)) => b.vecs.push_back(vec),
             Ok(None) => {
                 race.over.store(true, Ordering::SeqCst);
@@ -534,13 +538,13 @@ fn pull_until_eos_or_done(
                 race.failed.store(true, Ordering::SeqCst);
                 race.over.store(true, Ordering::SeqCst);
                 // The first error is the one to report.
-                let _ = parent.pull(true);
+                let _ = catch_panic(|| parent.pull(true));
                 return Err(err);
             }
         }
     }
     if race.failed.load(Ordering::SeqCst) {
-        let _ = parent.pull(true);
+        let _ = catch_panic(|| parent.pull(true));
     }
     Ok(b)
 }
