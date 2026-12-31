@@ -42,6 +42,8 @@ pub struct Combine {
     parents: Vec<ParentEnd>,
     result_rx: Receiver<Msg>,
     result_tx: Option<Sender<Msg>>,
+    /// The number of parents waiting to resume, as each does when its
+    /// thread starts.
     nblocked: usize,
     /// An error from passing done upstream, for the next pull.
     pending_err: Option<Error>,
@@ -56,14 +58,15 @@ struct ParentEnd {
 impl Combine {
     /// Go's `NewCombine`.
     pub fn new(rctx: &Arc<Context>, parents: Vec<BoxPuller>) -> Combine {
-        let (result_tx, result_rx) = crossbeam_channel::bounded(parents.len());
+        let nblocked = parents.len();
+        let (result_tx, result_rx) = crossbeam_channel::bounded(nblocked);
         Combine {
             rctx: rctx.clone(),
             pending: DeepDrop::new(parents),
             parents: Vec::new(),
             result_rx,
             result_tx: Some(result_tx),
-            nblocked: 0,
+            nblocked,
             pending_err: None,
         }
     }
@@ -192,6 +195,12 @@ impl CombineParent {
     /// canceled or the combine is dropped.  A panic in the parent becomes an
     /// error, since the combine would wait forever for a thread that ended.
     fn run(mut self) {
+        // The first pull may be done, and pulling a fork then could keep it
+        // from taking the done (e.g., in a join that passes done to this
+        // parent before its other one).
+        if !self.wait_for_resume() {
+            return;
+        }
         loop {
             // Check for done before pulling, so as not to pull needlessly.
             match self.done_rx.try_recv() {
