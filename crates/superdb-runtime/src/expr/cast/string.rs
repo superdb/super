@@ -71,7 +71,7 @@ pub fn cast_to_string(_rctx: &Context, vec: &Any, index: Option<&[u32]>) -> Res 
                 .filter(|&i| std::str::from_utf8(v.value(slot(index, i))).is_err())
                 .collect();
             const ERR_MSG: &str = "invalid UTF-8";
-            if errs.len() == n as usize {
+            if n > 0 && errs.len() == n as usize {
                 return Res {
                     msg: ERR_MSG,
                     ..Res::fail()
