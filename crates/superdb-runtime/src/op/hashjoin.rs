@@ -27,9 +27,8 @@ use superdb_vector::{APPLY_NONE, APPLY_RIP_UNIONS, Any, NoRip, NoneVec, Record, 
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::expr::BoxEval;
-use crate::expr::hashkey::HashKey;
+use crate::expr::hashkey::{HashKey, equality_key};
 use crate::op::jointable::JoinTables;
-use crate::vhash::MISS;
 use crate::vio::{BoxPuller, Puller};
 
 /// Joins its parents' rows whose keys are equal (Go's `HashJoin`).
@@ -238,69 +237,67 @@ impl HashJoin {
         apply(
             APPLY_RIP_UNIONS,
             &mut |vecs: &[Any]| {
-                let (keys, rows) = (&vecs[0], &vecs[1]);
+                let (keys, rows) = (&equality_key(&vecs[0]), &vecs[1]);
                 let none = Some(NoneVec::new(keys.len()).into());
                 if err.is_some() {
                     return none;
                 }
-                // A row with a missing key is dropped, even by an outer
-                // join, as in Go.
-                if keys.typ() == Type::MISSING {
-                    return none;
-                }
-                let Some(t) = run.tables.get_mut(&keys.typ()) else {
-                    // No build row has a key of this type (or it's
-                    // null).
-                    if keeps_probe {
-                        pairs.push(orient(build_right, Some(rows.clone()), None));
-                    }
-                    return none;
+                let mut matched = vec![false; keys.len() as usize];
+                let matching = if keys.typ() == Type::NULL {
+                    Vec::new()
+                } else {
+                    run.tables.matching(&rctx.sctx, &keys.typ())
                 };
-                let ids = match t.hash.find(std::slice::from_ref(keys)) {
-                    Ok(ids) => ids,
-                    Err(e) => {
+                for (k, typ) in matching {
+                    let t = &mut run.tables.order[k];
+                    let mut hits = t.hits.take();
+                    let mut found = Vec::new();
+                    let res = t.find(rctx, keys, &typ, |i, group| {
+                        matched[i as usize] = true;
+                        if keeps_build && let Some(hits) = &mut hits {
+                            hits[group as usize] = true;
+                        }
+                        if !anti {
+                            found.push((i, group));
+                        }
+                    });
+                    t.hits = hits;
+                    if let Err(e) = res {
                         err = Some(e);
                         return none;
                     }
-                };
-                let (mut probe_idx, mut build_idx, mut unmatched) =
-                    (Vec::new(), Vec::new(), Vec::new());
-                let mut next_check = CANCEL_CHECK;
-                for (i, &id) in ids.iter().enumerate() {
-                    if id == MISS {
-                        unmatched.push(i as u32);
-                        continue;
-                    }
-                    if keeps_build && let Some(hits) = &mut t.hits {
-                        hits[id as usize] = true;
-                    }
-                    if anti {
-                        continue;
-                    }
-                    for &row in t.group(id) {
-                        probe_idx.push(i as u32);
-                        build_idx.push(row);
-                    }
-                    // A key matching many build rows makes this loop long
-                    // (a batch times the matches), so it checks for
-                    // cancellation now and then.
-                    if probe_idx.len() >= next_check {
-                        next_check = probe_idx.len() + CANCEL_CHECK;
-                        if let Err(e) = rctx.err() {
-                            err = Some(e);
-                            return none;
+                    let (mut probe_idx, mut build_idx) = (Vec::new(), Vec::new());
+                    let mut next_check = CANCEL_CHECK;
+                    for (i, group) in found {
+                        for &row in t.group(group) {
+                            probe_idx.push(i);
+                            build_idx.push(row);
+                        }
+                        // A key matching many build rows makes this loop
+                        // long (a batch times the matches), so it checks
+                        // for cancellation now and then.
+                        if probe_idx.len() >= next_check {
+                            next_check = probe_idx.len() + CANCEL_CHECK;
+                            if let Err(e) = rctx.err() {
+                                err = Some(e);
+                                return none;
+                            }
                         }
                     }
+                    if !probe_idx.is_empty() {
+                        pairs.push(orient(
+                            build_right,
+                            Some(pick(rows, &probe_idx)),
+                            Some(pick(&t.vec, &build_idx)),
+                        ));
+                    }
                 }
-                if !probe_idx.is_empty() {
-                    pairs.push(orient(
-                        build_right,
-                        Some(pick(rows, &probe_idx)),
-                        Some(pick(&t.vec, &build_idx)),
-                    ));
-                }
-                if !unmatched.is_empty() && keeps_probe {
-                    pairs.push(orient(build_right, Some(pick(rows, &unmatched)), None));
+                if keeps_probe {
+                    let unmatched: Vec<u32> =
+                        (0..keys.len()).filter(|&i| !matched[i as usize]).collect();
+                    if !unmatched.is_empty() {
+                        pairs.push(orient(build_right, Some(pick(rows, &unmatched)), None));
+                    }
                 }
                 none
             },

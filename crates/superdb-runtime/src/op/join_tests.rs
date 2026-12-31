@@ -120,10 +120,11 @@ fn join(
 
 /// Pulls `p` to EOS and returns its values as sorted SUP.
 fn run(p: &mut dyn Puller) -> Result<Vec<String>> {
-    let mut f = superdb::sup::Formatter::new();
     let mut out = Vec::new();
     while let Some(vec) = p.pull(false)? {
-        out.extend(to_values(&vec).unwrap().iter().map(|v| f.format(v)));
+        // A formatter writes a named type only once, so use one per value.
+        let format = |v| superdb::sup::Formatter::new().format(v);
+        out.extend(to_values(&vec).unwrap().iter().map(format));
     }
     out.sort();
     Ok(out)
@@ -261,38 +262,81 @@ fn hash(style: Style, left: &str, right: &str) -> Vec<String> {
     check_batching(Kind::Hash, style, left, right)
 }
 
-/// Keys match only keys of the same type (as Go's hash join compares
-/// them); null keys match nothing, and missing fields (whose keys are
-/// error("missing")) match each other, as in Go.
+/// Keys match as they do with ==, so numbers of different types match and
+/// nulls and missing fields match nothing (Go's hash join matches only keys
+/// of the same type and matches missing fields; see DIVERGENCES.md).
 #[test]
 fn hash_join_keys() {
     let l = "{k:1,a:1} {k:1.,a:2} {k:\"1\",a:3} {k:null,a:4} {a:5} {k:1,a:6}";
     let r = "{k:1,b:1} {k:1.,b:2} {k:1::int32,b:3} {k:null,b:4} {b:5}";
     let inner = [
-        "{left:{a:5},right:{b:5}}",
         "{left:{k:1,a:1},right:{k:1,b:1}}",
+        "{left:{k:1,a:1},right:{k:1.,b:2}}",
+        "{left:{k:1,a:1},right:{k:1::int32,b:3}}",
         "{left:{k:1,a:6},right:{k:1,b:1}}",
+        "{left:{k:1,a:6},right:{k:1.,b:2}}",
+        "{left:{k:1,a:6},right:{k:1::int32,b:3}}",
+        "{left:{k:1.,a:2},right:{k:1,b:1}}",
         "{left:{k:1.,a:2},right:{k:1.,b:2}}",
+        "{left:{k:1.,a:2},right:{k:1::int32,b:3}}",
     ];
     assert_eq!(hash(Style::Inner, l, r), inner);
     let mut left = inner.to_vec();
-    left.extend(["{left:{k:\"1\",a:3}}", "{left:{k:null,a:4}}"]);
+    left.extend([
+        "{left:{k:\"1\",a:3}}",
+        "{left:{k:null,a:4}}",
+        "{left:{a:5}}",
+    ]);
     left.sort();
     assert_eq!(hash(Style::Left, l, r), left);
     let mut right = inner.to_vec();
-    right.extend(["{right:{k:1::int32,b:3}}", "{right:{k:null,b:4}}"]);
+    right.extend(["{right:{k:null,b:4}}", "{right:{b:5}}"]);
     right.sort();
     assert_eq!(hash(Style::Right, l, r), right);
     let mut full = left.clone();
-    full.extend(["{right:{k:1::int32,b:3}}", "{right:{k:null,b:4}}"]);
+    full.extend(["{right:{k:null,b:4}}", "{right:{b:5}}"]);
     full.sort();
     assert_eq!(hash(Style::Full, l, r), full);
     assert_eq!(
         hash(Style::Anti, l, r),
-        ["{k:\"1\",a:3}", "{k:null,a:4}"]
+        ["{a:5}", "{k:\"1\",a:3}", "{k:null,a:4}"]
             .map(|s| format!("{{left:{s}}}"))
             .to_vec()
     );
+}
+
+/// A hash join gives what a nested loop join on == does, for keys of every
+/// pair of types and values where a cast rounds or fails.
+#[test]
+fn hash_join_agrees_with_equality() {
+    let keys = r#"1 1. 1::int32 1::uint8 1::float32 1::float16 200::uint8 -56::int8 -1
+        18446744073709551615::uint64 9223372036854775807 9223372036854775807::uint64
+        9007199254740992 9007199254740993 9007199254740992. 16777217::int32
+        16777216::float32 16777216 0 0. -0. NaN NaN::float32 +Inf 0.1 0.1::float32 "1" "a" null
+        true 1s 1970-01-01T00:00:01Z [1] [1.] [1::int32] [] [null] {x:1} {x:1.}
+        {x:1::int32} {y:1} set[1] set[1.] map{1:1} map{1:1.} error("a") error("missing") 1::n"#;
+    let keys: Vec<&str> = keys.split_whitespace().collect();
+    let rows = |id: &str| -> String {
+        let rows = keys.iter().enumerate();
+        rows.map(|(i, k)| format!("{{k:{k},{id}:{i}}}\n"))
+            .chain([format!("{{{id}:99}}")])
+            .fold("type n = int64\n".to_string(), |s, row| s + &row)
+    };
+    let (l, r) = (rows("a"), rows("b"));
+    for style in STYLES {
+        let rctx = rctx();
+        let (lp, rp) = ordered(batches(&rctx, &l, 1), batches(&rctx, &r, 1), true);
+        let cond = Compare::new(
+            &rctx,
+            "==",
+            dot(&rctx, &["left", "k"]),
+            dot(&rctx, &["right", "k"]),
+        );
+        let cond: BoxEval = Box::new(cond);
+        let mut j = NestedLoopJoin::new(&rctx, lp, rp, style, "left", "right", Some(cond));
+        let want = run(&mut j).unwrap();
+        assert_eq!(hash(style, &l, &r), want, "{style:?}");
+    }
 }
 
 /// Duplicate keys on both sides give every pair, and deep keys match.

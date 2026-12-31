@@ -2874,6 +2874,22 @@ lists them as expected differences.
 - Where: `JoinTupleKey` in `crates/superdb-runtime/src/expr/hashkey.rs`;
   tested by `compiler/ztests/sql/join-null-tuple-key.yaml`.
 
+## joins: a hash join matches keys as == does (Go bug, fixed in Rust)
+
+- What: Go's hash join matches only keys of the same type, so `on l.k=r.k`
+  doesn't join an int32 1 with an int64 1 or with 1., and it matches keys
+  that are equal errors, so rows missing the key match each other.  It
+  also doesn't match -0. with 0. and, in an outer join, drops rows whose key
+  is a missing value.  In Rust, keys match if == is true for them, as in a
+  nested loop join.
+- Why: a join is the pairs of rows for which its condition is true, which
+  shouldn't depend on whether the optimizer picks a hash join.
+- Where: `equality_key` in `crates/superdb-runtime/src/expr/hashkey.rs` and
+  `JoinTables` in `crates/superdb-runtime/src/op/jointable.rs`; tested by
+  `compiler/ztests/join-hash-key-types.yaml` and by
+  `hash_join_agrees_with_equality` in
+  `crates/superdb-runtime/src/op/join_tests.rs`.
+
 ## joins: full joins drop unmatched rows (Go bug, fixed in Rust)
 
 - What: Go's full joins don't emit all the unmatched rows.  The hash

@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use superdb::Field;
 use superdb_vector::types::Type;
-use superdb_vector::{APPLY_RIP_UNIONS, Any, Error as ErrorVec, Null, Record};
+use superdb_vector::{
+    APPLY_RIP_UNIONS, Any, Error as ErrorVec, Float, Kind, Null, Record, float_value, under,
+};
 
 use crate::context::Context;
 use crate::expr::{BoxEval, Evaluator, SuperDefuse, apply_all};
@@ -35,6 +37,24 @@ impl Evaluator for HashKey {
         let vec = self.expr.eval(this);
         unwrap_options(&self.defuse.eval(&vec))
     }
+}
+
+/// Returns `keys`, join keys of one type, such that hashing them agrees with
+/// ==: a null, an error or a missing value, for which == is never true, is
+/// null, and -0 is 0.
+pub fn equality_key(keys: &Any) -> Any {
+    let vec = under(keys);
+    if keys.typ() == Type::MISSING || vec.kind() == Kind::Error {
+        return Null::new(keys.len()).into();
+    }
+    if vec.kind() == Kind::Float {
+        let vals = (0..vec.len()).map(|i| float_value(vec, i));
+        if vals.clone().any(|v| v == 0. && v.is_sign_negative()) {
+            // Adding 0 changes only -0.
+            return Float::new(vec.typ(), vals.map(|v| v + 0.).collect()).into();
+        }
+    }
+    keys.clone()
 }
 
 /// Evaluates the key of a join on more than one equality: a record of the
@@ -68,6 +88,7 @@ impl Evaluator for JoinTupleKey {
         apply_all(
             APPLY_RIP_UNIONS,
             |vecs| {
+                let vecs: Vec<Any> = vecs.iter().map(equality_key).collect();
                 let len = vecs[0].len();
                 if vecs.iter().any(|vec| vec.typ() == Type::NULL) {
                     return Null::new(len).into();
@@ -76,7 +97,7 @@ impl Evaluator for JoinTupleKey {
                 let (fields, vecs) = self
                     .names
                     .iter()
-                    .zip(vecs)
+                    .zip(&vecs)
                     .filter(|(_, vec)| vec.typ() != Type::NONE)
                     .map(|(name, vec)| (Field::new(name, vec.typ()), vec.clone()))
                     .unzip();
