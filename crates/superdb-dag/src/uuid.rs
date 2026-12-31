@@ -8,7 +8,6 @@ use superdb::{Type, Value};
 
 use crate::marshal::Marshal;
 
-/// A UUID.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Uuid(pub [u8; 16]);
 

@@ -16,7 +16,6 @@ pub struct QueryTextFlags {
 }
 
 impl QueryTextFlags {
-    /// Defines `-c` and `-I`.
     pub fn set_flags(&mut self, fs: &mut FlagSet) {
         let q = self.query.clone();
         fs.var(
@@ -43,7 +42,6 @@ impl QueryTextFlags {
         );
     }
 
-    /// The query's source inputs.
     pub fn inputs(&self) -> Vec<Input> {
         self.query.borrow().clone()
     }
@@ -57,7 +55,6 @@ pub struct Flags {
 }
 
 impl Flags {
-    /// Defines `-stats`, `-c` and `-I`.
     pub fn set_flags(&mut self, fs: &mut FlagSet) {
         self.stats = fs.bool_var("stats", false, "display query stats on stderr");
         self.text.set_flags(fs);

@@ -226,7 +226,6 @@ impl Robot {
     }
 }
 
-/// The value in `slot` of an option's vector.
 fn option_value(vec: &Any, slot: u32) -> std::result::Result<superdb::Value, String> {
     superdb_vector::to_value(vec, slot).map_err(|e| e.to_string())
 }

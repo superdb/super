@@ -99,7 +99,6 @@ impl BytesTable {
         }
     }
 
-    /// Returns a table of one value.
     pub(crate) fn with_value(b: &[u8]) -> BytesTable {
         BytesTable::new(vec![0, b.len() as u32], b.to_vec())
     }

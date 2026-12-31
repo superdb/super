@@ -254,7 +254,6 @@ impl Store {
         })
     }
 
-    /// The store's journal store.
     pub fn journal(&self) -> &JournalStore<Config> {
         &self.store
     }

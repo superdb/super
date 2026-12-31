@@ -71,7 +71,6 @@ impl Local {
         &self.root
     }
 
-    /// The lake's compiler.
     pub fn compiler(&self) -> &Arc<dyn Compiler> {
         &self.compiler
     }
@@ -305,7 +304,6 @@ impl Database for Local {
     }
 }
 
-/// Runs `query` on `db` and returns its values.
 fn query_values(db: &dyn Database, query: &str) -> Result<Vec<Value>> {
     query_values_with_args(db, query, None)
 }

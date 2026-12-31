@@ -205,7 +205,6 @@ fn hour12(t: &Time) -> u32 {
     }
 }
 
-/// Appends conversion `c` of `t`.
 fn append_spec(out: &mut String, c: u8, t: &Time) {
     let wd = WEEKDAYS[t.weekday as usize];
     let mon = MONTHS[t.month as usize - 1];

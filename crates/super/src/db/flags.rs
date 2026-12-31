@@ -33,7 +33,6 @@ pub struct DbFlags {
 }
 
 impl DbFlags {
-    /// Defines `-q`, `-configdir` and `-attach`.
     pub fn set_flags(&mut self, fs: &mut FlagSet) {
         self.quiet = fs.bool_var("q", false, "quiet mode");
         let dir = home_dir()
@@ -55,7 +54,6 @@ impl DbFlags {
         );
     }
 
-    /// Whether `-q` was given.
     pub fn quiet(&self) -> bool {
         self.quiet.get()
     }
@@ -235,7 +233,6 @@ pub struct CommitFlags {
 }
 
 impl CommitFlags {
-    /// Defines `-user`, `-message` and `-meta`.
     pub fn set_flags(&mut self, fs: &mut FlagSet) {
         self.user = fs.string_var("user", &username(), "user name for commit message");
         self.message = fs.string_var("message", "", "commit message");
@@ -260,7 +257,6 @@ pub struct TableFlags {
 }
 
 impl TableFlags {
-    /// Defines `-use`.
     pub fn set_flags(&mut self, fs: &mut FlagSet) {
         let head = read_head().unwrap_or_default();
         self.default_head = fs.string_var(

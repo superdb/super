@@ -122,7 +122,6 @@ impl Script {
         Labeled::new(Some(vec), "main").into()
     }
 
-    /// The text of `stmt` in the script's source.
     fn stmt_text(&self, stmt: &Stmt) -> String {
         let text = self.ast.files().text();
         let loc = stmt_loc(stmt);

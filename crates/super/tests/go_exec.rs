@@ -29,7 +29,6 @@ use superdb_runtime::vio::{Puller, VecPuller};
 use superdb_sio::Writer as _;
 use superdb_vector::{Any, from_values, to_values, unlabel};
 
-/// Rust's `super`.
 const RUST: &str = env!("CARGO_BIN_EXE_super");
 
 /// The Go `super` to compare with, if `$SUPER` names one.
@@ -68,7 +67,6 @@ impl Go {
         self.lake_of(self.bin.clone(), name)
     }
 
-    /// A lake for Rust's `super`.
     fn rust_lake(&self, name: &str) -> Lake<'_> {
         self.lake_of(RUST.into(), name)
     }
@@ -207,7 +205,6 @@ impl Lake<'_> {
         self.db_in(data, &["load", "-q", "-i", "sup", "-use", table, "-"]);
     }
 
-    /// The lake opened by Rust.
     fn root(&self) -> Arc<Root> {
         let engine: Arc<dyn superdb_db::storage::Engine> = Arc::new(FileSystem::new());
         Arc::new(Root::open(engine, Uri::parse(self.path.to_str().unwrap()).unwrap()).unwrap())
@@ -241,7 +238,6 @@ impl Lake<'_> {
     }
 }
 
-/// Runs `script` through Rust's exec in `env`.
 fn rust_script(env: Environment, script: &str) -> Run {
     let comp = QueryCompiler::new(env);
     let ast = match parse_text(script) {
@@ -505,7 +501,6 @@ fn scripts_without_database() {
     }
 }
 
-/// Scripts that scan tables.
 #[test]
 fn scripts_that_scan_tables() {
     let Some(bin) = go_super() else { return };

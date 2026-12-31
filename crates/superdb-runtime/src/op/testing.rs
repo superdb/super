@@ -139,7 +139,6 @@ impl Puller for Failing {
     }
 }
 
-/// Returns the same vector forever.
 pub(crate) struct Endless(pub(crate) Any);
 
 impl Puller for Endless {
@@ -148,7 +147,6 @@ impl Puller for Endless {
     }
 }
 
-/// Panics when pulled.
 pub(crate) struct Panicker;
 
 impl Puller for Panicker {

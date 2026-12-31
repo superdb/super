@@ -15,7 +15,6 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// Writes `values {a:1}` as BSUP to `path` with the Rust super.
 fn write_bsup(dir: &Path, path: &str) -> Vec<u8> {
     let out = super_cmd(dir)
         .args(["-o", path, "-c", "values {a:1}"])

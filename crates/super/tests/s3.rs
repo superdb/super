@@ -105,7 +105,6 @@ impl S3 {
             .collect()
     }
 
-    /// The keys of the bucket under `prefix`.
     fn keys(&self, prefix: &str) -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
         let mut token = String::new();
@@ -134,7 +133,6 @@ impl S3 {
     }
 }
 
-/// The text of each `<tag>` element of `xml`.
 fn tags(xml: &str, tag: &str) -> Vec<String> {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     xml.split(&open)

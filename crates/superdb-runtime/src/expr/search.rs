@@ -571,7 +571,6 @@ impl super::Evaluator for StringMatch {
 mod tests {
     use super::*;
 
-    /// The strings of `strs` that `m` matches.
     fn matches(m: &dyn StringMatcher, strs: &[&[u8]]) -> Vec<bool> {
         let mut table = superdb_vector::BytesTable::default();
         for s in strs {

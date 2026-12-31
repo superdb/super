@@ -78,7 +78,6 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// A function of `argmin` to `argmax` arguments.
     pub fn new(func: impl Function + 'static, argmin: i32, argmax: i32) -> Spec {
         Spec {
             func: Box::new(func),

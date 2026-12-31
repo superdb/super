@@ -101,7 +101,6 @@ impl JsFile {
         self.sync.store(true, std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Calls the read function.
     pub fn call(&self, off: u64, len: usize) -> Result<Read0, String> {
         let v = self
             .read
@@ -264,7 +263,6 @@ impl Seek for JsReader {
     }
 }
 
-/// An input's data.
 #[derive(Clone)]
 pub enum Data {
     Bytes(Bytes),
@@ -291,7 +289,6 @@ impl Data {
         }
     }
 
-    /// Reads `buf.len()` bytes at `off`.
     pub fn read_exact_at(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
         match &self.resolved() {
             Data::Bytes(b) => {

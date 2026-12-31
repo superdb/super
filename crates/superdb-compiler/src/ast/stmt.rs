@@ -20,7 +20,6 @@ node! {
 }
 
 node_enum! {
-    /// A statement of a [`Script`].
     pub enum Stmt {
         QueryStmt,
         CreateTableStmt,
@@ -55,7 +54,6 @@ node! {
 }
 
 node! {
-    /// Drops a database table.
     kind struct DropTableStmt {
         pub name: Text,
         pub if_exists: bool,
@@ -76,7 +74,6 @@ node! {
 }
 
 node! {
-    /// A column of a SQL table schema.
     struct ColumnDef {
         pub name: ID,
         #[serde(rename = "type")]

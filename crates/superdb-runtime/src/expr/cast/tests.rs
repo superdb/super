@@ -49,7 +49,6 @@ fn format_all(vec: &Any) -> Vec<String> {
     (0..vec.len()).map(|i| format_at(vec, i)).collect()
 }
 
-/// Casts the value `val` to `typ` with [`cast`].
 fn cast1(val: &str, typ: &str) -> String {
     let rctx = rctx();
     let typ = parse_type(&rctx.sctx, typ).unwrap();

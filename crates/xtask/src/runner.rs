@@ -186,7 +186,6 @@ fn glob_match(p: &[u8], s: &[u8]) -> bool {
     p[pi..].iter().all(|&c| c == b'*')
 }
 
-/// The outcome of one test.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Pass,
@@ -200,7 +199,6 @@ pub enum Outcome {
     Unavailable(String),
 }
 
-/// How to run tests.
 pub struct Config<'a> {
     pub spq: &'a dyn SpqRunner,
     /// Directories put first on `PATH` for script tests (Go's
@@ -208,7 +206,6 @@ pub struct Config<'a> {
     pub script_path: String,
     pub jobs: usize,
     pub timeout: Duration,
-    /// The value of `ZTEST_TAG`.
     pub ztest_tag: String,
     /// Why script tests can't run, if they can't (on the Rust runtime,
     /// until there's a Rust `super` command).  They fail with this.

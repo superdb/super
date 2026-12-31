@@ -84,7 +84,6 @@ impl Files {
     }
 }
 
-/// A tools/call message with request ID `id`.
 fn call(id: u32, name: &str, args: &str) -> String {
     format!(
         r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#
@@ -151,7 +150,6 @@ fn messages(files: &Files) -> Vec<String> {
     let calls: &[(&str, String)] = &[
         ("list_tables", "{}".into()),
         ("list_tables", "null".into()),
-        // create_table.
         ("create_table", "{}".into()),
         ("create_table", r#"{"table":7}"#.into()),
         ("create_table", r#"[1]"#.into()),
@@ -179,7 +177,6 @@ fn messages(files: &Files) -> Vec<String> {
         ("create_table", r#"{"table":"csv"}"#.into()),
         ("create_table", r#"{"table":"empty"}"#.into()),
         ("list_tables", "{}".into()),
-        // load.
         ("load", "{}".into()),
         ("load", r#"{"table":"t"}"#.into()),
         ("load", r#"{"table":"t","data":"{a:1}","path":"x"}"#.into()),
@@ -242,7 +239,6 @@ fn messages(files: &Files) -> Vec<String> {
         ),
         ("load", r#"{"table":"t","path":"stdio:stdin"}"#.into()),
         ("load", r#"{"table":"t","path":"-"}"#.into()),
-        // describe_table.
         ("describe_table", "{}".into()),
         ("describe_table", r#"{"table":"t"}"#.into()),
         ("describe_table", r#"{"table":"t","form":"fused"}"#.into()),
@@ -251,7 +247,6 @@ fn messages(files: &Files) -> Vec<String> {
         ("describe_table", r#"{"table":"csv"}"#.into()),
         ("describe_table", r#"{"table":"empty"}"#.into()),
         ("describe_table", r#"{"table":"nope"}"#.into()),
-        // query.
         ("query", "{}".into()),
         ("query", r#"{"query":"  "}"#.into()),
         ("query", r#"{"query":"from t | sort this"}"#.into()),
@@ -339,7 +334,6 @@ fn messages(files: &Files) -> Vec<String> {
             "query",
             r#"{"query":"from t:log | count()","format":"sup"}"#.into(),
         ),
-        // health, drop_table.
         ("health", "{}".into()),
         ("drop_table", "{}".into()),
         ("drop_table", r#"{"table":"nope"}"#.into()),
@@ -353,7 +347,6 @@ fn messages(files: &Files) -> Vec<String> {
     m
 }
 
-/// The messages compared for a read-only server.
 fn read_only_messages() -> Vec<String> {
     let mut m = vec![
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#

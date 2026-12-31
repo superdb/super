@@ -324,7 +324,6 @@ fn ini_section(path: &std::path::Path, name: &str) -> Option<HashMap<String, Str
     found.or(cur)
 }
 
-/// The engine's tokio runtime.
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
@@ -762,7 +761,6 @@ struct Block {
 }
 
 enum Slot {
-    /// Being fetched.
     Pending,
     Ready(Bytes),
     /// The request failed; the reader that finds it reports it and drops

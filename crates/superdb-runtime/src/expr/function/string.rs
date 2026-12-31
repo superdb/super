@@ -730,7 +730,6 @@ mod tests {
         v.into()
     }
 
-    /// Calls the function `name` on `args` and formats the result.
     fn call(name: &str, args: &[Any]) -> String {
         let rctx = Context::new(superdb::Context::new());
         let mut f = super::super::new(&rctx, name, args.len()).expect("function");

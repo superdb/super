@@ -35,7 +35,6 @@ use crate::goflag::FlagSet;
 use crate::root::Root;
 use flags::DbFlags;
 
-/// The spec of `super db` and its subcommands.
 pub fn spec() -> Spec {
     let mut s = Spec::new("db", Db::construct);
     s.usage = "db <sub-command> [options] [arguments...]";
@@ -95,7 +94,6 @@ impl Db {
         }))
     }
 
-    /// The `super db` command of a subcommand's parent.
     pub fn of(cmd: &CommandRef) -> &Db {
         cmd.as_any()
             .downcast_ref::<Db>()

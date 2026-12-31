@@ -281,7 +281,6 @@ impl Writer {
         }
     }
 
-    /// The request's runtime context.
     pub fn rctx(&self) -> &Arc<superdb_runtime::context::Context> {
         self.ctx.ctx()
     }

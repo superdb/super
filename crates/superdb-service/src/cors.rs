@@ -3,7 +3,6 @@
 
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 
-/// The methods the service allows across origins.
 const ALLOWED_METHODS: [&str; 6] = ["HEAD", "GET", "POST", "PUT", "PATCH", "DELETE"];
 
 /// The request headers the service allows across origins, canonical,

@@ -82,7 +82,6 @@ enum Acc {
     Best(Num),
 }
 
-/// A group's state.
 #[derive(Clone, Debug)]
 enum SlowVal {
     Num(NumState),
@@ -248,7 +247,6 @@ impl SlowMath {
     }
 }
 
-/// Adds `num` to a sum.
 fn add(acc: &mut Acc, num: Num) {
     let Acc::Sum { ints, uints, float } = acc else {
         return;

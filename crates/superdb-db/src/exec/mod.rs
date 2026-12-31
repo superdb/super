@@ -217,7 +217,6 @@ impl QueryCompiler {
         QueryCompiler { env: Arc::new(env) }
     }
 
-    /// The environment.
     pub fn env(&self) -> &Environment {
         &self.env
     }

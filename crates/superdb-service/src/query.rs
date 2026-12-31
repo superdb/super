@@ -86,7 +86,6 @@ pub(crate) async fn handle_query_status(c: Arc<Core>, w: Writer, r: Request) -> 
 enum Start {
     /// The query failed before it started.
     Failed(Error),
-    /// The query started.
     Started,
 }
 

@@ -448,7 +448,6 @@ struct Tree {
     vals: Vec<Val>,
 }
 
-/// A duplicate key.
 struct Dup;
 
 impl Tree {

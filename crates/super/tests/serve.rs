@@ -338,7 +338,6 @@ type Req = (
     &'static str,
 );
 
-/// The requests compared.
 fn comparison_requests() -> Vec<Req> {
     let json = ("Accept", "application/json");
     let sup = ("Accept", "application/x-sup");

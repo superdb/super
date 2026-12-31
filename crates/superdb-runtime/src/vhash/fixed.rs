@@ -18,7 +18,6 @@ pub(super) const NAN_BITS: u64 = 0x7FF8000000000001;
 pub(super) trait Fixed: Copy + Send + Sync + 'static {
     /// Reports whether two values are the same key.
     fn same(self, other: Self) -> bool;
-    /// Returns the value's hash.
     fn hash(self) -> u64;
 }
 
@@ -134,7 +133,6 @@ fn hash_ip(ip: IpAddr) -> u64 {
 /// as they are, and otherwise converted into a buffer by `load`.
 pub(super) struct FixedKey<T: Fixed> {
     typ: Type,
-    /// The stored keys.
     vals: Vec<T>,
     /// Returns the values of a base vector.
     borrow: fn(&Any) -> &[T],

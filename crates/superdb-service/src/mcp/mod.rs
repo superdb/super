@@ -159,7 +159,6 @@ impl Server {
         }
     }
 
-    /// The server's options.
     pub fn options(&self) -> &Options {
         &self.opts
     }

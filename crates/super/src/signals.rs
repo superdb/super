@@ -24,11 +24,9 @@ use std::sync::{Arc, Mutex};
 /// The write end of the pipe the handler writes to.
 #[cfg(unix)]
 static PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
-/// A signal has arrived.
 static SIGNALED: AtomicBool = AtomicBool::new(false);
 /// The first signal that arrived, or 0.
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
-/// The running query's context, if any.
 static QUERY: Mutex<Option<Arc<superdb_runtime::Context>>> = Mutex::new(None);
 
 #[cfg(unix)]

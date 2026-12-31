@@ -85,7 +85,6 @@ fn same_arrow_type(a: &Type, b: &Type) -> bool {
         )
 }
 
-/// The type of the values of an option type.
 fn option_inner(t: &Type) -> Option<&Type> {
     match view(t.under()) {
         TypeView::Option(inner) => Some(inner),

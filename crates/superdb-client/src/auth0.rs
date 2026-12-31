@@ -316,7 +316,6 @@ impl Default for Credentials {
 }
 
 impl Credentials {
-    /// The tokens of the service at `uri`, if any.
     pub fn tokens(&self, uri: &str) -> Result<Option<Tokens>, Error> {
         Ok(self.services.get(&normalize_uri(uri)?).cloned())
     }
@@ -354,19 +353,16 @@ impl Store {
         }
     }
 
-    /// The tokens stored for the service at `uri`, if any.
     pub fn tokens(&self, uri: &str) -> Result<Option<Tokens>, Error> {
         self.load()?.tokens(uri)
     }
 
-    /// Stores `tokens` for the service at `uri`.
     pub fn set_tokens(&self, uri: &str, tokens: Tokens) -> Result<(), Error> {
         let mut creds = self.load()?;
         creds.add_tokens(uri, tokens)?;
         self.save(&creds)
     }
 
-    /// Forgets the tokens of the service at `uri`.
     pub fn remove_tokens(&self, uri: &str) -> Result<(), Error> {
         let mut creds = self.load()?;
         creds.remove_tokens(uri)?;

@@ -177,7 +177,6 @@ impl<W: Write> Writer<W> {
         }
     }
 
-    /// Returns the underlying writer.
     pub fn into_inner(self) -> W {
         self.encoder.into_inner()
     }

@@ -591,8 +591,6 @@ pub fn new_filter(n: Node, e: Expr) -> Op {
     Op::Filter(FilterOp { node: n, expr: e })
 }
 
-// Ops.
-
 #[allow(clippy::large_enum_variant)]
 pub enum Op {
     CommitMetaScan(CommitMetaScan),

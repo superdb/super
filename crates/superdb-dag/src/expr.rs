@@ -74,7 +74,6 @@ go_interface! {
 // Exprs
 
 go_struct! {
-    /// An aggregate function call.
     pub struct AggExpr [kind] {
         pub name: String => "name",
         pub distinct: bool => "distinct",
@@ -292,7 +291,6 @@ go_struct! {
 }
 
 go_struct! {
-    /// A case of a [`MatchExpr`].
     pub struct MatchCase {
         pub r#type: Option<Expr> => "type",
         pub input: Option<Expr> => "input",
@@ -303,7 +301,6 @@ go_struct! {
 // Various Expr fields.
 
 go_struct! {
-    /// An entry of a [`MapExpr`].
     pub struct Entry {
         pub key: Option<Expr> => "key",
         pub value: Option<Expr> => "value",
@@ -311,7 +308,6 @@ go_struct! {
 }
 
 go_struct! {
-    /// A field of a [`RecordExpr`].
     pub struct Field [kind] {
         pub name: String => "name",
         pub value: Option<Expr> => "value",

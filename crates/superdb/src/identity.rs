@@ -52,7 +52,6 @@ enum Member {
     Named(Arc<NamedType>),
 }
 
-/// Identifies a [`Member`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Def(usize),
@@ -73,7 +72,6 @@ type Ranks = HashMap<Key, usize>;
 
 /// A part of the definition of a type that isn't finished.
 enum Node {
-    /// A finished type.
     Type(Type),
     Record(Vec<(String, usize)>),
     /// An array, set, error, super or option type, by its type value code.
@@ -508,7 +506,6 @@ impl Graph {
         self.build(node, &mut HashMap::new())
     }
 
-    /// True if [`Graph::define`] was called for `def`.
     pub(crate) fn has_definition(&self, def: usize) -> bool {
         self.inner[def].is_some()
     }
@@ -941,7 +938,6 @@ fn rank(sctx: &Context, graph: Option<&Graph>, members: &[Member]) -> Result<Opt
     Ok(Some(ranks))
 }
 
-/// Appends the encoding of the definition of `m`.
 fn encode_member(
     sctx: &Context,
     graph: Option<&Graph>,
@@ -1239,7 +1235,6 @@ pub(crate) fn hash_prefix<'a>(
     hash[..n].to_string()
 }
 
-/// `b` in hexadecimal.
 pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }

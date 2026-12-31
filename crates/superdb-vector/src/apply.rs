@@ -150,7 +150,6 @@ where
     Some(out)
 }
 
-/// Returns true if `a` and `b` hold the same tags.
 fn same_tags(a: &[u32], b: &[u32]) -> bool {
     a.len() == b.len() && (a.is_empty() || std::ptr::eq(a.as_ptr(), b.as_ptr()) || a == b)
 }

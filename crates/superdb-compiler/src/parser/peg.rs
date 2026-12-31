@@ -99,7 +99,6 @@ pub const NEST_ERROR: &str = "query nested too deeply (over 250 levels)";
 /// The stack the parser keeps for the frames between two levels of
 /// nesting.  (The AST's `Drop` looks after its own stack.)
 const RED_ZONE: usize = 1 << 20;
-/// The size of a new stack segment.
 const STACK_SEGMENT: usize = 8 << 20;
 
 /// Runs `f` with at least [`RED_ZONE`] of stack: if it isn't there, on a
@@ -198,7 +197,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The position of the farthest failure.
     pub fn max_fail_pos(&self) -> usize {
         self.max_fail_pos
     }

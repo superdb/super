@@ -4,7 +4,6 @@
 
 use superdb_sio::anyio::{ReaderOpts, WriterOpts};
 
-/// The flags of an SPQ test.
 #[derive(Debug)]
 pub struct Flags {
     /// `-dynamic`.

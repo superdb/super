@@ -707,12 +707,10 @@ pub(super) mod tests {
     use crate::expr::function::new;
     use superdb_vector::{from_values, to_values};
 
-    /// A runtime context.
     pub fn rctx() -> Arc<Context> {
         Context::new(superdb::Context::new())
     }
 
-    /// The vector of the SUP values `vals`.
     pub fn vec_of(rctx: &Arc<Context>, vals: &[&str]) -> Any {
         let vals: Vec<superdb::Value> = vals
             .iter()
@@ -721,7 +719,6 @@ pub(super) mod tests {
         from_values(&rctx.sctx, &vals).unwrap()
     }
 
-    /// The values of `vec` as SUP.
     pub fn sup(vec: &Any) -> Vec<String> {
         to_values(vec)
             .unwrap()
@@ -738,7 +735,6 @@ pub(super) mod tests {
         sup(&apply_all(opt, |vecs| f.call(vecs), args))
     }
 
-    /// Calls the function `name` on vectors of the SUP values `args`.
     pub fn run(name: &str, args: &[&[&str]]) -> Vec<String> {
         let rctx = rctx();
         let args = args.iter().map(|a| vec_of(&rctx, a)).collect();

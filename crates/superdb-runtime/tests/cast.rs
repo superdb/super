@@ -1070,7 +1070,6 @@ fn without_empty_decorators(s: &str, everywhere: bool) -> String {
     out
 }
 
-/// Whether the end of `s` is inside a string.
 fn in_string(s: &str) -> bool {
     let (mut inside, mut escaped) = (false, false);
     for c in s.chars() {

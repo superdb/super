@@ -11,7 +11,6 @@ use crate::cli::{self, inputflags, outputflags, queryflags, runtimeflags};
 use crate::goflag::FlagSet;
 use crate::query::{self, Inputs};
 
-/// The spec of `super` and, below it, every subcommand.
 pub fn spec() -> Spec {
     let mut s = Spec::new("super", Root::construct);
     s.usage = "super [options] <command> | super [ options ] [ -c query ] [ file ... ]";
@@ -47,7 +46,6 @@ impl Root {
         Ok(Rc::new(c))
     }
 
-    /// The root command of a child's parent chain.
     pub fn of(cmd: &CommandRef) -> &Root {
         cmd.as_any()
             .downcast_ref::<Root>()

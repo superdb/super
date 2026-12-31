@@ -195,7 +195,6 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// The workspace's `port` directory.
 fn port_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port")
 }

@@ -32,7 +32,6 @@ pub const ZERO: Bits = Bits {
     length: 0,
 };
 
-/// Returns the number of words needed for `length` bits.
 fn words(length: u32) -> usize {
     length.div_ceil(64) as usize
 }

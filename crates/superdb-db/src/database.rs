@@ -82,10 +82,8 @@ pub trait Database: Send + Sync {
         args: Option<&[String]>,
     ) -> Result<Box<dyn QueryResults>>;
 
-    /// The ID of the table named `name`.
     fn table_id(&self, ctx: &Arc<Context>, name: &str) -> Result<Uuid>;
 
-    /// The ID of the commit at the head of branch `branch` of the table.
     fn commit_object(&self, ctx: &Arc<Context>, table: Uuid, branch: &str) -> Result<Uuid>;
 
     /// Creates a table and returns its ID.  `typ` is the type of a SQL
@@ -111,10 +109,8 @@ pub trait Database: Send + Sync {
     /// from a service, [`ErrorKind::NotExist`](crate::ErrorKind::NotExist).
     fn remove_table_named(&self, ctx: &Arc<Context>, table: Uuid, name: &str) -> Result<()>;
 
-    /// Renames a table.
     fn rename_table(&self, ctx: &Arc<Context>, table: Uuid, name: &str) -> Result<()>;
 
-    /// Creates branch `name` of the table at the commit `parent`.
     fn create_branch(
         &self,
         ctx: &Arc<Context>,
@@ -126,7 +122,6 @@ pub trait Database: Send + Sync {
     /// Deletes a branch (not its commits).
     fn remove_branch(&self, ctx: &Arc<Context>, table: Uuid, branch: &str) -> Result<()>;
 
-    /// Merges branch `child` into branch `parent`.
     fn merge_branch(
         &self,
         ctx: &Arc<Context>,

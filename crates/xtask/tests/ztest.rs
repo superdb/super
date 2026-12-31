@@ -104,7 +104,6 @@ fn negative_control_real_super() {
     assert!(msg.contains("-deliberately wrong error\n"), "{msg}");
 }
 
-/// Copies a directory tree.
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for e in fs::read_dir(from).unwrap() {
@@ -179,7 +178,6 @@ impl Cli {
         )
     }
 
-    /// Edits a file in the tree copy.
     fn edit(&self, rel: &str, from: &str, to: &str) {
         let path = self.tree.join(rel);
         let text = fs::read_to_string(&path).unwrap();

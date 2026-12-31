@@ -55,12 +55,10 @@ impl Branch {
         Branch { config, table }
     }
 
-    /// The branch's table.
     pub fn table(&self) -> &Table {
         &self.table
     }
 
-    /// The branch's name.
     pub fn name(&self) -> &str {
         &self.config.name
     }
@@ -125,7 +123,6 @@ impl Branch {
         w.close()
     }
 
-    /// Commits the data objects of a load.
     fn commit_load(
         &self,
         rctx: &Arc<Context>,
@@ -356,7 +353,6 @@ impl Branch {
         r
     }
 
-    /// Commits a compaction of the objects `original` into `rollup`.
     fn commit_compact(
         &self,
         rctx: &Arc<Context>,

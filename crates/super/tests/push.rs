@@ -122,7 +122,6 @@ fn shapes(sctx: &Context, vals: &[Value]) -> Vec<(String, Vec<Any>)> {
     shapes
 }
 
-/// The writer options of each format, by name.
 fn formats() -> Vec<(&'static str, WriterOpts)> {
     let opts = |format: &str| WriterOpts {
         format: format.into(),
@@ -216,7 +215,6 @@ fn check(sctx: &Context, name: &str, batches: &[Any]) {
     }
 }
 
-/// The values of BSUP `b` as SUP lines.
 fn read_bsup(b: &[u8]) -> Result<Vec<u8>, String> {
     let mut r = superdb::bsup::Reader::new(b);
     let mut out = Vec::new();

@@ -20,7 +20,6 @@ pub fn thread_cpu_time() -> Duration {
     Duration::from_nanos(cycles / 3)
 }
 
-/// The CPU time the calling thread has used.
 #[cfg(unix)]
 pub fn thread_cpu_time() -> Duration {
     let mut ts = libc::timespec {

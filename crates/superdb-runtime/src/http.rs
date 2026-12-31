@@ -39,14 +39,12 @@ use crate::context::Context;
 /// redirects (its `defaultCheckRedirect`).
 const MAX_REQUESTS: usize = 10;
 
-/// A request to send.
 pub struct Request<'a> {
     pub url: &'a str,
     /// The method, GET if empty (as Go's).
     pub method: &'a str,
     /// The headers, by name as given.
     pub headers: Option<&'a Headers>,
-    /// The body, if any.
     pub body: Option<&'a [u8]>,
 }
 

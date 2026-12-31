@@ -9,11 +9,9 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error(String);
 
-/// The runtime's result type.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
-    /// Returns an error with message `msg`.
     pub fn new(msg: impl Into<String>) -> Error {
         Error(msg.into())
     }
@@ -24,7 +22,6 @@ impl Error {
         Error(format!("{prefix}: {}", self.0))
     }
 
-    /// Returns the error's message.
     pub fn message(&self) -> &str {
         &self.0
     }

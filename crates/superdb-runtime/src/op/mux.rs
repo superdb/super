@@ -30,7 +30,6 @@ use crate::vio::{BoxPuller, Puller};
 pub struct Outputs {
     tx: Sender<MuxResult>,
     rx: Receiver<MuxResult>,
-    /// The labels of the output operators.
     labels: Mutex<BTreeSet<String>>,
 }
 
