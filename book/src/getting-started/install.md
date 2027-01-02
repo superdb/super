@@ -8,19 +8,29 @@ SuperDB's new query language for super-structured data.
 Several options for installation are available:
 * download and install pre-built binaries via links on the
   [GitHub Releases page](https://github.com/superdb/super/releases),
-* automatically install a pre-built binary for a Mac or Linux environment
-  with [Homebrew](#homebrew), or
+* automatically install a pre-built binary with a
+  [package manager](#package-managers), or
 * [build from source code](#building-from-source).
 
 To install the SuperDB Python client, see the
 [Python library documentation](../dev/libraries/python.md).
 
-## Homebrew
+## Package Managers
+
+### Homebrew
 
 On macOS and Linux, you can use [Homebrew](https://brew.sh/) to install `super`:
 
 ```bash
 brew install super
+```
+
+### WinGet
+
+On Windows, you can use [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/) to install `super`:
+
+```powershell
+winget install SuperDB.super
 ```
 
 ## Building From Source
