@@ -115,3 +115,19 @@ error: |
   sum: too many arguments at line 1, column 21:
   aggregate sum(this, 1)
                       ~
+
+---
+
+# NaN sorts after every number, so it is the largest value.
+spq: |
+  aggregate med:=median(this), lo:=quantile(this, 0.25), hi:=quantile(this, 0.75)
+
+input: |
+  1.
+  2.
+  NaN
+  3.
+  4.
+
+output: |
+  {med:3.,lo:2.,hi:4.}

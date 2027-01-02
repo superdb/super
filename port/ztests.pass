@@ -844,6 +844,9 @@ runtime/ztests/expr/arith-errors.yaml/2  67a25589
 runtime/ztests/expr/arith-errors.yaml/3  4768b683
 runtime/ztests/expr/arith-errors.yaml/4  852efd46
 runtime/ztests/expr/arith-errors.yaml/5  05dc6189
+runtime/ztests/expr/arith-narrow.yaml/1  6a768e9c
+runtime/ztests/expr/arith-narrow.yaml/2  484d5be3
+runtime/ztests/expr/arith-narrow.yaml/3  dd620159
 runtime/ztests/expr/arith-nulls.yaml  cd4d046d
 runtime/ztests/expr/arith-timestamp-diff.yaml/1  9fcb7a11
 runtime/ztests/expr/arith-timestamp-diff.yaml/2  529edd30
@@ -1539,6 +1542,7 @@ runtime/ztests/op/aggregate/quantile.yaml/5  73e69224
 runtime/ztests/op/aggregate/quantile.yaml/6  bb2be603
 runtime/ztests/op/aggregate/quantile.yaml/7  e6512b1e
 runtime/ztests/op/aggregate/quantile.yaml/8  f5cce1c4
+runtime/ztests/op/aggregate/quantile.yaml/9  536ad68b
 runtime/ztests/op/aggregate/reducers.yaml/1  0247fd0f
 runtime/ztests/op/aggregate/reducers.yaml/2  4bee09d2
 runtime/ztests/op/aggregate/scalar-empty.yaml/1  ac72ad9a
@@ -2071,6 +2075,7 @@ sio/parquetio/ztests/null-only-union.yaml  21f741b5
 sio/parquetio/ztests/read.yaml  e62ac06b
 sio/parquetio/ztests/split.yaml  fa624517
 sio/parquetio/ztests/stats.yaml  59f34f0c
+sio/parquetio/ztests/timestamp-seconds.yaml  0ee6b177
 sio/parquetio/ztests/types.yaml/1  d7826ee6
 sio/parquetio/ztests/types.yaml/2  2236d641
 sio/parquetio/ztests/write-bsup.yaml  9de978b3

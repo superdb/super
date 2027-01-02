@@ -757,6 +757,110 @@ mod tests {
         assert_eq!(server.join().unwrap(), "PROBE\r\n");
     }
 
+    /// Serves `listener` until the test ends: each request's lines go to
+    /// `tx`; `/same` redirects to `/end` on this host, `/other` to `/end`
+    /// on `localhost` (another host to the client), `/chain` to `/other`,
+    /// anything else is 200.
+    fn redirecting_server(
+        listener: std::net::TcpListener,
+        port: u16,
+        tx: std::sync::mpsc::Sender<Vec<String>>,
+    ) {
+        use std::io::{BufRead, BufReader, Write};
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { return };
+                let mut lines = Vec::new();
+                let mut r = BufReader::new(&conn);
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    lines.push(line.trim_end().to_string());
+                }
+                let path = lines
+                    .first()
+                    .and_then(|l| l.split(' ').nth(1))
+                    .unwrap_or("")
+                    .to_string();
+                let _ = tx.send(lines);
+                let resp = match path.as_str() {
+                    "/chain" => "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n"
+                        .to_string(),
+                    "/same" => "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: /end\r\nContent-Length: 0\r\n\r\n"
+                        .to_string(),
+                    "/other" => format!(
+                        "HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: http://localhost:{port}/end\r\nContent-Length: 0\r\n\r\n"
+                    ),
+                    _ => "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok".to_string(),
+                };
+                let _ = conn.write_all(resp.as_bytes());
+            }
+        });
+    }
+
+    fn header<'a>(lines: &'a [String], name: &str) -> Option<&'a str> {
+        lines.iter().skip(1).find_map(|l| {
+            let (n, v) = l.split_once(':')?;
+            n.eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    }
+
+    /// A redirect keeps `Authorization` on the same host and drops it on
+    /// another, and each request after a redirect has the previous URL as
+    /// its `Referer`.
+    #[test]
+    fn redirects_drop_credentials_for_another_host() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // `localhost` may resolve to ::1 first: serve it there too.
+        if let Ok(v6) = std::net::TcpListener::bind(("::1", port)) {
+            redirecting_server(v6, port, tx.clone());
+        }
+        redirecting_server(listener, port, tx);
+        let mut headers = Headers::new();
+        headers.insert("Authorization".into(), vec!["Bearer secret".into()]);
+        let hops = |p: &str| format!("http://127.0.0.1:{port}{p}");
+        for (path, auth) in [
+            ("/same", [true, true].as_slice()),
+            ("/other", &[true, false]),
+            ("/chain", &[true, true, false]),
+        ] {
+            let url = hops(path);
+            let req = Request {
+                url: &url,
+                method: "",
+                headers: Some(&headers),
+                body: None,
+            };
+            let mut body = String::new();
+            send(None, &req)
+                .unwrap()
+                .body
+                .read_to_string(&mut body)
+                .unwrap();
+            assert_eq!(body, "ok", "{path}");
+            let mut referer = None;
+            for (i, &keeps) in auth.iter().enumerate() {
+                let lines = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                assert_eq!(
+                    header(&lines, "Authorization"),
+                    keeps.then_some("Bearer secret"),
+                    "{path} hop {i}"
+                );
+                assert_eq!(
+                    header(&lines, "Referer"),
+                    referer.as_deref(),
+                    "{path} hop {i}"
+                );
+                // Every hop but the last is on 127.0.0.1.
+                referer = Some(hops(lines[0].split(' ').nth(1).unwrap()));
+            }
+        }
+    }
+
     #[test]
     fn resolves_locations() {
         let base = u("http://h:1/a/b/c?q=1");
